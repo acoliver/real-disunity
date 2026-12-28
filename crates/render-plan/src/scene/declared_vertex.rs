@@ -204,6 +204,27 @@ mod tests {
     }
 
     #[test]
+    fn declared_strides_are_positive_multiples_of_four() {
+        for (stride, valid) in [(0, false), (12, true), (14, false), (15, false), (16, true)] {
+            let format = DeclaredVertexFormat {
+                name: "position".into(),
+                skinned: false,
+                stride,
+                attributes: vec![attribute(0, 0)],
+            };
+            let result = format.validate();
+            if valid {
+                assert!(result.is_ok(), "stride {stride}: {result:?}");
+            } else {
+                assert!(
+                    matches!(result, Err(SceneValidationError::DeclaredVertexStride)),
+                    "stride {stride}: {result:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn declared_level_bytes_and_indices_fit_the_declared_vertex_table() {
         let format = DeclaredVertexFormat {
             name: "position".into(),

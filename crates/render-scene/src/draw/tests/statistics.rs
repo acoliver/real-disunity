@@ -95,6 +95,55 @@ fn submitted_draw_statistics_track_visibility_without_counting_cancelled_frames(
 }
 
 #[test]
+fn replacements_before_the_first_take_add_to_the_uploaded_bytes() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let source = scene(SceneAlphaMode::Opaque, false, 1);
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
+    let mut gpu =
+        upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
+    let initial = gpu.statistics();
+    let replacements = crate::draw::PreparedReplacements::new(
+        &source,
+        &worldrunner_render_plan::SceneReplacements {
+            textures: vec![(
+                worldrunner_render_plan::TextureHandle::from_raw(0),
+                source.resources().textures()[0].clone(),
+            )],
+            meshes: vec![(
+                worldrunner_render_plan::MeshHandle::from_raw(0),
+                source.geometry().meshes()[0].clone(),
+            )],
+        },
+    )
+    .unwrap();
+    gpu.replace_resources_prepared(
+        context.device(),
+        context.submission(),
+        &pipelines,
+        &replacements,
+    )
+    .unwrap();
+    let taken = gpu.take_statistics();
+    for (name, before, after) in [
+        ("textures", initial.textures, taken.textures),
+        ("meshes", initial.mesh_buffers, taken.mesh_buffers),
+    ] {
+        assert!(before.resident_bytes > 0, "{name}");
+        assert_eq!(before.uploaded_bytes, before.resident_bytes, "{name}");
+        assert_eq!(after.resident_bytes, before.resident_bytes, "{name}");
+        assert_eq!(after.uploaded_bytes, 2 * before.resident_bytes, "{name}");
+    }
+    let next = gpu.take_statistics();
+    assert_eq!(next.textures.uploaded_bytes, 0);
+    assert_eq!(next.mesh_buffers.uploaded_bytes, 0);
+}
+
+#[test]
 fn draw_statistics_classify_impostors_and_count_lod_material_slots() {
     use worldrunner_render_plan::SceneFadeDirection;
     let _session = crate::test_support::SceneTestSession::acquire();

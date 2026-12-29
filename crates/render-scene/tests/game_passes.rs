@@ -109,6 +109,8 @@ mod snapshot_water;
 mod snapshots;
 #[path = "game_passes/source_admission.rs"]
 mod source_admission;
+#[path = "game_passes/source_chunk_cancel.rs"]
+mod source_chunk_cancel;
 #[path = "game_passes/source_chunk_draws.rs"]
 mod source_chunk_draws;
 #[path = "game_passes/source_chunk_refusals.rs"]

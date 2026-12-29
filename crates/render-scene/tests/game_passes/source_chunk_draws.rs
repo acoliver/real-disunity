@@ -31,6 +31,8 @@ const WGSL: &str = "\n@group(0) @binding(0) var<uniform> colour: vec4<f32>;\nstr
 pub(super) struct Calls {
     pub(super) counts: Vec<(u64, u64)>,
     pub(super) lent: Vec<usize>,
+    pub(super) prepared_lengths: Vec<usize>,
+    pub(super) refuse_after_prepare: Vec<usize>,
     pub(super) recorded: Vec<Vec<RecordedPass>>,
     pub(super) transactions: Vec<Publications>,
 }
@@ -53,9 +55,9 @@ pub(super) struct Step {
 
 pub(super) const CCW: wgpu::FrontFace = wgpu::FrontFace::Ccw;
 
-struct Factory {
-    calls: Shared,
-    steps: Vec<Step>,
+pub(super) struct Factory {
+    pub(super) calls: Shared,
+    pub(super) steps: Vec<Step>,
 }
 
 impl GameFeatureFactory for Factory {
@@ -208,6 +210,14 @@ impl GamePassSource for ChunkSource {
             after.draws_prepared - before.draws_prepared,
             after.bind_groups_built - before.bind_groups_built,
         ));
+        calls.prepared_lengths.push(prepared.len());
+        let call_index = calls.prepared_lengths.len() - 1;
+        if calls.refuse_after_prepare.contains(&call_index) {
+            return Err(FrameError::FeaturePreparation {
+                feature: NAME,
+                reason: "synthetic refusal after chunk preparation".into(),
+            });
+        }
         Ok(prepared)
     }
     fn finish(&mut self, context: &mut PrepareContext<'_>, recorded: &[RecordedPass]) {
@@ -413,4 +423,111 @@ pub(super) fn chunk_draw(
         layout,
         Vec::new(),
     )
+}
+
+fn assert_prepare_refusal(rig: &mut Rig) {
+    let mut encoder = rig
+        .context
+        .submission()
+        .begin(rig.context.device())
+        .unwrap();
+    assert_eq!(
+        rig.encode(&mut encoder),
+        Err(FrameError::FeaturePreparation {
+            feature: NAME,
+            reason: "synthetic refusal after chunk preparation".into(),
+        })
+    );
+    // A submitted encoder by itself must not authorize a cache replacement.
+    encoder.finish().submit().unwrap();
+}
+
+fn assert_prepare_results(calls: &Shared, count: usize) {
+    let observed = calls.lock().unwrap();
+    let expected = [count, 1, 0, count, count, count].map(|draws| {
+        vec![RecordedPass {
+            entry: ENTRY,
+            draws,
+        }]
+    });
+    assert_eq!(observed.recorded, expected);
+    assert_eq!(observed.transactions.len(), 8);
+    for (index, transaction) in observed.transactions.iter().enumerate() {
+        assert_eq!(transaction.status(), TransactionStatus::Submitted);
+        assert!(
+            !observed.transactions[..index]
+                .iter()
+                .any(|prior| prior.same_transaction(transaction))
+        );
+    }
+    assert_eq!(observed.lent, [count; 8]);
+    assert_eq!(
+        observed.prepared_lengths,
+        [count, 1, 0, count, 1, count, 0, count]
+    );
+    let prepared: Vec<_> = observed.counts.iter().map(|pair| pair.0).collect();
+    assert_eq!(prepared, [count as u64, 0, 0, count as u64, 0, 0, 0, 0]);
+}
+
+fn assert_prepare_pixels(
+    baseline: &[[u8; 4]],
+    one: &[[u8; 4]],
+    empty: &[[u8; 4]],
+    restored: &[[u8; 4]],
+) {
+    let pixel = Rig::pixel(baseline, 32, 24);
+    assert!(pixel[1] > 200, "baseline draws green: {pixel:?}");
+    assert!(
+        one.iter()
+            .zip(empty)
+            .any(|(drawn, clear)| drawn != clear && drawn[1] > 200)
+    );
+    assert_ne!(Rig::pixel(empty, 32, 24), pixel);
+    assert_eq!(Rig::pixel(restored, 32, 24), pixel);
+}
+
+#[test]
+fn refusals_after_one_and_empty_preparation_preserve_the_last_successful_chunks() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let full = Step {
+        blue: false,
+        chunks: ChunkSelection::Full,
+        wrong_import: false,
+        front_face: CCW,
+    };
+    let one = Step {
+        chunks: ChunkSelection::One,
+        ..full
+    };
+    let empty = Step {
+        chunks: ChunkSelection::Empty,
+        ..full
+    };
+    let (mut rig, calls) = rig_for_steps(vec![full, one, empty, full, one, full, empty, full]);
+    calls.lock().unwrap().refuse_after_prepare = vec![4, 6];
+    let baseline = rig.render().expect("baseline draws");
+    let one = rig.render().expect("one chunk is accepted");
+    let empty = rig.render().expect("empty input is accepted");
+    let restored = rig.render().expect("full input restores baseline");
+    let count = calls.lock().unwrap().lent[0];
+    assert!(count >= 2, "streamed terrain lends multiple chunks");
+    assert_eq!(
+        &calls.lock().unwrap().prepared_lengths[..4],
+        &[count, 1, 0, count]
+    );
+    for index in [4, 6] {
+        assert_prepare_refusal(&mut rig);
+        assert_eq!(
+            calls.lock().unwrap().recorded.len(),
+            if index == 4 { 4 } else { 5 }
+        );
+        let recovered = rig.render().expect("full input recovers after refusal");
+        assert_eq!(
+            Rig::pixel(&recovered, 32, 24),
+            Rig::pixel(&baseline, 32, 24)
+        );
+        assert_eq!(calls.lock().unwrap().prepared_lengths[index + 1], count);
+    }
+    assert_prepare_results(&calls, count);
+    assert_prepare_pixels(&baseline, &one, &empty, &restored);
 }

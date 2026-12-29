@@ -113,10 +113,14 @@ mod source_admission;
 mod source_chunk_cancel;
 #[path = "game_passes/source_chunk_draws.rs"]
 mod source_chunk_draws;
+#[path = "game_passes/source_chunk_recording.rs"]
+mod source_chunk_recording;
 #[path = "game_passes/source_chunk_refusals.rs"]
 mod source_chunk_refusals;
 #[path = "game_passes/source_compute.rs"]
 mod source_compute;
+#[path = "game_passes/source_dispatch.rs"]
+mod source_dispatch;
 #[path = "game_passes/source_draws.rs"]
 mod source_draws;
 #[path = "game_passes/source_entries.rs"]

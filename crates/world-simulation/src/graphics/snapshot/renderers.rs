@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::super::render_sets::RenderSet;
 use super::resources::renderer_materials;
 use super::{GraphicsSnapshot, HeldViews, RendererBuilder, RendererView, RendererViews, rebuilt};
 use crate::graphics::{MaterialId, TakePhase};
@@ -154,7 +155,7 @@ impl RendererDependencies {
 
 #[derive(Clone)]
 pub(super) struct RetainedRenderers {
-    handles: Option<Vec<Vec<ComponentHandle>>>,
+    handles: Option<Vec<RenderSet>>,
     revisions: RendererRevisions,
     dependencies: RendererDependencies,
     indices: FxHashMap<ComponentHandle, Option<u32>>,
@@ -166,7 +167,7 @@ impl RetainedRenderers {
     pub(super) fn update<'a>(
         cache: &'a mut Option<Self>,
         world: &mut World,
-        handles: &[Vec<ComponentHandle>],
+        handles: &[RenderSet],
         changes: &[PresentationChange],
     ) -> Result<&'a Self, WorldError> {
         let started = world.graphics.phase_start();
@@ -227,7 +228,7 @@ impl RetainedRenderers {
     fn merge(
         self,
         world: &mut World,
-        handles: &[Vec<ComponentHandle>],
+        handles: &[RenderSet],
         changes: &[PresentationChange],
     ) -> Result<Self, WorldError> {
         let stale = self.merge_stale(world, changes);
@@ -240,7 +241,7 @@ impl RetainedRenderers {
     fn read_over(
         self,
         world: &mut World,
-        handles: &[Vec<ComponentHandle>],
+        handles: &[RenderSet],
         stale: Option<&FxHashSet<ComponentHandle>>,
     ) -> Result<RendererBuilder, WorldError> {
         let held = HeldViews {
@@ -286,7 +287,7 @@ impl RetainedRenderers {
 
     fn read(
         world: &mut World,
-        handles: &[Vec<ComponentHandle>],
+        handles: &[RenderSet],
         held: Option<Self>,
         interpolating: bool,
     ) -> Result<Self, WorldError> {
@@ -299,7 +300,7 @@ impl RetainedRenderers {
 
     fn from_builder(
         world: &World,
-        handles: &[Vec<ComponentHandle>],
+        handles: &[RenderSet],
         builder: RendererBuilder,
         interpolating: bool,
     ) -> Self {
@@ -338,7 +339,7 @@ impl RetainedRenderers {
     fn refusal(
         &self,
         world: &World,
-        handles: &[Vec<ComponentHandle>],
+        handles: &[RenderSet],
         changes: &[PresentationChange],
     ) -> Option<&'static str> {
         if self.handles.as_deref() != Some(handles) {

@@ -47,7 +47,19 @@ struct ChunkPrepare<'a, 'context> {
     state: &'a RenderState,
     target: &'a PassTarget,
     group: &'a worldrunner_render_program::runtime::ExternalGroup,
-    chunks: &'a [TerrainChunkDraw],
+    retained: bool,
+}
+
+enum ChunkWork {
+    Cached {
+        buffers: TerrainChunkBuffers,
+        draw: Arc<PreparedProgramDraw>,
+    },
+    Miss {
+        buffers: TerrainChunkBuffers,
+        vertices: ImportedVertexInput,
+        geometry: ImportedGeometry,
+    },
 }
 
 impl GameChunkDraws {
@@ -133,23 +145,34 @@ impl GameChunkDraws {
             },
             imports,
         )?;
+        let retained = self
+            .cached_target
+            .as_ref()
+            .filter(|(known, known_state)| known == &target && known_state == state)
+            .map(|_| &self.kept.draws);
+        // Join before resolving groups or preparing programs: either can write the runtime.
+        let indexed = prepare_chunk_work(chunks, retained, &self.attributes);
         let group = self
             .external
             .resolve(&self.resources, imports)
             .map_err(|error| refusal(self.name, entry, &error.to_string()))?;
-        self.prepare_chunks(ChunkPrepare {
-            context,
-            entry,
-            state,
-            target: &target,
-            group: &group,
-            chunks,
-        })
+        self.finish_chunks(
+            ChunkPrepare {
+                context,
+                entry,
+                state,
+                target: &target,
+                group: &group,
+                retained: retained.is_some(),
+            },
+            indexed,
+        )
     }
 
-    fn prepare_chunks(
+    fn finish_chunks(
         &mut self,
         input: ChunkPrepare<'_, '_>,
+        indexed: Vec<ChunkWork>,
     ) -> Result<Vec<ReadyDraw>, FrameError> {
         let ChunkPrepare {
             context,
@@ -157,25 +180,25 @@ impl GameChunkDraws {
             state,
             target,
             group,
-            chunks,
+            retained,
         } = input;
-        let mut ready = Vec::with_capacity(chunks.len());
-        let retained = self
-            .cached_target
-            .as_ref()
-            .filter(|(known, known_state)| known == target && known_state == state)
-            .map(|_| &self.kept.draws);
+        let mut ready = Vec::with_capacity(indexed.len());
         let mut next = ChunkCache::default();
-        let indexed = prepare_indexed(chunks, |_, chunk| chunk.buffers().clone());
-        for buffers in indexed {
-            let draw = if let Some(draw) = next
-                .draws
-                .get(&buffers)
-                .or_else(|| retained.and_then(|draws| draws.get(&buffers)))
-            {
-                Arc::clone(draw)
-            } else {
-                Arc::new(self.prepare_chunk(target, state, &buffers)?)
+        for work in indexed {
+            let (buffers, draw) = match work {
+                ChunkWork::Cached { buffers, draw } => (buffers, draw),
+                ChunkWork::Miss {
+                    buffers,
+                    vertices,
+                    geometry,
+                } => {
+                    let draw = if let Some(draw) = next.draws.get(&buffers) {
+                        Arc::clone(draw)
+                    } else {
+                        Arc::new(self.prepare_chunk(target, state, vertices, geometry)?)
+                    };
+                    (buffers, draw)
+                }
             };
             ready.push(ReadyDraw {
                 entry,
@@ -186,7 +209,7 @@ impl GameChunkDraws {
             });
             next.draws.insert(buffers, draw);
         }
-        if retained.is_none() {
+        if !retained {
             self.cached_target = Some((target.clone(), state.clone()));
         }
         self.kept = next;
@@ -197,14 +220,12 @@ impl GameChunkDraws {
         &self,
         target: &PassTarget,
         state: &RenderState,
-        buffers: &TerrainChunkBuffers,
+        vertices: ImportedVertexInput,
+        geometry: ImportedGeometry,
     ) -> Result<PreparedProgramDraw, FrameError> {
-        let vertices = ImportedVertexInput {
-            buffer: buffers.vertices.clone(),
-            stride: crate::geometry::VERTEX_STRIDE,
-            step: wgpu::VertexStepMode::Vertex,
-            attributes: self.attributes.clone(),
-        };
+        let signature = target
+            .signature()
+            .map_err(|error| refusal(self.name, target.entry(), &error.to_string()))?;
         let draw = self
             .resources
             .runtime()
@@ -217,19 +238,11 @@ impl GameChunkDraws {
                     imports: &[],
                     sets: &[],
                     topology: wgpu::PrimitiveTopology::TriangleList,
-                    geometry: &ImportedGeometry::Indexed(ImportedIndices {
-                        buffer: buffers.indices.clone(),
-                        format: wgpu::IndexFormat::Uint32,
-                        first: 0,
-                        count: buffers.index_count,
-                        base_vertex: 0,
-                    }),
+                    geometry: &geometry,
                     instances: 0..1,
                     owners: &[],
                 },
-                target
-                    .signature()
-                    .map_err(|error| refusal(self.name, target.entry(), &error.to_string()))?,
+                signature,
             )
             .map_err(|error| refusal(self.name, target.entry(), &error.to_string()))?;
         target.admit(self.name, &draw)?;
@@ -237,13 +250,44 @@ impl GameChunkDraws {
     }
 }
 
+fn prepare_chunk_work(
+    chunks: &[TerrainChunkDraw],
+    retained: Option<&HashMap<TerrainChunkBuffers, Arc<PreparedProgramDraw>>>,
+    attributes: &[wgpu::VertexAttribute],
+) -> Vec<ChunkWork> {
+    prepare_indexed(chunks, |_, chunk| {
+        let buffers = chunk.buffers().clone();
+        if let Some(draw) = retained.and_then(|draws| draws.get(&buffers)) {
+            return ChunkWork::Cached {
+                buffers,
+                draw: Arc::clone(draw),
+            };
+        }
+        ChunkWork::Miss {
+            vertices: ImportedVertexInput {
+                buffer: buffers.vertices.clone(),
+                stride: crate::geometry::VERTEX_STRIDE,
+                step: wgpu::VertexStepMode::Vertex,
+                attributes: attributes.to_vec(),
+            },
+            geometry: ImportedGeometry::Indexed(ImportedIndices {
+                buffer: buffers.indices.clone(),
+                format: wgpu::IndexFormat::Uint32,
+                first: 0,
+                count: buffers.index_count,
+                base_vertex: 0,
+            }),
+            buffers,
+        }
+    })
+}
+
 fn prepare_indexed<T: Sync, R: Send>(
     items: &[T],
     prepare: impl Fn(usize, &T) -> R + Sync,
 ) -> Vec<R> {
-    items
-        .iter()
-        .enumerate()
-        .map(|(index, item)| prepare(index, item))
-        .collect()
+    let jobs = worldrunner_jobs::JobSystem::shared();
+    jobs.run_indexed(items.len(), jobs.threads(), |index| {
+        prepare(index, &items[index])
+    })
 }

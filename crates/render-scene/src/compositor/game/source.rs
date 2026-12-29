@@ -70,13 +70,46 @@ pub struct GameFramePlan {
 }
 
 impl GameFramePlan {
-    /// Checks that actual draw entries match the declared entries in declaration order.
+    /// Checks one entry per declared raster pass, including passes with no draws.
+    /// Call before preparing resources or dispatching work. Both lists use declaration order.
+    ///
+    /// # Errors
+    /// Reports the first mismatched, missing or extra entry by ordinal.
     pub fn validate_draw_entries(
         declared: &[PassEntry],
         actual: &[PassEntry],
     ) -> Result<(), FrameError> {
-        let _ = (declared, actual);
+        for (ordinal, (expected, found)) in declared.iter().zip(actual).enumerate() {
+            if expected != found {
+                return Err(draw_entry_mismatch(
+                    ordinal,
+                    expected.to_string(),
+                    found.to_string(),
+                ));
+            }
+        }
+        if declared.len() > actual.len() {
+            return Err(draw_entry_mismatch(
+                actual.len(),
+                declared[actual.len()].to_string(),
+                "missing".to_owned(),
+            ));
+        }
+        if actual.len() > declared.len() {
+            return Err(draw_entry_mismatch(
+                declared.len(),
+                "missing".to_owned(),
+                actual[declared.len()].to_string(),
+            ));
+        }
         Ok(())
+    }
+}
+
+fn draw_entry_mismatch(ordinal: usize, expected: String, actual: String) -> FrameError {
+    FrameError::FeaturePreparation {
+        feature: "game pass source",
+        reason: format!("draw entry ordinal {ordinal}: expected {expected}, actual {actual}"),
     }
 }
 

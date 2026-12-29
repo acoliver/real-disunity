@@ -7,7 +7,10 @@ use player_file::{object, ptr, write_file};
 use std::path::Path;
 
 use serde_json::{Value as Json, json};
-use worldrunner_unity_import::player_resources::{ResourcesPlan, plan_player_resources};
+use worldrunner_unity_import::{
+    PrimitiveShape,
+    player_resources::{ResourceAsset, ResourcesPlan, plan_player_resources},
+};
 use worldrunner_unity_serialized::{
     ClassId,
     object::PPtr,
@@ -474,6 +477,12 @@ fn filters_naming_one_built_in_mesh_share_it_and_nothing_is_listed() {
         json!(index_of("Plane"))
     );
     assert_eq!(plan.differences, Vec::<String>::new());
+    assert!(matches!(
+        &plan.assets[index_of("Quad")],
+        ResourceAsset::PrimitiveMesh {
+            shape: PrimitiveShape::Quad
+        }
+    ));
     assert_mixed_catalog();
 }
 
@@ -483,7 +492,10 @@ fn assert_mixed_catalog() {
     let hex = ptr(0, 100);
     let mesh = object(&TYPES, 100, ClassId::MESH, mesh_bytes(&two_sub_meshes()));
     let plan = plan_filter_catalog(dir.path(), &[quad, hex, quad, hex], vec![mesh]);
-    assert_eq!(shapes(&plan), [json!({"type": "PrimitiveMesh", "shape": "Quad"})]);
+    assert_eq!(
+        shapes(&plan),
+        [json!({"type": "PrimitiveMesh", "shape": "Quad"})]
+    );
     assert_eq!(plan.differences, Vec::<String>::new());
     assert_eq!(plan.entries.len(), 4);
     assert_eq!(plan.assets.len(), 6);
@@ -496,7 +508,10 @@ fn assert_mixed_catalog() {
     let primitive = index_of("PrimitiveMesh");
     let ordinary = index_of("Mesh");
     assert!(primitive < ordinary);
-    for (slot, expected) in [primitive, ordinary, primitive, ordinary].into_iter().enumerate() {
+    for (slot, expected) in [primitive, ordinary, primitive, ordinary]
+        .into_iter()
+        .enumerate()
+    {
         let entry = &plan.entries[slot];
         assert_eq!(entry.path, format!("prefabs/p{slot}"));
         let filter = prefab_filter(dir.path(), &plan, entry.asset.unwrap());

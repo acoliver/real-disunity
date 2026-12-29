@@ -6,7 +6,9 @@ mod player_file;
 use player_file::{object, ptr, write_file};
 
 use serde_json::{Value as Json, json};
-use worldrunner_unity_import::{plan::ScenePlan, player_plan::plan_player_scene};
+use worldrunner_unity_import::{
+    PlanAsset, PrimitiveShape, ScenePlan, player_plan::plan_player_scene,
+};
 use worldrunner_unity_serialized::{ClassId, script_data::ScriptLayouts, write::ObjectWriter};
 
 const TYPES: [ClassId; 3] = [
@@ -89,6 +91,12 @@ fn scene_filters_share_one_asset_per_built_in_shape() {
         [json!(0), json!(1), json!(0), json!(2), json!(3)]
     );
     assert_eq!(plan.differences, Vec::<String>::new());
+    assert!(matches!(
+        plan.assets.first(),
+        Some(PlanAsset::PrimitiveMesh {
+            shape: PrimitiveShape::Quad
+        })
+    ));
 }
 
 #[test]
@@ -124,6 +132,8 @@ fn a_scene_reference_that_is_not_a_built_in_shape_stays_null_and_is_listed() {
     assert_eq!(filter_meshes(&plan), [Json::Null]);
     assert_eq!(
         plan.differences,
-        ["Prop: MeshFilter mesh references Mesh object 10210 of file 1, which scene plans do not hold"]
+        [
+            "Prop: MeshFilter mesh references Mesh object 10210 of file 1, which scene plans do not hold"
+        ]
     );
 }

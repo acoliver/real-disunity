@@ -383,6 +383,18 @@ impl PlanSource for SceneSource {
             .referenced_file(owner, pptr)
             .map_err(|_| not_held(pptr))?;
         let key = (file, pptr.path_id);
+        if let Some(primitive) = crate::player_primitives::primitive_mesh(&key) {
+            if let Some((_, index)) = self.planned.iter().find(|(known, _)| *known == key) {
+                return Ok(*index);
+            }
+            let index = self.push_asset(
+                key,
+                PlanAsset::PrimitiveMesh {
+                    shape: primitive.shape,
+                },
+            );
+            return Ok(index);
+        }
         let class = class_of(&mut self.files, &key);
         if class == Some(ClassId::SPRITE) {
             return self.sprite_asset(&key, pptr);

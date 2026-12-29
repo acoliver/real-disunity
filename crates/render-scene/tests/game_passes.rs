@@ -117,6 +117,8 @@ mod source_chunk_draws;
 mod source_chunk_recording;
 #[path = "game_passes/source_chunk_refusals.rs"]
 mod source_chunk_refusals;
+#[path = "game_passes/source_chunk_segment.rs"]
+mod source_chunk_segment;
 #[path = "game_passes/source_compute.rs"]
 mod source_compute;
 #[path = "game_passes/source_dispatch.rs"]

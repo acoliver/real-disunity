@@ -11,6 +11,7 @@ use crate::draw::{TerrainChunkBuffers, TerrainChunkDraw};
 use crate::wgpu;
 use std::collections::HashMap;
 use std::sync::Arc;
+use worldrunner_render_gpu::submission::{Publications, TransactionStatus};
 use worldrunner_render_post::{FrameError, PassEntry, PrepareContext, ResourceRef};
 use worldrunner_render_program::binding::EngineSemantic;
 use worldrunner_render_program::runtime::{
@@ -31,8 +32,8 @@ pub struct GameChunkDraws {
     attributes: Vec<wgpu::VertexAttribute>,
     external: GameExternalSet,
     reads: Vec<(EngineSemantic, ResourceRef)>,
-    cached_target: Option<(PassTarget, RenderState)>,
-    kept: ChunkCache,
+    submitted: ChunkList,
+    candidate: Option<ChunkCandidate>,
 }
 
 /// Prepared draws by the chunk buffers they bind. Buffers hash by identity, which mapping them
@@ -42,13 +43,30 @@ struct ChunkCache {
     draws: HashMap<TerrainChunkBuffers, Arc<PreparedProgramDraw>>,
 }
 
+struct TargetState {
+    target: PassTarget,
+    state: RenderState,
+}
+
+#[derive(Default)]
+struct ChunkList {
+    target: Option<Arc<TargetState>>,
+    kept: ChunkCache,
+}
+
+struct ChunkCandidate {
+    owner: Publications,
+    entry: PassEntry,
+    chunks: ChunkList,
+    confirmed: bool,
+}
+
 struct ChunkPrepare<'a, 'context> {
     context: &'a PrepareContext<'context>,
     entry: PassEntry,
     state: &'a RenderState,
     target: &'a PassTarget,
     group: &'a worldrunner_render_program::runtime::ExternalGroup,
-    retained: bool,
 }
 
 enum ChunkWork {
@@ -96,8 +114,8 @@ impl GameChunkDraws {
             attributes,
             external: GameExternalSet::new(layout, base_imports),
             reads: Vec::new(),
-            cached_target: None,
-            kept: ChunkCache::default(),
+            submitted: ChunkList::default(),
+            candidate: None,
         })
     }
 
@@ -114,11 +132,11 @@ impl GameChunkDraws {
         Ok(self)
     }
 
-    /// Prepares one draw per lent chunk in order, retaining matching geometry for this target/state.
-    /// Empty input clears retained draws without inspecting imports.
+    /// Prepares one draw per lent chunk in order and stages its geometry for submission.
+    /// Empty input stages an empty cache without inspecting imports.
     ///
     /// # Errors
-    /// Invalid targets, imports or geometry leave the last successful draws intact.
+    /// Invalid targets, imports or geometry leave submitted draws intact.
     pub fn prepare(
         &mut self,
         context: &PrepareContext<'_>,
@@ -127,11 +145,81 @@ impl GameChunkDraws {
         imports: &[Import],
         chunks: &[TerrainChunkDraw],
     ) -> Result<Vec<ReadyDraw>, FrameError> {
+        self.settle_candidate();
         if chunks.is_empty() {
-            self.kept.draws.clear();
-            self.cached_target = None;
+            self.candidate = Some(ChunkCandidate {
+                owner: context.publications(),
+                entry,
+                chunks: ChunkList::default(),
+                confirmed: false,
+            });
             return Ok(Vec::new());
         }
+        let target = self.checked_target(context, entry, state, imports)?;
+        let shared = self
+            .submitted
+            .target
+            .as_ref()
+            .filter(|key| key.target == target && key.state == *state)
+            .cloned();
+        let retained = shared.as_ref().map(|_| &self.submitted.kept.draws);
+        // Join before resolving groups or preparing programs: either can write the runtime.
+        let indexed = prepare_chunk_work(chunks, retained, &self.attributes);
+        let group = self
+            .external
+            .resolve(&self.resources, imports)
+            .map_err(|error| refusal(self.name, entry, &error.to_string()))?;
+        let (ready, kept) = self.finish_chunks(
+            ChunkPrepare {
+                context,
+                entry,
+                state,
+                target: &target,
+                group: &group,
+            },
+            indexed,
+        )?;
+        self.candidate = Some(ChunkCandidate {
+            owner: context.publications(),
+            entry,
+            chunks: ChunkList {
+                target: Some(shared.unwrap_or_else(|| {
+                    Arc::new(TargetState {
+                        target,
+                        state: state.clone(),
+                    })
+                })),
+                kept,
+            },
+            confirmed: false,
+        });
+        Ok(ready)
+    }
+
+    /// Confirms the prepared entry in its own segment. Releasing all chunks requires an
+    /// explicit zero-draw record. The next prepare checks that the segment was submitted.
+    /// Forward the complete slice from the segment that prepared these chunks.
+    pub fn finish(&mut self, context: &PrepareContext<'_>, recorded: &[RecordedPass]) {
+        let owner = context.publications();
+        if let Some(candidate) = &mut self.candidate
+            && candidate.owner.same_transaction(&owner)
+            && owner.status() == TransactionStatus::Preparing
+            && recorded.iter().any(|pass| {
+                pass.entry == candidate.entry
+                    && (pass.draws == 0) == candidate.chunks.kept.draws.is_empty()
+            })
+        {
+            candidate.confirmed = true;
+        }
+    }
+
+    fn checked_target(
+        &self,
+        context: &PrepareContext<'_>,
+        entry: PassEntry,
+        state: &RenderState,
+        imports: &[Import],
+    ) -> Result<PassTarget, FrameError> {
         let target = PassTarget::of(context, entry)?;
         check_depth_write(self.name, &target, state)?;
         check_external_textures(
@@ -146,48 +234,30 @@ impl GameChunkDraws {
             },
             imports,
         )?;
-        let retained = self
-            .cached_target
-            .as_ref()
-            .filter(|(known, known_state)| known == &target && known_state == state)
-            .map(|_| &self.kept.draws);
-        // Join before resolving groups or preparing programs: either can write the runtime.
-        let indexed = prepare_chunk_work(chunks, retained, &self.attributes);
-        let group = self
-            .external
-            .resolve(&self.resources, imports)
-            .map_err(|error| refusal(self.name, entry, &error.to_string()))?;
-        self.finish_chunks(
-            ChunkPrepare {
-                context,
-                entry,
-                state,
-                target: &target,
-                group: &group,
-                retained: retained.is_some(),
-            },
-            indexed,
-        )
+        Ok(target)
     }
 
-    /// Receives the original raster records for the segment that prepared these chunks.
-    /// Forward the complete slice even when this entry recorded zero draws.
-    pub fn finish(&mut self, context: &PrepareContext<'_>, recorded: &[RecordedPass]) {
-        let _ = (context, recorded);
+    // Recording can fail before finish even if the encoder is later submitted.
+    fn settle_candidate(&mut self) {
+        let Some(candidate) = self.candidate.take() else {
+            return;
+        };
+        if candidate.confirmed && candidate.owner.status() == TransactionStatus::Submitted {
+            self.submitted = candidate.chunks;
+        }
     }
 
     fn finish_chunks(
-        &mut self,
+        &self,
         input: ChunkPrepare<'_, '_>,
         indexed: Vec<ChunkWork>,
-    ) -> Result<Vec<ReadyDraw>, FrameError> {
+    ) -> Result<(Vec<ReadyDraw>, ChunkCache), FrameError> {
         let ChunkPrepare {
             context,
             entry,
             state,
             target,
             group,
-            retained,
         } = input;
         let mut ready = Vec::with_capacity(indexed.len());
         let mut next = ChunkCache::default();
@@ -216,11 +286,7 @@ impl GameChunkDraws {
             });
             next.draws.insert(buffers, draw);
         }
-        if !retained {
-            self.cached_target = Some((target.clone(), state.clone()));
-        }
-        self.kept = next;
-        Ok(ready)
+        Ok((ready, next))
     }
 
     fn prepare_chunk(

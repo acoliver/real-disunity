@@ -27,7 +27,10 @@ pub trait GamePassSource: Send + 'static {
     /// The source's own refusal, which leaves the frame without a plan.
     fn plan(&mut self, frame: &GamePlanView<'_>) -> Result<GameFramePlan, FrameError>;
     /// Prepares the draws for the plan made for this frame, grouped by entry in declaration order.
-    /// An entry may have several draws. The dispatches of a planned compute pass are staged here with
+    /// If the source builds a separate list of raster entries, call
+    /// [`GameFramePlan::validate_draw_entries`] before preparing resources. Include empty passes
+    /// once and keep one entry per pass even when it produces several draws.
+    /// The dispatches of a planned compute pass are staged here with
     /// `PrepareContext::record_in_compute_pass`.
     ///
     /// # Errors
@@ -35,6 +38,13 @@ pub trait GamePassSource: Send + 'static {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<Vec<ReadyDraw>, FrameError>;
     /// Receives the raster passes this source's segment recorded, in declaration order. Compute
     /// passes are not listed. The renderer schedules passes by place and occurrence.
+    ///
+    /// The callback runs before submission. Its fresh context has no pass declarations.
+    /// Resolve any required target during preparation. For streamed terrain, forward both
+    /// arguments unchanged to `GameChunkDraws::finish` on the instance that prepared the list.
+    /// An empty list needs no target lookup, but its zero-draw record still identifies the
+    /// entry. Only submission of the segment that prepared and recorded it can replace the
+    /// previous list. To keep that list while inactive, skip chunk preparation.
     fn finish(&mut self, _context: &mut PrepareContext<'_>, _recorded: &[RecordedPass]) {}
 }
 

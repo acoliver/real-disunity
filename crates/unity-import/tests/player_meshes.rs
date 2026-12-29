@@ -531,6 +531,94 @@ fn assert_mixed_catalog() {
     assert_eq!(bytes, two_stream_payload());
 }
 
+fn write_named_mesh_catalog(dir: &Path) {
+    let mut manager = ObjectWriter::new(false);
+    manager.i32(4);
+    manager
+        .string("named/quad")
+        .unwrap()
+        .pptr(ptr(1, 10210))
+        .string("named/quad-alias")
+        .unwrap()
+        .pptr(ptr(1, 10210))
+        .string("prefabs/quad-user")
+        .unwrap()
+        .pptr(ptr(2, 10))
+        .string("named/plane")
+        .unwrap()
+        .pptr(ptr(1, 10209));
+    manager.i32(0);
+    let managers = manager.finish();
+    write_file(
+        dir,
+        "globalgamemanagers",
+        &TYPES,
+        None,
+        vec![object(&TYPES, 1, ClassId::RESOURCE_MANAGER, managers)],
+        &[DEFAULT_RESOURCES, "resources.assets"],
+    );
+    write_file(
+        dir,
+        "resources.assets",
+        &TYPES,
+        None,
+        vec![
+            object(
+                &TYPES,
+                10,
+                ClassId::GAME_OBJECT,
+                game_object("Quad user", &[ptr(0, 11), ptr(0, 12)]),
+            ),
+            object(&TYPES, 11, ClassId::TRANSFORM, transform(10, ptr(0, 0))),
+            object(
+                &TYPES,
+                12,
+                ClassId::MESH_FILTER,
+                filter_bytes(10, ptr(2, 10210)),
+            ),
+        ],
+        &["unused.assets", DEFAULT_RESOURCES],
+    );
+}
+
+#[test]
+fn named_built_in_meshes_share_assets_with_prefab_references() {
+    let dir = tempfile::tempdir().unwrap();
+    write_named_mesh_catalog(dir.path());
+    let plan = plan_player_resources(
+        dir.path(),
+        &ScriptLayouts::new(Vec::new()),
+        &dir.path().join("out"),
+    )
+    .unwrap();
+    assert_eq!(
+        plan.entries
+            .iter()
+            .map(|entry| (entry.path.as_str(), entry.class.as_str(), entry.asset))
+            .collect::<Vec<_>>(),
+        [
+            ("named/quad", "Mesh", Some(0)),
+            ("named/quad-alias", "Mesh", Some(0)),
+            ("prefabs/quad-user", "GameObject", Some(1)),
+            ("named/plane", "Mesh", Some(2)),
+        ]
+    );
+    assert_eq!(
+        shapes(&plan),
+        [
+            json!({"type": "PrimitiveMesh", "shape": "Quad"}),
+            json!({"type": "PrimitiveMesh", "shape": "Plane"}),
+        ]
+    );
+    assert!(mesh_assets(&plan).is_empty());
+    assert_eq!(plan.assets.len(), 3);
+    let filter = prefab_filter(dir.path(), &plan, 1);
+    assert_eq!(filter["type"], "MeshFilter");
+    assert_eq!(filter["mesh"], json!(0));
+    assert_eq!(plan.differences, Vec::<String>::new());
+    assert!(!dir.path().join("out/resources").exists());
+}
+
 #[test]
 fn a_built_in_mesh_the_engine_does_not_generate_stays_null_and_is_listed() {
     let dir = tempfile::tempdir().unwrap();

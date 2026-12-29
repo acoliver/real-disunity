@@ -179,12 +179,12 @@ fn assert_recovered(
             .iter()
             .all(|tx| tx.status() == TransactionStatus::Submitted)
     );
+    assert_eq!(observed.lent, [count; 3]);
+    assert_eq!(observed.prepared_lengths[2], count);
     assert_eq!(
         observed.counts[2].0, 0,
         "recovery reuses the baseline cache"
     );
-    assert_eq!(observed.lent, [count; 3]);
-    assert_eq!(observed.prepared_lengths[2], count);
 }
 
 #[test]

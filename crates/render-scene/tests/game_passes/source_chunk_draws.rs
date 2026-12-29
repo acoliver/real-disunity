@@ -524,6 +524,7 @@ fn refusals_after_one_and_empty_preparation_preserve_the_last_successful_chunks(
     let one = rig.render().expect("one chunk is accepted");
     let empty = rig.render().expect("empty input is accepted");
     let restored = rig.render().expect("full input restores baseline");
+    assert_prepare_pixels(&baseline, &one, &empty, &restored);
     let count = calls.lock().unwrap().lent[0];
     assert!(count >= 2, "streamed terrain lends multiple chunks");
     assert_eq!(
@@ -544,5 +545,4 @@ fn refusals_after_one_and_empty_preparation_preserve_the_last_successful_chunks(
         assert_eq!(calls.lock().unwrap().prepared_lengths[index + 1], count);
     }
     assert_prepare_results(&calls, count);
-    assert_prepare_pixels(&baseline, &one, &empty, &restored);
 }

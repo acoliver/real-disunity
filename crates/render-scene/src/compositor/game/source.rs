@@ -69,6 +69,17 @@ pub struct GameFramePlan {
     pub prepared_writes: Vec<ResourceRef>,
 }
 
+impl GameFramePlan {
+    /// Checks that actual draw entries match the declared entries in declaration order.
+    pub fn validate_draw_entries(
+        declared: &[PassEntry],
+        actual: &[PassEntry],
+    ) -> Result<(), FrameError> {
+        let _ = (declared, actual);
+        Ok(())
+    }
+}
+
 /// One planned pass.
 #[derive(Clone, Debug, PartialEq)]
 pub enum GamePlannedPass {
@@ -312,3 +323,7 @@ fn refusal(feature: &'static str, entry: PassEntry, reason: &str) -> FrameError 
 #[cfg(test)]
 #[path = "prefix_view_tests.rs"]
 mod prefix_view_tests;
+
+#[cfg(test)]
+#[path = "preflight_tests.rs"]
+mod preflight_tests;

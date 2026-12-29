@@ -18,6 +18,10 @@ use worldrunner_render_program::runtime::{
 };
 use worldrunner_render_program::state::RenderState;
 
+#[cfg(test)]
+#[path = "chunk_draws/tests.rs"]
+mod tests;
+
 /// Prepared draws for the chunks lent to one frame, retaining geometry while inputs change.
 pub struct GameChunkDraws {
     name: &'static str,
@@ -162,8 +166,8 @@ impl GameChunkDraws {
             .filter(|(known, known_state)| known == target && known_state == state)
             .map(|_| &self.kept.draws);
         let mut next = ChunkCache::default();
-        for chunk in chunks {
-            let buffers = chunk.buffers().clone();
+        let indexed = prepare_indexed(chunks, |_, chunk| chunk.buffers().clone());
+        for buffers in indexed {
             let draw = if let Some(draw) = next
                 .draws
                 .get(&buffers)
@@ -231,4 +235,15 @@ impl GameChunkDraws {
         target.admit(self.name, &draw)?;
         Ok(draw)
     }
+}
+
+fn prepare_indexed<T: Sync, R: Send>(
+    items: &[T],
+    prepare: impl Fn(usize, &T) -> R + Sync,
+) -> Vec<R> {
+    items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| prepare(index, item))
+        .collect()
 }

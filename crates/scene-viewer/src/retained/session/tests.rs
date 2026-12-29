@@ -229,3 +229,123 @@ fn resize_events(physical_size: [u32; 2]) -> Vec<RetainedEvent> {
         RetainedEvent::Input(RetainedInput::Resized(physical_size)),
     ]
 }
+
+struct CancellationDriver {
+    reject: bool,
+    events: Vec<RetainedEvent>,
+    during: Option<Result<u64, crate::CaptureRequestError>>,
+}
+
+impl RetainedDriver for CancellationDriver {
+    fn update(&mut self, _: &mut RetainedHost, _: &RetainedTick) -> Result<(), String> {
+        panic!("cancellation does not require a frame");
+    }
+
+    fn event(
+        &mut self,
+        host: &mut crate::RetainedEventHost<'_>,
+        event: &RetainedEvent,
+    ) -> Result<(), String> {
+        self.events.push(event.clone());
+        if matches!(event, RetainedEvent::Capture { generation: 1, .. }) {
+            // Probe admission on the underlying host while the driver holds this slot.
+            self.during = Some(host.host.request_capture(0));
+            if self.reject {
+                return Err("capture failed".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn cancellation_holds_its_slot_until_the_driver_returns() {
+    check_cancellation(false);
+}
+
+#[test]
+fn cancellation_releases_its_slot_after_a_driver_error() {
+    check_cancellation(true);
+}
+
+fn check_cancellation(reject: bool) {
+    use crate::{CaptureJitter, CaptureOutput, CaptureRequestError, RetainedCaptureRecipe};
+    use worldrunner_render_gpu::configuration::ConfigurationError;
+
+    let scene = crate::renderer::retained_tests::source();
+    let settings = scene.effects().unwrap().clone();
+    let mut options = crate::tests::options();
+    options.size = [2048, 2048];
+    let mut host = RetainedHost::new(scene, options)
+        .unwrap()
+        .with_capture_limit(2)
+        .unwrap();
+    host.apply(crate::RetainedUpdate::Settings(Box::new(settings)))
+        .unwrap();
+    let recipe = RetainedCaptureRecipe::new(
+        1,
+        1,
+        CaptureJitter::None,
+        false,
+        vec![CaptureOutput::LinearHdr],
+        u64::MAX,
+    )
+    .unwrap();
+    let id = host.request_capture_recipe(1, recipe.clone()).unwrap();
+    assert!(matches!(
+        host.request_capture_recipe(1, recipe.clone()),
+        Err(CaptureRequestError::RecipeBudget { .. })
+    ));
+    let mut driver = CancellationDriver {
+        reject,
+        events: Vec::new(),
+        during: None,
+    };
+    let mut session = Session::new(host, &mut driver);
+    let refusal = ViewerError::Configuration(ConfigurationError::Budget {
+        required: 101,
+        budget: 100,
+    });
+    assert!(session.host.reject_settings(&refusal));
+    assert!(session.frame_output(Err(refusal)).unwrap().is_none());
+    assert_eq!(session.host.ready_generation(), 0);
+    // Cancellation has no image. Its bytes are free, but both slots are still occupied.
+    assert_eq!(session.host.request_capture_recipe(0, recipe), Ok(id + 1));
+    let full = Err(CaptureRequestError::BackPressure { limit: 2 });
+    assert_eq!(session.host.request_capture(0), full);
+    let result = session.notifications();
+    if reject {
+        assert!(matches!(result, Err(ViewerError::Driver(e)) if e == "capture failed"));
+    } else {
+        result.unwrap();
+    }
+    let after = session.host.request_capture(0);
+    session.shutdown().unwrap();
+    session.shutdown().unwrap();
+    drop(session);
+    assert_eq!(driver.during, Some(full));
+    assert_eq!(after, Ok(id + 2));
+    assert_recipe_cancellations(&driver.events, id);
+}
+
+fn assert_recipe_cancellations(events: &[RetainedEvent], id: u64) {
+    let cancelled = |id, generation| RetainedEvent::Capture {
+        id,
+        generation,
+        outcome: crate::RetainedCaptureOutcome::Cancelled,
+    };
+    assert_eq!(
+        events,
+        [
+            RetainedEvent::SettingsRefused {
+                generation: 1,
+                required: 101,
+                available: 100
+            },
+            cancelled(id, 1),
+            cancelled(id + 1, 0),
+            cancelled(id + 2, 0),
+            RetainedEvent::Shutdown,
+        ]
+    );
+}

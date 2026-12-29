@@ -470,16 +470,13 @@ count every unretired generation. The pool reserves descriptor bytes without
 eagerly allocating its capacity. `RetainedFrameStatistics::capture_pool_bytes`
 reports that constant capacity.
 
-A declaration sizes capacity, rather than restricting which requests are legal.
-Concurrent requests must fit together. Derived-policy queued requests reserve
-the larger of current-extent storage and storage at `max_extent`, so resizing
-within that extent cannot overcommit the pool. The recipe's own `max_bytes` is
-checked only at the current extent, not at the hypothetical maximum. Execution
-updates each reservation to its frozen extent and checks `max_bytes` again;
-active and undelivered results keep their charge until delivery. Requests above
-the declared extent are accepted only if their storage fits the constant pool.
-Growth beyond the declared extent or the recipe's own byte limit after admission
-can still fail execution with `ViewerError::Driver`, as with a fixed pool.
+Declarations size the pool. Any recipe can run if concurrent requests fit. The derived policy reserves
+whichever needs more storage: the current extent or `max_extent`. Admission checks `max_bytes` at the
+current extent. Execution resizes the reservation to the frozen extent and checks `max_bytes` again.
+Growth beyond the pool or the recipe limit can fail execution with `ViewerError::Driver`.
+Active recipes and undelivered products keep their charge until delivery. Cancellation frees the recipe
+bytes when the renderer hands the notification to the host. The request still counts against
+`with_capture_limit` until the driver callback returns, including when it returns an error.
 
 Requests exceeding the pool or their own `max_bytes` fail synchronously with
 `CaptureRequestError::RecipeBudget { required, limit }`; planning returns the same
@@ -634,10 +631,10 @@ admission. Earlier edits run first. Only UI edits without scene dependencies can
 behind a pending replacement. Other edits and ordinary captures of the unresolved replacement
 or UI behind it return `PendingScene`. A rejected generation never becomes capturable.
 
-`RetainedEvent::SceneReplacement` reports the terminal outcome before the next driver
-update. `Published` means the renderer and host exchanged the scene together. It does
-not signal GPU completion. `Rejected { reason }` leaves the previous scene active, and
-`Cancelled` reports a pending request at shutdown.
+`RetainedEvent::SceneReplacement` reports the outcome before the next driver update. `Published`
+means the renderer and host exchanged the scene together, before any guarantee of GPU completion.
+`Rejected { reason }` keeps the old scene. Shutdown reports `Cancelled` for a pending replacement.
+Once the host is exiting it refuses further edits without queuing work or advancing the generation.
 
 The renderer validates the candidate on the running device and plans it for the latest
 admitted physical extent. It waits while the surface is suspended or the old generation

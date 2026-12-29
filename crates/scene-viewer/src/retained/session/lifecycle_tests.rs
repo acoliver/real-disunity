@@ -279,3 +279,47 @@ fn first_drawable_has_one_terminal_notification_before_shutdown() {
         );
     }
 }
+
+#[test]
+fn shutdown_rejects_scene_and_ui_edits_without_reopening_replacement_work() {
+    use crate::{RetainedUpdate, SceneContent};
+
+    let replacement = || {
+        RetainedUpdate::ReplaceScene(Box::new(SceneContent {
+            scene: crate::tests::scene(false),
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
+            settings: None,
+        }))
+    };
+    let mut driver = driver();
+    let events = driver.events.clone();
+    let mut session = Session::new(host(), &mut driver);
+    session.host.apply(replacement()).unwrap();
+    let generation = session.host.accepted_generation();
+    assert_eq!(session.host.preparations_in_flight(), 1);
+
+    session.shutdown().unwrap();
+    assert!(session.host.apply(replacement()).is_err());
+    assert!(
+        session
+            .host
+            .apply(RetainedUpdate::Ui(crate::retained::opaque_overlay()))
+            .is_err()
+    );
+    assert_eq!(session.host.accepted_generation(), generation);
+    assert_eq!(session.host.preparations_in_flight(), 0);
+    session.shutdown().unwrap();
+    drop(session);
+
+    assert_eq!(
+        *events.borrow(),
+        [
+            RetainedEvent::SceneReplacement {
+                generation,
+                outcome: crate::SceneReplacementOutcome::Cancelled,
+            },
+            RetainedEvent::Shutdown,
+        ]
+    );
+}

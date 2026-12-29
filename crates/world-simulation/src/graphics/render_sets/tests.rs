@@ -27,7 +27,7 @@ fn object(world: &mut World) -> ObjectHandle {
 
 fn captured(world: &mut World, mask: u32) -> Vec<ComponentHandle> {
     let index = world.set_for(mask).unwrap();
-    world.graphics.render_sets.sets[index as usize].clone()
+    world.graphics.render_sets.sets[index as usize].to_vec()
 }
 
 fn check_masks(world: &mut World) {
@@ -209,6 +209,89 @@ fn kept_sets_equal_the_scan_and_keep_their_order_of_first_need() {
     }
     let (_, builds, reuses) = frame(&mut world, &masks);
     assert_eq!((builds, reuses), (0, masks.len() as u64));
+}
+
+#[test]
+fn cull_records_reuse_shared_sets_and_keep_each_take_ordered() {
+    use crate::graphics::{GraphicsSnapshot, RendererMesh};
+    use crate::presentation::Camera;
+
+    let mut world = world();
+    let camera_owner = object(&mut world);
+    let camera = world
+        .add_component(camera_owner, ComponentDesc::Camera(Camera::default()))
+        .unwrap();
+    let [a, b] = [(); 2].map(|()| object(&mut world));
+    let (first, filter) = mesh(&mut world, a);
+    let (second, _) = mesh(&mut world, b);
+
+    let take = |world: &mut World, records: [(u64, u32); 2]| {
+        let work = records.map(|(id, culling_mask)| OffscreenWork::Cull {
+            id,
+            camera,
+            culling_mask,
+            planes: Vec::new(),
+            options: 0,
+        });
+        for record in &work {
+            world.record_offscreen(record.clone()).unwrap();
+        }
+        // A reuse counter alone cannot distinguish a shared set from a full copy.
+        let sets = &world.graphics.render_sets;
+        let active = &sets.sets[sets.by_mask[&1] as usize];
+        let kept = &sets.kept[&1];
+        assert!(!active.is_empty());
+        let shared = std::ptr::eq(&active[..], &kept[..]);
+        let snapshot = GraphicsSnapshot::take(world).unwrap();
+        assert_eq!(snapshot.work.as_slice(), work);
+        (snapshot, shared)
+    };
+
+    let (cold, cold_shared) = take(&mut world, [(1, 1), (2, 1)]);
+    assert_eq!(cold.renderers[0].component, first);
+    assert_eq!(cold.renderers[1].component, second);
+    world.enable_graphics_measurements();
+    let (warm, warm_shared) = take(&mut world, [(3, 1), (4, 1)]);
+    let counts = world.take_graphics_measurements().unwrap();
+    assert_eq!((counts.render_set_builds, counts.render_set_reuses), (0, 2));
+    assert_eq!(warm.record_sets, BTreeMap::from([(0, 0), (1, 0)]));
+    assert_eq!(warm.renderer_sets.as_slice(), [vec![0, 1]]);
+    assert!(warm.renderer_sets.ptr_eq(&cold.renderer_sets));
+    assert!(warm.renderers.ptr_eq(&cold.renderers));
+
+    world
+        .set_component(
+            filter,
+            ComponentDesc::MeshFilter(MeshFilter {
+                mesh: 9,
+                drawn_mesh: 9,
+            }),
+        )
+        .unwrap();
+    let (changed, changed_shared) = take(&mut world, [(5, 1), (6, 1)]);
+    let counts = world.take_graphics_measurements().unwrap();
+    assert_eq!((counts.render_set_builds, counts.render_set_reuses), (0, 2));
+    assert_eq!(changed.record_sets, BTreeMap::from([(0, 0), (1, 0)]));
+    assert_eq!(changed.renderer_sets.as_slice(), [vec![0, 1]]);
+    assert!(changed.renderer_sets.ptr_eq(&warm.renderer_sets));
+    assert_eq!(changed.renderers[1], warm.renderers[1]);
+    assert_eq!(changed.renderers[0].mesh, RendererMesh::Asset(9));
+
+    world.remove_component(first).unwrap();
+    let (removed, removed_shared) = take(&mut world, [(7, 0), (8, 1)]);
+    assert_eq!(removed.record_sets, BTreeMap::from([(0, 0), (1, 1)]));
+    assert_eq!(removed.renderer_sets.as_slice(), [vec![], vec![0]]);
+    assert_eq!(removed.renderers.len(), 1);
+    assert_eq!(removed.renderers[0].component, second);
+    assert_eq!(cold.renderers[0].mesh, RendererMesh::Asset(1));
+    assert_eq!(warm.renderers[0].mesh, RendererMesh::Asset(1));
+    assert_eq!(changed.renderers[0].mesh, RendererMesh::Asset(9));
+    assert_eq!(changed.renderers[0].component, first);
+    assert_eq!(
+        [cold_shared, warm_shared, changed_shared, removed_shared],
+        [true; 4],
+        "each frame should share the kept handles for its nonempty cull"
+    );
 }
 
 struct Scene {

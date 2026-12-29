@@ -287,8 +287,9 @@ impl<'a> PrepareContext<'a> {
         Ok(())
     }
 
-    /// A pass the frame's completed geometry prefix encoded ran before anything staged here, so a
-    /// prepared command may not use what such a pass attaches.
+    /// A pass or preparation the frame's completed geometry prefix encoded ran before anything
+    /// staged here, so a prepared command may not use what such a pass attaches or any physical
+    /// subresource the prefix wrote.
     fn refuse_prefix(&self, resource: ResourceRef) -> Result<(), FrameError> {
         let attached = self
             .passes
@@ -301,7 +302,14 @@ impl<'a> PrepareContext<'a> {
                     .chain(&pass.depth)
             })
             .any(|attachment| attachment.resource == resource);
-        if attached {
+        let written_cell = self.resource(resource).ok().is_some_and(|view| {
+            self.prefix_written.iter().any(|cell| {
+                cell.texture == *view.texture()
+                    && cell.mip == resource.mip
+                    && cell.layer == resource.layer
+            })
+        });
+        if attached || written_cell {
             return Err(FrameError::AttachmentHazard(resource));
         }
         Ok(())
@@ -328,9 +336,14 @@ impl<'a> PrepareContext<'a> {
         self.open_preparation();
     }
 
-    /// Counts prepared writes the completed geometry prefix staged as this frame's own.
-    pub(crate) fn inherit_prepared(&mut self, resources: &[ResourceRef]) {
+    /// Counts prepared writes and physical subresources the completed geometry prefix wrote.
+    pub(crate) fn inherit_prepared(
+        &mut self,
+        resources: &[ResourceRef],
+        written_cells: &[crate::chain::PrefixCell],
+    ) {
         self.prepared_written.extend_from_slice(resources);
+        self.prefix_written.extend_from_slice(written_cells);
     }
 
     /// Closes the features' preparation: every write the plan declared prepared, and every write

@@ -7,6 +7,14 @@ pub(crate) struct GeometryPrefix {
     views: Vec<AttachmentView>,
 }
 
+/// One physical subresource the completed geometry prefix wrote in this frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PrefixCell {
+    pub(crate) texture: wgpu::Texture,
+    pub(crate) mip: u32,
+    pub(crate) layer: u32,
+}
+
 /// What a geometry prefix already did for the frame that completes it.
 #[derive(Default)]
 pub(crate) struct CompletedPrefix {
@@ -14,6 +22,9 @@ pub(crate) struct CompletedPrefix {
     pub(crate) entries: Vec<PassEntry>,
     /// Resources whose prepared writes the prefix staged into matching textures.
     pub(crate) prepared: Vec<crate::ResourceRef>,
+    /// Physical subresources written by the prefix through prepared commands, pass attachments,
+    /// or compute storage writes.
+    pub(crate) written_cells: Vec<PrefixCell>,
 }
 impl GeometryPrefix {
     pub(crate) fn new(
@@ -52,6 +63,31 @@ impl GeometryPrefix {
         Ok(prepared)
     }
 
+    fn written_cells(&self) -> Vec<PrefixCell> {
+        let mut cells = Vec::new();
+        let mut record = |view: &AttachmentView| {
+            let cell = PrefixCell {
+                texture: view.texture().clone(),
+                mip: view.resource().mip,
+                layer: view.resource().layer,
+            };
+            if !cells.contains(&cell) {
+                cells.push(cell);
+            }
+        };
+        for view in self.views.iter().filter(|view| view.prepared_contents()) {
+            record(view);
+        }
+        for pass in &self.passes {
+            for (resource, _) in pass.written() {
+                if let Some(view) = self.views.iter().find(|view| view.resource() == resource) {
+                    record(view);
+                }
+            }
+        }
+        cells
+    }
+
     pub(crate) fn completed_entries(
         self,
         frame: &Publications,
@@ -62,6 +98,7 @@ impl GeometryPrefix {
             return Ok(CompletedPrefix::default());
         }
         let prepared = self.inherited_writes(views)?;
+        let written_cells = self.written_cells();
         let mut entries = Vec::new();
         for produced in self.passes {
             // A depth-only consumer need not include metadata in its suffix plan.
@@ -93,7 +130,11 @@ impl GeometryPrefix {
             }
             entries.push(pass.entry());
         }
-        Ok(CompletedPrefix { entries, prepared })
+        Ok(CompletedPrefix {
+            entries,
+            prepared,
+            written_cells,
+        })
     }
 }
 

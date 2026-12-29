@@ -7,6 +7,7 @@ pub use entries::encode_program_segment;
 mod frozen;
 #[path = "geometry_prefix.rs"]
 mod geometry_prefix;
+pub(crate) use geometry_prefix::PrefixCell;
 mod resources;
 
 use crate::{FrameConfig, FrameTargets, PostError};
@@ -574,7 +575,7 @@ impl<F: StageFactory> PostChain<F> {
         }
         let mut context = crate::PrepareContext::new(device, encoder)?;
         context.open_preparation_of(views, passes, completed, raster);
-        context.inherit_prepared(&prefix.prepared);
+        context.inherit_prepared(&prefix.prepared, &prefix.written_cells);
         context.open_compute_passes(declarations);
         for feature in borrowed.iter_mut() {
             feature.prepared.prepare(&mut context)?;

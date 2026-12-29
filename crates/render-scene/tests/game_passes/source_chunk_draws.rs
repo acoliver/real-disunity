@@ -30,6 +30,7 @@ const WGSL: &str = "\n@group(0) @binding(0) var<uniform> colour: vec4<f32>;\nstr
 pub(super) struct Calls {
     pub(super) counts: Vec<(u64, u64)>,
     pub(super) lent: Vec<usize>,
+    pub(super) recorded: Vec<Vec<RecordedPass>>,
 }
 pub(super) type Shared = Arc<Mutex<Calls>>;
 
@@ -206,7 +207,9 @@ impl GamePassSource for ChunkSource {
         ));
         Ok(prepared)
     }
-    fn finish(&mut self, _: &mut PrepareContext<'_>, _: &[RecordedPass]) {}
+    fn finish(&mut self, _: &mut PrepareContext<'_>, recorded: &[RecordedPass]) {
+        self.calls.lock().unwrap().recorded.push(recorded.to_vec());
+    }
 }
 
 fn steps() -> Vec<Step> {

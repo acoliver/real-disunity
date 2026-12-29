@@ -6,6 +6,7 @@ use super::prepared_draw::{
     check_external_textures, refusal, validate_reading,
 };
 use super::resources::GameResources;
+use super::source::RecordedPass;
 use crate::draw::{TerrainChunkBuffers, TerrainChunkDraw};
 use crate::wgpu;
 use std::collections::HashMap;
@@ -167,6 +168,12 @@ impl GameChunkDraws {
             },
             indexed,
         )
+    }
+
+    /// Receives the original raster records for the segment that prepared these chunks.
+    /// Forward the complete slice even when this entry recorded zero draws.
+    pub fn finish(&mut self, context: &PrepareContext<'_>, recorded: &[RecordedPass]) {
+        let _ = (context, recorded);
     }
 
     fn finish_chunks(

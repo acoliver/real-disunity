@@ -173,11 +173,11 @@ impl GamePassSource for ChunkSource {
                     reason: "test supplied fewer steps than rendered frames".into(),
                 })?;
         self.step_index += 1;
-        let lent = self.terrain.current()?.map_or(0, |chunks| chunks.len());
         let chunks = self
             .terrain
             .current()?
             .map_or_else(Vec::new, |chunks| chunks.to_vec());
+        let lent = chunks.len();
         let keep = match step.chunks {
             ChunkSelection::Full => chunks.len(),
             ChunkSelection::One => 1.min(chunks.len()),
@@ -203,14 +203,36 @@ impl GamePassSource for ChunkSource {
             .draw
             .prepare(context, ENTRY, &state, &[import], &selected)?;
         let after = self.resources.runtime().stats();
+        let delta = (
+            after.draws_prepared - before.draws_prepared,
+            after.bind_groups_built - before.bind_groups_built,
+        );
+        self.observe_prepare(context, lent, prepared.len(), delta)?;
+        Ok(prepared)
+    }
+    fn finish(&mut self, context: &mut PrepareContext<'_>, recorded: &[RecordedPass]) {
+        self.draw.finish(context, recorded);
+        let mut calls = self.calls.lock().unwrap();
+        let prepared = calls.transactions.last().expect("finish follows prepare");
+        assert!(prepared.same_transaction(&context.publications()));
+        assert_eq!(prepared.status(), TransactionStatus::Preparing);
+        calls.recorded.push(recorded.to_vec());
+    }
+}
+
+impl ChunkSource {
+    fn observe_prepare(
+        &self,
+        context: &PrepareContext<'_>,
+        lent: usize,
+        count: usize,
+        delta: (u64, u64),
+    ) -> Result<(), FrameError> {
         let mut calls = self.calls.lock().unwrap();
         calls.transactions.push(context.publications());
         calls.lent.push(lent);
-        calls.counts.push((
-            after.draws_prepared - before.draws_prepared,
-            after.bind_groups_built - before.bind_groups_built,
-        ));
-        calls.prepared_lengths.push(prepared.len());
+        calls.counts.push(delta);
+        calls.prepared_lengths.push(count);
         let call_index = calls.prepared_lengths.len() - 1;
         if calls.refuse_after_prepare.contains(&call_index) {
             return Err(FrameError::FeaturePreparation {
@@ -218,14 +240,7 @@ impl GamePassSource for ChunkSource {
                 reason: "synthetic refusal after chunk preparation".into(),
             });
         }
-        Ok(prepared)
-    }
-    fn finish(&mut self, context: &mut PrepareContext<'_>, recorded: &[RecordedPass]) {
-        let mut calls = self.calls.lock().unwrap();
-        let prepared = calls.transactions.last().expect("finish follows prepare");
-        assert!(prepared.same_transaction(&context.publications()));
-        assert_eq!(prepared.status(), TransactionStatus::Preparing);
-        calls.recorded.push(recorded.to_vec());
+        Ok(())
     }
 }
 

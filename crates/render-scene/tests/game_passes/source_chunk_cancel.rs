@@ -3,27 +3,48 @@ use super::fixture::Rig;
 use super::source_chunk_draws::{CCW, ChunkSelection, ENTRY, Step, rig_for_steps};
 use worldrunner_render_scene::compositor::RecordedPass;
 use worldrunner_render_scene::test_support::SceneTestSession;
+use worldrunner_render_scene::wgpu;
+
+const FULL: Step = Step {
+    blue: false,
+    chunks: ChunkSelection::Full,
+    wrong_import: false,
+    front_face: CCW,
+};
 
 #[test]
 fn cancelling_a_recorded_subset_preserves_the_submitted_chunks() {
-    check_cancelled_selection(ChunkSelection::One, 1);
+    let change = Step {
+        chunks: ChunkSelection::One,
+        ..FULL
+    };
+    let (total, prepared) = cancel_then_submit(change);
+    assert_eq!(prepared, [total, 0, 0, 0, total - 1]);
 }
 
 #[test]
 fn cancelling_a_recorded_empty_list_preserves_the_submitted_chunks() {
-    check_cancelled_selection(ChunkSelection::Empty, 0);
+    let change = Step {
+        chunks: ChunkSelection::Empty,
+        ..FULL
+    };
+    let (total, prepared) = cancel_then_submit(change);
+    assert_eq!(prepared, [total, 0, 0, 0, total]);
 }
 
-fn check_cancelled_selection(chunks: ChunkSelection, kept: usize) {
-    let _session = SceneTestSession::acquire();
-    let full = Step {
-        blue: false,
-        chunks: ChunkSelection::Full,
-        wrong_import: false,
-        front_face: CCW,
+#[test]
+fn cancelling_a_recorded_front_face_change_preserves_the_submitted_raster_state() {
+    let change = Step {
+        front_face: wgpu::FrontFace::Cw,
+        ..FULL
     };
-    let change = Step { chunks, ..full };
-    let (mut rig, calls) = rig_for_steps(vec![full, change, full, change, full]);
+    let (total, prepared) = cancel_then_submit(change);
+    assert_eq!(prepared, [total, total, 0, total, total]);
+}
+
+fn cancel_then_submit(change: Step) -> (u64, Vec<u64>) {
+    let _session = SceneTestSession::acquire();
+    let (mut rig, calls) = rig_for_steps(vec![FULL, change, FULL, change, FULL]);
     let first = rig.render().expect("submit every chunk");
     let green = Rig::pixel(&first, 32, 24);
     assert!(green[1] > 200, "initial chunk colour: {green:?}");
@@ -38,8 +59,13 @@ fn check_cancelled_selection(chunks: ChunkSelection, kept: usize) {
 
     let observed = calls.lock().unwrap();
     let total = observed.lent[0];
-    assert!(total >= 2, "the subset must exclude a chunk");
+    assert!(total >= 2, "the fixture must lend multiple chunks");
     assert_eq!(observed.lent, [total; 5]);
+    let kept = match change.chunks {
+        ChunkSelection::Full => total,
+        ChunkSelection::One => 1,
+        ChunkSelection::Empty => 0,
+    };
     let expected = [total, kept, total, kept, total].map(|draws| {
         vec![RecordedPass {
             entry: ENTRY,
@@ -50,14 +76,6 @@ fn check_cancelled_selection(chunks: ChunkSelection, kept: usize) {
         observed.recorded, expected,
         "an empty pass still records its entry"
     );
-    let prepared = observed
-        .counts
-        .iter()
-        .map(|pair| pair.0)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        prepared,
-        [total as u64, 0, 0, 0, (total - kept) as u64],
-        "only the submitted change may evict omitted chunks"
-    );
+    let prepared = observed.counts.iter().map(|pair| pair.0).collect();
+    (total as u64, prepared)
 }

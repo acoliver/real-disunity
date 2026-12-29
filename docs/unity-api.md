@@ -424,7 +424,7 @@ The 3D types are defined so that scripts that mention them compile, and they beh
 - `MeshFilter`: A native component.
   `sharedMesh` stores the mesh's instance id in the native component and keeps the mesh alive (a destroyed mesh throws `ArgumentException`).
   `mesh` makes one copy of the shared mesh on first read, named `"<name> Instance"`, assigns it as the shared mesh and returns it afterwards; setting `mesh` assigns the shared mesh (the engine's choice).
-  A `MeshFilter` of a player prefab starts with the planned `Mesh` it references as `sharedMesh`; filters that name one mesh share it, and a clone shares it too.
+  A `MeshFilter` in a player scene or prefab starts with the planned mesh as `sharedMesh`, or null if its mesh slot is empty. Filters that reference the same mesh share it, as do their clones.
   The first time a filter holds a mesh the mesh takes a renderer identity and its contents are stored for the host (see `Mesh`); a filter that names another mesh or none forgets the identity it recorded.
   The mesh is exported, not drawn
 - `MeshRenderer`: A `Renderer` that draws its object's `MeshFilter` mesh.
@@ -667,11 +667,6 @@ Nothing in this section is drawn: the renderer receives no texture, shader or ma
 - `MaterialPropertyBlock`: Stores typed properties (the same `Set`, `Get`, `Has` and `Add` forms as `Material`) and `Clear`; a block given to `Renderer.SetPropertyBlock` for all materials is copied into the world as that renderer's property block, and one given for a material index below 64 as the block of that slot.
   `CopySHCoefficientArraysFrom` and `CopyProbeOcclusionArrayFrom` throw `NotSupportedException`.
   `SphericalHarmonicsL2` stores coefficients, and `AddAmbientLight`, `AddDirectionalLight` and `Evaluate` throw `NotSupportedException`.
-- `Mesh`: An `Object` with an identity and no members; `MeshCollider.sharedMesh` holds one.
-  The six primitive meshes (`Quad`, `Plane`, `Cube`, `Sphere`, `Capsule`, `Cylinder`) are built in managed code the first time `GameObject.CreatePrimitive` asks for one and shared by every object of that type; a game that destroys one gets a fresh mesh on the next call.
-  Vertices carry normals, tangents and uvs from 0 to 1, and triangles wind clockwise seen from the front.
-  The quad is 1 x 1 in XY facing -Z (4 vertices); the plane 10 x 10 in XZ facing up (121); the cube a unit cube with a normal per face (24); the sphere has radius 0.5 (425); the capsule and the cylinder have radius 0.5 and height 2 (450 and 150, the cylinder with flat caps).
-  The sphere, capsule and cylinder use 24 segments, which is the engine's choice.
 - `SystemInfo`: Processor, memory, operating system and device identity come from the host.
   `deviceType` is Desktop, `batteryLevel` is -1, `batteryStatus` is `Unknown`, and the audio, accelerometer, gyroscope, location and vibration support flags are false.
   Graphics values come from the device the host registered with `DisunityHost.SetGraphicsDevice`.
@@ -744,6 +739,11 @@ The offscreen list is a record: the engine draws nothing in C#, and the host tha
   DOTS instance-data reads start at the batch window offset, and reads past the size of a shader's fixed instance-data array return zero.
 - `BatchMeshID`, `BatchMaterialID`, `BatchID`: Opaque values with equality, ordering, hashing and a `Null` value.
 - `Mesh`: An `Object` that holds CPU-side vertex data.
+  `GameObject.CreatePrimitive` shares one mesh per shape (`Quad`, `Plane`, `Cube`, `Sphere`, `Capsule`, `Cylinder`). Managed code builds the mesh on first use and rebuilds it on the next request if the game destroys it.
+  Player scene and resource plans can also request `Quad`, `Plane`, `Cube` and `Sphere` by name. A `PrimitiveMesh` asset uses the same shared mesh even when the plan loads before the first `CreatePrimitive` call.
+  Vertices carry normals, tangents and uvs from 0 to 1, and triangles wind clockwise seen from the front.
+  The quad is 1 x 1 in XY facing -Z (4 vertices); the plane 10 x 10 in XZ facing up (121); the cube a unit cube with a normal per face (24); the sphere has radius 0.5 (425); the capsule and the cylinder have radius 0.5 and height 2 (450 and 150, the cylinder with flat caps).
+  The sphere, capsule and cylinder use 24 segments, which is the engine's choice.
   The host does not draw meshes yet, but it holds their contents: a mesh takes a renderer identity (from 2^41 up, above the texture identities) when a `MeshFilter` holds it or when `RendererIdentity` is first asked (a recorded `CommandBuffer.DrawMesh` asks when the buffer runs), and its positions, normals, first uv set, colours, indices and triangle sub-meshes are stored in the world then and again once per frame, after `LateUpdate`, whenever its data changed since (a script that builds a mesh in many calls stores it once; `RecalculateNormals` and `RecalculateTangents` count as changes).
   Asking for the identity also stores a mesh the loaded world does not hold, such as one kept across an unloaded world, and a mesh changed since its last store, so the frame flush has nothing left to send for it; a store the host refuses throws, and the mesh then counts as not stored: every later ask tries it again and the frame flush does not repeat it.
   A frame flush that fails keeps the meshes it had not reached for the next flush and stores no mesh destroyed since it changed.
@@ -952,12 +952,12 @@ The others exist so that game code which references them loads, and where the en
 
 - `Resources`: `Load`, `Load<T>`, `LoadAll`, `LoadAsync`, `UnloadAsset`, `UnloadUnusedAssets`, `FindObjectsOfTypeAll`, `InstanceIDToObject`, `EntityIdToObject`, `InstanceIDIsValid` and `EntityIdIsValid`.
   Loads read the assets in the player's `Resources` folders by path without the extension, matched without regard to case, and return null or an empty array when nothing matches or the game has no player resources.
-  A player's resources build `TextAsset`, `Texture2D`, `Sprite`, `SpriteAtlas`, `ScriptableObject` and `GameObject` assets; asking for an entry of any other class throws `NotSupportedException` naming the path and class.
+  Supported assets include `TextAsset`, `Texture2D`, `Sprite`, `SpriteAtlas`, `ScriptableObject`, `Mesh` and `GameObject`. A matching entry without a planned asset throws `NotSupportedException` naming the path and class.
   A `GameObject` is a prefab: `Resources.Load`, `Load<GameObject>`, `LoadAll<GameObject>` and `LoadAsync` return its root template, an inactive object with its children that belongs to no scene, is skipped by searches and never wakes, and loading the same path again returns the same object.
   `Object.Instantiate` clones it into the active scene, active when the prefab's root is active, and the clone's `Awake`, `OnEnable` and `Start` run as for any instantiated object; fields that pointed into the prefab point into the clone.
   Asking for a component type of a prefab (`Resources.Load<SomeScript>`) returns the root's component of that type, or null when it has none (the engine's choice).
   A prefab that did not plan throws `InvalidOperationException` naming the prefab and the planning error.
-  Prefabs reference materials and meshes as null, since those are not built yet.
+  For a named built-in mesh, `Resources.Load<Mesh>` returns the same mesh as the prefab filters that reference it. If the path names only a mesh, `Resources.Load<Texture2D>` returns null.
   Loading from another thread throws `InvalidOperationException`.
   A loaded asset stays loaded for the world's lifetime, so `UnloadAsset` only checks its argument (null throws `ArgumentNullException`) and unloads nothing, and `UnloadUnusedAssets` completes on the next frame.
   `LoadAsync` completes on the next frame, and reading `ResourceRequest.asset` earlier loads at once.

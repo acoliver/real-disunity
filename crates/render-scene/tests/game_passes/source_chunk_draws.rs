@@ -1,6 +1,7 @@
 //! Streamed chunk draws keep geometry and external groups on independent cache keys.
 use super::fixture::{Rig, SIZE, streamed_terrain_scene};
 use std::sync::{Arc, Mutex};
+use worldrunner_render_gpu::submission::{Publications, TransactionStatus};
 use worldrunner_render_post::{FrameConfig, FrameError, FrameFeature, GamePlace, PrepareContext};
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -31,6 +32,7 @@ pub(super) struct Calls {
     pub(super) counts: Vec<(u64, u64)>,
     pub(super) lent: Vec<usize>,
     pub(super) recorded: Vec<Vec<RecordedPass>>,
+    pub(super) transactions: Vec<Publications>,
 }
 pub(super) type Shared = Arc<Mutex<Calls>>;
 
@@ -200,6 +202,7 @@ impl GamePassSource for ChunkSource {
             .prepare(context, ENTRY, &state, &[import], &selected)?;
         let after = self.resources.runtime().stats();
         let mut calls = self.calls.lock().unwrap();
+        calls.transactions.push(context.publications());
         calls.lent.push(lent);
         calls.counts.push((
             after.draws_prepared - before.draws_prepared,
@@ -207,8 +210,12 @@ impl GamePassSource for ChunkSource {
         ));
         Ok(prepared)
     }
-    fn finish(&mut self, _: &mut PrepareContext<'_>, recorded: &[RecordedPass]) {
-        self.calls.lock().unwrap().recorded.push(recorded.to_vec());
+    fn finish(&mut self, context: &mut PrepareContext<'_>, recorded: &[RecordedPass]) {
+        let mut calls = self.calls.lock().unwrap();
+        let prepared = calls.transactions.last().expect("finish follows prepare");
+        assert!(prepared.same_transaction(&context.publications()));
+        assert_eq!(prepared.status(), TransactionStatus::Preparing);
+        calls.recorded.push(recorded.to_vec());
     }
 }
 

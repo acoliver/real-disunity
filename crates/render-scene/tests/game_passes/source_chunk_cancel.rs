@@ -1,6 +1,7 @@
 //! A recorded segment may still be cancelled before submission.
 use super::fixture::Rig;
 use super::source_chunk_draws::{CCW, ChunkSelection, ENTRY, Step, rig_for_steps};
+use worldrunner_render_gpu::submission::{Publications, TransactionStatus};
 use worldrunner_render_scene::compositor::RecordedPass;
 use worldrunner_render_scene::test_support::SceneTestSession;
 use worldrunner_render_scene::wgpu;
@@ -58,6 +59,7 @@ fn cancel_then_submit(change: Step) -> (u64, Vec<u64>) {
     assert_eq!(Rig::pixel(&restored, 32, 24), green);
 
     let observed = calls.lock().unwrap();
+    assert_outcomes(&observed.transactions);
     let total = observed.lent[0];
     assert!(total >= 2, "the fixture must lend multiple chunks");
     assert_eq!(observed.lent, [total; 5]);
@@ -78,4 +80,21 @@ fn cancel_then_submit(change: Step) -> (u64, Vec<u64>) {
     );
     let prepared = observed.counts.iter().map(|pair| pair.0).collect();
     (total as u64, prepared)
+}
+
+fn assert_outcomes(transactions: &[Publications]) {
+    use TransactionStatus::{Cancelled, Submitted};
+    let outcomes: Vec<_> = transactions.iter().map(Publications::status).collect();
+    assert_eq!(
+        outcomes,
+        [Submitted, Cancelled, Submitted, Submitted, Submitted]
+    );
+    for (index, current) in transactions.iter().enumerate() {
+        assert!(
+            !transactions[..index]
+                .iter()
+                .any(|prior| prior.same_transaction(current)),
+            "frame {index} reused an earlier transaction"
+        );
+    }
 }

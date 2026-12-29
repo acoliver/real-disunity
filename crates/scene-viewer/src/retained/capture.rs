@@ -751,13 +751,12 @@ impl RetainedHost {
         if require_pages && self.scene.is_some() && !pages_enabled {
             return Err(CaptureRequestError::PagingDisabled { generation });
         }
+        // The driver can still be handling a notification that has left both queues.
+        let limit = self.lent().captures.limit;
         if (generation == self.ready_generation() && self.progress().queued != 0)
-            || self.lent().captures.outstanding.len() + self.capture_events.len()
-                == self.lent().captures.limit
+            || self.capture_counts.undelivered >= limit
         {
-            return Err(CaptureRequestError::BackPressure {
-                limit: self.lent().captures.limit,
-            });
+            return Err(CaptureRequestError::BackPressure { limit });
         }
         let captures = &mut self.lent().captures;
         let id = captures.next;

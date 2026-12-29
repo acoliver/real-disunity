@@ -233,13 +233,20 @@ impl Readiness {
 }
 
 impl RetainedHost {
+    fn ensure_editable(&self) -> Result<(), ViewerError> {
+        if self.exit {
+            return Err(ViewerError::Driver("host is exiting".into()));
+        }
+        self.require_initial_scene()
+    }
+
     /// Accepts a checked game edit alongside a retained update.
     pub fn apply_with_game<S: worldrunner_render_scene::compositor::GameScene>(
         &mut self,
         update: Option<RetainedUpdate>,
         edit: S::Edit,
     ) -> Result<u64, ViewerError> {
-        self.require_initial_scene()?;
+        self.ensure_editable()?;
         if !self.options.game.passes.registers_scene::<S>() {
             return Err(ViewerError::Driver(format!(
                 "no game scene receiver registered for {}",
@@ -415,7 +422,7 @@ impl RetainedHost {
         update: RetainedUpdate,
         dependencies: Dependencies,
     ) -> Result<(), ViewerError> {
-        self.require_initial_scene()?;
+        self.ensure_editable()?;
         let waits = dependencies.pages || dependencies.geometry;
         if let Some(generation) = self.pending_replacement()
             && (waits || !matches!(update, RetainedUpdate::Ui(_)))

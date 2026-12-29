@@ -43,12 +43,28 @@ internal static class PlayerPrimitiveMeshTests
             Expect.That(Resources.Load<Texture2D>(path) is null, $"{Shapes[i]}: the mesh is not a texture");
         }
 
+        NamedAliasesShareThePrefabMesh(loaded);
         Expect.That(Resources.Load<Texture2D>("meshes/torus") is null, "the unsupported named mesh is not a texture");
         var unsupported = Expect.Catch<SceneLoadException>(() => Resources.Load<Mesh>("meshes/torus"),
             "the named unsupported mesh exists and is rejected during construction");
         var expected = "built-in mesh 'Torus' is not supported in a player plan";
         Expect.That(string.Equals(unsupported.Message, expected, StringComparison.Ordinal),
             $"expected '{expected}', got '{unsupported.Message}'");
+    }
+
+    private static void NamedAliasesShareThePrefabMesh(LoadedScene loaded)
+    {
+        var quad = loaded.Objects[Array.IndexOf(Shapes, PrimitiveType.Quad)].GetComponent<MeshFilter>()!.sharedMesh;
+        var plane = loaded.Objects[Array.IndexOf(Shapes, PrimitiveType.Plane)].GetComponent<MeshFilter>()!.sharedMesh;
+        Expect.That(quad is not null && plane is not null && !ReferenceEquals(quad, plane), "Quad and Plane are distinct meshes");
+        Expect.That(ReferenceEquals(quad, Resources.Load<Mesh>("named/quad")), "the named Quad shares the scene mesh");
+        Expect.That(ReferenceEquals(quad, Resources.Load<Mesh>("named/quad-alias")), "the Quad alias shares the scene mesh");
+        Expect.That(ReferenceEquals(plane, Resources.Load<Mesh>("named/plane")), "the named Plane shares the scene mesh");
+        var prefab = Resources.Load<GameObject>("prefabs/quad-user")!;
+        Expect.That(ReferenceEquals(quad, prefab.GetComponent<MeshFilter>()!.sharedMesh), "the prefab filter resolves asset zero");
+        var meshes = Resources.LoadAll<Mesh>("named");
+        Expect.That(meshes.Length == 2 && meshes.Any(mesh => ReferenceEquals(mesh, quad))
+            && meshes.Any(mesh => ReferenceEquals(mesh, plane)), "the folder returns Quad and Plane once each");
     }
 
     private static void AnUnknownShapeFailsTheLoad()
@@ -91,25 +107,44 @@ internal static class PlayerPrimitiveMeshTests
         new JsonArray(shapes.Select(shape => (JsonNode)Shape(shape)).ToArray()),
         new JsonArray(shapes.Select((shape, i) => Filtered(shape, i, template)).ToArray()));
 
-    /// <summary>One prefab per shape. Its filter names the shape's asset, which follows the prefabs.</summary>
+    // The first three assets follow the importer's named mesh catalog. Cube and Sphere
+    // also exercise prefabs whose mesh comes later in the asset list.
     private static string WritePlan(string directory)
     {
         var (entries, assets) = (new JsonArray(), new JsonArray());
-        for (var i = 0; i < Shapes.Length; i++)
+        Directory.CreateDirectory(Path.Combine(directory, "prefabs"));
+
+        void Entry(string path, string type, int index) =>
+            entries.Add(new JsonObject { ["path"] = path, ["class"] = type, ["asset"] = index });
+
+        void Prefab(string path, string name, int mesh)
         {
-            var name = Shapes[i].ToString();
-            var prefab = Plan(new JsonArray(), new JsonArray(Filtered(name, Shapes.Length + i, template: true)));
-            File.WriteAllText(Path.Combine(directory, $"{name}.json"), prefab.ToJsonString());
-            entries.Add(new JsonObject { ["path"] = $"prefabs/{name.ToLowerInvariant()}", ["class"] = "GameObject", ["asset"] = i });
-            assets.Add(new JsonObject { ["type"] = "Prefab", ["name"] = name, ["plan"] = $"{name}.json" });
+            var file = $"prefabs/{assets.Count}.json";
+            var prefab = Plan(new JsonArray(), new JsonArray(Filtered(name, mesh, template: true)));
+            File.WriteAllText(Path.Combine(directory, file), prefab.ToJsonString());
+            Entry(path, "GameObject", assets.Count);
+            assets.Add(new JsonObject { ["type"] = "Prefab", ["name"] = name, ["plan"] = file });
         }
-        foreach (var shape in Shapes)
+
+        assets.Add(Shape("Quad"));
+        Entry("named/quad", "Mesh", 0);
+        Entry("named/quad-alias", "Mesh", 0);
+        Prefab("prefabs/quad-user", "Quad user", 0);
+        assets.Add(Shape("Plane"));
+        Entry("named/plane", "Mesh", 2);
+
+        Entry("meshes/quad", "Mesh", 0);
+        Entry("prefabs/quad", "GameObject", 1);
+        Entry("meshes/plane", "Mesh", 2);
+        Prefab("prefabs/plane", "Plane", 2);
+        foreach (var name in new[] { "Cube", "Sphere" })
         {
-            var name = shape.ToString();
-            entries.Add(new JsonObject { ["path"] = $"meshes/{name.ToLowerInvariant()}", ["class"] = "Mesh", ["asset"] = assets.Count });
+            var key = name.ToLowerInvariant();
+            Prefab($"prefabs/{key}", name, assets.Count + 1);
+            Entry($"meshes/{key}", "Mesh", assets.Count);
             assets.Add(Shape(name));
         }
-        entries.Add(new JsonObject { ["path"] = "meshes/torus", ["class"] = "Mesh", ["asset"] = assets.Count });
+        Entry("meshes/torus", "Mesh", assets.Count);
         assets.Add(Shape("Torus"));
         return PlanHarness.WriteJson(directory, entries, assets);
     }

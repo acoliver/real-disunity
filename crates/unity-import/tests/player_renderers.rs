@@ -287,3 +287,117 @@ fn modes_the_engine_does_not_know_fall_back_and_are_listed() {
             .all(|d| d.starts_with("Odd: MeshRenderer "))
     );
 }
+
+fn quad_objects(rig: &Rig<'_>) -> Vec<ObjectData> {
+    let mesh = ptr(1, 10210);
+    vec![
+        object(
+            &TYPES,
+            2,
+            ClassId::GAME_OBJECT,
+            game_object("Quad", &[ptr(0, 3), ptr(0, 4), ptr(0, 5)]),
+        ),
+        object(&TYPES, 3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
+        object(&TYPES, 4, ClassId::MESH_FILTER, filter_bytes(2, mesh)),
+        object(
+            &TYPES,
+            5,
+            ClassId::SKINNED_MESH_RENDERER,
+            skinned_bytes(2, &distinct(), mesh, &[], rig),
+        ),
+    ]
+}
+
+fn assert_quad_bindings(scene: &Json, mesh: usize, rig: &Rig<'_>) {
+    let objects = scene["objects"].as_array().unwrap();
+    assert_eq!(objects.len(), 1);
+    let components = objects[0]["components"].as_array().unwrap();
+    assert_eq!(components.len(), 2);
+    assert_eq!(components[0]["type"], "MeshFilter");
+    assert_eq!(components[0]["mesh"], json!(mesh));
+    let skin = &components[1];
+    assert_eq!(skin["type"], "SkinnedMeshRenderer");
+    assert_eq!(skin["mesh"], json!(mesh));
+    let (bones, root) = if rig.bones.is_empty() {
+        (json!([]), Json::Null)
+    } else {
+        (json!([0]), json!(0))
+    };
+    assert_eq!(skin.get("bones"), Some(&bones));
+    assert_eq!(skin.get("root_bone"), Some(&root));
+}
+
+fn assert_quad_scene(rig: &Rig<'_>) {
+    let dir = tempfile::tempdir().unwrap();
+    write_file(
+        dir.path(),
+        "level0",
+        &TYPES,
+        None,
+        quad_objects(rig),
+        &["Library/unity default resources"],
+    );
+    let plan = plan_player_scene(dir.path(), "level0", &ScriptLayouts::new(Vec::new())).unwrap();
+    assert_eq!(plan.differences, Vec::<String>::new());
+    let scene = serde_json::to_value(&plan).unwrap();
+    assert_eq!(scene["assets"], json!([{"type": "PrimitiveMesh", "shape": "Quad"}]));
+    assert_quad_bindings(&scene, 0, rig);
+}
+
+fn assert_quad_prefab(rig: &Rig<'_>) {
+    let dir = tempfile::tempdir().unwrap();
+    write_file(
+        dir.path(),
+        "globalgamemanagers",
+        &TYPES,
+        None,
+        vec![object(&TYPES, 1, ClassId::RESOURCE_MANAGER, resource_manager())],
+        &["resources.assets"],
+    );
+    write_file(
+        dir.path(),
+        "resources.assets",
+        &TYPES,
+        None,
+        quad_objects(rig),
+        &["Library/unity default resources"],
+    );
+    let output = dir.path().join("out");
+    let plan = plan_player_resources(dir.path(), &ScriptLayouts::new(Vec::new()), &output).unwrap();
+    assert_eq!(plan.entries.len(), 1);
+    let prefab = plan.entries[0].asset.unwrap();
+    let ResourceAsset::Prefab { plan: file, .. } = &plan.assets[prefab] else {
+        panic!("expected a planned prefab: {:?}", plan.assets[prefab]);
+    };
+    assert_eq!(plan.assets.len(), 2);
+    assert_eq!(plan.differences, Vec::<String>::new());
+    let shape = json!({"type": "PrimitiveMesh", "shape": "Quad"});
+    let mesh = plan
+        .assets
+        .iter()
+        .position(|asset| serde_json::to_value(asset).unwrap() == shape)
+        .unwrap();
+    let bytes = std::fs::read(output.join(file)).unwrap();
+    let scene: Json = serde_json::from_slice(&bytes).unwrap();
+    assert_quad_bindings(&scene, mesh, rig);
+}
+
+#[test]
+fn empty_rig_shares_the_built_in_quad_without_reading_its_missing_file() {
+    assert_quad_scene(&Rig::default());
+}
+
+#[test]
+fn empty_rig_prefab_shares_the_built_in_quad_without_reading_its_missing_file() {
+    assert_quad_prefab(&Rig::default());
+}
+
+#[test]
+fn explicit_rig_keeps_its_bone_and_root_for_the_built_in_quad() {
+    let rig = Rig {
+        bones: &[ptr(0, 3)],
+        root_bone: ptr(0, 3),
+    };
+    assert_quad_scene(&rig);
+    assert_quad_prefab(&rig);
+}

@@ -54,6 +54,15 @@ fn renderer_bytes_with_streams(
     streams: &[u8],
     weights: [f32; 4],
 ) -> Vec<u8> {
+    renderer_bytes_with_meshes([mesh; 4], material, streams, weights)
+}
+
+fn renderer_bytes_with_meshes(
+    meshes: [PPtr; 4],
+    material: PPtr,
+    streams: &[u8],
+    weights: [f32; 4],
+) -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
     w.pptr(ptr(4)).u8(1).bytes(&[0; 12]).align();
     w.i16(0).align().f32(0.0).u32(0).i32(0);
@@ -86,14 +95,14 @@ fn renderer_bytes_with_streams(
         w.u8(*stream);
     }
     w.align().u32(0).i32(0);
-    for _ in 0..4 {
+    for mesh in meshes {
         w.pptr(mesh);
     }
     w.floats(&weights);
     w.finish()
 }
 
-fn scene(system: Vec<u8>, renderer: Vec<u8>) -> tempfile::TempDir {
+fn scene(system: Vec<u8>, renderer: Vec<u8>, externals: &[&str]) -> tempfile::TempDir {
     let types = [
         ClassId::GAME_OBJECT,
         ClassId::TRANSFORM,
@@ -129,12 +138,12 @@ fn scene(system: Vec<u8>, renderer: Vec<u8>) -> tempfile::TempDir {
             object(&types, 3, ClassId::PARTICLE_SYSTEM, system),
             object(&types, 4, ClassId::PARTICLE_SYSTEM_RENDERER, renderer),
         ],
-        &[],
+        externals,
     );
     dir
 }
 fn planned(spec: &system_support::SystemSpec, renderer: Vec<u8>) -> ScenePlan {
-    let dir = scene(system_bytes(spec), renderer);
+    let dir = scene(system_bytes(spec), renderer, &[]);
     plan_player_scene(dir.path(), "level0", &ScriptLayouts::new(Vec::new())).unwrap()
 }
 fn default_spec() -> system_support::SystemSpec {
@@ -555,4 +564,60 @@ fn particle_renderer_resolves_mesh_and_material_assets() {
         .expect("particle material asset");
     assert_eq!(renderer["meshes"], json!([mesh, mesh, mesh, mesh]));
     assert_eq!(renderer["materials"], json!([material]));
+}
+
+#[test]
+fn a_scene_particle_renderer_names_the_built_in_mesh() {
+    let dir = scene(
+        system_bytes(&default_spec()),
+        renderer_bytes(external_ptr(1, 10202), ptr(0)),
+        &["Library/unity default resources"],
+    );
+    let plan = plan_player_scene(dir.path(), "level0", &ScriptLayouts::new(Vec::new())).unwrap();
+    assert_eq!(
+        serde_json::to_value(&plan.assets).unwrap(),
+        json!([{"type": "PrimitiveMesh", "shape": "Cube"}])
+    );
+    assert_eq!(component(&plan, 1)["meshes"], json!([0, 0, 0, 0]));
+    assert!(
+        plan.differences.iter().all(|line| !line.contains("mesh")),
+        "{:?}",
+        plan.differences
+    );
+
+    let cube = external_ptr(1, 10202);
+    let sphere = external_ptr(1, 10207);
+    let shape = |name: &str| json!({"type": "PrimitiveMesh", "shape": name});
+    let sparse = planned_particle_meshes([sphere, cube, ptr(0), sphere]);
+    assert_eq!(
+        serde_json::to_value(&sparse.assets).unwrap(),
+        json!([shape("Sphere"), shape("Cube")])
+    );
+    assert_eq!(component(&sparse, 1)["meshes"], json!([0, 1, null, 0]));
+    assert!(sparse.differences.is_empty(), "{:?}", sparse.differences);
+
+    let mixed = planned_particle_meshes([cube, external_ptr(1, 10299), cube, sphere]);
+    assert_eq!(
+        serde_json::to_value(&mixed.assets).unwrap(),
+        json!([shape("Cube"), shape("Sphere")])
+    );
+    assert_eq!(component(&mixed, 1)["meshes"], json!([0, null, 0, 1]));
+    assert_eq!(
+        mixed.differences,
+        ["Particles: ParticleSystemRenderer mesh references object 10299 of file 1, which the plan does not hold"]
+    );
+}
+
+fn planned_particle_meshes(meshes: [PPtr; 4]) -> ScenePlan {
+    let mut spec = default_spec();
+    spec.enabled_modules.clear();
+    spec.start_rotation_x = c(0.0, 0.0);
+    spec.start_rotation_y = c(0.0, 0.0);
+    let renderer = renderer_bytes_with_meshes(meshes, ptr(0), &[], [0.0; 4]);
+    let dir = scene(
+        system_bytes(&spec),
+        renderer,
+        &["Library/unity default resources"],
+    );
+    plan_player_scene(dir.path(), "level0", &ScriptLayouts::new(Vec::new())).unwrap()
 }

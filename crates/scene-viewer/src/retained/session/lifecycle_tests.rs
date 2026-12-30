@@ -323,3 +323,87 @@ fn shutdown_rejects_scene_and_ui_edits_without_reopening_replacement_work() {
         ]
     );
 }
+
+#[test]
+fn late_drawable_for_a_rejected_scene_releases_the_request_for_a_retry() {
+    use crate::{RetainedUpdate, SceneContent};
+
+    let replacement = || {
+        RetainedUpdate::ReplaceScene(Box::new(SceneContent {
+            scene: crate::tests::scene(false),
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
+            settings: None,
+        }))
+    };
+    let mut driver = driver();
+    let events = driver.events.clone();
+    let mut session = Session::new(host(), &mut driver);
+    let host = &mut session.host;
+    host.apply(replacement()).unwrap();
+    let rejected = host.accepted_generation();
+    host.stage_render();
+
+    // Main still sees the replacement as queued while its frame is out.
+    host.request_first_presented_drawable(rejected).unwrap();
+    let late = host.stage_packet();
+    host.render.reject_replacement("refused".into());
+    let first = host.render.take_returns();
+    late.apply(&mut host.render);
+    let second = host.render.take_returns();
+    host.apply_returns(first);
+    host.apply_returns(second);
+    assert_eq!(host.ready_generation(), 0);
+    session.notifications().unwrap();
+
+    let host = &mut session.host;
+    host.apply(replacement()).unwrap();
+    let retry = host.accepted_generation();
+    assert!(retry > rejected);
+    assert_eq!(host.request_first_presented_drawable(retry), Ok(()));
+    host.publish_front();
+    assert_eq!(host.ready_generation(), retry);
+    // Resending unchanged inputs must not replay the rejected request.
+    host.stage_render();
+    host.apply_render_effects();
+    assert_eq!(host.render.first_drawable_generation, Some(retry));
+    session.notifications().unwrap();
+    session.shutdown().unwrap();
+    session.shutdown().unwrap();
+    drop(session);
+    assert_drawable_retry_events(&events.borrow(), rejected, retry);
+}
+
+fn assert_drawable_retry_events(events: &[RetainedEvent], rejected: u64, retry: u64) {
+    use crate::{
+        FirstPresentedDrawableFailure as Failure, FirstPresentedDrawableOutcome as Outcome,
+        SceneReplacementOutcome,
+    };
+
+    let expected = [
+        RetainedEvent::SceneReplacement {
+            generation: rejected,
+            outcome: SceneReplacementOutcome::Rejected {
+                reason: "refused".into(),
+            },
+        },
+        RetainedEvent::FirstPresentedDrawable {
+            generation: rejected,
+            outcome: Outcome::Failed(Failure::Superseded),
+        },
+        RetainedEvent::SceneReplacement {
+            generation: retry,
+            outcome: SceneReplacementOutcome::Published,
+        },
+        RetainedEvent::FirstPresentedDrawable {
+            generation: retry,
+            outcome: Outcome::Failed(Failure::Shutdown),
+        },
+        RetainedEvent::Shutdown,
+    ];
+    assert_eq!(events.len(), expected.len(), "{events:?}");
+    for event in &expected {
+        assert!(events.contains(event), "missing {event:?} in {events:?}");
+    }
+    assert_eq!(events.last(), Some(&RetainedEvent::Shutdown));
+}

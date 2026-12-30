@@ -42,6 +42,17 @@ struct Drawn {
     per_draw: Arc<PropertyLayer>,
 }
 
+impl Drawn {
+    // A different draw can move into this ordinal. Shader inputs distinguish signed zero.
+    fn matches_block(&self, block: Option<&ShaderProperties>) -> bool {
+        match (self.source.as_ref(), block) {
+            (Some(held), Some(current)) => held.same_bits(current),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(in crate::offscreen) struct MeshDrawMemory {
     passes: FxHashMap<MeshDraw, PassSets>,
@@ -151,7 +162,7 @@ impl Mapper<'_> {
         let mut probe = self.textures.without_notes();
         let mut drawn = match held {
             Some(held)
-                if held.source.as_ref() == block
+                if held.matches_block(block)
                     && readings_match(block.into_iter(), &mut probe, &held.readings) =>
             {
                 self.textures.apply_notes(&held.notes);

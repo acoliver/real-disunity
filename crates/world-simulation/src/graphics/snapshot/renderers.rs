@@ -413,14 +413,17 @@ impl RetainedRenderers {
                 // renderer that gains or loses its view moves every later index.
                 _ => return Ok(false),
             };
+            let previous = &self.views.views[index as usize];
+            let view_changed = previous != &view;
+            if !view_changed && Self::has_bit_exact_asset_placement(previous, &view) {
+                continue;
+            }
             if world.graphics.measuring() && self.views.views.is_shared() {
                 let bytes = self.views.views.len() * std::mem::size_of::<RendererView>();
                 world
                     .graphics
                     .count_renderer_cow_bytes(u64::try_from(bytes).unwrap_or(u64::MAX));
             }
-            let previous = &self.views.views[index as usize];
-            let view_changed = previous != &view;
             let content_changed = !super::renderer_content::same_content(previous, &view);
             materials_changed |= previous.materials != view.materials;
             if view_changed || content_changed {
@@ -448,6 +451,23 @@ impl RetainedRenderers {
             rebuilt(world, "renderer entries");
         }
         Ok(true)
+    }
+
+    fn has_bit_exact_asset_placement(previous: &RendererView, next: &RendererView) -> bool {
+        matches!(&previous.mesh, super::RendererMesh::Asset(_))
+            && matches!(&next.mesh, super::RendererMesh::Asset(_))
+            && previous.property_block.is_none()
+            && previous.slot_blocks.is_empty()
+            && next.property_block.is_none()
+            && next.slot_blocks.is_empty()
+            && previous.local_to_world.map(f32::to_bits) == next.local_to_world.map(f32::to_bits)
+            && match (previous.group_origin, next.group_origin) {
+                (Some(previous), Some(next)) => {
+                    previous.map(f32::to_bits) == next.map(f32::to_bits)
+                }
+                (None, None) => true,
+                _ => false,
+            }
     }
 
     pub(super) fn copy_into(&self, snapshot: &mut GraphicsSnapshot) -> &BTreeSet<MaterialId> {

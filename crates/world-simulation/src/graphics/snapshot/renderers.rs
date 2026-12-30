@@ -57,8 +57,7 @@ struct Dirty {
 #[derive(Clone, Default)]
 struct RendererDependencies {
     by_object: FxHashMap<ObjectHandle, Vec<ComponentHandle>>,
-    /// The captured canvas leaves. A leaf's view reads its whole canvas, so every refresh after
-    /// a change re-reads all of them.
+    /// All captured canvas leaves, including ones without a representable view.
     canvas: FxHashSet<ComponentHandle>,
 }
 
@@ -120,9 +119,11 @@ impl RendererDependencies {
     }
 
     /// The renderers a placement, rect or render change may have altered.
-    fn dirty(&self, changes: &[PresentationChange]) -> Dirty {
+    fn dirty(&self, changes: &[PresentationChange], revisions_changed: bool) -> Dirty {
         let mut dirty = Dirty::default();
+        let mut invalidate_canvas = revisions_changed;
         for change in changes {
+            invalidate_canvas |= change.deleted || change.kind != PresentationKind::Transform;
             let restyle = match change.kind {
                 PresentationKind::Transform | PresentationKind::Rect => false,
                 PresentationKind::Render => true,
@@ -135,6 +136,12 @@ impl RendererDependencies {
             if restyle {
                 dirty.restyled.extend(handles);
             }
+        }
+        // Every captured leaf is linked to its object and all its ancestors. Only an
+        // independent transform can leave the whole canvas untouched after an edit.
+        if !self.canvas.is_empty() && (invalidate_canvas || !self.canvas.is_disjoint(&dirty.stale))
+        {
+            dirty.stale.extend(&self.canvas);
         }
         dirty
     }
@@ -259,15 +266,19 @@ impl RetainedRenderers {
         self.handles = None;
     }
 
-    /// The held renderers whose view a merge must read again: those a placement, rect or render
-    /// change may alter, those under an object a hierarchy, activity or enabled change names, and
-    /// after any change every canvas leaf.
+    fn dirty(&self, world: &World, changes: &[PresentationChange]) -> Dirty {
+        let revisions_changed = !self.dependencies.canvas.is_empty()
+            && self.revisions != RendererRevisions::read(world);
+        self.dependencies.dirty(changes, revisions_changed)
+    }
+
+    /// The same entries as a refresh, plus renderers under objects named by layout edits.
     fn merge_stale(
         &self,
         world: &World,
         changes: &[PresentationChange],
     ) -> FxHashSet<ComponentHandle> {
-        let mut stale = self.dependencies.dirty(changes).stale;
+        let mut stale = self.dirty(world, changes).stale;
         for change in changes {
             if matches!(
                 change.kind,
@@ -278,9 +289,6 @@ impl RetainedRenderers {
             {
                 stale.extend(handles);
             }
-        }
-        if !changes.is_empty() || self.revisions != RendererRevisions::read(world) {
-            stale.extend(&self.dependencies.canvas);
         }
         stale
     }
@@ -321,8 +329,7 @@ impl RetainedRenderers {
     }
 
     /// Whether the table can serve this take by re-reading entries. The captured sets must be the
-    /// same lists. A canvas leaf's view reads its whole canvas, so a refresh after any change
-    /// re-reads every captured leaf (see [`Self::refresh`]).
+    /// same lists. Canvas dependencies are checked by [`RendererDependencies::dirty`].
     ///
     /// Otherwise a view reads its renderer's description, its object's layer, its placement and
     /// its materials. A change to the description or layer records a render change on the
@@ -360,10 +367,7 @@ impl RetainedRenderers {
         world: &mut World,
         changes: &[PresentationChange],
     ) -> Result<bool, WorldError> {
-        let mut dirty = self.dependencies.dirty(changes);
-        if !changes.is_empty() || self.revisions != RendererRevisions::read(world) {
-            dirty.stale.extend(&self.dependencies.canvas);
-        }
+        let dirty = self.dirty(world, changes);
         let mut reader = RendererBuilder::new(0);
         let mut materials_changed = false;
         for &handle in &dirty.stale {

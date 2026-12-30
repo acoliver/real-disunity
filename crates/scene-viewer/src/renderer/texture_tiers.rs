@@ -40,10 +40,8 @@ impl TextureTiers {
         planned: u64,
     ) -> Option<TierChoice> {
         let memory = census.capacity();
-        let held = census.capacity().map_or(0, |capacity| {
-            capacity.saturating_sub(census.free().unwrap_or(0))
-        });
-        self.prepare(prepared, memory, u128::from(held), planned)
+        let held = census.held_bytes();
+        self.prepare(prepared, memory, held, planned)
     }
 
     fn prepare(

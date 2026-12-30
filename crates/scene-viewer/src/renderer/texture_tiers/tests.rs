@@ -134,6 +134,61 @@ fn a_reservation_lowers_the_chosen_tier() {
 }
 
 #[test]
+fn unknown_capacity_keeps_the_authored_chain_and_counts_live_reserved_and_planned_bytes() {
+    let census = MemoryCensus::new();
+    let _live = census.track_owned(ResourceClass::Mesh, "live", 1_000);
+    let reservation = census
+        .reserve(ResourceClass::ShadowMap, "reserved", 2_000)
+        .unwrap();
+    let mut source = prepared(&[0]);
+    let planned = planned_bytes(&source, &wgpu::Limits::default(), None, 3_000);
+    let fixed = source.texture_bytes_where(|handle| handle != TextureHandle::from_raw(0));
+
+    let choice = tiers()
+        .apply_to_census(&mut source, &census, planned)
+        .unwrap();
+
+    assert_eq!(choice.dropped_levels, 0);
+    assert_eq!(choice.kept_bytes, choice.authored_bytes);
+    assert_eq!(choice.other_bytes, 1_000 + 2_000 + fixed + planned);
+    drop(reservation);
+    let released = tiers()
+        .apply_to_census(&mut source, &census, planned)
+        .unwrap();
+    assert_eq!(released.other_bytes, 1_000 + fixed + planned);
+}
+
+#[test]
+fn reducing_capacity_below_held_bytes_refuses_until_the_live_hold_is_released() {
+    let census = MemoryCensus::new();
+    let mut source = prepared(&[0]);
+    let planned = planned_bytes(&source, &wgpu::Limits::default(), None, 0);
+    let fixed = source.texture_bytes_where(|handle| handle != TextureHandle::from_raw(0));
+    let capacity = planned + fixed + 2_000;
+    census.set_capacity(capacity + 1);
+    let held = census.track_owned(ResourceClass::Mesh, "held", capacity);
+    let _reservation = census
+        .reserve(ResourceClass::ShadowMap, "reserved", 1)
+        .unwrap();
+    census.set_capacity(capacity);
+
+    let refused = tiers()
+        .apply_to_census(&mut source, &census, planned)
+        .unwrap();
+    assert!(!refused.fits);
+    assert_eq!(census.free(), Some(0));
+    assert_eq!(refused.other_bytes, capacity + 1 + planned + fixed);
+
+    drop(held);
+    let choice = tiers()
+        .apply_to_census(&mut prepared(&[0]), &census, planned)
+        .unwrap();
+    assert!(choice.fits);
+    assert_eq!(choice.other_bytes, 1 + planned + fixed);
+    assert_eq!(choice.dropped_levels, 2);
+}
+
+#[test]
 fn cross_class_resident_total_above_u64_max_cannot_fit_a_texture_tier() {
     let census = MemoryCensus::new();
     let _texture = census.track_owned(ResourceClass::Texture, "held", u64::MAX);

@@ -517,14 +517,14 @@ smallest count that fits the budget. Each texture retains a base of at least
 directly, without resampling. If the maximum reduction still exceeds the budget,
 the maximum is used and the reported choice has `fits: false`.
 
-The chooser counts live and reserved device memory, incoming fixed textures,
-meshes, environment storage, terrain layer sources, the terrain page pool and
-the shadow depth map. Scene replacement also counts the new renderer's GPU
-allocations, including readback buffers. Host capture images, the padded CPU
-read and the recipe pool count toward the presentation cap only. The census
-includes previous textures until retirement and storage game passes already
-hold. The estimate excludes future game pass allocations and driver overhead.
-It sums bytes in `u128`; a total above `u64::MAX` cannot fit.
+The chooser counts all live and reserved bytes, even when they exceed capacity. Without a
+capacity it still reports those bytes and keeps the authored chains. Live storage includes
+previous textures until retirement and allocations game passes already hold. The chooser adds
+incoming fixed textures, meshes, environment storage, terrain layer sources, the terrain page pool
+and shadow depth. Replacement adds the new renderer's GPU allocations, including readback buffers.
+Host capture images, padded CPU reads and the recipe pool count only toward the presentation cap.
+The estimate excludes future game pass allocations and driver overhead. It sums in `u128`;
+a total above `u64::MAX` cannot fit a known budget.
 
 With a policy enabled, retained texture replacements and appends containing
 textures prepare a complete replacement scene, so the global tier and its byte
@@ -681,9 +681,9 @@ latest `RetainedFrameStatistics`. It is absent before the first ordinary
 submission and replaced before each `Presented` or `RenderedOffscreen` callback. A snapshot identifies
 its renderer submission frame and published accepted scene generation. Frame IDs
 share the capture/timing sequence; capture-only subframes can leave gaps between
-ordinary snapshots. `resident_bytes` is the device's GPU memory census at submission, by resource class
-(textures, meshes, instances, shadow maps and the rest); classes the engine does not count
-yet read zero. Individual class counts are `u64`, and `total()` sums them as `u128`.
+ordinary snapshots. `resident_bytes` reports live GPU bytes at submission. Untracked classes read
+zero. Individual class and owner reports saturate at `u64::MAX`. `total()` sums the full `u128`
+class counts before that limit applies. The snapshot excludes outstanding reservations.
 `upload_staging` counts the device's reusable upload staging since startup:
 chunks created and held, uploads and uploaded bytes. Steady frames reuse chunks, so
 `chunks_created` stops growing once the frames in flight have settled. Polling, capture-only work and queued

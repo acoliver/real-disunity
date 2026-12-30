@@ -27,7 +27,7 @@ fn startup_admission_counts_only_gpu_bytes_after_budget_validation() {
         settings.clone(),
         AllocationBudget(required),
         None,
-        |settings| allocate(&context, settings, Carried::default()),
+        |settings, carried| allocate(&context, settings, carried),
     )
     .unwrap();
     assert_eq!(census.snapshot().total(), 768);
@@ -55,7 +55,7 @@ fn assert_short_device_is_typed_and_releases(
         settings.clone(),
         AllocationBudget(required),
         None,
-        |_| panic!("device preflight must precede allocation"),
+        |_, _| panic!("device preflight must precede allocation"),
     );
     assert_eq!(
         result.err(),
@@ -85,7 +85,7 @@ fn assert_budget_failure_precedes_device_failure(
         settings,
         AllocationBudget(short_budget),
         None,
-        |_| panic!("budget preflight must precede device admission"),
+        |_, _| panic!("budget preflight must precede device admission"),
     );
     assert_eq!(
         result.err(),
@@ -236,8 +236,8 @@ fn initial_allocation_reports_loss_before_success_or_validation_failure() {
             settings,
             AllocationBudget(4096),
             None,
-            |settings| {
-                let renderer = allocate(&context, settings, Carried::default());
+            |settings, carried| {
+                let renderer = allocate(&context, settings, carried);
                 context
                     .submission()
                     .report_device_loss("injected allocation loss".into());
@@ -287,10 +287,10 @@ fn required_timing_preserves_marker_memory_refusal_and_releases_failed_inventory
         settings.clone(),
         AllocationBudget(required),
         None,
-        |settings| {
+        |settings, carried| {
             // Admission has succeeded. Leave only the last marker one byte short.
             competing = Some(census.reserve(ResourceClass::Staging, "peer", 1).unwrap());
-            allocate(&context, settings, Carried::default())
+            allocate(&context, settings, carried)
         },
     );
     let expected = MemoryRefusal {
@@ -329,7 +329,7 @@ fn assert_timing_preflight(context: &GpuContext, settings: &RendererConfiguratio
         settings.clone(),
         AllocationBudget(required),
         None,
-        |_| panic!("preflight must reject before allocation"),
+        |_, _| panic!("preflight must reject before allocation"),
     );
     assert_eq!(
         result.err(),

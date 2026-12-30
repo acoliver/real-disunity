@@ -14,14 +14,13 @@ use super::shadows::FrameShadows;
 use super::snapshots::FrameSnapshotHandle;
 use super::snapshots::SnapshotReads;
 use super::targets::GameTargets;
-use super::targets::{RouteViews, TargetStore};
+use super::targets::{RouteViews, TargetPlan, TargetStore};
 use super::targets::{TargetDeclaration, TargetLifetime};
 use super::terrain::FrameTerrainHandle;
 use crate::compositor::FrameRenderer;
 use crate::device::GpuContext;
 use std::any::{Any, TypeId};
 use std::sync::Arc;
-use worldrunner_render_gpu::configuration::AllocationSet;
 use worldrunner_render_post::BuildContext;
 use worldrunner_render_post::DrawContext;
 use worldrunner_render_post::FeatureDeclaration;
@@ -354,25 +353,13 @@ impl GamePasses {
             .collect()
     }
 
-    /// The storage the declared targets add to a renderer's allocation inventory, given the
-    /// store of the generation the renderer replaces, if any: a backing that generation keeps is
-    /// not new storage. A declaration naming a route target adds nothing: the route allocates
-    /// that texture under its own owner, and the game store borrows it.
-    pub(crate) fn allocations(
+    pub(crate) fn target_plan(
         &self,
         frame: &FrameConfig,
         previous: Option<&TargetStore>,
         borrowed: &[&'static str],
-    ) -> AllocationSet {
-        let mut set = AllocationSet::default();
-        TargetStore::allocate(
-            &mut set,
-            previous,
-            &self.declarations(frame),
-            frame.size,
-            borrowed,
-        );
-        set
+    ) -> TargetPlan {
+        TargetPlan::new(previous, self.declarations(frame), frame.size, borrowed)
     }
 
     /// The route targets the inventory borrows. A matching name is one resource, so its game
@@ -434,16 +421,35 @@ impl GamePasses {
         Ok(())
     }
 
-    /// Makes the declared targets of a new generation from `previous`, the store of the
-    /// generation `renderer` replaces, and registers every factory's feature on `renderer`. This
-    /// runs for each renderer generation, so a replacement registers again. Nothing of the live
-    /// generation is touched: the new store becomes the renderer's own, and the caller's, only
-    /// when the whole generation is built.
+    #[cfg(test)]
     pub(crate) fn install(
         &self,
         renderer: &mut FrameRenderer,
         context: &GpuContext,
         previous: Option<&TargetStore>,
+    ) -> Result<(), PostError> {
+        let frame = renderer.targets().config();
+        let borrowed = self.route_targets(
+            &frame,
+            renderer
+                .game
+                .route
+                .as_ref()
+                .map_or(&[], |route| route.targets()),
+        )?;
+        self.install_plan(
+            renderer,
+            context,
+            self.target_plan(&frame, previous, &borrowed),
+        )
+    }
+
+    /// Install the admitted targets privately. A failed factory leaves the live store intact.
+    pub(crate) fn install_plan(
+        &self,
+        renderer: &mut FrameRenderer,
+        context: &GpuContext,
+        plan: TargetPlan,
     ) -> Result<(), PostError> {
         if renderer.game.scene.is_none() {
             renderer.game.scene = self.scene_instance().map(|instance| instance.0);
@@ -452,28 +458,12 @@ impl GamePasses {
             return Ok(());
         }
         renderer.game.replaces = self.stock_replacement();
-        let frame = renderer.targets().config();
-        let declarations = self.declarations(&frame);
-        // A declaration naming a route target borrows the route's texture instead of
-        // allocating a second one. The route lives on the scene, which the renderer does
-        // not own, so the inventory borrows from the route the caller registered on the
-        // scene before installing; without one, every declaration allocates as before.
-        let route = renderer.game.route.clone();
-        let borrowed: Vec<&'static str> = if let Some(route) = &route {
-            self.route_targets(&frame, route.targets())?
-        } else {
-            Vec::new()
-        };
-        let source: Option<RouteViews> =
-            route.map(|route| RouteViews::new(move |name: &str| route.view(name)));
-        let store = Arc::new(TargetStore::build_with_route(
-            context.device(),
-            previous,
-            &declarations,
-            frame.size,
-            &borrowed,
-            source.as_ref(),
-        ));
+        let source = renderer
+            .game
+            .route
+            .clone()
+            .map(|route| RouteViews::new(move |name: &str| route.view(name)));
+        let store = Arc::new(plan.build(context.device(), source.as_ref()));
         let engine = EngineConstants::new(context.device(), context.submission());
         renderer.game.engine = Some(engine.clone());
         let shared = SharedTextures::default();

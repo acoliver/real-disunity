@@ -103,7 +103,17 @@ impl ChangedInputs {
             render.ui_targets = targets;
         }
         if let Some(generation) = self.first_drawable {
-            render.first_drawable_generation = Some(generation);
+            // An earlier frame may have returned the rejection before this request arrived.
+            let ready = &render.readiness;
+            if generation == ready.published
+                || ready.queue.iter().any(|p| p.generation == generation)
+            {
+                render.first_drawable_generation = Some(generation);
+            } else {
+                render
+                    .first_drawable_events
+                    .push(generation, SUPERSEDED_DRAWABLE);
+            }
         }
         if let Some(frames) = self.light_diagnostics {
             render.light_diagnostics.request(frames);

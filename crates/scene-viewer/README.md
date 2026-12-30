@@ -645,10 +645,10 @@ UI overlay, and withdraws the offered `GameScreen`. The replacement camera start
 
 ### First native drawable readback
 
-In `RetainedDriver::update`, queue the replacement, read `host.accepted_generation()`,
-and call `host.request_first_presented_drawable(generation)` before returning. The
-request arms that exact queued generation, including a replacement still preparing.
-The host allows one outstanding request through submission and pixel mapping.
+After queuing a replacement in `RetainedDriver::update`, pass `host.accepted_generation()` to
+`host.request_first_presented_drawable` while that generation is queued. Only one request may be
+outstanding through submission and mapping. If rejection reaches the renderer before the request,
+the host reports `Failed(Superseded)` once. The next replacement can then request its own drawable.
 
 `RetainedEvent::FirstPresentedDrawable` returns the requested generation and an
 outcome. On success, `frame` uses the ordinary frame statistics sequence and `image`

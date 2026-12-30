@@ -119,6 +119,12 @@ impl MeshDrawMemory {
         Arc::clone(&self.empty_draw)
     }
 
+    /// Only draws issued this update can reuse their lists and layers next time.
+    pub(super) fn truncate(&mut self, draw_count: usize) {
+        self.lists.truncate(draw_count);
+        self.drawn.truncate(draw_count);
+    }
+
     fn take(&mut self, number: usize) -> Option<Drawn> {
         self.drawn.get_mut(number).and_then(Option::take)
     }

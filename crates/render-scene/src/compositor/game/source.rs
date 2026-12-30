@@ -93,30 +93,30 @@ impl GameFramePlan {
             if expected != found {
                 return Err(draw_entry_mismatch(
                     ordinal,
-                    expected.to_string(),
-                    found.to_string(),
+                    &expected.to_string(),
+                    &found.to_string(),
                 ));
             }
         }
         if declared.len() > actual.len() {
             return Err(draw_entry_mismatch(
                 actual.len(),
-                declared[actual.len()].to_string(),
-                "missing".to_owned(),
+                &declared[actual.len()].to_string(),
+                "missing",
             ));
         }
         if actual.len() > declared.len() {
             return Err(draw_entry_mismatch(
                 declared.len(),
-                "missing".to_owned(),
-                actual[declared.len()].to_string(),
+                "missing",
+                &actual[declared.len()].to_string(),
             ));
         }
         Ok(())
     }
 }
 
-fn draw_entry_mismatch(ordinal: usize, expected: String, actual: String) -> FrameError {
+fn draw_entry_mismatch(ordinal: usize, expected: &str, actual: &str) -> FrameError {
     FrameError::FeaturePreparation {
         feature: "game pass source",
         reason: format!("draw entry ordinal {ordinal}: expected {expected}, actual {actual}"),

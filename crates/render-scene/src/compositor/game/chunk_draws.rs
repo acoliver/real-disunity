@@ -170,7 +170,7 @@ impl GameChunkDraws {
             .resolve(&self.resources, imports)
             .map_err(|error| refusal(self.name, entry, &error.to_string()))?;
         let (ready, kept) = self.finish_chunks(
-            ChunkPrepare {
+            &ChunkPrepare {
                 context,
                 entry,
                 state,
@@ -249,7 +249,7 @@ impl GameChunkDraws {
 
     fn finish_chunks(
         &self,
-        input: ChunkPrepare<'_, '_>,
+        input: &ChunkPrepare<'_, '_>,
         indexed: Vec<ChunkWork>,
     ) -> Result<(Vec<ReadyDraw>, ChunkCache), FrameError> {
         let ChunkPrepare {
@@ -258,7 +258,7 @@ impl GameChunkDraws {
             state,
             target,
             group,
-        } = input;
+        } = *input;
         let mut ready = Vec::with_capacity(indexed.len());
         let mut next = ChunkCache::default();
         for work in indexed {
@@ -272,7 +272,7 @@ impl GameChunkDraws {
                     let draw = if let Some(draw) = next.draws.get(&buffers) {
                         Arc::clone(draw)
                     } else {
-                        Arc::new(self.prepare_chunk(target, state, vertices, geometry)?)
+                        Arc::new(self.prepare_chunk(target, state, &vertices, &geometry)?)
                     };
                     (buffers, draw)
                 }
@@ -293,8 +293,8 @@ impl GameChunkDraws {
         &self,
         target: &PassTarget,
         state: &RenderState,
-        vertices: ImportedVertexInput,
-        geometry: ImportedGeometry,
+        vertices: &ImportedVertexInput,
+        geometry: &ImportedGeometry,
     ) -> Result<PreparedProgramDraw, FrameError> {
         let signature = target
             .signature()
@@ -306,12 +306,12 @@ impl GameChunkDraws {
                 &ImportedDraw {
                     program: &self.program,
                     state,
-                    vertex_inputs: std::slice::from_ref(&vertices),
+                    vertex_inputs: std::slice::from_ref(vertices),
                     bindings: &[],
                     imports: &[],
                     sets: &[],
                     topology: wgpu::PrimitiveTopology::TriangleList,
-                    geometry: &geometry,
+                    geometry,
                     instances: 0..1,
                     owners: &[],
                 },

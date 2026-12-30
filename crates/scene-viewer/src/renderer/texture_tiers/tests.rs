@@ -358,3 +358,87 @@ fn frame_statistics_follow_the_committed_texture_generation() {
     assert_eq!(choice.saved_bytes(), 0);
     run.shutdown().unwrap();
 }
+
+fn cube_scene(preparing: bool) -> PreparedScene {
+    use worldrunner_render_plan::{SceneResources, SceneSpecularCube, SceneSpecularPreparation};
+
+    let base = prepared(&[]);
+    let source =
+        SceneSpecularCube::rgba16_float(4, 3, vec![0; (16 + 4 + 1) * 8 * 6].into()).unwrap();
+    let cube = if preparing {
+        source
+            .with_preparation(SceneSpecularPreparation {
+                convention: worldrunner_render_plan::SceneSpecularConvention::default(),
+                cube_size: 4,
+                mip_count: 3,
+                samples: 8,
+                source_lod_tail: 1,
+            })
+            .unwrap()
+    } else {
+        source
+    };
+    let mut textures = base.scene().resources().textures().to_vec();
+    textures.push(SceneTexture::SpecularCube(cube));
+    let resources =
+        SceneResources::new(textures, base.scene().resources().materials().to_vec()).unwrap();
+    let scene = base
+        .scene()
+        .with_resources(
+            resources,
+            base.scene().geometry().clone(),
+            base.scene().effects().cloned(),
+        )
+        .unwrap()
+        .with_reducible_textures(vec![TextureHandle::from_raw(0)])
+        .unwrap();
+    PreparedScene::new(&scene).unwrap()
+}
+
+fn assert_environment_cube_budget(preparing: bool) {
+    let limits = wgpu::Limits::default();
+    let mut source = cube_scene(preparing);
+    let resident = source
+        .resident_allocations()
+        .merged()
+        .gpu_bytes(&limits)
+        .unwrap();
+    let transient =
+        worldrunner_render_scene::draw::source_environment::transient_allocations(source.scene())
+            .unwrap()
+            .gpu_bytes(&limits)
+            .unwrap();
+    // The presentation reserves the resident inventory and preparation together.
+    let capacity = resident + transient;
+    let expected_other = capacity - 21_844;
+    let planned = planned_bytes(&source, &limits, None, 0);
+    let census = MemoryCensus::new();
+    census.set_capacity(capacity);
+    let exact = tiers()
+        .apply_to_census(&mut source, &census, planned)
+        .unwrap();
+    census.set_capacity(capacity - 1);
+    let short = tiers()
+        .apply_to_census(&mut cube_scene(preparing), &census, planned)
+        .unwrap();
+    assert_eq!(
+        (exact.other_bytes, exact.dropped_levels),
+        (expected_other, 0)
+    );
+    assert_eq!(
+        (short.other_bytes, short.dropped_levels),
+        (expected_other, 1)
+    );
+    assert!(exact.fits && short.fits);
+    assert_eq!((exact.kept_bytes, short.kept_bytes), (21_844, 5_460));
+}
+
+#[test]
+fn prefiltered_specular_cube_counts_its_six_face_output_once_for_tiering() {
+    assert_environment_cube_budget(false);
+}
+
+#[test]
+fn runtime_filtered_specular_cube_counts_gpu_preparation_without_cpu_staging() {
+    assert_environment_cube_budget(true);
+}

@@ -131,31 +131,31 @@ fn leading(world: &World, buffer: ComputeBufferId) -> Vec<f32> {
         .collect()
 }
 
-/// Runs one flush that scales `input` elements into the result. Returns the staged readbacks
-/// and the result.
-fn scaled(input: u32) -> ([usize; 2], Vec<f32>) {
+/// Checks the scaled result and staged bytes before returning the submission count.
+fn scaled(input: u32) -> u64 {
     let directory = tempfile::tempdir().unwrap();
     let mut host = host_with_kernels(directory.path());
     let (mut world, shader, source, result) = setup(input);
     scale(&mut world, shader, (source, result));
 
+    let before = host.authority().submitted_serial();
     let outcome = flush(&mut host, &mut world);
+    let submitted = host.authority().submitted_serial() - before;
 
     assert!(failures(&outcome).is_empty(), "{:?}", failures(&outcome));
-    (host.game_buffer_readbacks(), leading(&world, result))
+    assert_eq!(leading(&world, result), [2.0, 4.0, 6.0, 8.0]);
+    assert_eq!(
+        host.game_buffer_readbacks(),
+        [1, 4 * RESULT as usize],
+        "an input of {input} elements stays on the GPU"
+    );
+    submitted
 }
 
 #[test]
 fn a_flush_stages_only_the_buffer_the_kernel_writes_whatever_the_size_of_its_read_only_input() {
-    for input in [INPUT, 4 * INPUT] {
-        let (staged, result) = scaled(input);
-        assert_eq!(result, [2.0, 4.0, 6.0, 8.0]);
-        assert_eq!(
-            staged,
-            [1, 4 * RESULT as usize],
-            "an input of {input} elements stays on the GPU"
-        );
-    }
+    let submitted = [INPUT, 4 * INPUT].map(scaled);
+    assert_eq!(submitted, [1, 1], "the dispatch includes its readback");
 }
 
 #[test]
@@ -179,7 +179,7 @@ fn a_read_only_input_is_not_uploaded_again_by_the_next_flush() {
 
 #[test]
 fn a_buffer_one_dispatch_reads_and_another_writes_comes_back_in_either_order() {
-    for bump_first in [false, true] {
+    let submitted = [false, true].map(|bump_first| {
         let directory = tempfile::tempdir().unwrap();
         let mut host = host_with_kernels(directory.path());
         let (mut world, shader, source, result) = setup(INPUT);
@@ -191,7 +191,9 @@ fn a_buffer_one_dispatch_reads_and_another_writes_comes_back_in_either_order() {
             bump(&mut world, shader, source);
         }
 
+        let before = host.authority().submitted_serial();
         let outcome = flush(&mut host, &mut world);
+        let serial_delta = host.authority().submitted_serial() - before;
 
         assert!(failures(&outcome).is_empty(), "{:?}", failures(&outcome));
         assert_eq!(
@@ -206,5 +208,7 @@ fn a_buffer_one_dispatch_reads_and_another_writes_comes_back_in_either_order() {
         };
         assert_eq!(leading(&world, result), expected, "{bump_first}");
         assert_eq!(host.game_buffer_readbacks()[0], 2, "{bump_first}");
-    }
+        serial_delta
+    });
+    assert_eq!(submitted, [2, 2], "the last dispatch includes both copies");
 }

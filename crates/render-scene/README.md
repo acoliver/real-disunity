@@ -234,12 +234,12 @@ still exceeds the budget, that maximum is used and `TierChoice::fits` is false.
 
 `TierChoice` reports dropped levels, eligible authored/kept bytes, the budget
 and the `other_resident` bytes it counted; `saved_bytes()` is the authored/kept
-difference. `PreparedScene::resident_bytes_besides_textures` gives a caller the
-bytes a scene allocates besides its material textures (meshes, skin palette,
-environment storage and preparation, terrain layer sources, the terrain page
-pool's budget and the scene's declared program storage), and
-`DirectionalShadowSettings::depth_map_bytes` the shadow depth map, so both can be
-counted before upload. Byte estimates use the census arithmetic,
+difference. `PreparedScene::resident_bytes_besides_textures` estimates meshes, skin palette,
+environment storage and preparation, terrain and declared program storage before upload.
+The terrain page budget includes the layered source shared with terrain drawing. The estimate
+counts the larger of that budget and the source itself, so disabling pages or setting a low
+budget still accounts for the source. Add `DirectionalShadowSettings::depth_map_bytes`
+for the shadow depth map. Byte estimates use the census arithmetic,
 including all cube faces and block-compressed mip levels. Allocations absent from
 `other_resident` and driver overhead remain outside this estimate.
 

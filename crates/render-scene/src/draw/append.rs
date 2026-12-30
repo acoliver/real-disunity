@@ -189,14 +189,19 @@ impl PreparedScene {
             .map_err(|_| "environment preparation allocations")?;
         set.extend(self.scene_allocations());
         set.extend(mesh_storage(&self.meshes));
-        if let Some(source) = self.terrain.as_ref().and_then(|t| t.layered.as_ref()) {
-            set.extend(source.allocations());
-        }
-        let pages = self
+        let mut pages = self
             .scene
             .terrain()
             .and_then(worldrunner_render_plan::SceneTerrain::page_policy)
             .map_or(0, worldrunner_render_plan::TerrainPagePolicy::budget_bytes);
+        if let Some(source) = self.terrain.as_ref().and_then(|t| t.layered.as_ref()) {
+            let allocations = source.allocations();
+            // The pool shares the draw source. Only its remaining budget adds to the upload.
+            if pages != 0 {
+                pages = pages.saturating_sub(allocations.validate(limits)?);
+            }
+            set.extend(allocations);
+        }
         Ok(set.validate(limits)?.saturating_add(pages))
     }
 

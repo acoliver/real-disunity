@@ -48,6 +48,7 @@ pub(crate) mod stock;
 #[doc(hidden)]
 pub mod texture_validation_test_support;
 mod transfers;
+pub(crate) use transfers::physical_extent;
 pub mod unused;
 mod validation;
 

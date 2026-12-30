@@ -1,4 +1,5 @@
 //! Real draws that exercise the prepared-draw texture admission boundary.
+use super::common::FixedPassSourceExt;
 use super::common::{array_binding, texture_binding};
 use super::fixture::{self, Rig};
 use std::ops::Range;
@@ -124,7 +125,7 @@ impl GameFeatureFactory for AdmissionGame {
             cached_views: Vec::new(),
             reader_occurrence: reader_occurrence(&lending),
         };
-        Ok(build.draw_feature(specs, move |context| frame.prepare(context)))
+        Ok(build.fixed_game_pass_source(specs, move |context| frame.prepare(context)))
     }
 }
 

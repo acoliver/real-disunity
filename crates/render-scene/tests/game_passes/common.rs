@@ -134,3 +134,87 @@ pub fn program_error(game: &'static str, error: &ProgramError) -> FrameError {
         reason: error.to_string(),
     }
 }
+
+pub trait FixedPassSourceExt {
+    fn fixed_game_pass_source<F>(
+        &self,
+        specs: Vec<worldrunner_render_scene::compositor::GamePassSpec>,
+        prepare: F,
+    ) -> Box<dyn worldrunner_render_post::FrameFeature>
+    where
+        F: FnMut(
+                &mut worldrunner_render_post::PrepareContext<'_>,
+            ) -> Result<
+                Vec<worldrunner_render_scene::compositor::ReadyDraw>,
+                worldrunner_render_post::FrameError,
+            > + Send
+            + 'static;
+}
+
+impl FixedPassSourceExt for worldrunner_render_scene::compositor::GameBuild<'_> {
+    fn fixed_game_pass_source<F>(
+        &self,
+        specs: Vec<worldrunner_render_scene::compositor::GamePassSpec>,
+        prepare: F,
+    ) -> Box<dyn worldrunner_render_post::FrameFeature>
+    where
+        F: FnMut(
+                &mut worldrunner_render_post::PrepareContext<'_>,
+            ) -> Result<
+                Vec<worldrunner_render_scene::compositor::ReadyDraw>,
+                worldrunner_render_post::FrameError,
+            > + Send
+            + 'static,
+    {
+        self.game_pass_source(FixedPassSource { specs, prepare })
+    }
+}
+
+struct FixedPassSource<F> {
+    specs: Vec<worldrunner_render_scene::compositor::GamePassSpec>,
+    prepare: F,
+}
+
+impl<F> worldrunner_render_scene::compositor::GamePassSource for FixedPassSource<F>
+where
+    F: FnMut(
+            &mut worldrunner_render_post::PrepareContext<'_>,
+        ) -> Result<
+            Vec<worldrunner_render_scene::compositor::ReadyDraw>,
+            worldrunner_render_post::FrameError,
+        > + Send
+        + 'static,
+{
+    fn plan(
+        &mut self,
+        _: &worldrunner_render_scene::compositor::GamePlanView<'_>,
+    ) -> Result<
+        worldrunner_render_scene::compositor::GameFramePlan,
+        worldrunner_render_post::FrameError,
+    > {
+        Ok(worldrunner_render_scene::compositor::GameFramePlan {
+            passes: self
+                .specs
+                .iter()
+                .cloned()
+                .map(
+                    |spec| worldrunner_render_scene::compositor::GamePlannedPass::Draw {
+                        spec,
+                        allow_empty: false,
+                    },
+                )
+                .collect(),
+            ..Default::default()
+        })
+    }
+
+    fn prepare(
+        &mut self,
+        context: &mut worldrunner_render_post::PrepareContext<'_>,
+    ) -> Result<
+        Vec<worldrunner_render_scene::compositor::ReadyDraw>,
+        worldrunner_render_post::FrameError,
+    > {
+        (self.prepare)(context)
+    }
+}

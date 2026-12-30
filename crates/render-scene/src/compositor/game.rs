@@ -197,7 +197,7 @@ pub use targets::TargetBackingId;
 pub use targets::TargetDeclaration;
 pub use targets::TargetExtent;
 pub use targets::TargetLifetime;
-pub(crate) use targets::TargetStore;
+pub(crate) use targets::{TargetPlan, TargetStore};
 pub use terrain::FrameTerrainError;
 pub use terrain::FrameTerrainHandle;
 #[cfg(test)]

@@ -174,6 +174,90 @@ fn repeated_mesh_draws_each_keep_their_list_arc() {
     storage.recycle(second.frame, second.placements);
 }
 
+fn payload_block(value: f32) -> ShaderProperties {
+    let mut block = ShaderProperties::default();
+    block
+        .set(PropertyValue::VectorArray(
+            "_Payload".into(),
+            vec![[value; 4]; 512],
+        ))
+        .unwrap();
+    block
+}
+
+fn payload_snapshot() -> GraphicsSnapshot {
+    with_work(|world, material| {
+        for value in [1.0, 2.0] {
+            draw(
+                world,
+                Mat4::IDENTITY,
+                material,
+                (0, 0),
+                Some(payload_block(value)),
+                1,
+            );
+        }
+    })
+    .0
+}
+
+#[test]
+fn unused_mesh_draw_slots_release_payload_after_shrink_and_empty_frames() {
+    use worldrunner_render_program::properties::PropertyValue as MappedValue;
+
+    let mut current = payload_snapshot();
+    let mut storage = FrameStorage::default();
+    let head = ids::mesh_draw_renderer(0);
+    let tail = ids::mesh_draw_renderer(1);
+    let live = step(&mut storage, &current);
+    let removed = Arc::downgrade(&live.frame.renderers[&tail].block);
+    assert!(matches!(
+        current.work.make_mut().pop(),
+        Some(OffscreenWork::DrawMesh { .. })
+    ));
+    let short = step(&mut storage, &current);
+    assert!(!short.frame.renderers.contains_key(&tail));
+    assert_eq!(
+        live.frame.renderers[&tail].block.values.get("_Payload"),
+        Some(&MappedValue::VectorArray(vec![[2.0; 4]; 512]))
+    );
+    let reused = Arc::ptr_eq(
+        &live.frame.renderers[&head].block,
+        &short.frame.renderers[&head].block,
+    );
+    drop(live);
+    let after_shrink = removed.strong_count();
+
+    let remaining = Arc::downgrade(&short.frame.renderers[&head].block);
+    let work = current.work.make_mut().pop().unwrap();
+    let empty = step(&mut storage, &current);
+    assert!(draw_lists(&empty).is_empty());
+    assert!(!empty.frame.renderers.contains_key(&head));
+    assert_eq!(
+        short.frame.renderers[&head].block.values.get("_Payload"),
+        Some(&MappedValue::VectorArray(vec![[1.0; 4]; 512]))
+    );
+    drop(short);
+    let after_empty = (remaining.strong_count(), removed.strong_count());
+
+    current.work.make_mut().push(work);
+    let restored = step(&mut storage, &current);
+    let warm = step(&mut storage, &current);
+    assert!(Arc::ptr_eq(
+        &restored.frame.renderers[&head].block,
+        &warm.frame.renderers[&head].block
+    ));
+    assert!(Arc::ptr_eq(
+        &draw_lists(&restored)[0],
+        &draw_lists(&warm)[0]
+    ));
+    assert_eq!(
+        (reused, after_shrink, after_empty),
+        (true, 0, (0, 0)),
+        "active block reuse, removed owners after shrink, head and tail owners after empty"
+    );
+}
+
 #[test]
 fn moved_matrix_returns_new_list_equal_to_cold() {
     let (current, _) = basic_snapshot();

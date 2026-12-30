@@ -233,14 +233,48 @@ impl RetainedRenderers {
     /// reusing every other held view. It equals a full read: a view depends only on what the
     /// ledger names (see [`Self::refusal`]), and the canvas leaves are re-read whole.
     fn merge(
-        self,
+        mut self,
         world: &mut World,
         handles: &[RenderSet],
         changes: &[PresentationChange],
     ) -> Result<Self, WorldError> {
+        if changes.is_empty()
+            && self.revisions == RendererRevisions::read(world)
+            && let Some(sets) = self.remap_sets(handles)
+        {
+            self.views.sets = sets.into();
+            self.handles = Some(handles.to_vec());
+            return Ok(self);
+        }
         let stale = self.merge_stale(world, changes);
         let builder = self.read_over(world, handles, Some(&stale))?;
         Ok(Self::from_builder(world, handles, builder, false))
+    }
+
+    /// Keep the view table only if the new sets visit every old handle in first-seen order.
+    /// A captured handle without a view still needs the normal merge to check it again.
+    fn remap_sets(&self, handles: &[RenderSet]) -> Option<Vec<Vec<u32>>> {
+        if self.indices.len() != self.views.views.len() {
+            return None;
+        }
+        let mut sets = Vec::with_capacity(handles.len());
+        let mut next = 0;
+        for set in handles {
+            let mut indices = Vec::with_capacity(set.len());
+            for handle in set {
+                let index = (*self.indices.get(handle)?)?;
+                // Smaller indices repeat a prior selection. A gap would reorder the table.
+                if index as usize > next {
+                    return None;
+                }
+                if index as usize == next {
+                    next += 1;
+                }
+                indices.push(index);
+            }
+            sets.push(indices);
+        }
+        (next == self.indices.len()).then_some(sets)
     }
 
     /// Lists `handles`, reading the `stale` ones again, or all of them for `None`. A view equal to

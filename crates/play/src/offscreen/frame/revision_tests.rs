@@ -423,3 +423,108 @@ fn an_edited_block_reaches_the_frame_when_a_new_material_rereads_every_renderer(
     assert_ne!(cold_block, &first_block, "the edit changes the block");
     assert_eq!(&warm.frame.renderers[&RendererId(0)].block, cold_block);
 }
+
+fn snapshot_strength_bits(snapshot: &GraphicsSnapshot) -> u32 {
+    snapshot.renderers[0]
+        .property_block
+        .as_ref()
+        .unwrap()
+        .float("_Strength")
+        .unwrap()
+        .to_bits()
+}
+
+fn mapped_strength_bits(block: &worldrunner_render_program::layers::PropertyLayer) -> u32 {
+    use worldrunner_render_program::properties::PropertyValue as MappedValue;
+
+    match block.values.get("_Strength") {
+        Some(MappedValue::Float(value)) => value.to_bits(),
+        value => panic!("expected a mapped _Strength float, got {value:?}"),
+    }
+}
+
+#[test]
+fn signed_zero_block_edits_reach_fresh_and_recycled_frames() {
+    use worldrunner_world_simulation::graphics::OffscreenWork;
+
+    let mut world = world();
+    let shader = shader(&mut world, "SignedZero");
+    let mat = material(&mut world, shader);
+    let settings = |value| MeshRenderer {
+        material_count: 1,
+        slot_materials: vec![Some(mat)],
+        property_block: Some(strength_block(value)),
+        ..MeshRenderer::default()
+    };
+    renderer_with(&mut world, (0, true), MESH, settings(2.0));
+    let camera = camera(&mut world, Camera::default(), Vec3::ZERO, Quat::IDENTITY);
+    let target = render_texture(&mut world, [8, 8]);
+    let take = |world: &mut World| {
+        world
+            .record_offscreen(OffscreenWork::CameraRender { camera, target })
+            .unwrap();
+        snapshot(world)
+    };
+    let initial = take(&mut world);
+    let handle = initial.renderers[0].component;
+    let edit = |world: &mut World, value| {
+        world
+            .set_component(handle, ComponentDesc::MeshRenderer(settings(value)))
+            .unwrap();
+    };
+    let mut storage = FrameStorage::default();
+    let first = adapt(&initial, &mut storage);
+    let id = RendererId(0);
+    let first_revision = first.frame.renderers[&id].revision;
+    assert_eq!(
+        mapped_strength_bits(&first.frame.renderers[&id].block),
+        2.0_f32.to_bits()
+    );
+    storage.recycle(first.frame, first.placements);
+
+    edit(&mut world, 0.0);
+    let held = take(&mut world);
+    let changed = adapt(&held, &mut storage);
+    assert_eq!(changed.report.renderer_remaps, 1);
+    let positive = changed.frame.renderers[&id].block.clone();
+    let revision = changed.frame.renderers[&id].revision;
+    assert_ne!(revision, first_revision);
+    assert_eq!(mapped_strength_bits(&positive), 0.0_f32.to_bits());
+    storage.recycle(changed.frame, changed.placements);
+
+    let unchanged = adapt(&take(&mut world), &mut storage);
+    assert_eq!(unchanged.report.renderer_remaps, 0);
+    assert_eq!(unchanged.report.renderers_reused, 1);
+    assert_eq!(unchanged.frame.renderers[&id].revision, revision);
+    assert_eq!(
+        mapped_strength_bits(&unchanged.frame.renderers[&id].block),
+        0.0_f32.to_bits()
+    );
+    storage.recycle(unchanged.frame, unchanged.placements);
+
+    // Dirty the component twice before the next take so the endpoints compare equal.
+    edit(&mut world, 1.0);
+    edit(&mut world, -0.0);
+    let current = take(&mut world);
+    assert_eq!(snapshot_strength_bits(&held), 0.0_f32.to_bits());
+    assert_eq!(snapshot_strength_bits(&current), (-0.0_f32).to_bits());
+    let cold = adapt(&current, &mut FrameStorage::uncached());
+    let expected = mapped_strength_bits(&cold.frame.renderers[&id].block);
+    assert_eq!(expected, (-0.0_f32).to_bits());
+    let warm = adapt(&current, &mut storage);
+    let mapped = &warm.frame.renderers[&id];
+    assert_eq!(mapped_strength_bits(&positive), 0.0_f32.to_bits());
+    assert_eq!(
+        mapped_strength_bits(&mapped.block),
+        expected,
+        "remaps={}, reuses={}, full {}->{}, content {}->{}, mapped {revision}->{}",
+        warm.report.renderer_remaps,
+        warm.report.renderers_reused,
+        held.renderer_revisions[0],
+        current.renderer_revisions[0],
+        held.renderer_content_revisions[0],
+        current.renderer_content_revisions[0],
+        mapped.revision,
+    );
+    assert_ne!(mapped.revision, revision);
+}

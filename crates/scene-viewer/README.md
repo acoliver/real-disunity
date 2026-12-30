@@ -517,12 +517,12 @@ smallest count that fits the budget. Each texture retains a base of at least
 directly, without resampling. If the maximum reduction still exceeds the budget,
 the maximum is used and the reported choice has `fits: false`.
 
-The chooser counts all live and reserved bytes, even when they exceed capacity. Without a
-capacity it still reports those bytes and keeps the authored chains. Live storage includes
-previous textures until retirement and allocations game passes already hold. The chooser adds
-incoming fixed textures, meshes, environment storage, terrain layer sources, the terrain page pool
-and shadow depth. Replacement adds the new renderer's GPU allocations, including readback buffers.
-Host capture images, padded CPU reads and the recipe pool count only toward the presentation cap.
+The chooser counts all live and reserved bytes, including retiring textures and game pass storage,
+even above capacity. With unknown capacity it reports those bytes and keeps the authored chains.
+It adds fixed textures, meshes, terrain sources and pages, shadow depth and each specular cube once.
+Runtime filtering also needs the source cube, GPU staging buffer and filtering workspace.
+Replacement adds the new renderer's GPU allocations, including readback buffers. Host staging,
+capture images, padded CPU reads and the recipe pool count only toward the presentation cap.
 The estimate excludes future game pass allocations and driver overhead. It sums in `u128`;
 a total above `u64::MAX` cannot fit a known budget.
 

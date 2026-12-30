@@ -7,6 +7,7 @@ pub use entries::encode_program_segment;
 mod frozen;
 #[path = "geometry_prefix.rs"]
 mod geometry_prefix;
+pub(crate) use geometry_prefix::PrefixCell;
 mod resources;
 
 use crate::{FrameConfig, FrameTargets, PostError};
@@ -541,7 +542,7 @@ impl<F: StageFactory> PostChain<F> {
         encoder: &mut wgpu::CommandEncoder,
         borrowed: &mut [crate::BorrowedFeature<'_>],
         preparation: crate::chain::FeaturePreparation<'_>,
-        completed: &[crate::PassEntry],
+        prefix: &geometry_prefix::CompletedPrefix,
     ) -> Result<crate::frame::ComputeStaging, crate::FrameError> {
         let crate::chain::FeaturePreparation {
             views,
@@ -549,6 +550,7 @@ impl<F: StageFactory> PostChain<F> {
             raster,
             declarations,
         } = preparation;
+        let completed = prefix.entries.as_slice();
         let replacements = self
             .features
             .iter()
@@ -573,6 +575,7 @@ impl<F: StageFactory> PostChain<F> {
         }
         let mut context = crate::PrepareContext::new(device, encoder)?;
         context.open_preparation_of(views, passes, completed, raster);
+        context.inherit_prepared(&prefix.prepared, &prefix.written_cells);
         context.open_compute_passes(declarations);
         for feature in borrowed.iter_mut() {
             feature.prepared.prepare(&mut context)?;

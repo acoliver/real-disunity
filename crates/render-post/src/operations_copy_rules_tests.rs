@@ -377,7 +377,7 @@ fn reject_depth_copies(
     ));
 }
 
-fn compressed_device() -> (wgpu::Device, wgpu::Queue) {
+pub(crate) fn compressed_device() -> (wgpu::Device, wgpu::Queue) {
     let instance = wgpu::Instance::default();
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))

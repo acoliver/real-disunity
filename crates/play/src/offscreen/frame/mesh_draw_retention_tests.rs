@@ -409,3 +409,59 @@ fn a_changed_light_answer_gives_the_mesh_draw_renderer_a_new_revision() {
         "a mesh draw whose per-draw values changed must not keep its revision"
     );
 }
+
+#[test]
+fn signed_zero_block_after_draw_disappears_matches_cold_mapping_bits() {
+    fn amount_bits(adapted: &Adapted) -> Vec<u32> {
+        use worldrunner_render_program::properties::PropertyValue as MappedValue;
+
+        draw_lists(adapted)
+            .iter()
+            .map(|list| {
+                assert_eq!(list.draws.len(), 1);
+                let renderer = &adapted.frame.renderers[&list.draws[0].renderer];
+                match renderer.block.values.get("_Amount") {
+                    Some(MappedValue::Float(value)) => value.to_bits(),
+                    other => panic!("expected a float on the draw, got {other:?}"),
+                }
+            })
+            .collect()
+    }
+
+    let (current, _) = with_work(|world, material| {
+        for amount in [0.0, -0.0] {
+            let mut block = ShaderProperties::default();
+            block
+                .set(PropertyValue::Float("_Amount".into(), amount))
+                .unwrap();
+            draw(world, Mat4::IDENTITY, material, (0, 0), Some(block), 1);
+        }
+    });
+    let mut storage = FrameStorage::default();
+    let initial = adapt(&current, &mut storage);
+    let expected = [0.0_f32.to_bits(), (-0.0_f32).to_bits()];
+    assert_eq!(amount_bits(&initial), expected);
+    let held = draw_lists(&initial);
+    storage.recycle(initial.frame, initial.placements);
+
+    let warm = adapt(&current, &mut storage);
+    assert_eq!(amount_bits(&warm), expected);
+    for (old, new) in held.iter().zip(draw_lists(&warm)) {
+        assert!(Arc::ptr_eq(old, &new));
+    }
+    storage.recycle(warm.frame, warm.placements);
+
+    // The second draw takes the first draw's ordinal. Only the sign bit differs.
+    let mut shifted = current.clone();
+    let first = shifted
+        .work
+        .iter()
+        .position(|work| matches!(work, OffscreenWork::DrawMesh { .. }))
+        .expect("first mesh draw");
+    shifted.work.make_mut().remove(first);
+    let cold = adapt(&shifted, &mut FrameStorage::uncached());
+    let cold_bits = amount_bits(&cold);
+    assert_eq!(cold_bits, [(-0.0_f32).to_bits()]);
+    let recycled = adapt(&shifted, &mut storage);
+    assert_eq!(amount_bits(&recycled), cold_bits);
+}

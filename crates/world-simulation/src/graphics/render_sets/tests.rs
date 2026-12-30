@@ -241,7 +241,7 @@ fn cull_records_reuse_shared_sets_and_keep_each_take_ordered() {
         let active = &sets.sets[sets.by_mask[&1] as usize];
         let kept = &sets.kept[&1];
         assert!(!active.is_empty());
-        let shared = std::ptr::eq(&active[..], &kept[..]);
+        let shared = std::ptr::eq(active.as_slice(), kept.as_slice());
         let snapshot = GraphicsSnapshot::take(world).unwrap();
         assert_eq!(snapshot.work.as_slice(), work);
         (snapshot, shared)

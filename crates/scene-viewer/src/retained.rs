@@ -325,7 +325,7 @@ pub enum RetainedEvent {
     RenderedOffscreen {
         frame: u64,
     },
-    /// A frame could not be prepared because the memory census refused its targets.
+    /// Sent once until a frame is drawn again; the previous targets stay and the update is retried.
     FrameRefused {
         required: u64,
         available: u64,

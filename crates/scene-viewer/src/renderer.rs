@@ -93,6 +93,8 @@ pub(super) struct Renderer {
     first_drawable_capture: Option<readback::Capture>,
     first_drawable_pending: Option<readback::FirstDrawable>,
     light_capture: light_diagnostics::LightCaptures,
+    /// Required and free bytes of a frame whose targets were refused, until its facts take them.
+    pub(crate) frame_refusal: Option<(u64, u64)>,
     #[cfg(test)]
     pub(crate) test_hooks: retained::test_hooks::RenderHooks,
 }
@@ -316,7 +318,6 @@ impl Renderer {
         self.apply_retained_shadow_policy(host)?;
         let view = host.view()?.expect("admitted retained extent");
         self.draw_admitted(admitted, &view, Some(host), dispatch)
-            .map(Some)
     }
 
     /// Shows the game's screen, UI textures and UI layers the host offered, if any. Every frame
@@ -346,13 +347,21 @@ impl Renderer {
         view: &SceneView,
         mut host: Option<&mut crate::RenderHost>,
         dispatch: HostDispatch<'_>,
-    ) -> Result<FrameOutput, ViewerError> {
+    ) -> Result<Option<FrameOutput>, ViewerError> {
         let execution::AdmittedFrame { admission, output } = admitted;
         if let Some(host) = host.as_deref_mut() {
             host.game_facts.current = false;
         }
         let _ = &dispatch;
-        self.prepare_admitted_scene(view, admission.slot(), host.as_deref())?;
+        if let Err(error) = self.prepare_admitted_scene(view, admission.slot(), host.as_deref()) {
+            if host.is_some()
+                && let Some(refusal) = error.capacity_refusal()
+            {
+                self.frame_refusal = Some(refusal);
+                return Ok(None);
+            }
+            return Err(error);
+        }
         let (shape, frame) = output.into_parts();
         let output = frame.view();
         // The offer comes first: capture preparation refuses what a screen frame cannot supply,
@@ -437,7 +446,7 @@ impl Renderer {
         let ticket = Settlement::finish(settlement, submitted.map(|(ticket, _)| ticket))?;
         self.game_screen.submitted(ticket.submitted().serial());
         retained::finish_admitted_frame(self, host, view, retained_capture, ticket, frame_output)?;
-        Ok(frame_output)
+        Ok(Some(frame_output))
     }
 
     #[cfg(all(test, feature = "test-support", target_os = "linux"))]

@@ -81,6 +81,8 @@ pub(crate) struct Session<'a> {
     /// Drawn-frame events sent to the driver. `frame` also advances for capture samples.
     pub(super) completed_draws: u64,
     pending: bool,
+    /// The driver knows that frames are being refused; cleared by the next drawn frame.
+    refused_frames: bool,
     failure: Option<String>,
     closed: bool,
     #[cfg(all(test, feature = "test-support", target_os = "linux"))]
@@ -156,6 +158,7 @@ impl<'a> Session<'a> {
             frame: 0,
             completed_draws: 0,
             pending: false,
+            refused_frames: false,
             failure: None,
             closed: false,
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
@@ -658,6 +661,7 @@ impl Session<'_> {
         frame_drawn: Result<Option<FrameOutput>, ViewerError>,
         facts: FrameFacts,
     ) -> Result<bool, ViewerError> {
+        self.frame_refused(facts.refused)?;
         if let Some(output) = self.frame_output(frame_drawn)? {
             let drawn = facts.drawn.expect("a drawn frame reports its facts");
             self.completed_draws += 1;
@@ -673,6 +677,7 @@ impl Session<'_> {
                 FrameOutput::Offscreen => RetainedEvent::RenderedOffscreen { frame },
             };
             self.notify(&event).map_err(ViewerError::Driver)?;
+            self.refused_frames = false;
             self.frame += 1;
             self.pending = false;
         }
@@ -904,6 +909,8 @@ pub(crate) struct FrameFacts {
     pub(crate) drawn: Option<DrawnFrame>,
     /// The surface was lost and waits for main to hand over a replacement.
     pub(crate) surface_needed: bool,
+    /// Required and free bytes when memory refused the frame's targets.
+    pub(crate) refused: Option<(u64, u64)>,
 }
 
 /// A frame the render thread finished, until main finishes it.
@@ -943,6 +950,7 @@ impl FrameFacts {
         Self {
             drawn,
             surface_needed: renderer.surface_needed(),
+            refused: renderer.frame_refusal.take(),
         }
     }
 }

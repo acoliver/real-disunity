@@ -975,6 +975,15 @@ impl RetainedDriver for PlayerRetainedDriver {
             self.ui.invalidate_overlay();
             eprintln!("{message}");
         }
+        if let RetainedEvent::FrameRefused {
+            required,
+            available,
+        } = event
+        {
+            eprintln!(
+                "[player] frame needs {required} bytes, {available} free; the last picture stays and the frame is retried"
+            );
+        }
         if let RetainedEvent::Input(input) = event {
             self.navigation.accept(input, self.size);
         }

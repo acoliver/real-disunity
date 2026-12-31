@@ -237,6 +237,7 @@ struct App<'a> {
     /// The device the first renderer draws on, when the start made one before the window.
     shared: Option<Shared>,
     suspended: bool,
+    resize: surface::ResizeState,
 }
 
 impl<'a> App<'a> {
@@ -248,11 +249,12 @@ impl<'a> App<'a> {
             proxy: None,
             shared: None,
             suspended: false,
+            resize: surface::ResizeState::default(),
         }
     }
 
     fn resize_surface(&mut self, size: [u32; 2]) -> Result<(), ViewerError> {
-        surface::resize(&mut *self.content, size)?;
+        self.resize.resize(&mut *self.content, size)?;
         if let Some(window) = &self.window {
             window.request_redraw();
         }
@@ -281,6 +283,11 @@ impl<'a> App<'a> {
     fn redraw(&mut self, event_loop: &ActiveEventLoop) -> Result<(), ViewerError> {
         if self.suspended || !self.content.host().visibility_allows_drawing() {
             return Ok(());
+        }
+        if self.resize.retry(&mut *self.content)?
+            && let Some(window) = &self.window
+        {
+            window.request_redraw();
         }
         if self.has_viewport() && self.content.redraw()? {
             event_loop.exit();

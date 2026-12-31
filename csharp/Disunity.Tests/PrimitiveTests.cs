@@ -86,6 +86,8 @@ internal static class PrimitiveTests
                 var facing = Vector3.Cross(positions[b] - positions[a], positions[c] - positions[a]);
                 Ensure(facing.magnitude > 1e-6f, $"{shape.Type} triangle {i / 3} has area");
                 Ensure(Vector3.Dot(facing, normals[a] + normals[b] + normals[c]) > 0, $"{shape.Type} triangle {i / 3} faces away from its normals");
+                if (shape.Type is PrimitiveType.Quad or PrimitiveType.Plane or PrimitiveType.Cube or PrimitiveType.Sphere)
+                    Ensure(Vector3.Dot(facing, normals[a]) > 0, $"{shape.Type} triangle {i / 3} agrees with its first normal");
                 faced++;
             }
             Ensure(faced == shape.Triangles, $"{shape.Type}: {faced} triangles checked");
@@ -111,11 +113,15 @@ internal static class PrimitiveTests
         Ensure(plane.tangents.All(tangent => tangent == new Vector4(-1, 0, 0, -1)), "the plane's tangents follow its texture along -X");
         Ensure(plane.normals.All(normal => normal == Vector3.up), "the plane faces up");
         Near(new Vector3(0.1f, 0.2f, 0), plane.uv.Select(uv => (Vector3)uv).ElementAt(23), "the plane's uvs step by a tenth");
+        Ensure(plane.vertices.Any(v => MathF.Abs(v.x + 5f) < 1e-5f && MathF.Abs(v.z + 5f) < 1e-5f), "the plane includes (-5, -5)");
+        Ensure(plane.vertices.Any(v => MathF.Abs(v.x - 5f) < 1e-5f && MathF.Abs(v.z - 5f) < 1e-5f), "the plane includes (5, 5)");
         var cube = MeshOf(PrimitiveType.Cube);
         var faces = cube.normals.GroupBy(normal => normal).ToList();
         Ensure(faces.Count == 6 && faces.All(face => face.Count() == 4), "the cube has six faces of four vertices with their own normals");
         Ensure(cube.vertices.All(v => MathF.Abs(MathF.Abs(v.x) - 0.5f) < 1e-6f && MathF.Abs(MathF.Abs(v.y) - 0.5f) < 1e-6f && MathF.Abs(MathF.Abs(v.z) - 0.5f) < 1e-6f),
             "every cube vertex is a corner of the unit cube");
+        Ensure(cube.vertices.Zip(cube.normals).All(pair => MathF.Abs(Vector3.Dot(pair.First, pair.Second) - 0.5f) < 1e-5f),
+            "each cube vertex lies on the face its normal names");
     }
 
     private static void RoundShapesHaveTheirRadius()
@@ -123,6 +129,12 @@ internal static class PrimitiveTests
         var sphere = MeshOf(PrimitiveType.Sphere);
         Ensure(sphere.vertices.All(v => MathF.Abs(v.magnitude - 0.5f) < 1e-5f), "sphere vertices lie at radius 0.5");
         Ensure(sphere.vertices.Zip(sphere.normals).All(pair => Vector3.Dot(pair.First.normalized, pair.Second) > 0.9999f), "sphere normals point away from the center");
+        foreach (var (vertex, normal) in sphere.vertices.Zip(sphere.normals))
+        {
+            var delta = vertex - normal * 0.5f;
+            Ensure(MathF.Abs(delta.x) < 1e-5f && MathF.Abs(delta.y) < 1e-5f && MathF.Abs(delta.z) < 1e-5f,
+                $"sphere vertex {vertex} follows its normal {normal}");
+        }
         var capsule = MeshOf(PrimitiveType.Capsule);
         Ensure(capsule.vertices.All(v => Mathf.Sqrt(v.x * v.x + v.z * v.z) <= 0.5f + 1e-5f), "capsule vertices lie within radius 0.5");
         Ensure(capsule.vertices.Any(v => MathF.Abs(v.y - 1f) < 1e-5f) && capsule.vertices.Any(v => MathF.Abs(v.y + 1f) < 1e-5f), "the capsule is 2 tall");

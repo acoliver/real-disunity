@@ -145,7 +145,12 @@ impl Routing {
             .map(|config| self.resolve_rule(config, rate))
             .collect::<Result<_, _>>()?;
         self.rules = rules;
+        // Removing the last rule also removes the per-frame detector reset.
+        self.begin_frame();
         Ok(())
+    }
+    pub fn has_rules(&self) -> bool {
+        !self.rules.is_empty()
     }
     fn resolve_rule(&self, config: DuckingRule, rate: u32) -> Result<Rule, AudioError> {
         validate_rule(&config)?;

@@ -1,13 +1,16 @@
 use crate::{CaptureRequestError, RetainedCaptureRecipe, ViewerError};
 
-/// Retained recipe storage policy, fixed for the host. The effective capacity can
-/// change with the published scene's sample count or ambient occlusion format.
+/// Retained recipe storage policy, fixed for the host. Derived capacity is based on
+/// the declared recipes and initial settings, then follows the published scene's
+/// effective sample count and ambient occlusion format. Actual requests still obey
+/// their recipe byte limits and the pool capacity.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CapturePoolPolicy {
     /// Positive byte capacity. The default is 256 MiB.
     Fixed(u64),
-    /// Largest declared recipe at `max_extent`, plus rounded and capped headroom.
-    /// Declarations describe individual requests, not concurrent reservations.
+    /// Capacity for the largest declared recipe at `max_extent`, plus rounded and
+    /// capped headroom. Recipe byte limits apply to actual requests; declarations
+    /// describe individual requests, not concurrent reservations.
     Derived {
         recipes: Vec<RetainedCaptureRecipe>,
         /// Nonzero maximum physical surface extent used for sizing and queued reservations.
@@ -91,7 +94,7 @@ impl CapturePoolPolicy {
             let mut recipe = recipe.clone();
             recipe.frame_samples = samples;
             recipe.ao_format = ao_format;
-            required = required.max(recipe.storage_bytes(size)?);
+            required = required.max(recipe.storage_requirement(size)?);
         }
         if granularity_bytes == 0 {
             return Err(CaptureRequestError::InvalidRecipe);

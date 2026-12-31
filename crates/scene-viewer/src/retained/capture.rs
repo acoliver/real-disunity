@@ -551,11 +551,14 @@ impl RetainedHost {
         } else {
             surface
         };
+        let scene = crate::presentation::bounded_viewport(output, u32::MAX)
+            .ok_or(CaptureRequestError::InvalidRecipe)?;
+        let scene = [scene.width, scene.height];
         let scene = match self.options.frame_profile {
             crate::FrameProfile::HdrUpscaled { scale, .. } => scale
-                .extent(output)
+                .extent(scene)
                 .map_err(|_| CaptureRequestError::InvalidRecipe)?,
-            _ => output,
+            _ => scene,
         };
         Ok(CaptureExtents { output, scene })
     }

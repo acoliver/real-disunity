@@ -71,23 +71,17 @@ impl RefusalFactory {
         )?;
         let semantic = EngineSemantic::named("layout lacks this texture");
         let resource = worldrunner_render_post::ResourceRef::new("unmapped texture");
-        let chunk_error = match chunk.reading(vec![(semantic.clone(), resource)]) {
-            Err(error) => error,
-            Ok(_) => {
-                return Err(FrameError::FeaturePreparation {
-                    feature: draws::NAME,
-                    reason: "chunk reading unexpectedly accepted an absent semantic".into(),
-                });
-            }
+        let Err(chunk_error) = chunk.reading(vec![(semantic.clone(), resource)]) else {
+            return Err(FrameError::FeaturePreparation {
+                feature: draws::NAME,
+                reason: "chunk reading unexpectedly accepted an absent semantic".into(),
+            });
         };
-        let ordinary_error = match ordinary.reading(vec![(semantic, resource)]) {
-            Err(error) => error,
-            Ok(_) => {
-                return Err(FrameError::FeaturePreparation {
-                    feature: draws::NAME,
-                    reason: "ordinary reading unexpectedly accepted an absent semantic".into(),
-                });
-            }
+        let Err(ordinary_error) = ordinary.reading(vec![(semantic, resource)]) else {
+            return Err(FrameError::FeaturePreparation {
+                feature: draws::NAME,
+                reason: "ordinary reading unexpectedly accepted an absent semantic".into(),
+            });
         };
         if chunk_error.to_string() != ordinary_error.to_string() {
             return Err(FrameError::FeaturePreparation {

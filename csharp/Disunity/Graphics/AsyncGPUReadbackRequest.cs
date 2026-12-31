@@ -29,12 +29,13 @@ public struct AsyncGPUReadbackRequest
     /// <summary>Completes the request now, waiting for the GPU if needed, and runs its callback.</summary>
     public readonly void WaitForCompletion() => _readback?.Wait();
 
-    /// <summary>A view of the bytes, bottom row first. It is valid while the request is held, and disposing it frees nothing. A
-    /// request that is not done or failed throws <see cref="InvalidOperationException"/>.</summary>
+    /// <summary>A borrowed view of the bytes, bottom row first. Its storage remains valid through the frame after completion;
+    /// disposing it throws because it has no allocator. A request that is not done or failed throws <see cref="InvalidOperationException"/>.</summary>
     public readonly unsafe NativeArray<T> GetData<T>(int layer = 0) where T : struct
     {
         var data = (_readback ?? throw new InvalidOperationException("AsyncGPUReadbackRequest.GetData: no call made this request")).Data;
         if (layer != 0) throw new ArgumentOutOfRangeException(nameof(layer), layer, "AsyncGPUReadbackRequest.GetData: the request has one layer");
+        if (!UnsafeUtility.IsUnmanaged<T>()) throw new ArgumentException($"AsyncGPUReadbackRequest.GetData: {typeof(T)} contains managed references", nameof(T));
         var start = System.Runtime.CompilerServices.Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(data));
         return NativeArrayUnsafeUtility.ConvertExistingDataToNativeArray<T>(start, data.Length / UnsafeUtility.SizeOf<T>(), Allocator.None);
     }

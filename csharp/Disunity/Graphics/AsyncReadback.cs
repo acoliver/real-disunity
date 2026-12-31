@@ -10,8 +10,9 @@ namespace UnityEngine.Rendering;
 internal sealed class AsyncReadback
 {
     private static readonly List<AsyncReadback> Open = [];
-    // The requests of the last completion stay referenced for one more frame, so a view a callback kept that long is still valid.
-    private static AsyncReadback[] _completed = [];
+    // The requests that completed in this frame and in the one before stay referenced, so the views of their data stay valid.
+    private static List<AsyncReadback> _completed = [];
+    private static List<AsyncReadback> _completedBefore = [];
 
     private readonly Action<AsyncGPUReadbackRequest>? _callback;
     private readonly TextureFormat _format;
@@ -49,24 +50,41 @@ internal sealed class AsyncReadback
         return readback;
     }
 
-    internal static AsyncReadback OfBuffer(int size, int offset, Action<byte[]> read, Action<AsyncGPUReadbackRequest>? callback)
+    internal static void ValidateBufferRange(int size, int offset, long capacity, bool alive)
     {
+        if (!alive) throw new ObjectDisposedException("buffer", "AsyncGPUReadback.Request: the buffer has been released");
         ArgumentOutOfRangeException.ThrowIfNegative(size);
         ArgumentOutOfRangeException.ThrowIfNegative(offset);
+        if ((long)offset + size > capacity)
+            throw new ArgumentOutOfRangeException(nameof(size), $"{size} bytes at byte {offset} are past the end of the {capacity} byte buffer");
+    }
+
+    internal static AsyncReadback OfBuffer(int size, int offset, Action<byte[]> read, Action<AsyncGPUReadbackRequest>? callback)
+    {
         var data = GC.AllocateUninitializedArray<byte>(size, pinned: true);
-        read(data);
         var readback = new AsyncReadback(size, 1, TextureFormat.R8, callback) { _data = data };
         Open.Add(readback);
+        try { read(data); }
+        catch (Exception error) { readback._data = null; readback._failure = ExceptionDispatchInfo.Capture(error); }
         return readback;
     }
 
-    /// <summary>Flushes once if a request still waits for the GPU, and takes the answers.</summary>
-    internal static void Collect()
+    /// <summary>Collects the frame's requests and lets go of the data of those that completed in the frame before.</summary>
+    internal static void EndFrame()
     {
-        if (Open.Exists(readback => readback._request != 0)) WorldCompute.Flush();
-        foreach (var readback in Open)
+        Collect();
+        (_completedBefore, _completed) = (_completed, []);
+    }
+
+    /// <summary>Flushes once if a request still waits for the GPU, and takes the answers.</summary>
+    private static void Collect()
+    {
+        if (Open.Exists(readback => readback._request != 0) && !WorldCompute.FlushForReadback())
+            foreach (var readback in Open.Where(readback => readback._request != 0))
+                readback._failure = ExceptionDispatchInfo.Capture(new InvalidOperationException("the GPU flush failed"));
+        foreach (var readback in Open.ToArray())
         {
-            readback.Take();
+            if (readback._request != 0) readback.Take();
             readback._collected = true;
         }
     }
@@ -74,14 +92,12 @@ internal sealed class AsyncReadback
     /// <summary>Completes the requests an earlier frame collected.</summary>
     internal static void Deliver()
     {
-        _completed = [];
-        if (Open.Count == 0) return;
-        _completed = Open.FindAll(readback => readback._collected).ToArray();
-        foreach (var readback in _completed) readback.Finish();
+        foreach (var readback in Open.FindAll(readback => readback._collected).ToArray()) readback.Finish();
     }
 
     internal static void CompleteAll()
     {
+        DisunityHost.RequireMainThread("AsyncGPUReadback.WaitAllRequests");
         Collect();
         foreach (var readback in Open.ToArray()) readback.Finish();
     }
@@ -91,18 +107,22 @@ internal sealed class AsyncReadback
     {
         foreach (var readback in Open) (readback._data, readback.Done) = (null, true);
         Open.Clear();
-        _completed = [];
+        (_completedBefore, _completed) = ([], []);
     }
 
     internal void Update()
     {
+        DisunityHost.RequireMainThread("AsyncGPUReadbackRequest.Update");
         if (!Done && _request == 0) Finish();
     }
 
     internal void Wait()
     {
+        DisunityHost.RequireMainThread("AsyncGPUReadbackRequest.WaitForCompletion");
         if (Done) return;
-        Collect();
+        if (_request != 0 && !WorldCompute.FlushForReadback())
+            _failure = ExceptionDispatchInfo.Capture(new InvalidOperationException("the GPU flush failed"));
+        Take();
         Finish();
     }
 
@@ -111,6 +131,12 @@ internal sealed class AsyncReadback
         if (Done) return;
         Done = true;
         Open.Remove(this);
+        _completed.Add(this);
+        if (_failure is { } failure)
+        {
+            _data = null;
+            Debug.LogException(failure.SourceException);
+        }
         try { _callback?.Invoke(new AsyncGPUReadbackRequest(this)); }
         catch (Exception error) when (DisunityHost.IsGameException(error)) { DisunityHost.ReportScriptException(error, null); }
     }
@@ -130,7 +156,6 @@ internal sealed class AsyncReadback
         var handle = GCHandle.Alloc(this);
         try { WorldGraphics.TakePixels(request, &Receive, (void*)GCHandle.ToIntPtr(handle)); }
         finally { handle.Free(); }
-        _failure?.Throw();
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

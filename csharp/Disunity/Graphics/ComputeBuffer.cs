@@ -45,6 +45,8 @@ public sealed class ComputeBuffer : IDisposable
     /// that <see cref="GetData(Array)"/> runs first, so a recorded command can read them while the buffer that holds it runs.</summary>
     internal void ReadWritten(long byteOffset, Span<byte> destination) => WorldCompute.ReadBuffer(WorldLink, byteOffset, destination);
 
+    internal void ReadBytesForAsync(long byteOffset, Span<byte> destination) => WorldCompute.ReadBuffer(WorldLink, byteOffset, destination);
+
     public int count { get; }
 
     public int stride { get; }

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Disunity.Hosting;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -9,12 +10,20 @@ internal static unsafe partial class ReadPixelsTests
     private static void AsyncReadbacks()
     {
         ATextureRequestCompletesInTheNextFrame();
+        FlushHappensOnlyAtFrameEndCollection();
         AScriptsRequestSurvivesTheNextAdvance();
         WaitingCompletesARequestOnce();
         AReadWithoutAnAnswerFails();
         AThrowingCallbackDoesNotStopTheNext();
         ATexture2DIsEncodedInTheFormatAsked();
         BuffersKeepTheirContentsAtTheCall();
+        AWaitDoesNotCollectUnrelatedRequests();
+        BufferRangesAreValidatedBeforeAllocation();
+        BufferRequestsSurviveReleaseAndUseByteRanges();
+        GetDataRejectsManagedReferences();
+        GetDataViewsOutliveAllCompletionPaths();
+        ReadbackOperationsRequireTheMainThread();
+        ResetFailsOldRequestsWithoutCallingBack();
         UnsupportedReadbacksAreRefused();
         Console.WriteLine("PASS: AsyncGPUReadback reads textures and buffers, completes each request once in a later frame, and fails a read without an answer");
     }
@@ -49,6 +58,17 @@ internal static unsafe partial class ReadPixelsTests
         Ensure(other.done && other.GetData<Color>()[5] == Expected(1, 1), "a float read keeps the values");
         DisunityHost.RenderFrame();
         Ensure(calls == 1 && Requests.Count == 2, "a completed request is neither read nor called again");
+    }
+
+    private static void FlushHappensOnlyAtFrameEndCollection()
+    {
+        Begin(Mode.Answer);
+        var request = AsyncGPUReadback.Request(new RenderTexture(1, 1, 0));
+        Ensure(FlushCalls == 0, "requesting does not flush");
+        DisunityHost.RenderFrame();
+        Ensure(FlushCalls == 1 && !request.done, "the asking frame flushes once at collection");
+        DisunityHost.RenderFrame();
+        Ensure(FlushCalls == 1 && request.done, "delivery does not flush");
     }
 
     private sealed class ReadsOnce : MonoBehaviour
@@ -107,6 +127,125 @@ internal static unsafe partial class ReadPixelsTests
         }
     }
 
+    private static void AWaitDoesNotCollectUnrelatedRequests()
+    {
+        Begin(Mode.Answer);
+        var source = new RenderTexture(2, 2, 0);
+        var a = AsyncGPUReadback.Request(source);
+        var b = AsyncGPUReadback.Request(source);
+        b.WaitForCompletion();
+        Ensure(b.done && !a.done && Requests.Count == 2, "waiting for B collects it without completing A");
+        DisunityHost.RenderFrame();
+        Ensure(!a.done, "A is not delivered in the frame B was waited on");
+        DisunityHost.RenderFrame();
+        Ensure(a.done && !a.hasError, "A is delivered after its own frame-end collection");
+    }
+
+    private static void BufferRangesAreValidatedBeforeAllocation()
+    {
+        Begin(Mode.Answer);
+        using var compute = new ComputeBuffer(4, sizeof(int));
+        using var graphics = new GraphicsBuffer(GraphicsBuffer.Target.Structured, 4, sizeof(int));
+        Throws<ArgumentOutOfRangeException>(() => AsyncGPUReadback.Request(compute, int.MaxValue, 0), "compute range is checked without allocating");
+        Throws<ArgumentOutOfRangeException>(() => AsyncGPUReadback.Request(graphics, int.MaxValue, 0), "graphics range is checked without allocating");
+        compute.Release();
+        graphics.Release();
+        Throws<ObjectDisposedException>(() => AsyncGPUReadback.Request(compute, 1, 0), "released compute buffer");
+        Throws<ObjectDisposedException>(() => AsyncGPUReadback.Request(graphics, 1, 0), "released graphics buffer");
+    }
+
+    private static void BufferRequestsSurviveReleaseAndUseByteRanges()
+    {
+        Begin(Mode.Answer);
+        var compute = new ComputeBuffer(3, 8);
+        compute.SetData(Enumerable.Range(0, 24).Select(value => (byte)value).ToArray());
+        var computePart = AsyncGPUReadback.Request(compute, 11, 3);
+        compute.Release();
+        var graphics = new GraphicsBuffer(GraphicsBuffer.Target.Structured, 3, 8);
+        graphics.SetData(MemoryMarshal.Cast<byte, ulong>(Enumerable.Range(32, 24).Select(value => (byte)value).ToArray()).ToArray());
+        var graphicsPart = AsyncGPUReadback.Request(graphics, 11, 3);
+        graphics.Release();
+        DisunityHost.RenderFrame();
+        DisunityHost.RenderFrame();
+        Expect.Sequence(Enumerable.Range(3, 11).Select(value => (byte)value), computePart.GetData<byte>().ToArray(), "unaligned compute byte range across strides");
+        Expect.Sequence(Enumerable.Range(35, 11).Select(value => (byte)value), graphicsPart.GetData<byte>().ToArray(), "unaligned graphics byte range across strides");
+    }
+
+    private struct HasReference { public string? Value; public HasReference(string? value) => Value = value; }
+
+    private static void GetDataRejectsManagedReferences()
+    {
+        Begin(Mode.Answer);
+        var request = AsyncGPUReadback.Request(Filled(1, 1));
+        request.WaitForCompletion();
+        Throws<ArgumentException>(() => request.GetData<HasReference>(), "GetData refuses managed references");
+    }
+
+    private static void GetDataViewsOutliveAllCompletionPaths()
+    {
+        Begin(Mode.Answer);
+        (string Path, WeakReference Kept)[] completed =
+        [
+            ("WaitForCompletion", CompleteAndDrop(request => request.WaitForCompletion())),
+            ("Update", CompleteAndDrop(request => request.Update())),
+            ("WaitAllRequests", CompleteAndDrop(_ => AsyncGPUReadback.WaitAllRequests())),
+        ];
+        DisunityHost.RenderFrame();
+        CollectGarbage();
+        foreach (var (path, kept) in completed) Ensure(kept.IsAlive, $"{path}: the storage outlives the frame that completed the request");
+        DisunityHost.RenderFrame();
+        CollectGarbage();
+        foreach (var (path, kept) in completed) Ensure(!kept.IsAlive, $"{path}: the storage is released after the next frame");
+
+        var held = AsyncGPUReadback.Request(Filled(1, 1));
+        held.WaitForCompletion();
+        var view = held.GetData<byte>();
+        Throws<InvalidOperationException>(() => view.Dispose(), "a borrowed view cannot be disposed");
+    }
+
+    /// <summary>Completes a request nothing else holds. The request holds its callback, so the callback's token lives as long as the storage.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference CompleteAndDrop(Action<AsyncGPUReadbackRequest> complete)
+    {
+        var token = new object();
+        var request = AsyncGPUReadback.Request(Filled(1, 1), 0, TextureFormat.RGBA32, _ => GC.KeepAlive(token));
+        complete(request);
+        Ensure(request.done, "the request completes at the call");
+        Expect.Equal(4, request.GetData<byte>().Length, "bytes of one RGBA32 texel");
+        return new WeakReference(token);
+    }
+
+    private static void CollectGarbage()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+    }
+
+    private static void ReadbackOperationsRequireTheMainThread()
+    {
+        Begin(Mode.Answer);
+        var source = new RenderTexture(1, 1, 0);
+        Throws<InvalidOperationException>(() => Task.Run(() => AsyncGPUReadback.Request(source)).GetAwaiter().GetResult(), "request from worker thread");
+        var request = AsyncGPUReadback.Request(source);
+        Throws<InvalidOperationException>(() => Task.Run(request.Update).GetAwaiter().GetResult(), "update from worker thread");
+        Throws<InvalidOperationException>(() => Task.Run(request.WaitForCompletion).GetAwaiter().GetResult(), "wait from worker thread");
+        Throws<InvalidOperationException>(() => Task.Run(AsyncGPUReadback.WaitAllRequests).GetAwaiter().GetResult(), "wait all from worker thread");
+    }
+
+    private static void ResetFailsOldRequestsWithoutCallingBack()
+    {
+        Begin(Mode.Answer);
+        var callbacks = 0;
+        var old = AsyncGPUReadback.Request(new RenderTexture(1, 1, 0), callback: _ => callbacks++);
+        DisunityHost.UnloadWorld();
+        DisunityHost.LoadWorld();
+        Ensure(old.done && old.hasError && callbacks == 0, "reset fails the old request without its callback");
+        Begin(Mode.Answer);
+        DisunityHost.RenderFrame();
+        Ensure(callbacks == 0, "the old callback never runs in the next world");
+    }
+
     private static void AThrowingCallbackDoesNotStopTheNext()
     {
         Begin(Mode.Answer);
@@ -145,7 +284,7 @@ internal static unsafe partial class ReadPixelsTests
         Expect.Sequence(new[] { 1, 2, 3, 4 }, whole.GetData<int>().ToArray(), "the buffer as it was at the call");
         Expect.Sequence(new[] { 6, 7 }, part.GetData<int>().ToArray(), "eight bytes from byte four");
         Ensure(whole is { width: 16, height: 1, layerDataSize: 16 }, "a buffer answer is as wide as its bytes");
-        Throws<ArgumentException>(() => AsyncGPUReadback.Request(compute, 16, 4), "a range past the end of the buffer");
+        Throws<ArgumentOutOfRangeException>(() => AsyncGPUReadback.Request(compute, 16, 4), "a range past the end of the buffer");
         Throws<ArgumentOutOfRangeException>(() => AsyncGPUReadback.Request(compute, -1, 0), "a negative size");
     }
 

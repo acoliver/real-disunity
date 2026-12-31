@@ -39,7 +39,7 @@ public static partial class DisunityHost
         if (_faulted) return;
         AsyncReadback.Deliver();
         RenderCurrentPipeline();
-        AsyncReadback.Collect();
+        AsyncReadback.EndFrame();
     }
 
     private static void RenderCurrentPipeline()

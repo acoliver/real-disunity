@@ -175,6 +175,13 @@ public sealed class GraphicsBuffer : IDisposable
         WorldCompute.ReadBuffer(link, offset, data);
     }
 
+    internal void ReadBytesForAsync(int offset, byte[] data)
+    {
+        var link = WorldLink;
+        CheckRange(data.Length, ByteSize, 1, 0, offset, data.Length);
+        if (data.Length != 0) WorldCompute.ReadBuffer(link, offset, data);
+    }
+
     private void CopyIn<T>(ReadOnlySpan<T> data, int managedStart, int bufferStart, int count) where T : struct
     {
         var link = WorldLink;

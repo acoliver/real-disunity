@@ -85,7 +85,7 @@ fn each_instance_repeats_every_primitive_and_material_reference() {
     assert!(std::ptr::eq(repeated[0].1, repeated[2].1));
     assert!(std::ptr::eq(repeated[1].1, repeated[3].1));
     assert!(!std::ptr::eq(repeated[0].1, repeated[1].1));
-    assert_eq!(repeated[2].0.w_axis.x, 2.0);
+    assert_eq!(repeated[2].0.w_axis.x.to_bits(), 2.0_f32.to_bits());
     assert_eq!(repeated[0].2.name.as_deref(), Some("shared"));
     assert!(std::ptr::eq(repeated[0].2, repeated[1].2));
     assert_eq!(repeated[0].0, repeated[1].0);

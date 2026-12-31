@@ -62,7 +62,10 @@ fn changing_one_shared_camera_binding_survives_scene_import() {
         parts.scene_nodes(0).unwrap().collect::<Vec<_>>(),
         [0, 1, 2, 3]
     );
-    assert_eq!(parts.worlds()[1].w_axis.to_array(), [1.0, 2.0, 4.0, 1.0]);
+    assert_eq!(
+        parts.worlds()[1].w_axis.to_array().map(f32::to_bits),
+        [1.0, 2.0, 4.0, 1.0].map(f32::to_bits)
+    );
     assert_camera_change_survives(|doc| doc["nodes"][1]["camera"] = json!(0));
 }
 
@@ -150,7 +153,10 @@ fn assert_camera_tables(space: GltfSpace, unit: f32, eye: [f32; 4]) {
     assert_eq!(parts.space, space);
     assert_eq!(parts.cameras(), expected);
     assert!(parts.nodes().iter().map(|node| node.camera).eq(bindings));
-    assert_eq!(parts.worlds()[1].w_axis.to_array(), eye);
+    assert_eq!(
+        parts.worlds()[1].w_axis.to_array().map(f32::to_bits),
+        eye.map(f32::to_bits)
+    );
 }
 
 #[test]

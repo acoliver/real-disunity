@@ -247,7 +247,7 @@ fn rejects_invalid_sparse_index_component_types() {
 fn replacement_slots_must_increase_and_stay_inside_the_accessor() {
     for slots in [[1_u8, 1], [2, 0], [0, 3]] {
         let bytes = edit_glb(&sparse_triangle(5121), |_, bin| {
-            bin[36..38].copy_from_slice(&slots)
+            bin[36..38].copy_from_slice(&slots);
         });
         invalid(&bytes, "sparse");
     }

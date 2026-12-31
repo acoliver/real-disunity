@@ -54,7 +54,13 @@ fn shared_light_binding_survives_on_meshless_children_at_distinct_poses() {
     for (node, position) in [(1, [3., 3., 4.]), (2, [2., 5., 4.])] {
         assert_eq!(asset.nodes()[node].mesh, None);
         let world = asset.world_transform(node).unwrap();
-        assert_eq!(world.transform_point3(Vec3::ZERO).to_array(), position);
+        assert_eq!(
+            world
+                .transform_point3(Vec3::ZERO)
+                .to_array()
+                .map(f32::to_bits),
+            position.map(f32::to_bits)
+        );
     }
     let changed = lights_glb(|doc| doc["nodes"][1]["extensions"][EXT]["light"] = json!(2));
     assert_retained(&asset, &changed, "node 1 light binding");
@@ -166,7 +172,7 @@ fn light_table_limit_applies_before_decoding_unreferenced_records() {
         r#"{"asset":{"version":"2.0"},"extensionsUsed":["KHR_lights_punctual"],"#,
         r#""extensions":{"KHR_lights_punctua\u006c":{"lights":["#,
         &records,
-        r#"null]}}}"#,
+        "null]}}}",
     ]
     .concat();
     let error = load_glb(&glb(json.as_bytes(), &[]), GltfOptions::default()).err();
@@ -239,8 +245,11 @@ fn light_tables_and_shared_poses_follow_the_selected_space_through_into_parts() 
         assert_eq!(parts.lights(), expected_lights(unit));
         assert_eq!(bindings(parts.nodes()), [Some(0), Some(1), Some(1)]);
         assert_eq!(
-            parts.worlds()[1].transform_point3(Vec3::ZERO).to_array(),
-            position
+            parts.worlds()[1]
+                .transform_point3(Vec3::ZERO)
+                .to_array()
+                .map(f32::to_bits),
+            position.map(f32::to_bits)
         );
     }
     let bytes = lights_glb(|doc| {

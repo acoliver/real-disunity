@@ -41,7 +41,7 @@ fn invalid_with_field(bytes: &[u8], field: &str) {
 #[test]
 fn accepts_required_variant_extension_and_preserves_its_declaration() {
     let bytes = edit_glb(&sparse_glb(), |doc, _| {
-        doc["extensionsRequired"] = json!([EXTENSION])
+        doc["extensionsRequired"] = json!([EXTENSION]);
     });
     let asset = load_glb(&bytes, GltfOptions::default()).expect("required variants load");
     assert_eq!(asset.required_extensions(), &[EXTENSION]);
@@ -262,14 +262,17 @@ fn rejects_missing_higher_uv_set_used_only_by_a_mapped_material() {
 
 #[test]
 fn variant_table_limit_precedes_decoding_the_extra_record() {
-    let names: String = (0..8_192)
-        .map(|i| format!(r#"{{"name":"finish-{i}"}},"#))
-        .collect();
+    use std::fmt::Write as _;
+
+    let mut names = String::new();
+    for i in 0..8_192 {
+        write!(names, r#"{{"name":"finish-{i}"}},"#).unwrap();
+    }
     let json = [
         r#"{"asset":{"version":"2.0"},"extensionsUsed":["KHR_materials_variants"],"#,
         r#""extensions":{"KHR_materials_varian\u0074s":{"variants":["#,
         &names,
-        r#"null]}}}"#,
+        "null]}}}",
     ]
     .concat();
     let error = load_glb(&glb(json.as_bytes(), &[]), GltfOptions::default()).err();

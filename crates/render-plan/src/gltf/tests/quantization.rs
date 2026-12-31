@@ -127,7 +127,7 @@ fn indexed_mesh_keeps_dequantization_in_node_world_and_local_bounds_in_engine_sp
         &[[0, 0, 0], [8, 0, 0], [8, 4, 0], [0, 4, 0]],
     );
     let bytes = edit_glb(&source, |doc, _| {
-        doc["nodes"][0]["scale"] = json!([0.25, 0.5, 1])
+        doc["nodes"][0]["scale"] = json!([0.25, 0.5, 1]);
     });
     let options = GltfOptions {
         space: GltfSpace::EngineScene,
@@ -290,7 +290,7 @@ fn missing_used_or_duplicate_required_quantization_is_invalid() {
     });
     invalid(&missing);
     let duplicate = edit_glb(&positions(), |doc, _| {
-        doc["extensionsRequired"] = json!([EXTENSION, EXTENSION])
+        doc["extensionsRequired"] = json!([EXTENSION, EXTENSION]);
     });
     let error = load_glb(&duplicate, GltfOptions::default()).unwrap_err();
     assert!(

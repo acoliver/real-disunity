@@ -74,7 +74,7 @@ impl<'a> Streams<'a> {
                 "TRANSLATION" => streams.translation = Some(Vector::read(accessor, blob)?),
                 "SCALE" => streams.scale = Some(Vector::read(accessor, blob)?),
                 "ROTATION" => streams.rotation = Some(Rotation::read(accessor, blob)?),
-                name if name.starts_with('_') => continue,
+                name if name.starts_with('_') => {}
                 _ => return Err(GltfError::invalid("unknown instance attribute")),
             }
         }

@@ -38,6 +38,7 @@ pub(crate) use paired_preparation::OriginalGuard;
 #[cfg(all(test, feature = "test-support", target_os = "linux"))]
 pub(crate) use {game_screen::ScreenRoute, paired_overlay_roles::ExpectedRoute};
 mod readback;
+pub(crate) use readback::CAPTURE_READBACK_REQUEST_BYTES;
 mod readiness;
 mod resource_edit;
 mod retained;

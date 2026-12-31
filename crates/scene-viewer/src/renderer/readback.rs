@@ -4,7 +4,7 @@ use worldrunner_render_gpu::submission::Submitted;
 use worldrunner_render_post::{FrameConfig, contracts::AsyncReadback};
 use worldrunner_render_scene::{device::GpuContext, offscreen::RgbaImage};
 
-pub(super) const CAPTURE_READBACK_REQUEST_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const CAPTURE_READBACK_REQUEST_BYTES: u64 = 256 * 1024 * 1024;
 
 pub(super) struct FirstDrawable {
     pub(super) generation: u64,

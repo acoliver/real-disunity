@@ -163,3 +163,102 @@ fn a_changed_view_is_reported_as_the_reason_for_its_remap() {
     assert_eq!(after.renderers_reused, usize::from(RENDERERS) - 1);
     assert_eq!(after.renderer_cache_dropped, 0);
 }
+
+// Keep the cull indices and revisions identical. Changing queue order in the world changes the
+// sorted draws without reordering the snapshot table or rewriting its revisions.
+fn listed_pair(queues: [i32; 2]) -> GraphicsSnapshot {
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    for (number, queue) in [0, 1].into_iter().zip(queues) {
+        placed(&mut world, (number, 0, Vec3::ZERO), &[lit], Some(queue));
+    }
+    scene(&mut world, Mat4::IDENTITY, u32::MAX);
+    let mut desc = drawing(&[FORWARD]);
+    if let super::RendererListDesc::Draw { sorting, .. } = &mut desc {
+        *sorting = 2;
+    }
+    draw(&mut world, desc);
+    snapshot(&mut world)
+}
+
+// Renderer ids belong to the adapter. Resolve them against this frame, including dangling ids
+// in the comparison so a stale list cannot pass by omitting a draw.
+fn ordered_meshes(mapped: &Adapted) -> Vec<Option<(u64, usize)>> {
+    let lists = super::lists(mapped);
+    assert_eq!(lists.len(), 1);
+    lists[0]
+        .draws
+        .iter()
+        .map(|draw| {
+            mapped
+                .frame
+                .renderers
+                .get(&draw.renderer)
+                .map(|renderer| (renderer.mesh.0, draw.slot))
+        })
+        .collect()
+}
+
+fn seeded_storage(first: &GraphicsSnapshot) -> FrameStorage {
+    let mut storage = FrameStorage::default();
+    let initial = adapt_with(first, &mut storage);
+    assert_eq!(initial.report.lists.retained_misses.no_held, 1);
+    assert_eq!(
+        ordered_meshes(&initial),
+        [Some((super::MESH, 0)), Some((super::MESH + 1, 0))]
+    );
+    storage.recycle(initial.frame, initial.placements);
+    storage
+}
+
+#[test]
+fn same_world_reuses_the_ordered_list() {
+    let first = listed_pair([2000, 2100]);
+    let mut storage = seeded_storage(&first);
+    let again = adapt_with(&first, &mut storage);
+    assert_eq!(
+        ordered_meshes(&again),
+        [Some((super::MESH, 0)), Some((super::MESH + 1, 0))]
+    );
+    assert_eq!(again.report.lists.retained_hits, 1);
+}
+
+#[test]
+fn replacement_world_draws_in_its_own_queue_order() {
+    let first = listed_pair([2000, 2100]);
+    let replacement = listed_pair([2100, 2000]);
+    assert_eq!(first.renderers.len(), 2);
+    assert_eq!(replacement.renderers.len(), 2);
+    for (a, b) in first.renderers.iter().zip(replacement.renderers.iter()) {
+        let (world_a, slot_a, generation_a) = a.component.identity_parts();
+        let (world_b, slot_b, generation_b) = b.component.identity_parts();
+        assert_ne!(world_a, world_b);
+        assert_eq!((slot_a, generation_a), (slot_b, generation_b));
+        assert_eq!(a.materials, b.materials);
+    }
+    assert_eq!(first.renderer_sets[..], replacement.renderer_sets[..]);
+    assert_eq!(
+        first.renderer_revisions[..],
+        replacement.renderer_revisions[..]
+    );
+    assert_eq!(
+        first.renderer_content_revisions[..],
+        replacement.renderer_content_revisions[..]
+    );
+
+    let mut storage = seeded_storage(&first);
+    let fresh = adapt_with(&replacement, &mut FrameStorage::default());
+    let expected = ordered_meshes(&fresh);
+    assert_eq!(
+        expected,
+        [Some((super::MESH + 1, 0)), Some((super::MESH, 0))]
+    );
+    let recycled = adapt_with(&replacement, &mut storage);
+    assert_eq!(
+        ordered_meshes(&recycled),
+        expected,
+        "retained hits: {}",
+        recycled.report.lists.retained_hits
+    );
+    assert_eq!(recycled.report.lists.retained_hits, 0);
+}

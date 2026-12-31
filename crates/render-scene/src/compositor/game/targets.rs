@@ -15,7 +15,7 @@ use std::sync::PoisonError;
 use std::sync::Weak;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
-pub(crate) use store::TargetStore;
+pub(crate) use store::{TargetPlan, TargetStore};
 use worldrunner_render_gpu::configuration::AllocationSet;
 use worldrunner_render_gpu::submission::Publications;
 use worldrunner_render_gpu::submission::capture::WriteKey;
@@ -240,8 +240,7 @@ pub(crate) struct Backing {
     declaration: TargetDeclaration,
     extent: [u32; 2],
     texture: wgpu::Texture,
-    /// Numbers the textures an inventory's renderer has made, which keeps this one apart from
-    /// another of the same name in the allocation budget.
+    /// Budget identity assigned before creation and retained with the physical backing.
     serial: u64,
     /// Per mip of each layer, at `layer * mips + mip`: whether a submitted frame has written it.
     /// This is the published state. The queries of a frame in preparation answer through
@@ -429,9 +428,11 @@ impl Backing {
 
 /// Where the backing of one declaration of a generation comes from.
 enum Source {
+    /// The route owns this texture and its charge.
+    Route,
     /// The previous generation's backing, whose declaration and extent are identical.
     Kept(Arc<Backing>),
-    /// A texture this generation creates, numbered `serial` in the inventory's lineage.
+    /// A texture this generation creates, with an ID unique across target-store lineages.
     Fresh(u64),
 }
 

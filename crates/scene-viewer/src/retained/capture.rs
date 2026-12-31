@@ -2,9 +2,13 @@
 #[path = "capture/term_tests.rs"]
 mod term_tests;
 use super::{RetainedEvent, RetainedHost};
+use crate::capture_pool::CaptureExtents;
 mod recipe;
 pub use recipe::{CaptureJitter, CaptureOutput, RetainedCaptureProducts, RetainedCaptureRecipe};
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::{Arc, atomic::AtomicU64};
+mod delivery;
+pub(crate) use delivery::CaptureDelivery;
 #[cfg(feature = "test-support")]
 use worldrunner_render_gpu::flight::CompletionTicket;
 use worldrunner_render_scene::offscreen::RgbaImage;
@@ -221,16 +225,6 @@ pub(crate) struct CaptureEvent {
     pub(crate) record: Option<Box<dyn std::any::Any + Send>>,
 }
 
-impl CaptureEvent {
-    pub(crate) fn into_event(self) -> RetainedEvent {
-        RetainedEvent::Capture {
-            id: self.id,
-            generation: self.generation,
-            outcome: self.outcome,
-        }
-    }
-}
-
 /// Main's counts of requested captures, readable while the render thread holds the host.
 #[derive(Default)]
 pub(crate) struct CaptureCounts {
@@ -250,6 +244,7 @@ pub(crate) struct Captures {
     paired_plain: BTreeMap<u64, u64>,
     pub(crate) recipes: BTreeMap<u64, RetainedCaptureRecipe>,
     reservations: BTreeMap<u64, u64>,
+    in_transit: Arc<AtomicU64>,
     #[cfg(feature = "test-support")]
     display_diagnostics: BTreeMap<u64, [[u32; 2]; 2]>,
     pub events: VecDeque<CaptureEvent>,
@@ -268,6 +263,7 @@ impl Default for Captures {
             outstanding: BTreeMap::new(),
             recipes: BTreeMap::new(),
             reservations: BTreeMap::new(),
+            in_transit: Arc::default(),
             #[cfg(feature = "test-support")]
             display_diagnostics: BTreeMap::new(),
             events: VecDeque::new(),
@@ -317,15 +313,15 @@ impl Captures {
     pub(crate) fn resolve_frame(
         &mut self,
         options: &crate::ViewerOptions,
+        extents: CaptureExtents,
         pool: u64,
     ) -> Result<(), CaptureRequestError> {
-        let mut reserved = 0;
+        let mut reserved = self.in_transit.load(std::sync::atomic::Ordering::Acquire);
         for (id, recipe) in &mut self.recipes {
             recipe.frame_samples = options.frame_profile.target().1;
-            let bytes =
-                options
-                    .capture_pool
-                    .reservation_bytes(recipe, options.size, pool, reserved)?;
+            let bytes = options
+                .capture_pool
+                .reservation_bytes(recipe, extents, pool, reserved)?;
             reserved += bytes;
             self.reservations.insert(*id, bytes);
         }
@@ -379,25 +375,6 @@ impl Captures {
             .expect("completed capture event")
             .record = record;
     }
-    pub(crate) fn resize_reservation(
-        &mut self,
-        id: u64,
-        size: [u32; 2],
-        limit: u64,
-    ) -> Result<(), CaptureRequestError> {
-        let Some(recipe) = self.recipes.get(&id) else {
-            return Ok(());
-        };
-        let other: u64 = self
-            .reservations
-            .iter()
-            .filter(|(key, _)| **key != id)
-            .map(|(_, value)| value)
-            .sum();
-        let required = recipe.pool_bytes(size, limit, other)?;
-        self.reservations.insert(id, required);
-        Ok(())
-    }
     pub(crate) fn complete_recipe(
         &mut self,
         id: u64,
@@ -425,33 +402,6 @@ impl Captures {
             record: None,
         });
     }
-    #[cfg(test)]
-    pub(crate) fn take_event(&mut self) -> Option<RetainedEvent> {
-        self.take_finished().map(CaptureEvent::into_event)
-    }
-
-    /// The next finished capture, with the renderer's bookkeeping for it released.
-    fn take_finished(&mut self) -> Option<CaptureEvent> {
-        let event = self.events.pop_front()?;
-        let id = event.id;
-        self.outstanding.remove(&id).expect("outstanding capture");
-        #[cfg(feature = "test-support")]
-        self.display_diagnostics.remove(&id);
-        #[cfg(all(test, feature = "test-support"))]
-        self.paired_plain.remove(&id);
-        self.recipes.remove(&id);
-        self.geometry.remove(&id);
-        self.reservations.remove(&id);
-        Some(event)
-    }
-    /// Moves every finished capture's notification to main. Its slot counts against the limit on
-    /// main until the driver takes it.
-    pub(crate) fn hand_over_events(&mut self, main: &mut VecDeque<CaptureEvent>) {
-        while let Some(event) = self.take_finished() {
-            main.push_back(event);
-        }
-    }
-
     /// Leave dispatched and earlier captures alone. Normal delivery releases reservations.
     pub(super) fn cancel_from(&mut self, first: u64) {
         self.waiting.retain(|&(id, generation, _)| {
@@ -490,18 +440,25 @@ impl Captures {
     }
 }
 
-pub(super) fn features(effects: Option<&worldrunner_render_plan::SceneEffects>) -> [bool; 6] {
-    let ao = effects.is_some_and(|e| e.ssao().is_some());
-    let ssr = effects.and_then(|e| e.ssr()).is_some_and(|s| s.enabled);
-    let water_bank = effects.is_some_and(|effects| {
-        !effects.water_bodies().is_empty()
-            && effects.ssr().is_some_and(|ssr| {
-                ssr.enabled
-                    && ssr.hit_facing
-                        == worldrunner_render_plan::SceneSsrHitFacing::AnyForWaterReceivers
-            })
-    });
-    [ao || ssr, ao || ssr, ao || ssr, ssr, water_bank, ssr]
+pub(super) fn features(
+    effects: Option<&worldrunner_render_plan::SceneEffects>,
+    replaced: worldrunner_render_scene::compositor::StockReplacement,
+) -> [bool; 6] {
+    let Some(effects) = effects else {
+        return [false; 6];
+    };
+    let reflections = effects
+        .ssr()
+        .filter(|ssr| ssr.enabled && !replaced.reflections);
+    let ssr = reflections.is_some();
+    let water_bank = !replaced.water
+        && !effects.water_bodies().is_empty()
+        && reflections.is_some_and(|ssr| {
+            ssr.hit_facing == worldrunner_render_plan::SceneSsrHitFacing::AnyForWaterReceivers
+        });
+    let occlusion = effects.ssao().is_some() || ssr;
+    let prepass = occlusion || effects.depth_fitting().is_some();
+    [prepass, prepass, occlusion, ssr, water_bank, ssr]
 }
 
 pub(crate) fn ao_format(
@@ -525,7 +482,36 @@ pub(crate) fn ao_format_from_settings(
     }
 }
 
+impl RetainedCaptureRecipe {
+    pub(crate) fn validate_effects(
+        &self,
+        effects: Option<&worldrunner_render_plan::SceneEffects>,
+        replaced: worldrunner_render_scene::compositor::StockReplacement,
+    ) -> Result<(), CaptureRequestError> {
+        RetainedHost::validate_capture_features(features(effects, replaced), self)
+    }
+}
+
 impl RetainedHost {
+    fn capture_extents(&self, surface: [u32; 2]) -> Result<CaptureExtents, CaptureRequestError> {
+        // While minimized there is no drawable extent. Execution checks again on resume.
+        let output = if surface.contains(&0) {
+            self.options.size
+        } else {
+            surface
+        };
+        let scene = crate::presentation::bounded_viewport(output, u32::MAX)
+            .ok_or(CaptureRequestError::InvalidRecipe)?;
+        let scene = [scene.width, scene.height];
+        let scene = match self.options.frame_profile {
+            crate::FrameProfile::HdrUpscaled { scale, .. } => scale
+                .extent(scene)
+                .map_err(|_| CaptureRequestError::InvalidRecipe)?,
+            _ => scene,
+        };
+        Ok(CaptureExtents { output, scene })
+    }
+
     fn validate_capture_features(
         available: [bool; 6],
         recipe: &RetainedCaptureRecipe,
@@ -569,13 +555,15 @@ impl RetainedHost {
         Self::validate_capture_features(metadata.capture_features, &recipe)?;
         recipe.ao_format = metadata.capture_ao_format;
         let render = self.lent();
-        let reserved: u64 = render.captures.reservations.values().sum();
+        let reserved = render.captures.reserved_bytes(None)?;
         let limit = render.capture_pool;
         // Queued recipes can begin at any extent within the declared maximum.
-        let required = self
-            .options
-            .capture_pool
-            .reservation_bytes(&recipe, self.size, limit, reserved)?;
+        let required = self.options.capture_pool.reservation_bytes(
+            &recipe,
+            self.capture_extents(self.size)?,
+            limit,
+            reserved,
+        )?;
         if recipe.outputs.iter().any(|output| output.term().is_some()) && recipe.accumulated() {
             return Err(CaptureRequestError::UnsupportedRecipe);
         }
@@ -639,10 +627,17 @@ impl RetainedHost {
             }
         }
         self.lent().captures.recipes = recipes;
-        let options = self.options.clone();
-        let render = self.lent();
-        let pool = render.capture_pool;
-        render.captures.resolve_frame(&options, pool)?;
+        Ok(())
+    }
+
+    pub(super) fn reserve_initial_captures(
+        &mut self,
+        surface: [u32; 2],
+    ) -> Result<(), super::ViewerError> {
+        let extents = self.capture_extents(surface)?;
+        self.render
+            .captures
+            .resolve_frame(&self.options, extents, self.capture_pool)?;
         Ok(())
     }
 
@@ -751,13 +746,12 @@ impl RetainedHost {
         if require_pages && self.scene.is_some() && !pages_enabled {
             return Err(CaptureRequestError::PagingDisabled { generation });
         }
+        // The driver can still be handling a notification that has left both queues.
+        let limit = self.lent().captures.limit;
         if (generation == self.ready_generation() && self.progress().queued != 0)
-            || self.lent().captures.outstanding.len() + self.capture_events.len()
-                == self.lent().captures.limit
+            || self.capture_counts.undelivered >= limit
         {
-            return Err(CaptureRequestError::BackPressure {
-                limit: self.lent().captures.limit,
-            });
+            return Err(CaptureRequestError::BackPressure { limit });
         }
         let captures = &mut self.lent().captures;
         let id = captures.next;

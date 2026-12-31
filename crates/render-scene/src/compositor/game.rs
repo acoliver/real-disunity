@@ -52,6 +52,7 @@ mod box_copy;
 mod camera;
 #[cfg(test)]
 mod camera_tests;
+mod chunk_draws;
 mod compute;
 mod declared_textures;
 #[cfg(test)]
@@ -83,6 +84,7 @@ mod scene_meshes;
 mod scene_textures;
 mod shadows;
 mod snapshots;
+mod source;
 mod targets;
 mod terrain;
 #[cfg(test)]
@@ -95,6 +97,7 @@ pub use box_copy::output_extent;
 pub use box_copy::replicated_grid;
 pub use camera::FrameCamera;
 pub use camera::FrameCameraHandle;
+pub use chunk_draws::GameChunkDraws;
 pub use compute::GameComputeSpec;
 pub use declared_textures::GameTextureDeclaration;
 pub use declared_textures::GameTextureLevel;
@@ -140,6 +143,7 @@ pub use prepared_draw::GameDrawGeometry;
 pub use prepared_draw::IndexDeclaration;
 pub use prepared_draw::IndexedGeometry;
 pub use prepared_draw::ReadyDraw;
+pub use prepared_draw::VertexGeometry;
 pub use prepared_draw::VertexInputDeclaration;
 pub use registry::GameBuild;
 pub use registry::GameFeatureFactory;
@@ -192,12 +196,13 @@ pub use snapshots::PostWaterDepth;
 pub use snapshots::SnapshotImage;
 pub use snapshots::SnapshotReads;
 pub use snapshots::SnapshotStatistics;
+pub use source::{GameFramePlan, GamePassSource, GamePlanView, GamePlannedPass, RecordedPass};
 pub use targets::GameTargets;
 pub use targets::TargetBackingId;
 pub use targets::TargetDeclaration;
 pub use targets::TargetExtent;
 pub use targets::TargetLifetime;
-pub(crate) use targets::TargetStore;
+pub(crate) use targets::{TargetPlan, TargetStore};
 pub use terrain::FrameTerrainError;
 pub use terrain::FrameTerrainHandle;
 #[cfg(test)]

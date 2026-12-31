@@ -1,5 +1,6 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::super::render_sets::RenderSet;
 #[cfg(test)]
 use super::renderers;
 use super::{
@@ -95,7 +96,7 @@ pub struct RendererBuilder {
 #[cfg(any(test, all(debug_assertions, feature = "verify-graphics-snapshot")))]
 pub(super) fn renderer_views(
     world: &mut World,
-    captured: &[Vec<ComponentHandle>],
+    captured: &[RenderSet],
 ) -> Result<RendererViews, WorldError> {
     Ok(RendererBuilder::read(world, captured)?.listing)
 }
@@ -112,17 +113,14 @@ impl RendererBuilder {
         }
     }
 
-    pub(super) fn read(
-        world: &mut World,
-        captured: &[Vec<ComponentHandle>],
-    ) -> Result<Self, WorldError> {
+    pub(super) fn read(world: &mut World, captured: &[RenderSet]) -> Result<Self, WorldError> {
         Self::merge(world, captured, None)
     }
 
     /// Lists the captured sets like [`Self::read`], reusing `held` views where it can.
     pub(super) fn merge(
         world: &mut World,
-        captured: &[Vec<ComponentHandle>],
+        captured: &[RenderSet],
         mut held: Option<HeldViews<'_>>,
     ) -> Result<Self, WorldError> {
         let mut builder = Self::new(captured.len());

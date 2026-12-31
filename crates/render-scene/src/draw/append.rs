@@ -177,7 +177,9 @@ impl PreparedScene {
     /// Device bytes the scene keeps, or holds during its upload, besides its material
     /// textures: meshes, the skin palette, environment storage and its preparation, terrain
     /// layer sources, the material page pool its terrain asks for, and what the game's own
-    /// render programs declare. A texture tier counts them before it chooses.
+    /// render programs declare. Environment cube output is included here; callers must omit
+    /// that same output from their separate fixed-texture total. Full inventory validation
+    /// still includes host staging, while the returned device total excludes it.
     ///
     /// # Errors
     /// Fails when an allocation exceeds the device limits.
@@ -185,18 +187,28 @@ impl PreparedScene {
         &self,
         limits: &wgpu::Limits,
     ) -> Result<u64, &'static str> {
-        let mut set = super::source_environment::transient_allocations(&self.scene)
+        let preparation = super::source_environment::transient_allocations(&self.scene)
             .map_err(|_| "environment preparation allocations")?;
-        set.extend(self.scene_allocations());
-        set.extend(mesh_storage(&self.meshes));
-        if let Some(source) = self.terrain.as_ref().and_then(|t| t.layered.as_ref()) {
-            set.extend(source.allocations());
+        preparation.validate(limits)?;
+        let mut set = self.scene_allocations();
+        let device_bytes = preparation.gpu_bytes(limits)?;
+        if device_bytes != 0 {
+            set.external("environment preparation", device_bytes);
         }
-        let pages = self
+        set.extend(mesh_storage(&self.meshes));
+        let mut pages = self
             .scene
             .terrain()
             .and_then(worldrunner_render_plan::SceneTerrain::page_policy)
             .map_or(0, worldrunner_render_plan::TerrainPagePolicy::budget_bytes);
+        if let Some(source) = self.terrain.as_ref().and_then(|t| t.layered.as_ref()) {
+            let allocations = source.allocations();
+            // The pool shares the draw source. Only its remaining budget adds to the upload.
+            if pages != 0 {
+                pages = pages.saturating_sub(allocations.validate(limits)?);
+            }
+            set.extend(allocations);
+        }
         Ok(set.validate(limits)?.saturating_add(pages))
     }
 

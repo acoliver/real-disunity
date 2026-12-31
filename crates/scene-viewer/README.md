@@ -907,7 +907,8 @@ domain transfer, reciprocal and quantization behavior.
 `render_program::offscreen::PendingOffscreen` built on the shared device. The
 viewer admits it once and encodes the admitted packet on the frame recording
 before the scene passes. An ordinary frame, accumulated capture sample, or
-capture warmup can take the packet. A cancelled recording leaves the packet available for the next frame to retain and encode.
+capture warmup can take the packet. A frame refused for memory leaves it for the next frame.
+
 Call `OffscreenReceipt::outcome()` to check the offer without waiting. It stays
 `Pending` across preflight deferrals and refusals, becomes `Replaced` if a newer
 offer supersedes untaken work, or becomes `Cancelled` if the work is abandoned.

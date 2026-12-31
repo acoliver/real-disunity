@@ -87,12 +87,12 @@ impl OriginalGuard {
         device: &wgpu::Device,
         authority: &SubmissionAuthority,
     ) -> Result<Option<&PendingOffscreenIdentity>, ViewerError> {
-        let packet = packet.and_then(QueuedOffscreen::pending);
         match (&self.packet, packet) {
             (OriginalPacket::Baseline, None) => Ok(None),
-            (OriginalPacket::Producer { identity, arena }, Some(packet))
-                if identity.matches(packet, device, authority, arena) =>
-            {
+            (
+                OriginalPacket::Producer { identity, arena },
+                Some(QueuedOffscreen::Pending(packet)),
+            ) if identity.matches(packet, device, authority, arena) => {
                 if !packet.has_no_export_named(crate::game_screen::GAME_SCREEN.name) {
                     return Err(ViewerError::Driver(
                         "paired original packet exports GAME_SCREEN".into(),

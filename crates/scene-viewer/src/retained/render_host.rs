@@ -141,7 +141,9 @@ impl StagePacket {
         }
         render.readiness.queue.extend(self.preparations);
         self.changed.apply(render);
-        let mut offscreen = self.offscreen.map_packet(QueuedOffscreen::Pending);
+        let mut offscreen = self
+            .offscreen
+            .map_packet(|packet| QueuedOffscreen::Pending(Box::new(packet)));
         render.offscreen.hand_over(&mut offscreen);
         render.readiness.accepted = self.accepted;
         render.gpu_timing_requested = self.gpu_timing_requested;

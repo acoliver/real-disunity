@@ -902,7 +902,7 @@ impl RetainedHost {
             self.render
                 .offscreen
                 .as_ref()
-                .and_then(|queued| queued.pending())
+                .and_then(queued_offscreen::QueuedOffscreen::pending)
         })
     }
 

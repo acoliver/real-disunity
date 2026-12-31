@@ -207,6 +207,9 @@ impl ScreenScene<'_> {
 }
 
 impl ScreenWork<'_> {
+    /// Admits pending work once, or retains work that an earlier refused frame admitted, and
+    /// offers it to the scene. The caller keeps a share, so a refused frame can put it back.
+    /// Admission checks and leases without allocating, so it is never refused for memory.
     fn admit(
         &mut self,
         resident: &mut Resident,
@@ -220,25 +223,25 @@ impl ScreenWork<'_> {
         let Some(queued) = self.operations.take() else {
             return Ok(None);
         };
-        let (admitted, newly_admitted) = match queued {
+        let admitted = match queued {
             QueuedOffscreen::Pending(packet) => {
                 let _admit = crate::cpu_profile::CpuProfile::span("viewer_offscreen_admit");
-                let admitted = Arc::new(packet.admit(encoder)?);
-                (admitted, true)
+                let admitted = packet
+                    .admit(encoder)
+                    .map_err(|error| ViewerError::Offscreen(error.to_string()))?;
+                #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+                if let Some(admission) = paired.admission {
+                    admission.observe(&admitted)?;
+                }
+                Arc::new(admitted)
             }
             QueuedOffscreen::Admitted(admitted) => {
                 admitted
                     .retain(encoder)
                     .map_err(|error| ViewerError::Offscreen(error.to_string()))?;
-                (admitted, false)
+                admitted
             }
         };
-        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-        if newly_admitted && let Some(admission) = paired.admission {
-            admission.observe(&admitted)?;
-        }
-        #[cfg(not(all(test, feature = "test-support", target_os = "linux")))]
-        let _ = newly_admitted;
         let writer = screen
             .map(|texture| {
                 admitted.export_writer(GAME_SCREEN, texture).ok_or_else(|| {

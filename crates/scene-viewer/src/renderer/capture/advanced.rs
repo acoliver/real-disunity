@@ -297,7 +297,6 @@ impl Renderer {
             && self.record_capacity_refusal(error)
         {
             self.put_back_capacity_refused(host, offscreen.take(), settlement.take());
-            return Err(encoded.unwrap_err());
         }
         let ticket = Settlement::finish(settlement, encoded)?;
         self.game_screen.submitted(ticket.submitted().serial());
@@ -382,7 +381,6 @@ impl Renderer {
             && self.record_capacity_refusal(error)
         {
             self.put_back_capacity_refused(host, offscreen.take(), settlement.take());
-            return Err(encoded.unwrap_err());
         }
         let ticket = Settlement::finish(settlement, encoded)?;
         self.game_screen.submitted(ticket.submitted().serial());

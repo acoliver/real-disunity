@@ -57,7 +57,6 @@ mod ui_targets;
 mod windowless;
 pub(crate) use windowless::WindowlessStart;
 use worldrunner_render_plan::{RenderScene, SceneEffects, SceneTexture};
-use worldrunner_render_program::offscreen::PendingOffscreen;
 use worldrunner_render_scene::{
     SceneView, Viewport,
     device::GpuContext,
@@ -389,10 +388,9 @@ impl Renderer {
         let drawable_generation = host
             .as_deref_mut()
             .and_then(|host| self.prepare_first_drawable(host, !frame.presents, shape));
-        let (offscreen, mut settlement) = host
+        let (mut offscreen, mut settlement) = host
             .as_deref_mut()
             .map_or((None, None), |host| host.offscreen.take());
-        let mut offscreen = offscreen;
         self.arm_light_capture_for_frame(host.as_deref());
         let prepared = self.encode_prepared(
             view,

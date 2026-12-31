@@ -2,8 +2,9 @@
 //! game's shader, at the sort position of each run, with rows the right way up.
 use super::game_screen::{blank, blank_descriptor, scene, shared};
 use super::overlay::pixel;
-use super::{Driver, capture, host};
-use crate::RetainedUpdate;
+use super::{CaptureWatchdog, Driver, RgbaImage, WindowlessRetained, capture, host};
+use crate::{RetainedCaptureOutcome, RetainedEvent, RetainedUpdate};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
@@ -224,4 +225,125 @@ fn a_texture_of_another_format_is_refused() {
     });
     assert!(run.host_mut().show_ui_layers(Some(wrong)).is_err());
     run.shutdown().unwrap();
+}
+
+fn replace_without_overlay(run: &mut WindowlessRetained<'_>, events: &RefCell<Vec<RetainedEvent>>) {
+    let replacement = crate::SceneContent {
+        scene: scene(),
+        camera: crate::tests::START_CAMERA,
+        game: crate::GameRendering::default(),
+        settings: None,
+    };
+    run.host_mut()
+        .apply(RetainedUpdate::ReplaceScene(Box::new(replacement)))
+        .unwrap();
+    let generation = run.host().accepted_generation();
+    let mut watchdog = CaptureWatchdog::new(run, format!("scene replacement {generation}"));
+    loop {
+        run.frame_settled().unwrap();
+        run.poll_settled().unwrap();
+        let outcome = events.borrow().iter().find_map(|event| match event {
+            RetainedEvent::SceneReplacement {
+                generation: actual,
+                outcome,
+            } if *actual == generation => Some(outcome.clone()),
+            _ => None,
+        });
+        watchdog.check(run, outcome.is_some());
+        if let Some(outcome) = outcome {
+            assert_eq!(outcome, crate::SceneReplacementOutcome::Published);
+            assert_eq!(run.host().ready_generation(), generation);
+            return;
+        }
+        std::thread::yield_now();
+    }
+}
+
+fn accumulated_image(
+    run: &mut WindowlessRetained<'_>,
+    events: &RefCell<Vec<RetainedEvent>>,
+) -> RgbaImage {
+    let recipe = crate::RetainedCaptureRecipe::new(
+        1,
+        2,
+        crate::CaptureJitter::None,
+        false,
+        vec![crate::CaptureOutput::Srgb8],
+        4 * 1024 * 1024,
+    )
+    .unwrap();
+    let generation = run.host().accepted_generation();
+    let id = run
+        .host_mut()
+        .request_capture_recipe(generation, recipe)
+        .unwrap();
+    let mut watchdog = CaptureWatchdog::new(run, format!("layer capture {id} at {generation}"));
+    loop {
+        run.frame_settled().unwrap();
+        run.poll_settled().unwrap();
+        let image = events.borrow().iter().find_map(|event| match event {
+            RetainedEvent::Capture {
+                id: actual,
+                generation: captured,
+                outcome,
+            } if *actual == id => {
+                assert_eq!(*captured, generation);
+                let RetainedCaptureOutcome::RecipeCompleted { products, .. } = outcome else {
+                    panic!("expected a completed layer recipe for request {id}");
+                };
+                Some(products.srgb8.as_ref().unwrap().clone())
+            }
+            _ => None,
+        });
+        watchdog.check(run, image.is_some());
+        if let Some(image) = image {
+            return image;
+        }
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn accumulated_captures_use_the_current_ui_layers_after_scene_replacement() {
+    let (gpu, device, authority) = shared();
+    let first = atlas(&device, &authority, [BLUE, GREEN]);
+    let second = atlas(&device, &authority, [YELLOW, BLUE]);
+    let wrong = device.create_texture(&wgpu::TextureDescriptor {
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        ..blank_descriptor(SIZE)
+    });
+    let mut driver = Driver::default();
+    let events = driver.events.clone();
+    let mut run = host(scene()).windowless(&mut driver, Some(gpu)).unwrap();
+    run.host_mut().show_ui_layers(Some(first)).unwrap();
+    replace_without_overlay(&mut run, &events);
+
+    // The first frame that can draw the run is a recipe sample.
+    run.host_mut().apply(RetainedUpdate::Ui(overlay())).unwrap();
+    let initial = accumulated_image(&mut run, &events);
+
+    // Bind a known atlas before each change so a stale binding differs from a missing one.
+    assert_eq!(pixel(&capture(&mut run, &events).1, 21, 21), BLUE);
+    run.host_mut().show_ui_layers(Some(second)).unwrap();
+    let replaced = accumulated_image(&mut run, &events);
+    assert!(run.host_mut().show_ui_layers(Some(wrong)).is_err());
+    let refused = accumulated_image(&mut run, &events);
+    assert_eq!(pixel(&capture(&mut run, &events).1, 21, 21), YELLOW);
+    run.host_mut().show_ui_layers(None).unwrap();
+    let cleared = accumulated_image(&mut run, &events);
+    run.shutdown().unwrap();
+
+    assert_eq!(pixel(&initial, 17, 17), RED, "the quad under the run");
+    assert_eq!(pixel(&initial, 27, 27), YELLOW, "the quad over the run");
+    let observed = [&initial, &replaced, &refused, &cleared].map(|image| pixel(image, 21, 21));
+    assert_eq!(
+        observed,
+        [
+            BLUE.as_slice(),
+            YELLOW.as_slice(),
+            YELLOW.as_slice(),
+            RED.as_slice()
+        ],
+        "first UI, replacement atlas, refused atlas, withdrawn atlas"
+    );
 }

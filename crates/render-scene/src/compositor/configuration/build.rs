@@ -1,9 +1,10 @@
 //! Allocation of a complete stock renderer generation.
-use super::{RendererConfiguration, install_jitter};
+use super::RendererConfiguration;
 use crate::compositor::FrameRenderer;
 use crate::compositor::game::SceneInstance;
 use crate::compositor::game::TargetPlan;
 use crate::device::GpuContext;
+use worldrunner_render_gpu::configuration::ConfigurationError;
 use worldrunner_render_post::{PostChain, PostError, Resources, ToneMapOutput};
 
 /// What a generation takes over from the one it replaces: the effect history, the timing state
@@ -189,4 +190,35 @@ fn restore_timing(
             })?;
     }
     Ok(())
+}
+
+/// Selects the jitter the settings imply: the default sequence under native TAA, the sequence
+/// derived from both extents under reduced temporal reconstruction, none otherwise.
+fn install_jitter(
+    renderer: &mut FrameRenderer,
+    settings: &RendererConfiguration,
+) -> Result<(), PostError> {
+    renderer.set_projection_jitter(crate::post::jitter(&settings.post, settings.frame)?)
+}
+
+pub(super) fn initial_configuration_error(
+    error: ConfigurationError<std::convert::Infallible>,
+) -> ConfigurationError<PostError> {
+    match error {
+        ConfigurationError::Budget { required, budget } => {
+            ConfigurationError::Budget { required, budget }
+        }
+        ConfigurationError::Invalid(message) => ConfigurationError::Invalid(message),
+        ConfigurationError::TextureArrayLayers {
+            required,
+            available,
+        } => ConfigurationError::TextureArrayLayers {
+            required,
+            available,
+        },
+        ConfigurationError::ForeignDevice => ConfigurationError::ForeignDevice,
+        ConfigurationError::Submission(error) => ConfigurationError::Submission(error),
+        ConfigurationError::Memory(refusal) => ConfigurationError::Memory(refusal),
+        ConfigurationError::Allocation(never) => match never {},
+    }
 }

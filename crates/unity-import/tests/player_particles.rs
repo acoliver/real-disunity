@@ -604,7 +604,9 @@ fn a_scene_particle_renderer_names_the_built_in_mesh() {
     assert_eq!(component(&mixed, 1)["meshes"], json!([0, null, 0, 1]));
     assert_eq!(
         mixed.differences,
-        ["Particles: ParticleSystemRenderer mesh references object 10299 of file 1, which the plan does not hold"]
+        [
+            "Particles: ParticleSystemRenderer mesh references object 10299 of file 1, which the plan does not hold"
+        ]
     );
 }
 

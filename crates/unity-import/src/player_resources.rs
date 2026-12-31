@@ -126,31 +126,7 @@ fn plan_resources(
         differences: Vec::new(),
         unplanned_prefabs: 0,
     };
-    let mut entries = Vec::with_capacity(container.len());
-    for (path, pptr) in container {
-        if pptr.is_null() {
-            planner
-                .differences
-                .push(format!("resource {path} names no object"));
-            continue;
-        }
-        let file = planner.registry.files.referenced_file(&managers, pptr)?;
-        let key = (file, pptr.path_id);
-        let (class, asset) = if let Some(primitive) = primitive_mesh(&key) {
-            (
-                ClassId::MESH,
-                Some(planner.registry.admit_primitive(&key, primitive)),
-            )
-        } else {
-            let class = planner.registry.class(&key.0, key.1)?;
-            (class, planner.registry.admit(&key, class)?)
-        };
-        entries.push(ResourceEntry {
-            path,
-            class: class.to_string(),
-            asset,
-        });
-    }
+    let entries = planner.container_entries(&managers, container)?;
     let graphics = admit_graphics_assets(&mut planner.registry, &managers)?;
     let (axes, mut axis_notes) = plan_player_axes(&mut planner.registry.files, &managers)?;
     planner.differences.append(&mut axis_notes);
@@ -617,6 +593,41 @@ struct ResourcePlanner {
 }
 
 impl ResourcePlanner {
+    /// Lists the container's paths and queues the objects they name for planning.
+    fn container_entries(
+        &mut self,
+        managers: &Path,
+        container: Vec<(String, PPtr)>,
+    ) -> Result<Vec<ResourceEntry>, PlayerError> {
+        let mut entries = Vec::with_capacity(container.len());
+        for (path, pptr) in container {
+            if pptr.is_null() {
+                self.differences
+                    .push(format!("resource {path} names no object"));
+                continue;
+            }
+            let key = (
+                self.registry.files.referenced_file(managers, pptr)?,
+                pptr.path_id,
+            );
+            let (class, asset) = if let Some(primitive) = primitive_mesh(&key) {
+                (
+                    ClassId::MESH,
+                    Some(self.registry.admit_primitive(&key, primitive)),
+                )
+            } else {
+                let class = self.registry.class(&key.0, key.1)?;
+                (class, self.registry.admit(&key, class)?)
+            };
+            entries.push(ResourceEntry {
+                path,
+                class: class.to_string(),
+                asset,
+            });
+        }
+        Ok(entries)
+    }
+
     fn plan_asset(
         &mut self,
         key: &ObjectKey,

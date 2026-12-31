@@ -340,7 +340,10 @@ fn assert_quad_scene(rig: &Rig<'_>) {
     let plan = plan_player_scene(dir.path(), "level0", &ScriptLayouts::new(Vec::new())).unwrap();
     assert_eq!(plan.differences, Vec::<String>::new());
     let scene = serde_json::to_value(&plan).unwrap();
-    assert_eq!(scene["assets"], json!([{"type": "PrimitiveMesh", "shape": "Quad"}]));
+    assert_eq!(
+        scene["assets"],
+        json!([{"type": "PrimitiveMesh", "shape": "Quad"}])
+    );
     assert_quad_bindings(&scene, 0, rig);
 }
 
@@ -351,7 +354,12 @@ fn assert_quad_prefab(rig: &Rig<'_>) {
         "globalgamemanagers",
         &TYPES,
         None,
-        vec![object(&TYPES, 1, ClassId::RESOURCE_MANAGER, resource_manager())],
+        vec![object(
+            &TYPES,
+            1,
+            ClassId::RESOURCE_MANAGER,
+            resource_manager(),
+        )],
         &["resources.assets"],
     );
     write_file(

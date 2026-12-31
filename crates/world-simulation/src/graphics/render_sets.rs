@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rustc_hash::FxHashMap;
 
-use super::{GraphicsMeasurements, OffscreenWork};
+use super::{GraphicsMeasurements, OffscreenWork, SharedSection};
 use crate::presentation_revisions::{
     PresentationChanges, PresentationCursor, PresentationKind, PresentationKinds,
 };
@@ -230,18 +230,21 @@ type Ancestry = WorldGraphics;
 #[derive(Clone, Default)]
 struct Ancestry {}
 
+/// A capture, the mask cache and the renderer table can all hold the same ordered list.
+pub(crate) type RenderSet = SharedSection<Vec<ComponentHandle>>;
+
 /// The sets the frame's camera renders drew with, and which record drew with which.
 #[derive(Clone)]
 pub(crate) struct RenderSets {
-    /// The distinct sets, in the order the frame first needed them.
-    sets: Vec<Vec<ComponentHandle>>,
+    /// The immutable distinct sets, in the order the frame first needed them.
+    sets: Vec<RenderSet>,
     /// The set of the camera render at each index of the frame's work.
     records: BTreeMap<u32, u32>,
     /// The sets this frame holds, by culling mask.
     by_mask: BTreeMap<u32, u32>,
     /// The renderers drawable on each culling mask, kept across frames. A frame that needs a
     /// kept mask gets the same handles in the same order, with no walk of the candidates.
-    kept: BTreeMap<u32, Vec<ComponentHandle>>,
+    kept: BTreeMap<u32, RenderSet>,
     /// The `drawable_epoch` that `by_mask` and `kept` belong to.
     epoch: u64,
     candidates: Option<LayerCandidates>,
@@ -253,7 +256,7 @@ pub(crate) struct RenderSets {
 
 /// What a frame's camera renders captured, drained for the snapshot.
 pub(crate) struct CapturedSets {
-    pub(crate) sets: Vec<Vec<ComponentHandle>>,
+    pub(crate) sets: Vec<RenderSet>,
     pub(crate) records: BTreeMap<u32, u32>,
 }
 
@@ -270,7 +273,7 @@ impl RenderSets {
         }
     }
 
-    fn push_set(&mut self, drawn: Vec<ComponentHandle>) -> Result<u32, crate::WorldError> {
+    fn push_set(&mut self, drawn: RenderSet) -> Result<u32, crate::WorldError> {
         let set = index_of(self.sets.len())?;
         self.sets.push(drawn);
         Ok(set)
@@ -291,11 +294,11 @@ impl RenderSets {
     }
 
     /// Keeps `drawn` for later frames. Masks come from scripts, so the number kept is bounded.
-    fn keep(&mut self, mask: u32, drawn: &[ComponentHandle]) {
+    fn keep(&mut self, mask: u32, drawn: RenderSet) {
         if self.kept.len() >= MAX_KEPT_MASKS {
             self.kept.clear();
         }
-        self.kept.insert(mask, drawn.to_vec());
+        self.kept.insert(mask, drawn);
     }
 }
 
@@ -375,7 +378,7 @@ impl World {
                     .filter_map(|held| self.candidate(held)),
                 &mut Ancestry::default(),
             );
-            return self.graphics.render_sets.push_set(drawable);
+            return self.graphics.render_sets.push_set(drawable.into());
         }
         self.sync_layer_candidates();
         if self.graphics.render_sets.epoch != self.graphics.drawable_epoch {
@@ -387,8 +390,7 @@ impl World {
             self.count_set(|metrics| &mut metrics.render_set_reuses);
             return Ok(set);
         }
-        if let Some(drawn) = self.graphics.render_sets.kept.get(&mask) {
-            let drawn = drawn.clone();
+        if let Some(drawn) = self.graphics.render_sets.kept.get(&mask).cloned() {
             let state = &mut self.graphics.render_sets;
             let set = state.push_set(drawn)?;
             state.by_mask.insert(mask, set);
@@ -408,11 +410,13 @@ impl World {
                 LayerCandidates::rebuild(self, PresentationCursor(self.next_presentation_change))
             }
         };
-        let drawn = self.capture_candidates(candidates.selected(mask), &mut ancestry);
+        let drawn: RenderSet = self
+            .capture_candidates(candidates.selected(mask), &mut ancestry)
+            .into();
         let state = &mut self.graphics.render_sets;
         state.candidates = Some(candidates);
         state.ancestry = Some(ancestry);
-        state.keep(mask, &drawn);
+        state.keep(mask, drawn.clone());
         let set = state.push_set(drawn)?;
         state.by_mask.insert(mask, set);
         Ok(set)

@@ -3,6 +3,7 @@
 //! Each refusal renders a real frame through `Rig`, records the exact
 //! `game draw feature` error, and proves the earlier valid `StripGame`
 //! recorded and submitted nothing for the refused frame.
+use super::common::FixedPassSourceExt;
 use super::draw_admission as shared;
 use super::fixture::{self, Rig};
 use super::strip::{self, StripGame, knobs};
@@ -15,7 +16,7 @@ use worldrunner_render_scene::compositor::{
 };
 use worldrunner_render_scene::test_support::SceneTestSession;
 
-const FEATURE: &str = "game draw feature";
+const FEATURE: &str = "game pass source";
 const A: u32 = 0;
 const B: u32 = 1;
 const FOREIGN_ENTRY: u32 = 2;
@@ -80,7 +81,7 @@ impl GameFeatureFactory for ForeignGame {
         *self.slot.lock().unwrap() = Some(draw.clone());
         let spec =
             GamePassSpec::new(GamePlace::BeforePost, FOREIGN_ENTRY).writing([ColorOutput::Frame]);
-        Ok(build.draw_feature(vec![spec], move |context| {
+        Ok(build.fixed_game_pass_source(vec![spec], move |context| {
             let ready = prepare_entry(context, &mut draw.lock().unwrap(), FOREIGN_ENTRY)?;
             Ok(vec![ready])
         }))
@@ -104,7 +105,7 @@ impl GameFeatureFactory for EntryGame {
             slot: self.slot.clone(),
             stale: None,
         };
-        Ok(build.draw_feature(specs(), move |context| state.prepare(context)))
+        Ok(build.fixed_game_pass_source(specs(), move |context| state.prepare(context)))
     }
 }
 
@@ -224,13 +225,11 @@ fn prepared_entries_match_declared_order() {
         let (mut rig, strip_knobs) = sentinel_rig(mode);
         let submitted = rig.context.submission().submitted_serial();
         let result = rig.render();
-        assert_game_refusal(
-            result,
-            &format!(
-                "pass {}: prepared entries differ from declared entries",
-                entry(A)
-            ),
-        );
+        let (expected_entry, reason) = match shape {
+            Shape::Omit | Shape::Duplicate => (entry(B), "a planned draw pass returned no draws"),
+            Shape::Reorder => (entry(A), "prepared entries differ from planned entries"),
+        };
+        assert_game_refusal(result, &format!("pass {expected_entry}: {reason}"));
         assert_sentinel_clean(&strip_knobs, submitted, &rig);
     }
 }

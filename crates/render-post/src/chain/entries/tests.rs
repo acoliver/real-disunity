@@ -578,3 +578,5 @@ fn failed_second_feature_draw_returns_its_error_before_finish_draws() {
     assert_eq!(successful.draws.load(Ordering::SeqCst), 1);
     assert_eq!(successful.finishes.load(Ordering::SeqCst), 0);
 }
+
+mod retained_cell_copy;

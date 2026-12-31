@@ -180,7 +180,7 @@ A host that reads the saved Lua heap of an original engine decodes it into `lua_
 
 ## Patching a game's original scripts
 
-The existing Lua API supports load-time patches, for example for security fixes or Lua 5.4 updates, without rewriting source files. This describes tool functionality. The [contribution policy](../CONTRIBUTING.md#start-with-a-fork-and-a-scoped-change) requires unchanged original scripts, assets and behavior apart from API binding and harness configuration; it does not authorize per-game overlays for compatibility contributions. Source inspection and redistribution still require the particular game's permissions.
+The existing Lua API supports load-time patches, for example for security fixes or Lua 5.4 updates, without rewriting source files. This describes tool functionality. The [contribution policy](../CONTRIBUTING.md#start-with-a-fork-and-a-scoped-change) requires unchanged original scripts, assets and behavior apart from API binding and harness configuration; it does not authorize per-game overlays for compatibility contributions. Redistributing a game's files still requires that game's permission.
 
 ```rust
 use worldrunner_script::{Edit, Overlay, Patch, PatchSet, ScriptConfig, ScriptHost};

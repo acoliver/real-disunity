@@ -174,3 +174,146 @@ fn an_unattributed_layout_bump_still_rebuilds_the_table() {
         "a full re-read touches every handle"
     );
 }
+
+fn take_culls(scene: &mut Scene, masks: [u32; 2]) -> GraphicsSnapshot {
+    for (id, culling_mask) in [1, 2].into_iter().zip(masks) {
+        scene
+            .world
+            .record_offscreen(OffscreenWork::Cull {
+                id,
+                camera: scene.camera,
+                culling_mask,
+                planes: Vec::new(),
+                options: 0,
+            })
+            .unwrap();
+    }
+    GraphicsSnapshot::take(&mut scene.world).unwrap()
+}
+
+fn full_culls() -> (Scene, GraphicsSnapshot) {
+    let mut scene = Scene::new();
+    let components = [0, 1, 0, 1].map(|layer| {
+        let owner = object(&mut scene.world);
+        scene.world.set_layer(owner, layer).unwrap();
+        mesh_object(&mut scene.world, owner, scene.material)[0]
+    });
+    reset_renderer_view_reads();
+    let held = take_culls(&mut scene, [0b11, 0b11]);
+    assert_eq!(renderer_view_reads(), 4);
+    assert_eq!(
+        held.renderers
+            .iter()
+            .map(|view| view.component)
+            .collect::<Vec<_>>(),
+        components
+    );
+    assert_eq!(held.record_sets, BTreeMap::from([(0, 0), (1, 0)]));
+    assert_eq!(held.renderer_sets.as_slice(), [vec![0, 1, 2, 3]]);
+    reset_renderer_view_reads();
+    (scene, held)
+}
+
+fn assert_cull_order(held: &GraphicsSnapshot, current: &GraphicsSnapshot, order: &[usize]) {
+    assert_eq!(renderer_view_reads(), 0);
+    assert_eq!(current.renderers.len(), order.len());
+    assert_eq!(current.renderer_revisions.len(), order.len());
+    assert_eq!(current.renderer_content_revisions.len(), order.len());
+    for (index, &old) in order.iter().enumerate() {
+        assert_eq!(current.renderers[index], held.renderers[old]);
+        assert_eq!(
+            current.renderer_revisions[index],
+            held.renderer_revisions[old]
+        );
+        assert_eq!(
+            current.renderer_content_revisions[index],
+            held.renderer_content_revisions[old]
+        );
+    }
+    assert_eq!(held.record_sets, BTreeMap::from([(0, 0), (1, 0)]));
+    assert_eq!(held.renderer_sets.as_slice(), [vec![0, 1, 2, 3]]);
+}
+
+#[test]
+fn remapping_the_second_cull_shares_the_ordered_views_and_revisions() {
+    let (mut scene, held) = full_culls();
+    let remapped = take_culls(&mut scene, [0b11, 0b10]);
+    assert_cull_order(&held, &remapped, &[0, 1, 2, 3]);
+    assert_eq!(remapped.record_sets, BTreeMap::from([(0, 0), (1, 1)]));
+    assert_eq!(
+        remapped.renderer_sets.as_slice(),
+        [vec![0, 1, 2, 3], vec![1, 3]]
+    );
+    assert_eq!(remapped.record_renderers(0), Some(&[0, 1, 2, 3][..]));
+    assert_eq!(remapped.record_renderers(1), Some(&[1, 3][..]));
+    assert!(!remapped.renderer_sets.ptr_eq(&held.renderer_sets));
+    assert!(!remapped.record_sets.ptr_eq(&held.record_sets));
+    assert_eq!(
+        [
+            remapped.renderers.ptr_eq(&held.renderers),
+            remapped.renderer_revisions.ptr_eq(&held.renderer_revisions),
+            remapped
+                .renderer_content_revisions
+                .ptr_eq(&held.renderer_content_revisions)
+        ],
+        [true; 3],
+        "only the cull mappings changed"
+    );
+}
+
+#[test]
+fn a_subset_first_cull_reorders_views_and_both_revisions() {
+    let (mut scene, held) = full_culls();
+    let reordered = take_culls(&mut scene, [0b10, 0b11]);
+    assert_cull_order(&held, &reordered, &[1, 3, 0, 2]);
+    assert_eq!(reordered.record_sets, BTreeMap::from([(0, 0), (1, 1)]));
+    assert_eq!(
+        reordered.renderer_sets.as_slice(),
+        [vec![0, 1], vec![2, 0, 3, 1]]
+    );
+}
+
+#[test]
+fn repeated_subset_culls_keep_only_the_selected_views_and_revisions() {
+    let (mut scene, held) = full_culls();
+    let reduced = take_culls(&mut scene, [0b10, 0b10]);
+    assert_cull_order(&held, &reduced, &[1, 3]);
+    assert_eq!(reduced.record_sets, BTreeMap::from([(0, 0), (1, 0)]));
+    assert_eq!(reduced.renderer_sets.as_slice(), [vec![0, 1]]);
+}
+
+#[test]
+fn remapping_the_second_cull_refreshes_a_moved_mesh_once() {
+    let (mut scene, held) = full_culls();
+    let prior_revision = held.renderer_revisions[1];
+    let moved_object = scene
+        .world
+        .component(held.renderers[1].component)
+        .unwrap()
+        .object;
+    move_to(&mut scene.world, moved_object, Vec3::X);
+
+    let remapped = take_culls(&mut scene, [0b11, 0b10]);
+    assert_eq!(renderer_view_reads(), 1);
+    assert_eq!(remapped.record_sets, BTreeMap::from([(0, 0), (1, 1)]));
+    assert_eq!(remapped.record_renderers(0), Some(&[0, 1, 2, 3][..]));
+    assert_eq!(remapped.record_renderers(1), Some(&[1, 3][..]));
+    assert_eq!(remapped.renderers.len(), 4);
+    assert_eq!(remapped.renderers[1].component, held.renderers[1].component);
+    assert_eq!(x_of(&remapped.renderers[1]), 1.0_f32.to_bits());
+    assert_ne!(remapped.renderer_revisions[1], prior_revision);
+    assert_eq!(
+        remapped.renderer_content_revisions,
+        held.renderer_content_revisions
+    );
+    for index in [0, 2, 3] {
+        assert_eq!(remapped.renderers[index], held.renderers[index]);
+        assert_eq!(
+            remapped.renderer_revisions[index],
+            held.renderer_revisions[index]
+        );
+    }
+    assert_eq!(held.renderer_revisions[1], prior_revision);
+    assert_eq!(x_of(&held.renderers[1]), 0.0_f32.to_bits());
+    assert_eq!(held.record_renderers(1), Some(&[0, 1, 2, 3][..]));
+}

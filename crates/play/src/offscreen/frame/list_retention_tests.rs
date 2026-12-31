@@ -513,7 +513,8 @@ fn moving_only_group_origin_reorders_list_without_remapping_renderer() {
 }
 #[test]
 fn shrinking_drawn_passes_trim_positions_after_the_previous_pass_grace() {
-    let (mut crowded, _) = listed();
+    let (short, _) = listed();
+    let mut crowded = short.clone();
     let draw_position = crowded
         .work
         .iter()
@@ -525,7 +526,6 @@ fn shrinking_drawn_passes_trim_positions_after_the_previous_pass_grace() {
         .work
         .make_mut()
         .splice(after_draw..after_draw, (0..19).map(|_| draw.clone()));
-    let (short, _) = listed();
     let mut storage = FrameStorage::default();
     for snapshot in [&crowded, &short, &short] {
         let adapted = adapt_with(snapshot, &mut storage);
@@ -596,9 +596,8 @@ fn list_and_cull_survive_passes_without_their_records() {
 
 #[test]
 fn alternating_list_counts_keep_the_previous_long_positions() {
-    let (long, _) = listed();
     let (short, _) = listed();
-    let mut many = long.clone();
+    let mut many = short.clone();
     let draw_position = many
         .work
         .iter()

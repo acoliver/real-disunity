@@ -161,7 +161,9 @@ pub use terrain_layered::{
 mod terrain_page_policy;
 pub use terrain_page_policy::TerrainPagePolicy;
 mod terrain_pages;
-pub use terrain_pages::{TerrainPageSettings, TerrainPageSettingsError, TerrainPageSettingsParts};
+pub use terrain_pages::{
+    TerrainPageLayout, TerrainPageSettings, TerrainPageSettingsError, TerrainPageSettingsParts,
+};
 #[cfg(test)]
 mod terrain_pages_tests;
 pub use effects::{

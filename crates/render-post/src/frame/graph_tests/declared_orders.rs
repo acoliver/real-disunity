@@ -168,3 +168,39 @@ fn a_pass_id_prints_its_feature_its_pass_and_a_repeat_index() {
     assert_eq!(repeated(TERRAIN, "draw", 2).to_string(), "terrain/draw#2");
     assert_eq!(game(TERRAIN, "draw").to_string(), "terrain/draw");
 }
+
+#[test]
+fn a_pass_declared_over_its_own_feature_keeps_the_listed_order() {
+    let features = [vec![
+        pass(id(A, "first"))
+            .at(FrameState::OverSnapshots)
+            .writing(&[X]),
+        pass(id(A, "second"))
+            .at(FrameState::OverSnapshots)
+            .reading(&[X])
+            .writing(&[OWN])
+            .drawn_over(&[A]),
+    ]];
+    let chain = [
+        DEPTH_SNAPSHOT,
+        game(A, "first"),
+        game(A, "second"),
+        STOCK_WATER,
+    ];
+    assert_order(&stock(), &features, &chain);
+}
+
+#[test]
+fn cycle_error_reports_only_the_component_of_the_smallest_cyclic_pass() {
+    let a = pass(id(A, "cycle")).writing(&[X]).drawn_over(&[B]);
+    let b = pass(id(B, "cycle")).writing(&[X]).drawn_over(&[A]);
+    let other_a = pass(id(EXTRA, "cycle"))
+        .writing(&[OWN])
+        .drawn_over(&[WATER]);
+    let other_b = pass(id(WATER, "cycle"))
+        .writing(&[OWN])
+        .drawn_over(&[EXTRA]);
+    let features = [vec![a], vec![b], vec![other_a], vec![other_b]];
+    let error = GraphError::Cycle(vec![game(A, "cycle"), game(B, "cycle")]);
+    assert_refused(&stock(), &features, &error);
+}

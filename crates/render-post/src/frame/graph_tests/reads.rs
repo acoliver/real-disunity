@@ -171,3 +171,71 @@ fn a_depth_reader_over_the_snapshots_must_be_declared_over_both_writers() {
     ];
     assert_order(&stock(), &stranded_with(vec![declared]), &chain);
 }
+
+#[test]
+fn one_writer_reads_place_a_reader_between_two_writers_without_declared_order() {
+    let features = [
+        vec![
+            pass(id(A, "x-under"))
+                .at(FrameState::UnderOpaque)
+                .writing(&[X]),
+        ],
+        vec![
+            pass(id(B, "before"))
+                .at(FrameState::OverOpaque)
+                .writing(&[ResourceRef::new("y")]),
+        ],
+        vec![
+            pass(id(EXTRA, "reader"))
+                .reading(&[X, ResourceRef::new("y")])
+                .writing(&[ResourceRef::new("z")]),
+        ],
+        vec![
+            pass(id(WATER, "after"))
+                .at(FrameState::OverOpaque)
+                .reading(&[ResourceRef::new("z")]),
+        ],
+        vec![
+            pass(id(CONSTRUCTION, "x-over"))
+                .at(FrameState::OverSnapshots)
+                .writing(&[X]),
+        ],
+    ];
+    let chain = [
+        game(A, "x-under"),
+        game(B, "before"),
+        game(EXTRA, "reader"),
+        game(WATER, "after"),
+        game(CONSTRUCTION, "x-over"),
+    ];
+    assert_order(&stock(), &features, &chain);
+}
+
+#[test]
+fn a_kept_read_may_precede_its_own_features_writer() {
+    let features = [vec![
+        pass(id(A, "read")).reading(&[X]),
+        pass(id(A, "write")).writing(&[X]),
+    ]];
+    assert_order_keeping(
+        &stock(),
+        &features,
+        &[X],
+        &[game(A, "read"), game(A, "write")],
+    );
+    let error = GraphError::ReadBeforeWriter {
+        reader: game(A, "read"),
+        writer: game(A, "write"),
+    };
+    assert_refused(&stock(), &features, &error);
+}
+
+#[test]
+fn two_passes_that_each_read_what_the_other_writes_are_a_cycle() {
+    let features = [
+        vec![pass(id(A, "pass")).reading(&[X]).writing(&[OWN])],
+        vec![pass(id(B, "pass")).reading(&[OWN]).writing(&[X])],
+    ];
+    let error = GraphError::Cycle(vec![game(A, "pass"), game(B, "pass")]);
+    assert_refused(&stock(), &features, &error);
+}

@@ -1,4 +1,4 @@
-use super::{PassEntry, ResourceRef};
+use super::{PassEntry, PassSlot, ResourceRef};
 use std::fmt;
 
 /// Stable identity of a game feature.
@@ -107,12 +107,554 @@ pub enum GraphError {
     },
 }
 
-/// Returns stock passes followed by game passes in registration order. This stub never refuses an input.
+/// Plans stock and game passes from their placement constraints and resource dependencies.
 pub(crate) fn order(input: &GraphInput<'_>) -> Result<Vec<GraphPass>, GraphError> {
-    Ok(input
+    let count = input.stock.len() + input.game.len();
+    let mut edges = vec![vec![false; count]; count];
+    add_stock_order(&mut edges, input.stock.len());
+    validate_states(input)?;
+    add_state_edges(&mut edges, input);
+    add_feature_edges(&mut edges, input);
+    add_declared_edges(&mut edges, input);
+    add_prefix_window_edges(&mut edges, input);
+    add_gbuffer_touch_edges(&mut edges, input);
+    let (reads, writers) = collect_reads(input);
+    let initial_reach = reachability(&edges);
+    let rejected_single = rejected_single_writer_reads(input, &reads, &writers, &initial_reach);
+    add_single_writer_edges(&mut edges, &reads, &writers, &initial_reach);
+    add_gbuffer_side_edges(&mut edges, input);
+
+    let reach = reachability(&edges);
+    check_writer_order(input, &reach)?;
+    check_contents(input, &reads, &writers)?;
+    check_open_reads(input, &reads, &writers, &reach)?;
+    check_reads_before_writers(input, &reads, &writers, &reach, &rejected_single)?;
+    if let Some(cycle) = find_cycle(&reach, input) {
+        return Err(GraphError::Cycle(cycle));
+    }
+    check_declared_orders(input, &reach)?;
+    topological_order(input, &edges, &reach)
+}
+
+fn validate_states(input: &GraphInput<'_>) -> Result<(), GraphError> {
+    let mut game: Vec<_> = input.game.iter().collect();
+    game.sort_by_key(|node| node.id);
+    for node in game {
+        if node.prefix && node.state.is_some() {
+            return Err(GraphError::StateInPrefix(node.id));
+        }
+    }
+    let mut missing: Vec<_> = input
+        .game
+        .iter()
+        .filter(|node| {
+            !node.prefix
+                && node.state.is_none()
+                && node.writes.iter().any(|write| {
+                    same_resource(*write, input.color) || same_resource(*write, input.depth)
+                })
+        })
+        .map(|node| node.id)
+        .collect();
+    missing.sort();
+    if let Some(id) = missing.first() {
+        return Err(GraphError::MissingState(*id));
+    }
+    Ok(())
+}
+
+fn add_stock_order(edges: &mut [Vec<bool>], stock_count: usize) {
+    for (index, row) in edges
+        .iter_mut()
+        .enumerate()
+        .take(stock_count.saturating_sub(1))
+    {
+        row[index + 1] = true;
+    }
+}
+
+fn slot_key(node: &StockNode) -> (u8, u32, u32) {
+    node.entry.slot().forward_order(node.pre_alpha_reflections)
+}
+
+fn state_key(state: FrameState) -> (u8, u32) {
+    match state {
+        FrameState::UnderOpaque => (8, 0),
+        FrameState::OverOpaque => (10, 0),
+        FrameState::OverSnapshots => (12, 1),
+        FrameState::OverTransparency => (17, 0),
+        FrameState::Final => (22, 0),
+    }
+}
+
+fn add_state_edges(edges: &mut [Vec<bool>], input: &GraphInput<'_>) {
+    for (game_index, node) in input.game.iter().enumerate() {
+        let Some(state) = node.state else { continue };
+        let key = state_key(state);
+        let index = input.stock.len() + game_index;
+        for (stock_index, stock) in input.stock.iter().enumerate() {
+            let stock_key = slot_key(stock);
+            if (stock_key.0, stock_key.1) < key {
+                edges[stock_index][index] = true;
+            } else if (stock_key.0, stock_key.1) > key {
+                edges[index][stock_index] = true;
+            }
+        }
+    }
+}
+
+/// The prefix passes with their positions in the graph.
+fn prefix_passes<'a>(input: &'a GraphInput<'_>) -> impl Iterator<Item = (usize, &'a GameNode)> {
+    input
+        .game
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| node.prefix)
+        .map(move |(index, node)| (input.stock.len() + index, node))
+}
+
+fn add_prefix_window_edges(edges: &mut [Vec<bool>], input: &GraphInput<'_>) {
+    let prepass_key = PassSlot::DepthNormalPrepass.forward_order(false);
+    let gbuffer_key = PassSlot::DeferredGbuffer.forward_order(false);
+    for (index, _) in prefix_passes(input) {
+        for (stock_index, stock) in input.stock.iter().enumerate() {
+            let key = slot_key(stock);
+            if key <= prepass_key {
+                edges[stock_index][index] = true;
+            } else if key > gbuffer_key {
+                edges[index][stock_index] = true;
+            }
+        }
+    }
+}
+
+fn gbuffer_index(input: &GraphInput<'_>) -> Option<usize> {
+    input
         .stock
         .iter()
-        .map(|node| GraphPass::Stock(node.entry))
-        .chain(input.game.iter().map(|node| GraphPass::Game(node.id)))
-        .collect())
+        .position(|node| node.entry.slot() == PassSlot::DeferredGbuffer)
+}
+
+/// Puts the prefix passes that touch a colour target of the stock G-buffer pass after it: that
+/// pass clears them, so an earlier write would be lost. The depth does not decide, because the
+/// prepass writes it too and the G-buffer pass loads it.
+fn add_gbuffer_touch_edges(edges: &mut [Vec<bool>], input: &GraphInput<'_>) {
+    let Some(gbuffer) = gbuffer_index(input) else {
+        return;
+    };
+    let targets: Vec<_> = input.stock[gbuffer]
+        .writes
+        .iter()
+        .copied()
+        .filter(|resource| !same_resource(*resource, input.depth))
+        .collect();
+    for (index, node) in prefix_passes(input) {
+        if touches(&node.reads, &node.writes, &[], &targets) {
+            edges[gbuffer][index] = true;
+        }
+    }
+}
+
+/// Puts every prefix pass that nothing places after the stock G-buffer pass before it. Runs once
+/// the reads with one writer have their edges, because they can place a pass after it too.
+fn add_gbuffer_side_edges(edges: &mut [Vec<bool>], input: &GraphInput<'_>) {
+    let Some(gbuffer) = gbuffer_index(input) else {
+        return;
+    };
+    let reach = reachability(edges);
+    for (index, _) in prefix_passes(input) {
+        if !reach[gbuffer][index] {
+            edges[index][gbuffer] = true;
+        }
+    }
+}
+
+fn add_feature_edges(edges: &mut [Vec<bool>], input: &GraphInput<'_>) {
+    for (first, a) in input.game.iter().enumerate() {
+        for (second, b) in input.game.iter().enumerate().skip(first + 1) {
+            if a.id.feature == b.id.feature && touches(&a.reads, &a.writes, &b.reads, &b.writes) {
+                edges[input.stock.len() + first][input.stock.len() + second] = true;
+            }
+        }
+    }
+}
+
+fn add_declared_edges(edges: &mut [Vec<bool>], input: &GraphInput<'_>) {
+    for (index, node) in input.game.iter().enumerate() {
+        for (earlier_index, earlier) in input.game.iter().enumerate().filter(|(_, other)| {
+            other.id.feature != node.id.feature && node.over.contains(&other.id.feature)
+        }) {
+            if declared_relevant(node, earlier) {
+                edges[input.stock.len() + earlier_index][input.stock.len() + index] = true;
+            }
+        }
+    }
+}
+
+fn declared_relevant(node: &GameNode, named: &GameNode) -> bool {
+    let writes_same = node
+        .writes
+        .iter()
+        .any(|a| named.writes.iter().any(|b| same_resource(*a, *b)));
+    let same_window = (node.prefix && named.prefix)
+        || (!node.prefix && !named.prefix && node.state.is_some() && node.state == named.state);
+    writes_same || (same_window && touches(&node.reads, &node.writes, &named.reads, &named.writes))
+}
+
+fn same_resource(a: ResourceRef, b: ResourceRef) -> bool {
+    a.name == b.name && a.layer == b.layer && a.mip == b.mip
+}
+
+fn touches(
+    a_reads: &[ResourceRef],
+    a_writes: &[ResourceRef],
+    b_reads: &[ResourceRef],
+    b_writes: &[ResourceRef],
+) -> bool {
+    a_writes.iter().any(|a| {
+        b_writes
+            .iter()
+            .chain(b_reads)
+            .any(|b| same_resource(*a, *b))
+    }) || a_reads
+        .iter()
+        .any(|a| b_writes.iter().any(|b| same_resource(*a, *b)))
+}
+
+fn reachability(edges: &[Vec<bool>]) -> Vec<Vec<bool>> {
+    let mut reachable = edges.to_vec();
+    for (middle, _) in edges.iter().enumerate() {
+        let middle_row = reachable[middle].clone();
+        for row in &mut reachable {
+            if row[middle] {
+                for (to, path) in middle_row.iter().enumerate() {
+                    row[to] |= path;
+                }
+            }
+        }
+    }
+    reachable
+}
+
+type ReadEntry = (usize, ResourceRef);
+fn collect_reads(input: &GraphInput<'_>) -> (Vec<ReadEntry>, Vec<(ResourceRef, usize)>) {
+    let mut reads = Vec::new();
+    let mut writers = Vec::new();
+    for (i, node) in input.stock.iter().enumerate() {
+        reads.extend(node.reads.iter().copied().map(|r| (i, r)));
+        writers.extend(node.writes.iter().copied().map(|r| (r, i)));
+    }
+    for (i, node) in input.game.iter().enumerate() {
+        let index = input.stock.len() + i;
+        reads.extend(node.reads.iter().copied().map(|r| (index, r)));
+        writers.extend(node.writes.iter().copied().map(|r| (r, index)));
+    }
+    reads.sort_by_key(|(i, r)| (graph_pass_at(input, *i), *r));
+    writers.sort_by_key(|(r, i)| (*r, *i));
+    (reads, writers)
+}
+
+fn writers_for(resource: ResourceRef, writers: &[(ResourceRef, usize)]) -> Vec<usize> {
+    let mut result: Vec<_> = writers
+        .iter()
+        .filter_map(|(written, index)| same_resource(resource, *written).then_some(*index))
+        .collect();
+    result.sort_unstable();
+    result.dedup();
+    result
+}
+
+fn check_contents(
+    input: &GraphInput<'_>,
+    reads: &[ReadEntry],
+    writers: &[(ResourceRef, usize)],
+) -> Result<(), GraphError> {
+    let mut missing = Vec::new();
+    for (reader, resource) in reads {
+        if writers_for(*resource, writers).is_empty()
+            && !input
+                .kept
+                .iter()
+                .any(|kept| same_resource(*resource, *kept))
+        {
+            missing.push((*reader, *resource));
+        }
+    }
+    missing.sort_by_key(|(reader, resource)| (graph_pass_at(input, *reader), *resource));
+    if let Some((reader, resource)) = missing.first() {
+        return Err(GraphError::NoContents {
+            reader: graph_pass_at(input, *reader),
+            resource: *resource,
+        });
+    }
+    Ok(())
+}
+
+fn check_open_reads(
+    input: &GraphInput<'_>,
+    reads: &[ReadEntry],
+    writers: &[(ResourceRef, usize)],
+    reach: &[Vec<bool>],
+) -> Result<(), GraphError> {
+    let mut open = Vec::new();
+    for (reader, resource) in reads {
+        let candidates = writers_for(*resource, writers);
+        if candidates.len() < 2 {
+            continue;
+        }
+        for writer in candidates {
+            if writer != *reader && !reach[*reader][writer] && !reach[writer][*reader] {
+                open.push((*reader, writer));
+            }
+        }
+    }
+    open.sort_by_key(|(reader, writer)| {
+        (graph_pass_at(input, *reader), graph_pass_at(input, *writer))
+    });
+    if let Some((reader, writer)) = open.first() {
+        return Err(GraphError::OpenRead {
+            reader: graph_pass_at(input, *reader),
+            writer: graph_pass_at(input, *writer),
+        });
+    }
+    Ok(())
+}
+
+/// Refuses a read that every writer comes after. A reader that a writer also reaches is in a
+/// cycle, which is reported as one. Reads with one writer were decided before their own edges
+/// were added, and arrive in `rejected_single`.
+fn check_reads_before_writers(
+    input: &GraphInput<'_>,
+    reads: &[ReadEntry],
+    writers: &[(ResourceRef, usize)],
+    reach: &[Vec<bool>],
+    rejected_single: &[(usize, usize)],
+) -> Result<(), GraphError> {
+    let mut failures = rejected_single.to_vec();
+    for (reader, resource) in reads {
+        let candidates = writers_for(*resource, writers);
+        if candidates.len() > 1
+            && candidates.iter().all(|writer| !reach[*writer][*reader])
+            && !kept_feature_read(input, *reader, *resource, &candidates)
+        {
+            failures.extend(
+                candidates
+                    .into_iter()
+                    .filter(|writer| writer != reader)
+                    .map(|writer| (*reader, writer)),
+            );
+        }
+    }
+    failures.sort_by_key(|(reader, writer)| {
+        (graph_pass_at(input, *reader), graph_pass_at(input, *writer))
+    });
+    if let Some((reader, writer)) = failures.first() {
+        return Err(GraphError::ReadBeforeWriter {
+            reader: graph_pass_at(input, *reader),
+            writer: graph_pass_at(input, *writer),
+        });
+    }
+    Ok(())
+}
+
+/// Whether the read gets contents kept from an earlier frame because only its own feature, whose
+/// listed order governs, writes the resource in this one.
+fn kept_feature_read(
+    input: &GraphInput<'_>,
+    reader: usize,
+    resource: ResourceRef,
+    writers: &[usize],
+) -> bool {
+    if !input.kept.iter().any(|kept| same_resource(resource, *kept)) {
+        return false;
+    }
+    let Some(reader_node) = reader
+        .checked_sub(input.stock.len())
+        .and_then(|index| input.game.get(index))
+    else {
+        return false;
+    };
+    writers.iter().all(|writer| {
+        *writer >= input.stock.len()
+            && input.game[*writer - input.stock.len()].id.feature == reader_node.id.feature
+    })
+}
+
+fn graph_pass_at(input: &GraphInput<'_>, index: usize) -> GraphPass {
+    if index < input.stock.len() {
+        GraphPass::Stock(input.stock[index].entry)
+    } else {
+        GraphPass::Game(input.game[index - input.stock.len()].id)
+    }
+}
+
+fn check_writer_order(input: &GraphInput<'_>, reach: &[Vec<bool>]) -> Result<(), GraphError> {
+    let mut conflicts = Vec::new();
+    for (a, first) in input.game.iter().enumerate() {
+        for (b, second) in input.game.iter().enumerate().skip(a + 1) {
+            if first.id.feature == second.id.feature {
+                continue;
+            }
+            let overlap = first
+                .writes
+                .iter()
+                .any(|x| second.writes.iter().any(|y| same_resource(*x, *y)));
+            let same_frame_state = first.state.is_some()
+                && first.state == second.state
+                && writes_frame(first, input)
+                && writes_frame(second, input);
+            if overlap || same_frame_state {
+                let ia = input.stock.len() + a;
+                let ib = input.stock.len() + b;
+                if !reach[ia][ib] && !reach[ib][ia] {
+                    let pair = (graph_pass_at(input, ia), graph_pass_at(input, ib));
+                    conflicts.push(if pair.0 <= pair.1 {
+                        pair
+                    } else {
+                        (pair.1, pair.0)
+                    });
+                }
+            }
+        }
+    }
+    conflicts.sort();
+    if let Some((first, second)) = conflicts.first() {
+        return Err(GraphError::NoOrder {
+            first: *first,
+            second: *second,
+        });
+    }
+    Ok(())
+}
+
+fn writes_frame(node: &GameNode, input: &GraphInput<'_>) -> bool {
+    node.writes
+        .iter()
+        .any(|r| same_resource(*r, input.color) || same_resource(*r, input.depth))
+}
+
+fn add_single_writer_edges(
+    edges: &mut [Vec<bool>],
+    reads: &[ReadEntry],
+    writers: &[(ResourceRef, usize)],
+    reach: &[Vec<bool>],
+) {
+    for (reader, resource) in reads {
+        let candidates = writers_for(*resource, writers);
+        if candidates.len() == 1 {
+            let writer = candidates[0];
+            if writer != *reader && !reach[*reader][writer] && !reach[writer][*reader] {
+                edges[writer][*reader] = true;
+            }
+        }
+    }
+}
+
+/// Reports only the strongly connected set containing the smallest cyclic pass.
+fn find_cycle(reach: &[Vec<bool>], input: &GraphInput<'_>) -> Option<Vec<GraphPass>> {
+    let smallest = reach
+        .iter()
+        .enumerate()
+        .filter(|(index, row)| row[*index])
+        .map(|(index, _)| index)
+        .min_by_key(|index| graph_pass_at(input, *index))?;
+    let mut component: Vec<_> = reach
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| reach[smallest][*index] && reach[*index][smallest])
+        .map(|(index, _)| graph_pass_at(input, index))
+        .collect();
+    component.sort();
+    Some(component)
+}
+
+/// Reads whose only writer the edges so far already place after the reader. Their own edge would
+/// close a cycle that names other passes, so it is left out and the read is refused by name.
+fn rejected_single_writer_reads(
+    input: &GraphInput<'_>,
+    reads: &[ReadEntry],
+    writers: &[(ResourceRef, usize)],
+    reach: &[Vec<bool>],
+) -> Vec<(usize, usize)> {
+    let mut rejected = Vec::new();
+    for (reader, resource) in reads {
+        let candidates = writers_for(*resource, writers);
+        if let [writer] = candidates.as_slice()
+            && writer != reader
+            && reach[*reader][*writer]
+            && !reach[*writer][*reader]
+            && !kept_feature_read(input, *reader, *resource, &candidates)
+        {
+            rejected.push((*reader, *writer));
+        }
+    }
+    rejected
+}
+
+fn check_declared_orders(input: &GraphInput<'_>, reach: &[Vec<bool>]) -> Result<(), GraphError> {
+    let mut failures = Vec::new();
+    for (i, node) in input.game.iter().enumerate() {
+        let index = input.stock.len() + i;
+        for feature in &node.over {
+            if *feature == node.id.feature {
+                continue;
+            }
+            let matching: Vec<_> = input
+                .game
+                .iter()
+                .enumerate()
+                .filter(|(_, other)| {
+                    other.id.feature == *feature
+                        && other.writes.iter().any(|write| {
+                            node.reads
+                                .iter()
+                                .chain(&node.writes)
+                                .any(|resource| same_resource(*write, *resource))
+                        })
+                })
+                .map(|(j, _)| input.stock.len() + j)
+                .collect();
+            if !matching.is_empty() && matching.iter().all(|other| !reach[*other][index]) {
+                failures.push((node.id, *feature));
+            }
+        }
+    }
+    failures.sort();
+    if let Some((pass, feature)) = failures.first() {
+        return Err(GraphError::OrderNotMet {
+            pass: *pass,
+            feature: *feature,
+        });
+    }
+    Ok(())
+}
+
+/// Fills the frame from its end, so each game pass runs as late as its edges allow. Game passes
+/// that no edge separates keep their registration order.
+fn topological_order(
+    input: &GraphInput<'_>,
+    edges: &[Vec<bool>],
+    reach: &[Vec<bool>],
+) -> Result<Vec<GraphPass>, GraphError> {
+    let mut remaining = vec![true; edges.len()];
+    let mut reverse_order = Vec::with_capacity(edges.len());
+    while reverse_order.len() < edges.len() {
+        // Game passes have the highest positions, so the last free pass is a game pass if any is.
+        let last_free = edges.iter().enumerate().rposition(|(node, after)| {
+            remaining[node]
+                && !after
+                    .iter()
+                    .zip(&remaining)
+                    .any(|(edge, left)| *edge && *left)
+        });
+        let Some(node) = last_free else {
+            return Err(GraphError::Cycle(
+                find_cycle(reach, input).unwrap_or_default(),
+            ));
+        };
+        remaining[node] = false;
+        reverse_order.push(graph_pass_at(input, node));
+    }
+    reverse_order.reverse();
+    Ok(reverse_order)
 }

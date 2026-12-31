@@ -169,3 +169,30 @@ fn a_prefix_pass_that_reads_from_one_after_the_stock_gbuffer_runs_after_it_too()
     let chain = [GBUFFER, game(A, "albedo"), game(B, "read"), PYRAMID];
     assert_order(&stock_with_deferred_gbuffer(), &features, &chain);
 }
+
+#[test]
+fn a_prefix_pass_stays_before_celestial_when_depth_effects_are_absent() {
+    let mut stock = stock();
+    stock.retain(|node| {
+        !matches!(
+            node.entry.slot(),
+            PassSlot::DepthPyramid(_)
+                | PassSlot::OcclusionMetadata(_)
+                | PassSlot::Ssao
+                | PassSlot::SsaoBlurHorizontal
+                | PassSlot::SsaoBlur
+        )
+    });
+    let features = [vec![prefix_pass(id(A, "prefix")).writing(&[X])]];
+    assert_order(&stock, &features, &[PREPASS, game(A, "prefix"), CELESTIAL]);
+}
+
+#[test]
+fn a_prefix_pass_that_reads_the_stock_gbuffer_through_a_pass_outside_the_prefix_follows_it() {
+    let features = [
+        vec![pass(id(A, "copy")).reading(&[ALBEDO]).writing(&[X])],
+        vec![prefix_pass(id(B, "read")).reading(&[X]).writing(&[OWN])],
+    ];
+    let chain = [GBUFFER, game(A, "copy"), game(B, "read"), PYRAMID];
+    assert_order(&stock_with_deferred_gbuffer(), &features, &chain);
+}

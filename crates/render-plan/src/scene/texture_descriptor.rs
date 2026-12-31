@@ -59,6 +59,23 @@ impl SceneDdsFormat {
         }
     }
 
+    /// Block format and color space of a supported DX10 DDS payload.
+    #[must_use]
+    pub const fn from_dxgi(code: u32) -> Option<(Self, TextureColorSpace)> {
+        use TextureColorSpace::{Linear, Srgb};
+        match code {
+            71 => Some((Self::Bc1Rgba, Linear)),
+            72 => Some((Self::Bc1Rgba, Srgb)),
+            77 => Some((Self::Bc3Rgba, Linear)),
+            78 => Some((Self::Bc3Rgba, Srgb)),
+            80 => Some((Self::Bc4R, Linear)),
+            83 => Some((Self::Bc5Rg, Linear)),
+            98 => Some((Self::Bc7Rgba, Linear)),
+            99 => Some((Self::Bc7Rgba, Srgb)),
+            _ => None,
+        }
+    }
+
     /// Returns the byte length of a tightly packed mip chain, or `None` on overflow.
     fn chain_bytes(self, width: u32, height: u32, mips: u32) -> Option<u64> {
         (0..mips).try_fold(0_u64, |total, level| {
@@ -183,6 +200,10 @@ impl SceneCubeDescriptor {
 
 impl SceneDdsDescriptor {
     fn validate(&self) -> Result<(), SceneValidationError> {
+        self.payload_bytes().map(|_| ())
+    }
+
+    pub(in crate::scene) fn payload_bytes(&self) -> Result<u64, SceneValidationError> {
         const PART: &str = "released dds texture";
         validate_extent(PART, self.width, self.height, self.mips)?;
         if !self.format.admits(self.color_space) {
@@ -191,10 +212,12 @@ impl SceneDdsDescriptor {
             });
         }
         let overflow = SceneValidationError::ArithmeticOverflow { part: PART };
-        let minimum = self
+        let payload = self
             .format
             .chain_bytes(self.width, self.height, self.mips)
-            .and_then(|chain| chain.checked_add(DDS_HEADER_BYTES))
+            .ok_or_else(|| overflow.clone())?;
+        let minimum = payload
+            .checked_add(DDS_HEADER_BYTES)
             .ok_or_else(|| overflow.clone())?;
         if self.logical_bytes < minimum {
             return Err(SceneValidationError::ByteLengthMismatch {
@@ -209,7 +232,7 @@ impl SceneDdsDescriptor {
         if isize::try_from(self.logical_bytes).is_err() {
             return Err(overflow);
         }
-        Ok(())
+        Ok(payload)
     }
 }
 

@@ -150,6 +150,7 @@ public sealed partial class Texture2D
         {
             _readable = false;
             MarkUnreadable();
+            ReleasePixelsIfEligible();
         }
         IncrementUpdateCount();
     }

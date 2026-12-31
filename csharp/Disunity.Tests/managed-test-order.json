@@ -51,6 +51,7 @@
     {"entry":"PlayerTextureWorldTests.KeptSprite","arguments":""},
     {"entry":"PlayerTextureWorldTests.KeptTile","arguments":""},
     {"entry":"Texture2DArrayWorldTests.Run","arguments":""},
+    {"entry":"Texture2DNativeBackingTests.Run","arguments":""},
     {"entry":"CubemapWorldTests.Run","arguments":""},
     {"entry":"Texture3DWorldTests.Run","arguments":""},
     {"entry":"PlayerMeshStoreTests.Run","arguments":""},

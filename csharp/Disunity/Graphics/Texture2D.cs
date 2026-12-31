@@ -1,4 +1,5 @@
 using Disunity.Hosting;
+using Disunity.Native;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Unity.Collections;
@@ -9,14 +10,15 @@ using UnityEngine.Rendering;
 namespace UnityEngine;
 
 /// <summary>
-/// A 2D texture whose pixels live in managed memory, in the raw layout of its format with the mip levels
+/// A 2D texture whose pixels use the raw layout of its format with the mip levels
 /// stored one after another, level 0 first and each row from the bottom up, as Unity lays them out.
 /// Formats with a codec (the 8-bit, 16-bit, half and float color formats and the packed 16-bit ones)
 /// support pixel access. Compressed formats and the raw formats without a codec (the signed formats such as
 /// R8_SNorm, and RGB9e5Float) keep bytes only and their pixel access throws <see cref="NotSupportedException"/>.
-/// The bytes sit in a pinned array so the views from GetRawTextureData and GetPixelData share them. A view
-/// stays valid while the texture is reachable and not destroyed; after Reinitialize it keeps pointing at the
-/// bytes it was taken from, not at the new pixels, so take a new view. Apply publishes changed bytes for rendering.
+/// The bytes sit in a pinned array while readable, and an unreadable texture with a current native copy drops
+/// that array unless a view has been issued. A view stays valid while the texture is reachable and not destroyed;
+/// after Reinitialize it keeps pointing at the bytes it was taken from, not at the new pixels, so take a new view.
+/// Apply publishes changed bytes for rendering.
 /// </summary>
 public sealed partial class Texture2D : Texture
 {
@@ -34,6 +36,10 @@ public sealed partial class Texture2D : Texture
     private bool _readable = true;
     private string _limitGroup = "";
     private int _requestedMip = -1, _minimumMip;
+    private static readonly List<WeakReference<Texture2D>> ReleasedTextures = new();
+    private static readonly object ReleasedTexturesLock = new();
+
+    internal bool HasManagedPixelData => _data.Length != 0;
 
     private Texture2D(int width, int height, TextureFormat format, GraphicsFormat graphics, int mipCount, string? limitGroup, bool ignoreLimit)
     {
@@ -168,7 +174,11 @@ public sealed partial class Texture2D : Texture
     }
 
     /// <summary>The bytes of mip level <paramref name="level"/>, which must exist.</summary>
-    private Span<byte> LevelBytes(int level) => _data.AsSpan((int)_offsets[level], (int)(_offsets[level + 1] - _offsets[level]));
+    private Span<byte> LevelBytes(int level)
+    {
+        ReclaimPixels();
+        return _data.AsSpan((int)_offsets[level], (int)(_offsets[level + 1] - _offsets[level]));
+    }
 
     private int LevelWidth(int level) => _width == 0 ? 0 : Math.Max(1, _width >> level);
     private int LevelHeight(int level) => _height == 0 ? 0 : Math.Max(1, _height >> level);
@@ -193,10 +203,52 @@ public sealed partial class Texture2D : Texture
     internal override Object CloneAsset()
     {
         var copy = new Texture2D(_width, _height, _format, _graphics, _mipCount, _limitGroup, ignoreMipmapLimit) { _readable = _readable };
+        ReclaimPixels();
         EnsureMips();
         _data.CopyTo(copy._data, 0);
         copy.CopySamplerFrom(this);
+        ReleasePixelsIfEligible();
         return Named(copy);
+    }
+
+    private int ExpectedByteLength => checked((int)_offsets[_mipCount]);
+
+    private void ReclaimPixels()
+    {
+        if (_data.Length != 0) return;
+        if (!IsStoredInCurrentWorld) throw new InvalidOperationException($"Texture2D '{name}' has no managed or current native pixels");
+        var bytes = GC.AllocateArray<byte>(ExpectedByteLength, pinned: true);
+        DisunityTextureInfo info = new();
+        unsafe
+        {
+            fixed (byte* pointer = bytes)
+                DisunityHost.ThrowIfError(NativeBindings.disunity_texture_read(DisunityHost.WorldHandle, StoredIdentity, &info, pointer, (uint)bytes.Length), $"Texture2D '{name}'");
+        }
+        if (info.present == 0 || info.length != bytes.Length)
+            throw new InvalidDataException($"Texture2D '{name}': native pixel length {info.length} does not match expected length {bytes.Length}");
+        _data = bytes;
+    }
+
+    private void ReleasePixelsIfEligible()
+    {
+        if (_readable || !IsStoredInCurrentWorld || _pixelsDirty || _pendingMips is not null || _viewed || _retired is { Count: > 0 } || _data.Length == 0) return;
+        _data = [];
+        lock (ReleasedTexturesLock)
+            if (!ReleasedTextures.Any(reference => reference.TryGetTarget(out var texture) && ReferenceEquals(texture, this)))
+                ReleasedTextures.Add(new WeakReference<Texture2D>(this));
+    }
+
+    internal static void ReclaimReleasedTexturesBeforeWorldUnload()
+    {
+        WeakReference<Texture2D>[] tracked;
+        lock (ReleasedTexturesLock) tracked = ReleasedTextures.ToArray();
+        Exception? failure = null;
+        foreach (var reference in tracked)
+            if (reference.TryGetTarget(out var texture) && !texture.HasManagedPixelData)
+                try { texture.ReclaimPixels(); }
+                catch (Exception error) { failure ??= error; }
+        if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        lock (ReleasedTexturesLock) ReleasedTextures.RemoveAll(reference => !reference.TryGetTarget(out var texture) || texture.HasManagedPixelData);
     }
 
     public bool Reinitialize(int width, int height) => Reinitialize(width, height, _format, _mipCount > 1);
@@ -229,7 +281,7 @@ public sealed partial class Texture2D : Texture
     public NativeArray<T> GetRawTextureData<T>() where T : struct
     {
         RequireReadable(nameof(GetRawTextureData));
-        return View<T>(0, _data.Length);
+        return View<T>(0, ExpectedByteLength);
     }
 
     public NativeArray<T> GetPixelData<T>(int mipLevel) where T : struct
@@ -271,8 +323,10 @@ public sealed partial class Texture2D : Texture
     private void LoadRaw(ReadOnlySpan<byte> data)
     {
         RequireReadable(nameof(LoadRawTextureData));
-        if (data.Length != _data.Length)
-            throw new ArgumentException($"Texture2D.LoadRawTextureData: {data.Length} bytes given, the texture holds {_data.Length}");
+        var expected = ExpectedByteLength;
+        if (data.Length != expected)
+            throw new ArgumentException($"Texture2D.LoadRawTextureData: {data.Length} bytes given, the texture holds {expected}");
+        ReclaimPixels();
         if (_pendingMips is null && data.SequenceEqual(_data)) return;
         DiscardPendingMips();
         data.CopyTo(_data);

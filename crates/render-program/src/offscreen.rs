@@ -158,12 +158,11 @@ impl PendingOffscreen {
             pins: Pins::new(&self.authority, self.shares),
             #[cfg(feature = "unity")]
             operation_storage,
-            mesh_writes: Arc::new(Mutex::new(
-                self.mesh_writes
-                    .into_iter()
-                    .map(|(key, hold)| (key, Arc::new(Mutex::new(Some(hold)))))
-                    .collect(),
-            )),
+            mesh_writes: self
+                .mesh_writes
+                .into_iter()
+                .map(|(key, hold)| (key, Arc::new(Mutex::new(Some(hold)))))
+                .collect(),
             mesh_write_transaction: Mutex::new(None),
             #[cfg(feature = "test-support")]
             paired_identity: self.paired_identity,
@@ -197,7 +196,9 @@ pub struct AdmittedOffscreen {
     pins: Pins,
     #[cfg(feature = "unity")]
     operation_storage: Option<OperationStorage>,
-    mesh_writes: Arc<Mutex<Vec<(AllocationKey, Arc<Mutex<Option<mesh_hold::Hold>>>)>>>,
+    /// Each hold is shared with the publication that submits it and empty once that has run.
+    mesh_writes: Vec<(AllocationKey, Arc<Mutex<Option<mesh_hold::Hold>>>)>,
+    /// The frame the mesh writes were last staged for.
     mesh_write_transaction: Mutex<Option<Publications>>,
 
     #[cfg(feature = "test-support")]
@@ -323,11 +324,14 @@ impl AdmittedOffscreen {
         &self,
         encoder: &wgpu::CommandEncoder,
     ) -> Result<(), worldrunner_render_post::FrameError> {
+        if self.mesh_writes.is_empty() {
+            return Ok(());
+        }
         let mut staged = self
             .mesh_write_transaction
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let publications = Publications::for_encoder(encoder)
+        let mut publications = Publications::for_encoder(encoder)
             .map_err(worldrunner_render_post::FrameError::from)?;
         if staged.as_ref().is_some_and(|previous| {
             previous.status() != worldrunner_render_gpu::submission::TransactionStatus::Cancelled
@@ -337,18 +341,9 @@ impl AdmittedOffscreen {
                 reason: "mesh writes were already staged from this packet".into(),
             });
         }
-        let writes = self
-            .mesh_writes
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if writes.iter().all(|(_, hold)| {
-            hold.lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .is_none()
-        }) {
-            return Ok(());
-        }
-        for (key, hold) in writes.iter() {
+        // Recorded first, so a failure below leaves the writes to the frame after this one.
+        *staged = Some(publications.clone());
+        for (key, hold) in &self.mesh_writes {
             let hold = Arc::clone(hold);
             publications
                 .stage_write(
@@ -368,7 +363,6 @@ impl AdmittedOffscreen {
                 )
                 .map_err(ContractError::CaptureWrite)?;
         }
-        *staged = Some(publications);
         Ok(())
     }
 

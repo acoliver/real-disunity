@@ -611,11 +611,18 @@ impl SceneDepthFitting {
                 .as_ref()
                 .is_none_or(|source| source.size != size)
         {
-            self.metadata = Some(crate::scene_metadata::SceneMetadata::counted_fallback(
+            let fallback = crate::scene_metadata::SceneMetadata::counted_fallback(
                 context.device(),
                 context.submission().census(),
                 size,
-            )?);
+            )
+            .map_err(|error| match error {
+                worldrunner_render_post::FrameError::Memory(refusal) => {
+                    ShadowError::Memory(refusal)
+                }
+                error => error.into(),
+            })?;
+            self.metadata = Some(fallback);
         }
         Ok(scheduler
             .ssao

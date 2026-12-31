@@ -440,3 +440,30 @@ fn the_offered_screen_skips_export_until_withdrawal() {
         }
     }
 }
+
+/// A screen frame prepares the UI without an export, so its counters must carry the profile of
+/// that refresh, and only when the update is profiled.
+#[test]
+fn a_profiled_screen_frame_reports_its_own_prepare() {
+    let _turn = fixture_turn();
+    let (mut viewer, mut driver) = screen_offer_driver();
+    advance_until_offered(&mut driver, &mut viewer);
+    for (frame, profiled) in [(9, false), (10, true)] {
+        driver.update_phase_timers = profiled;
+        let profile = crate::update_timing::Profile::frame_profile(frame).unwrap();
+        advance(&mut driver, &mut viewer, frame);
+        let (rows, _) = profile.finish();
+        let counters = counter_detail(&rows);
+        assert!(
+            counters.contains("presentation=screen"),
+            "frame {frame} shows the screen: {counters}"
+        );
+        for field in ["prepare_decision=screen", "ui_canvases=", "ui_changed="] {
+            assert_eq!(
+                counters.contains(field),
+                profiled,
+                "frame {frame}, profiled {profiled}, {field}: {counters}"
+            );
+        }
+    }
+}

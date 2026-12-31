@@ -173,7 +173,7 @@ namespace Disunity.Native
     {
         public uint valid;
         /// <summary>
-        ///  0 full, 1 same, 2 changed (the world picture was extracted again), 3 ui (only the UI was).
+        ///  0 full, 1 same, 2 changed, 3 ui, 4 screen (a screen-only refresh).
         /// </summary>
         public uint decision;
         /// <summary>

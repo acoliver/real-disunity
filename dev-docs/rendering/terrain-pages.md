@@ -34,6 +34,12 @@ All levels preserve the base padded domain in normalized UV space. `maximum_samp
 
 GPU cache admission limits padded page area to `u32::MAX / 256` texels, in addition to device texture limits. This bounds integer area-weighted color/roughness sums and their rounding additions without overflow. Geometry interval counts are independent of this material-resolution limit.
 
+## Layered source allocation
+
+`TerrainLayeredSource::packed_layout` takes the ordered surfaces and the full texture table, including any prefix. Pass its `total_bytes()` to `TerrainPageLayout::total_bytes` once. Recompute the source layout if more textures join the table: every handle needs a 16-byte descriptor, even when the terrain never samples it. Only referenced handles contribute mip bytes, once per handle across all surfaces and the optional colorization map. Container headers and trailing data stay on the CPU.
+
+The parameter buffer has a 64-byte header and one 64-byte record per surface. Each type-grid cell contributes one byte. The complete grid occupies whole four-byte storage words. Nine cells therefore occupy 12 bytes for budgeting, binding limits and upload. The encoder measures the actual buffers and prepared mip slices using the same layout as the planner.
+
 ## Portable source anisotropy
 
 `TerrainLayeredSource::anisotropy` accepts the validated levels 1, 2, 4, 8 and 16. Level 1 preserves the largest-axis isotropic gradient path byte for byte. Above 1, the shader and public CPU reference derive the principal footprint lengths and major direction from the texel-space Jacobian covariance, then convert the major vector back to UV units. For lengths `rho_max` and `rho_min`, it takes `N = max(1, min(ceil(rho_max / rho_min), level))` equally weighted taps centred along the major UV vector. The LOD is `log2(max(rho_max / N, rho_min))`, clamped to the image's mip range. The Jacobian is scaled before covariance formation and eigenvector normalization. Singular lengths beyond the finite f32 range saturate while the principal axis remains a finite unit vector. Footprints no larger than one texel, including zero and near-zero footprints, use one base-level tap; larger footprints with a zero minor length use the authored tap limit. This bounded line integral approximates the footprint, rather than integrating an ellipse.

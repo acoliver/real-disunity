@@ -155,8 +155,8 @@ pub use terrain_channels::{TerrainLayerChannel, TerrainLayerChannelMap, TerrainL
 #[cfg(test)]
 mod terrain_layered_tests;
 pub use terrain_layered::{
-    TerrainColorization, TerrainColorizationChannels, TerrainLayer, TerrainLayeredSource,
-    TerrainSplatFilter, TerrainTypeGrid,
+    TerrainColorization, TerrainColorizationChannels, TerrainLayer, TerrainLayeredLayout,
+    TerrainLayeredSource, TerrainSplatFilter, TerrainTypeGrid,
 };
 mod terrain_page_policy;
 pub use terrain_page_policy::TerrainPagePolicy;

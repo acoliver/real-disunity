@@ -35,8 +35,11 @@ pub(crate) fn supported(limits: &wgpu::Limits) -> bool {
 pub(super) fn buffer_size(
     limits: &wgpu::Limits,
     buffer: &'static str,
-    required: u64,
+    raw_bytes: u64,
 ) -> Result<(), LayeredGpuError> {
+    // Compare both limits against the complete storage words bound by the upload.
+    let required = worldrunner_render_plan::TerrainLayeredLayout::buffer_bytes(raw_bytes)
+        .ok_or(LayeredGpuError::Unsupported)?;
     let limit = limits
         .max_storage_buffer_binding_size
         .min(limits.max_buffer_size);

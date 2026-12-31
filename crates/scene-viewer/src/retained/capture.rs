@@ -317,15 +317,15 @@ impl Captures {
     pub(crate) fn resolve_frame(
         &mut self,
         options: &crate::ViewerOptions,
+        size: [u32; 2],
         pool: u64,
     ) -> Result<(), CaptureRequestError> {
         let mut reserved = 0;
         for (id, recipe) in &mut self.recipes {
             recipe.frame_samples = options.frame_profile.target().1;
-            let bytes =
-                options
-                    .capture_pool
-                    .reservation_bytes(recipe, options.size, pool, reserved)?;
+            let bytes = options
+                .capture_pool
+                .reservation_bytes(recipe, size, pool, reserved)?;
             reserved += bytes;
             self.reservations.insert(*id, bytes);
         }
@@ -525,6 +525,23 @@ pub(crate) fn ao_format_from_settings(
     }
 }
 
+impl RetainedCaptureRecipe {
+    pub(crate) fn validate_effects(
+        &self,
+        effects: Option<&worldrunner_render_plan::SceneEffects>,
+    ) -> Result<(), CaptureRequestError> {
+        RetainedHost::validate_capture_features(features(effects), self)
+    }
+}
+
+fn provisional_capture_extent(surface: [u32; 2], configured: [u32; 2]) -> [u32; 2] {
+    if surface.contains(&0) {
+        configured
+    } else {
+        surface
+    }
+}
+
 impl RetainedHost {
     fn validate_capture_features(
         available: [bool; 6],
@@ -572,10 +589,12 @@ impl RetainedHost {
         let reserved: u64 = render.captures.reservations.values().sum();
         let limit = render.capture_pool;
         // Queued recipes can begin at any extent within the declared maximum.
-        let required = self
-            .options
-            .capture_pool
-            .reservation_bytes(&recipe, self.size, limit, reserved)?;
+        let required = self.options.capture_pool.reservation_bytes(
+            &recipe,
+            provisional_capture_extent(self.size, self.options.size),
+            limit,
+            reserved,
+        )?;
         if recipe.outputs.iter().any(|output| output.term().is_some()) && recipe.accumulated() {
             return Err(CaptureRequestError::UnsupportedRecipe);
         }
@@ -639,10 +658,18 @@ impl RetainedHost {
             }
         }
         self.lent().captures.recipes = recipes;
-        let options = self.options.clone();
-        let render = self.lent();
-        let pool = render.capture_pool;
-        render.captures.resolve_frame(&options, pool)?;
+        Ok(())
+    }
+
+    pub(super) fn reserve_initial_captures(
+        &mut self,
+        surface: [u32; 2],
+    ) -> Result<(), super::ViewerError> {
+        // While minimized there is no drawable extent. Execution checks again on resume.
+        let size = provisional_capture_extent(surface, self.options.size);
+        self.render
+            .captures
+            .resolve_frame(&self.options, size, self.capture_pool)?;
         Ok(())
     }
 

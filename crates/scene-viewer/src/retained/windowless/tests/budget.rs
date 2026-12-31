@@ -121,7 +121,7 @@ fn resize_and_limit(
 ) -> (u64, crate::CensusSnapshot) {
     run.resize(size).unwrap();
     run.with_renderer(|renderer| renderer.drain()).unwrap();
-    run.with_renderer(|renderer| renderer.collect_presentation_for_test());
+    run.with_renderer(crate::renderer::Renderer::collect_presentation_for_test);
     let census = run.with_renderer(|renderer| renderer.census_for_test().clone());
     let before = census.snapshot();
     let capacity = u64::try_from(before.total()).unwrap();

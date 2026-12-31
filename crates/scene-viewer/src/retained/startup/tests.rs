@@ -195,3 +195,62 @@ fn concrete_startup_reserves_prestart_recipe_at_physical_extent() {
         })
     );
 }
+
+#[test]
+fn supplier_suspended_admission_uses_configured_extent_and_preserves_request_ids() {
+    let mut options = crate::tests::options();
+    options.size = [32, 32];
+    options.capture_pool = crate::CapturePoolPolicy::Fixed(40_959);
+    let mut host =
+        RetainedHost::with_initial_content(options, |_| Ok(synthetic_content())).unwrap();
+    assert_eq!(host.request_capture_recipe(0, srgb_recipe(20_480)), Ok(0));
+
+    resolve_startup(&mut host, [0, 32]).unwrap();
+    assert_eq!(host.size(), [0, 32]);
+    assert!(host.view().unwrap().is_none());
+    assert_eq!(
+        host.request_capture_recipe(0, srgb_recipe(20_480)),
+        Err(crate::CaptureRequestError::RecipeBudget {
+            required: 40_960,
+            limit: 40_959,
+        })
+    );
+
+    let _ = host.input(crate::RetainedInput::Resized([64, 64]));
+    assert!(host.view().unwrap().is_some());
+    assert_eq!(
+        host.request_capture_recipe(0, srgb_recipe(20_480)),
+        Err(crate::CaptureRequestError::RecipeBudget {
+            required: 49_152,
+            limit: 20_480,
+        })
+    );
+    assert_eq!(host.request_capture(0), Ok(1));
+}
+
+#[test]
+fn concrete_suspended_admission_uses_configured_extent_until_resize_resumes() {
+    let mut options = crate::tests::options();
+    options.size = [32, 32];
+    options.capture_pool = crate::CapturePoolPolicy::Fixed(100_000);
+    let mut host = RetainedHost::new(crate::tests::scene(false), options).unwrap();
+    let _ = host.input(crate::RetainedInput::Resized([64, 64]));
+    let _ = host.input(crate::RetainedInput::Resized([64, 0]));
+
+    assert_eq!(host.size(), [64, 0]);
+    assert!(host.view().unwrap().is_none());
+    assert_eq!(host.request_capture_recipe(0, srgb_recipe(20_480)), Ok(0));
+    assert_eq!(host.size(), [64, 0]);
+    assert!(host.view().unwrap().is_none());
+
+    let _ = host.input(crate::RetainedInput::Resized([64, 64]));
+    assert!(host.view().unwrap().is_some());
+    assert_eq!(
+        host.request_capture_recipe(0, srgb_recipe(20_480)),
+        Err(crate::CaptureRequestError::RecipeBudget {
+            required: 49_152,
+            limit: 20_480,
+        })
+    );
+    assert_eq!(host.request_capture_recipe(0, srgb_recipe(100_000)), Ok(1));
+}

@@ -103,7 +103,7 @@ fn windowless_resize_refusal_closes_the_run() {
     assert!(run.frame_settled().unwrap());
     run.with_renderer(|renderer| renderer.drain()).unwrap();
 
-    census.set_capacity(capacity + 1);
+    run.with_renderer(move |renderer| renderer.set_census_capacity_for_test(capacity + 1));
     let result = run.resize([2048, 2048]);
 
     assert!(

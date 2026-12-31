@@ -9,9 +9,7 @@ use worldrunner_render_post::{
     contracts::{NativeOperationKind, NativeTrace, OriginalTraceError, with_original_trace},
 };
 use worldrunner_render_program::{
-    offscreen::{
-        AdmittedOffscreen, AdmittedRosterEntry, PendingOffscreen, PendingOffscreenIdentity,
-    },
+    offscreen::{AdmittedOffscreen, AdmittedRosterEntry, PendingOffscreenIdentity},
     runtime::ProgramArena,
 };
 use worldrunner_render_scene::compositor::{

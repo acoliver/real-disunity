@@ -9,6 +9,18 @@ fn refusal_count(events: &std::cell::RefCell<Vec<RetainedEvent>>) -> usize {
         .count()
 }
 
+pub(super) fn two_sample_recipe() -> crate::RetainedCaptureRecipe {
+    crate::RetainedCaptureRecipe::new(
+        1,
+        2,
+        crate::CaptureJitter::None,
+        false,
+        vec![crate::CaptureOutput::Srgb8],
+        4 * 1024 * 1024,
+    )
+    .unwrap()
+}
+
 #[test]
 fn late_capture_refusal_keeps_the_request_pending_for_retry() {
     let mut driver = Driver::default();
@@ -138,7 +150,7 @@ fn late_accumulated_recipe_refusal_keeps_the_recipe_pending_for_retry() {
     run.with_renderer(|renderer| renderer.drain()).unwrap();
     let request = run
         .host_mut()
-        .request_capture_recipe(0, super::frame_records::two_sample_recipe())
+        .request_capture_recipe(0, two_sample_recipe())
         .unwrap();
     let census = run.with_renderer(|renderer| renderer.census_for_test().clone());
     let before = census.snapshot();
@@ -165,24 +177,27 @@ fn late_accumulated_recipe_refusal_keeps_the_recipe_pending_for_retry() {
 }
 
 #[test]
-#[test]
 fn late_recipe_offscreen_refusal_keeps_packet_and_receipt_pending_for_retry() {
     use crate::{OffscreenOutcome, renderer::retained_tests::offscreen::clearing_operations};
     let mut driver = Driver::default();
     let events = driver.events.clone();
+    let mut gpu = crate::SharedGpu::headless_for_test();
+    let (device, authority) = gpu
+        .device(
+            &crate::tests::options(),
+            &worldrunner_render_gpu::device::DeviceRequirements::default(),
+        )
+        .unwrap();
+    let (operations, image, _runtime) = clearing_operations(&device, &authority);
     let mut run = host(crate::renderer::retained_tests::source())
-        .windowless(&mut driver, None)
+        .windowless(&mut driver, Some(gpu))
         .unwrap();
     assert!(run.frame_settled().unwrap());
     run.with_renderer(|renderer| renderer.drain()).unwrap();
-    let (device, authority) = run.with_renderer(|renderer| {
-        (renderer.context.device().clone(), renderer.context.submission().clone())
-    });
-    let (operations, image, _runtime) = clearing_operations(&device, &authority);
     let receipt = run.host_mut().offer_program_entries(operations);
     let request = run
         .host_mut()
-        .request_capture_recipe(0, super::frame_records::two_sample_recipe())
+        .request_capture_recipe(0, two_sample_recipe())
         .unwrap();
     let census = run.with_renderer(|renderer| renderer.census_for_test().clone());
     let before = census.snapshot();
@@ -211,6 +226,7 @@ fn late_recipe_offscreen_refusal_keeps_packet_and_receipt_pending_for_retry() {
     run.shutdown().unwrap();
 }
 
+#[test]
 fn late_non_capacity_error_still_closes_the_run() {
     use crate::renderer::retained_tests::offscreen::clearing_operations;
     let mut driver = Driver::default();

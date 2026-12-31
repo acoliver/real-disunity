@@ -349,18 +349,6 @@ fn a_later_return_without_facts_keeps_the_latest_scene_facts() {
     run.shutdown().unwrap();
 }
 
-fn two_sample_recipe() -> crate::RetainedCaptureRecipe {
-    crate::RetainedCaptureRecipe::new(
-        1,
-        2,
-        crate::CaptureJitter::None,
-        false,
-        vec![crate::CaptureOutput::Srgb8],
-        4 * 1024 * 1024,
-    )
-    .unwrap()
-}
-
 #[test]
 fn the_final_recipe_sample_record_is_delivered() {
     let log = Arc::new(Log::default());
@@ -371,7 +359,7 @@ fn the_final_recipe_sample_record_is_delivered() {
         .windowless(&mut driver, None)
         .unwrap();
     run.host_mut()
-        .request_capture_recipe(0, two_sample_recipe())
+        .request_capture_recipe(0, super::late_refusal::two_sample_recipe())
         .unwrap();
     pump_to_capture(&mut run, &taken);
     assert_eq!(
@@ -398,7 +386,7 @@ fn a_recordless_final_recipe_sample_does_not_reuse_an_earlier_sample_record() {
         .windowless(&mut driver, None)
         .unwrap();
     run.host_mut()
-        .request_capture_recipe(0, two_sample_recipe())
+        .request_capture_recipe(0, super::late_refusal::two_sample_recipe())
         .unwrap();
     pump_to_capture(&mut run, &taken);
     assert_eq!(

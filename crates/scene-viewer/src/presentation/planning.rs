@@ -50,7 +50,7 @@ pub fn plan_presentation(
     )?;
     options.capture_pool.validate()?;
     if let PresentationCapture::Recipe(recipe) = capture {
-        recipe.validate_effects(effects)?;
+        recipe.validate_effects(effects, options.game.passes.stock_replacement())?;
     }
     let policy = super::PresentationPolicy {
         receiver_gradients: crate::presentation::receiver_reservation(options.shadows),
@@ -72,11 +72,88 @@ pub fn plan_presentation(
     )?
     .unwrap_or(extents.surface);
     settings.additional = additional(capture_size, pool);
+    if let PresentationCapture::Recipe(recipe) = capture {
+        recipe_readbacks(recipe, &settings, capture_size, limits)?;
+    }
     let allocations = settings.allocations_with_history(planning.retained_effect_history);
     allocations
         .validate(limits)
         .map_err(ConfigurationError::Invalid)?;
     Ok(allocations)
+}
+
+// Validate each staging buffer separately. The recipe pool already covers their storage.
+fn recipe_readbacks(
+    recipe: &RetainedCaptureRecipe,
+    settings: &RendererConfiguration,
+    surface: Viewport,
+    limits: &wgpu::Limits,
+) -> Result<(), ViewerError> {
+    let mut readbacks = AllocationSet::default();
+    for &output in recipe.outputs() {
+        let (extent, format) = readback_target(output, settings, surface)?;
+        let bytes = format
+            .block_copy_size(None)
+            .ok_or(ViewerError::UnsupportedScene("capture readback format"))?;
+        readbacks.readback("recipe readback", extent, bytes, 1);
+    }
+    let mut limits = limits.clone();
+    limits.max_buffer_size = limits
+        .max_buffer_size
+        .min(crate::renderer::CAPTURE_READBACK_REQUEST_BYTES);
+    readbacks
+        .validate(&limits)
+        .map_err(ConfigurationError::Invalid)?;
+    Ok(())
+}
+
+fn readback_target(
+    output: crate::CaptureOutput,
+    settings: &RendererConfiguration,
+    surface: Viewport,
+) -> Result<([u32; 2], wgpu::TextureFormat), ViewerError> {
+    use crate::CaptureOutput;
+    let size = settings.frame.size;
+    Ok(match output {
+        CaptureOutput::Srgb8 => ([surface.width, surface.height], settings.output_format),
+        CaptureOutput::LinearHdr => (size, settings.frame.format),
+        CaptureOutput::Depth => (size, wgpu::TextureFormat::R32Float),
+        CaptureOutput::AmbientOcclusion => {
+            let extent = match settings.ssao {
+                Some(ao)
+                    if matches!(
+                        ao.kernel,
+                        worldrunner_render_plan::SceneSsaoKernel::Scalable { .. }
+                    ) =>
+                {
+                    ao.depth_footprint.rounding.half_extent(size)
+                }
+                _ => size,
+            };
+            (
+                extent,
+                crate::retained::ao_format_from_settings(settings.ssao),
+            )
+        }
+        CaptureOutput::SsrConfidence | CaptureOutput::SsrConfidenceWater => {
+            let ssr = settings
+                .ssr
+                .ok_or(ViewerError::UnsupportedScene("SSR capture"))?;
+            let [width, height] = ssr.radiance_extents(size)[0];
+            let width = width
+                .checked_mul(settings.frame.samples)
+                .ok_or(crate::CaptureRequestError::InvalidRecipe)?;
+            ([width, height], wgpu::TextureFormat::Rgba16Float)
+        }
+        CaptureOutput::Albedo
+        | CaptureOutput::SunVisibility
+        | CaptureOutput::DirectDiffuse
+        | CaptureOutput::AmbientDiffuse
+        | CaptureOutput::EnvironmentSpecular
+        | CaptureOutput::SunSpecular
+        | CaptureOutput::Normals
+        | CaptureOutput::Specular => (size, wgpu::TextureFormat::Rgba16Float),
+    })
 }
 
 fn recipe_settings(
@@ -93,7 +170,11 @@ fn recipe_settings(
     let mut recipe = recipe.clone();
     recipe.set_ssao(settings.ssao);
     recipe.frame_samples = settings.frame.samples;
-    pool_policy.reservation_bytes(&recipe, size, pool, 0)?;
+    let extents = crate::capture_pool::CaptureExtents {
+        output: size,
+        scene: settings.frame.size,
+    };
+    pool_policy.reservation_bytes(&recipe, extents, pool, 0)?;
     if !recipe.accumulated() {
         return Ok(None);
     }

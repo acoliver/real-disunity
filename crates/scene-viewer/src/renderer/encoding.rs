@@ -332,7 +332,10 @@ fn prepare_encoded_frame(
     }
     authority
         .prepare(device, encode)
-        .map_err(|error| ViewerError::Gpu(error.to_string()))
+        .map_err(|error| match error {
+            worldrunner_render_gpu::submission::PrepareError::Preparation(error) => error,
+            error => ViewerError::Gpu(error.to_string()),
+        })
 }
 
 #[cfg(test)]

@@ -27,9 +27,6 @@ use worldrunner_world_simulation::{PointerButton, PointerEvent};
 mod player_font_tests;
 mod update_timings;
 
-/// The window a player opens in when `--size` is not given.
-const WINDOW_SIZE: [u32; 2] = [1920, 1080];
-
 const USAGE: &str = "usage: play <snake|pong|breakout> [--size WxH] [--frames N] [--fixed-dt MS]
             [--key FRAME:KEY:down|up]... [--capture FRAME:FILE.png]... [--font FILE.ttf] [--seed N]
             [--move FRAME X Y]... [--click FRAME X Y]... [--wheel FRAME DX DY]...
@@ -78,6 +75,15 @@ struct Arguments {
 }
 
 impl Arguments {
+    fn client_extent(&self) -> [u32; 2] {
+        let default = if self.player.is_some() {
+            [1920, 1080]
+        } else {
+            [960, 540]
+        };
+        self.size.unwrap_or(default)
+    }
+
     fn player_windowed(&self) -> bool {
         self.session_socket.is_none()
             && self.screens.is_empty()
@@ -354,7 +360,7 @@ impl PlayerRun<'_> {
     ) -> PlayerWindow {
         PlayerWindow {
             title: format!("Disunity: {}", self.data.display()),
-            size: self.screen.unwrap_or(WINDOW_SIZE),
+            size: self.arguments.client_extent(),
             fixed_dt,
             max_frames: frames,
             capture_frames: BTreeSet::new(),
@@ -419,7 +425,7 @@ fn launch_screen(arguments: &Arguments) -> Option<[u32; 2]> {
         || !arguments.pointer_events.is_empty()
         || !arguments.screens.is_empty()
         || !arguments.reads.is_empty())
-    .then_some(arguments.size.unwrap_or(WINDOW_SIZE))
+    .then_some(arguments.client_extent())
 }
 
 /// Starts a player's scene, `level0` unless `--scene` names another. `--session` gives the
@@ -458,16 +464,15 @@ fn player(
     run.run(&prepared)
 }
 
-/// Plays `prepared` in a window of `--size` (else `size`) and writes the requested captures.
+/// Plays `prepared` in a window and writes the requested captures.
 fn play_game(
     prepared: worldrunner_play::Prepared,
     title: String,
-    size: [u32; 2],
     arguments: Arguments,
 ) -> Result<(), String> {
     let window = PlayerWindow {
         title,
-        size: arguments.size.unwrap_or(size),
+        size: arguments.client_extent(),
         fixed_dt: arguments.fixed_dt,
         max_frames: arguments.frames,
         capture_frames: BTreeSet::new(),
@@ -572,12 +577,7 @@ fn play(arguments: Arguments, origin: std::time::Instant) -> Result<(), String> 
     let game = arguments.game.ok_or("name a game")?;
     let prepared = prepare(game, arguments.font.as_deref(), arguments.seed)
         .map_err(|error| error.to_string())?;
-    play_game(
-        prepared,
-        format!("Disunity: {}", game.name()),
-        [960, 540],
-        arguments,
-    )
+    play_game(prepared, format!("Disunity: {}", game.name()), arguments)
 }
 
 fn check_pointer_scripts(arguments: &Arguments) -> Result<(), String> {
@@ -594,7 +594,7 @@ fn check_pointer_scripts(arguments: &Arguments) -> Result<(), String> {
             event.frame
         ));
     }
-    let size = arguments.size.unwrap_or(WINDOW_SIZE);
+    let size = arguments.client_extent();
     for event in &arguments.pointer_events {
         if let PointerEvent::Moved([x, y]) = event.event
             && (x >= f64::from(size[0]) || y >= f64::from(size[1]))

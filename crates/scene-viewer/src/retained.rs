@@ -397,7 +397,7 @@ pub struct RetainedHost {
     /// A render-thread failure met while borrowing the host back, reported by the next call.
     pub(crate) remote_failure: Option<ViewerError>,
     /// Capture notifications the renderer handed over, not yet delivered to the driver.
-    pub(crate) capture_events: std::collections::VecDeque<capture::CaptureEvent>,
+    pub(crate) capture_events: std::collections::VecDeque<capture::CaptureDelivery>,
     pub(crate) capture_record: Option<(u64, Box<dyn std::any::Any + Send>)>,
     /// Main's counts of the captures it requested.
     pub(crate) capture_counts: capture::CaptureCounts,

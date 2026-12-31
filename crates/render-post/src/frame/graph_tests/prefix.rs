@@ -1,0 +1,171 @@
+//! Prefix passes: terrain, decals and mesh share the game's G-buffer, and the stock deferred
+//! G-buffer pass runs on one side of each prefix pass.
+use super::*;
+
+fn mesh_over(features: Vec<Vec<GameNode>>, over: &[GameFeatureId]) -> Vec<Vec<GameNode>> {
+    edited(features, id(MESH, "mesh"), |mesh| mesh.over = over.to_vec())
+}
+
+/// A prefix feature that writes one G-buffer target and depth, declared over the mesh only.
+fn props() -> Vec<GameNode> {
+    vec![
+        prefix_pass(id(EXTRA, "props"))
+            .writing(&[G[3], DEPTH])
+            .drawn_over(&[MESH]),
+    ]
+}
+
+#[test]
+fn mesh_declared_over_terrain_follows_the_draw_of_either_index_bank() {
+    for bank in [0, 1] {
+        let chain = [
+            PREPASS,
+            GraphPass::Game(repeated(TERRAIN, "draw", bank)),
+            game(MESH, "mesh"),
+            PYRAMID,
+        ];
+        assert_order(&stock(), &with_bank(bank), &chain);
+    }
+}
+
+#[test]
+fn mesh_and_terrain_without_a_declared_order_are_refused_for_either_index_bank() {
+    for bank in [0, 1] {
+        let error = GraphError::NoOrder {
+            first: game(MESH, "mesh"),
+            second: GraphPass::Game(repeated(TERRAIN, "draw", bank)),
+        };
+        assert_refused(&stock(), &mesh_over(with_bank(bank), &[]), &error);
+    }
+}
+
+#[test]
+fn mesh_without_terrain_needs_no_declaration_and_may_keep_it() {
+    let chain = [
+        PREPASS,
+        game(MESH, "mesh"),
+        PYRAMID,
+        game(MESH, "light"),
+        OPAQUE,
+    ];
+    let features = without(stranded(), TERRAIN);
+    assert_order(&stock(), &features, &chain);
+    assert_order(&stock(), &mesh_over(features, &[]), &chain);
+}
+
+#[test]
+fn decals_run_between_terrain_and_mesh_and_before_water_and_construction() {
+    let chain = [
+        game(TERRAIN, "draw"),
+        game(DECALS, "decals"),
+        game(MESH, "mesh"),
+        PYRAMID,
+        game(WATER, "water"),
+        game(CONSTRUCTION, "construction"),
+    ];
+    assert_order(&stock(), &stranded_with(decals()), &chain);
+}
+
+#[test]
+fn decals_without_the_mesh_feature_still_run_before_water_and_construction() {
+    let chain = [
+        game(TERRAIN, "draw"),
+        game(DECALS, "decals"),
+        PYRAMID,
+        game(WATER, "water"),
+        game(CONSTRUCTION, "construction"),
+    ];
+    let features = without(stranded_with(decals()), MESH);
+    assert_order(&stock(), &features, &chain);
+}
+
+#[test]
+fn a_mesh_that_names_only_terrain_is_refused_with_decals() {
+    let error = GraphError::NoOrder {
+        first: game(DECALS, "decals"),
+        second: game(MESH, "mesh"),
+    };
+    let features = mesh_over(stranded_with(decals()), &[TERRAIN]);
+    assert_refused(&stock(), &features, &error);
+}
+
+#[test]
+fn a_mesh_that_names_only_decals_is_refused_without_them() {
+    let error = GraphError::NoOrder {
+        first: game(MESH, "mesh"),
+        second: game(TERRAIN, "draw"),
+    };
+    assert_refused(&stock(), &mesh_over(stranded(), &[DECALS]), &error);
+}
+
+#[test]
+fn decals_without_terrain_read_the_gbuffer_before_every_writer_and_are_refused() {
+    let error = GraphError::ReadBeforeWriter {
+        reader: game(DECALS, "decals"),
+        writer: game(CONSTRUCTION, "construction"),
+    };
+    let features = without(stranded_with(decals()), TERRAIN);
+    assert_refused(&stock(), &features, &error);
+}
+
+#[test]
+fn a_prefix_feature_declared_over_mesh_also_follows_the_decals() {
+    let mut features = stranded_with(decals());
+    features.push(props());
+    let chain = [
+        game(TERRAIN, "draw"),
+        game(DECALS, "decals"),
+        game(MESH, "mesh"),
+        game(EXTRA, "props"),
+        PYRAMID,
+    ];
+    assert_order(&stock(), &features, &chain);
+}
+
+#[test]
+fn a_prefix_feature_declared_over_an_absent_mesh_has_no_order_with_terrain() {
+    let mut features = without(stranded_with(decals()), MESH);
+    features.push(props());
+    let error = GraphError::NoOrder {
+        first: game(EXTRA, "props"),
+        second: game(TERRAIN, "draw"),
+    };
+    assert_refused(&stock(), &features, &error);
+}
+
+#[test]
+fn only_a_prefix_pass_that_touches_the_stock_gbuffer_colours_runs_after_that_pass() {
+    let features = [
+        vec![prefix_pass(id(A, "depth")).writing(&[DEPTH])],
+        vec![
+            prefix_pass(id(B, "normals"))
+                .reading(&[ALBEDO])
+                .writing(&[NORMALS]),
+        ],
+    ];
+    let chain = [
+        PREPASS,
+        game(A, "depth"),
+        GBUFFER,
+        game(B, "normals"),
+        PYRAMID,
+    ];
+    assert_order(&stock_with_deferred_gbuffer(), &features, &chain);
+}
+
+#[test]
+fn a_prefix_pass_that_only_writes_a_stock_gbuffer_colour_runs_after_that_pass() {
+    let features = [vec![prefix_pass(id(A, "albedo")).writing(&[ALBEDO])]];
+    let chain = [GBUFFER, game(A, "albedo"), PYRAMID];
+    assert_order(&stock_with_deferred_gbuffer(), &features, &chain);
+}
+
+#[test]
+fn a_prefix_pass_that_reads_from_one_after_the_stock_gbuffer_runs_after_it_too() {
+    let features = [
+        vec![prefix_pass(id(A, "albedo")).writing(&[ALBEDO, OWN])],
+        vec![prefix_pass(id(B, "read")).reading(&[OWN]).writing(&[X])],
+    ];
+    let chain = [GBUFFER, game(A, "albedo"), game(B, "read"), PYRAMID];
+    assert_order(&stock_with_deferred_gbuffer(), &features, &chain);
+}

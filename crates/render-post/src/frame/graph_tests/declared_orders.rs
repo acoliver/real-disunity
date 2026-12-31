@@ -1,0 +1,170 @@
+//! Named states, and the orders features declare against each other.
+use super::*;
+
+/// Two features that write one target over the snapshots, each declared over the given ones.
+fn two_writers(a: &[GameFeatureId], b: &[GameFeatureId]) -> [Vec<GameNode>; 2] {
+    [(A, a), (B, b)].map(|(feature, over)| {
+        vec![
+            pass(id(feature, "write"))
+                .at(FrameState::OverSnapshots)
+                .writing(&[X])
+                .drawn_over(over),
+        ]
+    })
+}
+
+#[test]
+fn a_named_state_places_a_colour_writer_among_the_stock_passes() {
+    let write = game(A, "write");
+    for (state, chain) in [
+        (FrameState::UnderOpaque, vec![CELESTIAL, write, OPAQUE]),
+        (FrameState::OverOpaque, vec![OPAQUE, write, CONTOUR_IDS]),
+        (
+            FrameState::OverSnapshots,
+            vec![DEPTH_SNAPSHOT, write, STOCK_WATER],
+        ),
+        (
+            FrameState::OverTransparency,
+            vec![AFTER_WATER_DEPTH, write, REFLECTION_PYRAMID],
+        ),
+        (FrameState::Final, vec![SCREEN_SPACE, write]),
+    ] {
+        let features = [vec![pass(id(A, "write")).at(state).writing(&[COLOR])]];
+        assert_order(&stock(), &features, &chain);
+    }
+}
+
+#[test]
+fn a_writer_of_the_frames_colour_or_depth_must_name_a_state() {
+    for target in [COLOR, DEPTH] {
+        let features = [vec![pass(id(A, "write")).writing(&[target])]];
+        let error = GraphError::MissingState(id(A, "write"));
+        assert_refused(&stock(), &features, &error);
+    }
+}
+
+#[test]
+fn a_prefix_pass_must_not_name_a_state() {
+    let write = prefix_pass(id(A, "write")).writing(&[DEPTH]);
+    let features = [vec![write.at(FrameState::UnderOpaque)]];
+    let error = GraphError::StateInPrefix(id(A, "write"));
+    assert_refused(&stock(), &features, &error);
+}
+
+#[test]
+fn water_and_construction_without_a_declared_order_are_refused() {
+    let features = edited(stranded(), id(CONSTRUCTION, "construction"), |pass| {
+        pass.over.clear();
+    });
+    let error = GraphError::NoOrder {
+        first: game(CONSTRUCTION, "construction"),
+        second: game(WATER, "water"),
+    };
+    assert_refused(&stock(), &features, &error);
+}
+
+#[test]
+fn two_writers_of_one_game_target_need_a_declared_order() {
+    let error = GraphError::NoOrder {
+        first: game(A, "write"),
+        second: game(B, "write"),
+    };
+    assert_refused(&stock(), &two_writers(&[], &[]), &error);
+
+    let chain = [
+        DEPTH_SNAPSHOT,
+        game(B, "write"),
+        game(A, "write"),
+        STOCK_WATER,
+    ];
+    assert_order(&stock(), &two_writers(&[B], &[]), &chain);
+}
+
+#[test]
+fn two_features_declared_over_each_other_are_a_cycle() {
+    let members = [game(A, "write"), game(B, "write")];
+    assert_cycle(&two_writers(&[B], &[A]), &members);
+}
+
+#[test]
+fn a_cycle_through_a_stock_pass_names_that_pass() {
+    let [mut under, over] = two_writers(&[B], &[]);
+    under[0].state = Some(FrameState::UnderOpaque);
+    let members = [game(A, "write"), OPAQUE, game(B, "write")];
+    assert_cycle(&[under, over], &members);
+}
+
+#[test]
+fn an_order_over_a_feature_with_no_pass_in_the_frame_adds_nothing() {
+    let only = prefix_pass(id(MESH, "only"))
+        .writing(&[G[0]])
+        .drawn_over(&[EXTRA]);
+    let chain = [PREPASS, game(MESH, "only"), PYRAMID];
+    assert_order(&stock(), &[vec![only]], &chain);
+}
+
+#[test]
+fn a_prefix_planned_alone_may_name_a_feature_outside_it() {
+    let mut features = edited(stranded(), id(MESH, "mesh"), |mesh| mesh.over.push(WATER));
+    for passes in &mut features {
+        passes.retain(|node| node.prefix);
+    }
+    let chain = [
+        PREPASS,
+        game(TERRAIN, "draw"),
+        game(MESH, "mesh"),
+        game(MESH, "products"),
+        PYRAMID,
+    ];
+    assert_order(&stock(), &features, &chain);
+}
+
+#[test]
+fn an_order_the_named_state_contradicts_is_refused() {
+    let look = pass(id(EXTRA, "look"))
+        .at(FrameState::UnderOpaque)
+        .reading(&[G[0], DEPTH])
+        .writing(&[OWN])
+        .drawn_over(&[WATER]);
+    let error = GraphError::OrderNotMet {
+        pass: id(EXTRA, "look"),
+        feature: WATER,
+    };
+    assert_refused(&stock(), &stranded_with(vec![look]), &error);
+}
+
+#[test]
+fn a_colour_reader_over_the_snapshots_cannot_be_declared_over_the_reflections() {
+    let tint = |over: &[GameFeatureId]| {
+        stranded_with(vec![
+            pass(id(EXTRA, "tint"))
+                .at(FrameState::OverSnapshots)
+                .reading(&[COLOR])
+                .writing(&[OWN])
+                .drawn_over(over),
+        ])
+    };
+    let error = GraphError::OrderNotMet {
+        pass: id(EXTRA, "tint"),
+        feature: REFLECTIONS,
+    };
+    let all = [WATER, CONSTRUCTION, REFLECTIONS];
+    assert_refused(&stock(), &tint(&all), &error);
+
+    let chain = [
+        game(WATER, "water"),
+        game(CONSTRUCTION, "construction"),
+        game(EXTRA, "tint"),
+        STOCK_WATER,
+        game(REFLECTIONS, "composite"),
+    ];
+    assert_order(&stock(), &tint(&all[..2]), &chain);
+}
+
+/// Guard: the stub already prints IDs this way.
+#[test]
+fn a_pass_id_prints_its_feature_its_pass_and_a_repeat_index() {
+    assert_eq!(id(TERRAIN, "draw").to_string(), "terrain/draw");
+    assert_eq!(repeated(TERRAIN, "draw", 2).to_string(), "terrain/draw#2");
+    assert_eq!(game(TERRAIN, "draw").to_string(), "terrain/draw");
+}

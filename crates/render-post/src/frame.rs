@@ -12,6 +12,10 @@ mod frozen;
 mod game;
 mod index;
 #[cfg(test)]
+mod graph;
+#[cfg(test)]
+mod graph_tests;
+#[cfg(test)]
 mod index_tests;
 mod planning_views;
 #[cfg(test)]

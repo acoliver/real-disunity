@@ -52,6 +52,15 @@ fn extensions(ext: &Value) -> Result<(), GltfError> {
         "transmissionFactor",
         unit,
     )?;
+    let volume = &ext["KHR_materials_volume"];
+    scalar(volume, "thicknessFactor", "thicknessFactor", nonnegative)?;
+    scalar(
+        volume,
+        "attenuationDistance",
+        "attenuationDistance",
+        positive_f32,
+    )?;
+    vector(volume, "attenuationColor", 3, unit)?;
     let coat = &ext["KHR_materials_clearcoat"];
     scalar(coat, "clearcoatFactor", "clearcoatFactor", unit)?;
     scalar(
@@ -84,6 +93,11 @@ fn unit(n: f64) -> bool {
 
 fn nonnegative(n: f64) -> bool {
     n >= 0.0
+}
+
+fn positive_f32(n: f64) -> bool {
+    // valid_number checks finiteness. A positive distance can still narrow to zero.
+    n.to_f32().is_some_and(|value| value > 0.0)
 }
 
 fn ior(n: f64) -> bool {
@@ -194,6 +208,19 @@ fn validate_stock_extensions(raw: &GltfMaterial) -> Result<(), &'static str> {
             unit,
         )?;
     }
+    if let Some(volume) = &ext.volume {
+        current(
+            "thicknessFactor",
+            p.volume_thickness.current(volume.thickness_factor),
+            nonnegative,
+        )?;
+        for channel in volume.attenuation_color {
+            current("attenuationColor", f64::from(channel), unit)?;
+        }
+        if let Some(distance) = volume.attenuation_distance {
+            current("attenuationDistance", f64::from(distance), positive_f32)?;
+        }
+    }
     if let Some(clearcoat) = &ext.clearcoat {
         current(
             "clearcoatFactor",
@@ -246,6 +273,7 @@ pub(super) struct ExtensionPrecision<T> {
     pub specular: T,
     pub specular_color: [T; 3],
     pub transmission: T,
+    pub volume_thickness: T,
     pub clearcoat: T,
     pub sheen_color: [T; 3],
 }
@@ -282,6 +310,7 @@ impl ExtensionPrecision<Option<f64>> {
             specular: specular["specularFactor"].as_f64(),
             specular_color: channels(&specular["specularColorFactor"]),
             transmission: ext["KHR_materials_transmission"]["transmissionFactor"].as_f64(),
+            volume_thickness: ext["KHR_materials_volume"]["thicknessFactor"].as_f64(),
             clearcoat: ext["KHR_materials_clearcoat"]["clearcoatFactor"].as_f64(),
             sheen_color: channels(&ext["KHR_materials_sheen"]["sheenColorFactor"]),
         }
@@ -304,6 +333,12 @@ impl ExtensionPrecision<Option<f64>> {
             transmission: pair(
                 self.transmission,
                 ext.transmission.as_ref().map_or(0.0, |t| t.factor),
+            ),
+            volume_thickness: pair(
+                self.volume_thickness,
+                ext.volume
+                    .as_ref()
+                    .map_or(0.0, |volume| volume.thickness_factor),
             ),
             clearcoat: pair(
                 self.clearcoat,

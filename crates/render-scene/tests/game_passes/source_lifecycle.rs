@@ -94,7 +94,7 @@ fn rig() -> (Rig, Arc<Mutex<State>>) {
     let state = Arc::new(Mutex::new(State::default()));
     let game = Arc::new(Source(state.clone()));
     let rig = Rig::new(&quad_scene(), SIZE, |settings| {
-        settings.game_passes = GamePasses::new().with(game)
+        settings.game_passes = GamePasses::new().with(game);
     });
     (rig, state)
 }

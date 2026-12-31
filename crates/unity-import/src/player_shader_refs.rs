@@ -27,8 +27,8 @@ use crate::{
     player_compute::{decode_compute_shader, unplanned_reference as unplanned_compute_reference},
     player_files::PlayerFiles,
     player_materials::{
-        declared_colors, declared_hdr_colors, decode_material, plan_material,
-        unplanned_reference as unplanned_material_reference,
+        MaterialReferenceRole, declared_colors, declared_hdr_colors, decode_material,
+        plan_material, unplanned_reference as unplanned_material_reference,
     },
     player_plan::PlanSource,
     player_render_textures::{
@@ -307,7 +307,7 @@ impl SceneSource {
         let mut found = Vec::new();
         let mut planned = plan_material(
             &material,
-            |reference| self.material_reference(&key.0, reference),
+            |reference, role| self.material_reference(&key.0, reference, role),
             &mut found,
         );
         planned.separate_colors(&self.declared_colors(&key.0, material.shader));
@@ -357,17 +357,40 @@ impl SceneSource {
         Ok(self.push_asset(key.clone(), asset))
     }
 
-    /// The asset index for a reference of a material in `owner`: a texture it binds is planned
-    /// with it, before the material, as a script asset's texture is; anything else is resolved as
-    /// any scene reference.
-    fn material_reference(&mut self, owner: &Path, pptr: PPtr) -> Result<usize, String> {
-        let texture = self.files.referenced_file(owner, pptr).is_ok_and(|file| {
-            class_of(&mut self.files, &(file, pptr.path_id)) == Some(ClassId::TEXTURE_2D)
-        });
-        if texture {
-            self.texture_asset(owner, pptr)
-        } else {
-            self.asset(owner, pptr)
+    /// The asset index for a reference of a material in `owner`: a cubemap it binds is planned with
+    /// it, before the material, as the render settings' cubemaps are. The shader field holds only a
+    /// shader, and a slot only a texture, so an object of another class is refused before it plans.
+    fn material_reference(
+        &mut self,
+        owner: &Path,
+        pptr: PPtr,
+        role: MaterialReferenceRole,
+    ) -> Result<usize, String> {
+        let file = self
+            .files
+            .referenced_file(owner, pptr)
+            .map_err(|_| not_held(pptr))?;
+        let class = class_of(&mut self.files, &(file, pptr.path_id));
+        match (role, class) {
+            (MaterialReferenceRole::Texture, Some(ClassId::CUBEMAP)) => self
+                .cubemap_asset(owner, pptr)?
+                .ok_or_else(|| not_held(pptr)),
+            (MaterialReferenceRole::Texture, Some(ClassId::TEXTURE_2D)) => {
+                self.texture_asset(owner, pptr)
+            }
+            (MaterialReferenceRole::Shader, Some(ClassId::SHADER))
+            | (MaterialReferenceRole::Texture, Some(ClassId::RENDER_TEXTURE)) => {
+                self.asset(owner, pptr)
+            }
+            (_, None)
+            | (
+                MaterialReferenceRole::Texture,
+                Some(ClassId::TEXTURE_2D_ARRAY | ClassId::TEXTURE_3D),
+            ) => Err(not_held(pptr)),
+            _ => Err(format!(
+                "references object {} of file {}, which is not valid in this material field",
+                pptr.path_id, pptr.file_id
+            )),
         }
     }
 }

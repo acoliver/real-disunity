@@ -15,9 +15,10 @@
 //! A reference the engine cannot plan binds `null` and is listed in the scene's differences: a
 //! reference to something that is not a cubemap (a custom reflection may also be a render
 //! texture), a cubemap that is not six square faces, a cubemap in a file the player lacks, a sun
-//! that is not a light of the plan and a skybox material the plan does not already hold (the plan
-//! holds the materials its renderers draw with). Cubemaps the settings hold beyond those two, the
-//! halo texture, the spot cookie and the indirect specular colour are not planned.
+//! that is not a light of the plan and a skybox that is not a material or does not decode. The
+//! skybox material is planned with its shader and textures when no object of the scene has already
+//! planned it. Cubemaps the settings hold beyond those two, the halo texture, the spot cookie and
+//! the indirect specular colour are not planned.
 
 use std::path::Path;
 
@@ -28,7 +29,7 @@ use crate::{
     PlayerError,
     plan::{PlanAsset, PlanComponent, PlanObject},
     player_layered_textures::plan_scene_cubemap,
-    player_plan::PlayerPlanner,
+    player_plan::{PlanSource, PlayerPlanner},
     player_shader_refs::{SceneSource, class_of},
     player_values::not_held,
 };
@@ -66,7 +67,7 @@ pub struct PlanEnvironment {
     pub flare_fade_speed: f32,
     /// `None` for no sun, or one the plan cannot hold (then listed in the differences).
     pub sun: Option<[usize; 2]>,
-    /// `None` for no skybox material, or one the plan does not hold (then listed in the
+    /// `None` for no skybox material, or a reference that does not plan as one (then listed in the
     /// differences).
     pub skybox_material: Option<usize>,
 }
@@ -74,7 +75,11 @@ pub struct PlanEnvironment {
 impl SceneSource {
     /// The index of the cubemap `pptr` names, as seen from the file `owner`, planned when it is
     /// new; `None` for a reference to nothing, and why when the engine cannot hold it.
-    fn cubemap_asset(&mut self, owner: &Path, pptr: PPtr) -> Result<Option<usize>, String> {
+    pub(crate) fn cubemap_asset(
+        &mut self,
+        owner: &Path,
+        pptr: PPtr,
+    ) -> Result<Option<usize>, String> {
         if pptr.is_null() {
             return Ok(None);
         }
@@ -137,36 +142,38 @@ impl SceneSource {
         light
     }
 
-    /// The asset index of the material `skybox` names, as seen from the file `owner`, when the
-    /// plan already holds it; `None` for no skybox material, and why when the plan lacks it.
+    /// The asset index of the material `skybox` names, as seen from the file `owner`, planned when
+    /// it is new; `None` for no skybox material, and why when it does not plan as one.
     fn planned_skybox_material(&mut self, owner: &Path, skybox: PPtr) -> Option<usize> {
         if skybox.is_null() {
             return None;
         }
-        let planned = self
+        self.skybox_asset(owner, skybox)
+            .map_err(|why| {
+                self.differences
+                    .push(format!("render settings: the skybox material {why}"));
+            })
+            .ok()
+    }
+
+    fn skybox_asset(&mut self, owner: &Path, skybox: PPtr) -> Result<usize, String> {
+        let file = self
             .files_mut()
             .referenced_file(owner, skybox)
-            .ok()
-            .and_then(|file| {
-                let key = (file, skybox.path_id);
-                self.planned
-                    .iter()
-                    .find(|(known, _)| *known == key)
-                    .map(|&(_, index)| index)
-            })
-            .filter(|&index| matches!(self.assets[index], PlanAsset::Material { .. }));
-        if planned.is_none() {
-            self.differences.push(
-                "render settings: the skybox material is not an asset the plan holds".to_owned(),
-            );
+            .map_err(|_| not_held(skybox))?;
+        if class_of(self.files_mut(), &(file, skybox.path_id)) != Some(ClassId::MATERIAL) {
+            return Err(format!(
+                "references object {} of file {}, which is not a Material",
+                skybox.path_id, skybox.file_id
+            ));
         }
-        planned
+        self.asset(owner, skybox)
     }
 }
 
 /// Plans the render settings of the scene file `scene`, or `None` when it holds none. Call it
-/// after the scene's objects are planned: the sun resolves among `objects`, and the skybox among
-/// the assets `source` already holds.
+/// after the scene's objects are planned: the sun resolves among `objects`, and a skybox material
+/// they already use keeps its asset.
 ///
 /// # Errors
 /// Fails when the file cannot be read or the settings do not decode.

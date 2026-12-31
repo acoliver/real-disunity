@@ -41,7 +41,10 @@ use crate::{
     player_font_files::{FontRange, font_range},
     player_input::plan_player_axes,
     player_layered_textures::{cubemap_flaw, plan_cubemap, plan_texture_3d},
-    player_materials::{decode_material, plan_material, unplanned_reference as unplanned_material},
+    player_materials::{
+        MaterialReferenceRole, decode_material, plan_material,
+        unplanned_reference as unplanned_material,
+    },
     player_meshes::{DecodedMesh, plan_mesh},
     player_pipeline::{GraphicsAssets, admit_graphics_assets},
     player_plan::{PlanSource, tag_manager_names},
@@ -708,7 +711,7 @@ impl ResourcePlanner {
                 let registry = &mut self.registry;
                 let mut planned = plan_material(
                     &material,
-                    |pptr| registry.asset_index(file, pptr),
+                    |pptr, _role: MaterialReferenceRole| registry.asset_index(file, pptr),
                     &mut self.differences,
                 );
                 planned.separate_colors(&registry.declared_colors(file, material.shader));

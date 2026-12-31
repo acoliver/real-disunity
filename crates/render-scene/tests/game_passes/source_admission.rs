@@ -67,11 +67,11 @@ fn rig() -> (Rig, Arc<Mutex<State>>) {
     (rig, state)
 }
 
-fn refused_before_prepare(plan: GameFramePlan, expected: FrameError) {
+fn refused_before_prepare(plan: GameFramePlan, expected: &FrameError) {
     let _session = SceneTestSession::acquire();
     let (mut rig, state) = rig();
     state.lock().unwrap().plan = plan;
-    assert_eq!(rig.render().unwrap_err(), expected);
+    assert_eq!(&rig.render().unwrap_err(), expected);
     {
         let mut state = state.lock().unwrap();
         assert_eq!(state.prepares, 0);
@@ -90,7 +90,7 @@ fn prepared_source_cannot_read_an_unproduced_target() {
         prepared_reads: vec![IMAGE],
         ..GameFramePlan::default()
     };
-    refused_before_prepare(plan, FrameError::MissingProducer(IMAGE));
+    refused_before_prepare(plan, &FrameError::MissingProducer(IMAGE));
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn prepared_source_reports_the_repeated_write_by_resource() {
         prepared_writes: vec![IMAGE, IMAGE],
         ..GameFramePlan::default()
     };
-    refused_before_prepare(plan, FrameError::RepeatedPreparedWrite(IMAGE));
+    refused_before_prepare(plan, &FrameError::RepeatedPreparedWrite(IMAGE));
 }
 
 #[test]

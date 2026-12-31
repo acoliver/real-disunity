@@ -1,47 +1,21 @@
-//! The scene's ambient probe against the lighting it describes, read the way the game's shaders
-//! read the packed values.
+//! The scene's ambient probe against the lighting it describes, read from the packed values.
 //!
-//! # What the game's shaders evaluate
+//! # What a shader evaluates
 //!
-//! `Mohawk/Terrain/TerrainShader` (`resources.assets`, object 6707) lists seven four-float members
-//! of its per-draw buffer: `unity_SHAr` at byte offset 432, `unity_SHAg` 448, `unity_SHAb` 464,
-//! `unity_SHBr` 480, `unity_SHBg` 496, `unity_SHBb` 512 and `unity_SHC` 528. The fragment stage
-//! of its first variant (`unity-import player-shader-modules`, the entry point of execution model
-//! 4) evaluates, with `N` the normalised world normal and `U` the buffer:
+//! With `N` the normalised world normal, the ambient light of channel `c` (red, green or blue) is
+//! the sum of three terms:
 //!
-//! * `dot(U[432 + 16 * c], (N.x, N.y, N.z, 1.0))` for the channels `c` = 0, 1, 2,
-//! * `dot(U[480 + 16 * c], (N.x * N.y, N.y * N.z, N.z * N.z, N.z * N.x))`,
-//! * `U[528].xyz * (N.x * N.x - N.y * N.y)`.
+//! * `dot(unity_SHA[c], (N.x, N.y, N.z, 1.0))`,
+//! * `dot(unity_SHB[c], (N.x * N.y, N.y * N.z, N.z * N.z, N.z * N.x))`,
+//! * `unity_SHC[c] * (N.x * N.x - N.y * N.y)`.
 //!
-//! The three sums are the ambient light of a surface that faces `N`; [`shaded`] is that
-//! expression. No scale, clamp or constant appears between the buffer and the sum. The fragment
-//! stage of `Custom/Lava` (object 6728) has the same three terms at the same offsets.
+//! [`shaded`] is that expression, with no scale or clamp between the packed values and the sum.
 //!
 //! # What a stored probe holds
 //!
-//! `Old World`'s `level0` stores a 27-float ambient probe and the 512 square cube
-//! `ReflectionProbe-1`, which is the scene's sky baked to six faces of `BC6H`. Projecting that cube
-//! on the real spherical harmonics (`1`, `y`, `z`, `x`, `x * y`, `y * z`, `3 * z * z - 1`,
-//! `x * z`, `x * x - y * y`, each with its textbook constant, the faces in the order +X, -X, +Y,
-//! -Y, +Z, -Z with the usual axes of a cube face and the first row on top) and dividing the stored
-//! coefficients by the projection gives the same ratio for red, green and blue to within 1.5%
-//! (the `3 * z * z - 1` term, stored as 0.011, reads 0.79 to 0.87 and is left out of the table):
-//!
-//! | term                      | stored / projected radiance | stored / (constant * lobe) |
-//! |---------------------------|-----------------------------|----------------------------|
-//! | constant                  | 0.286                       | 1.01                       |
-//! | `y`, `z`, `x`             | 0.295, 0.306, 0.307         | 0.91, 0.94, 0.94           |
-//! | `x * y`, `y * z`, `x * z` | 0.217, 0.216, 0.219         | 0.80                       |
-//! | `x * x - y * y`           | 0.111                       | 0.81                       |
-//!
-//! The basis constants are 0.282 for the constant term, 0.489 for band 1 and 1.093, 0.546 and
-//! 0.315 for band 2; the cosine lobes are 1, 2/3 and 1/4. So the stored numbers are already the
-//! coefficients of the polynomial above for the irradiance over pi: the basis constants and the
-//! convolution with the cosine are in them, the stored order is constant, `y`, `z`, `x`, `x * y`,
-//! `y * z`, `3 * z * z - 1`, `x * z`, `x * x - y * y`, and every sign is positive (the bright face
-//! of the baked sky is -X and the stored `x` term is negative; the sky is bright above and the
-//! stored `y` term is positive). The 0.8 to 0.94 left over is the baking's own smoothing and the
-//! HDR peak of the sun; it is the same for all three channels, so it is not a convention.
+//! Each channel stores nine coefficients in the order constant, `y`, `z`, `x`, `x * y`, `y * z`,
+//! `3 * z * z - 1`, `x * z`, `x * x - y * y`. They describe irradiance over pi: the basis
+//! constants and the convolution with the cosine are already in them, and every sign is positive.
 //!
 //! # What the tests check
 //!

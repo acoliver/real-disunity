@@ -1,7 +1,7 @@
 //! Chunk cache finishing is scoped to the submitted capture segment.
 use super::fixture::{Rig, SCENE_FORMAT, SIZE, streamed_terrain_scene};
 use super::shadowed::{capture_fit, fitted, lit_scene};
-use super::source_chunk_draws::{self as draws, ENTRY, NAME};
+use super::source_chunk_draws::{self as draws, NAME};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::submission::{Publications, TransactionStatus};
 use worldrunner_render_post::{FrameConfig, FrameError, FrameFeature, PrepareContext};
@@ -19,6 +19,14 @@ const PREFIX_ENTRY: worldrunner_render_post::PassEntry = worldrunner_render_post
     worldrunner_render_post::PassSlot::Game(worldrunner_render_post::GamePassId {
         feature: worldrunner_render_post::GameFeatureId::new("source-chunk-segment"),
         pass: "prefix",
+        index: 0,
+    }),
+);
+
+const FRAME_ENTRY: worldrunner_render_post::PassEntry = worldrunner_render_post::PassEntry::new(
+    worldrunner_render_post::PassSlot::Game(worldrunner_render_post::GamePassId {
+        feature: worldrunner_render_post::GameFeatureId::new("source-chunk-segment"),
+        pass: "frame",
         index: 0,
     }),
 );
@@ -225,7 +233,7 @@ impl Source {
             EngineSemantic::named(draws::SEMANTIC),
             self.buffer.expect("ordinary colour buffer"),
         )?;
-        let target = PassTarget::of(context, ENTRY)?;
+        let target = PassTarget::of(context, FRAME_ENTRY)?;
         if let Some(previous) = &seen.target {
             assert_eq!(previous, &target);
         }
@@ -236,11 +244,13 @@ impl Source {
         });
         seen.target = Some(target);
         let before = self.resources.runtime().stats().draws_prepared;
-        let ready =
-            seen.draw
-                .as_mut()
-                .unwrap()
-                .prepare(context, ENTRY, &state, &[import], &chunks)?;
+        let ready = seen.draw.as_mut().unwrap().prepare(
+            context,
+            FRAME_ENTRY,
+            &state,
+            &[import],
+            &chunks,
+        )?;
         assert_eq!(ready.len(), chunks.len());
         seen.geometry
             .push(self.resources.runtime().stats().draws_prepared - before);
@@ -298,7 +308,7 @@ fn assert_observed(seen: &Shared) {
     assert!(observed.ordinary_records.iter().all(|records| {
         records
             == &[RecordedPass {
-                entry: ENTRY,
+                entry: FRAME_ENTRY,
                 draws: count,
             }]
     }));

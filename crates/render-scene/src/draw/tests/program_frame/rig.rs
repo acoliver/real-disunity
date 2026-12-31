@@ -127,6 +127,22 @@ pub(super) struct Fixture {
     output: Texture,
 }
 
+/// Waits for the submitted work. A scene test session drains only shared devices, and a fixture may
+/// own its device. The software driver can crash if the process exits while it compiles shaders.
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let submitted = self.context.submission().wait_submitted();
+        let drained = self
+            .context
+            .device()
+            .poll(wgpu::PollType::wait_indefinitely());
+        if !std::thread::panicking() {
+            submitted.unwrap();
+            drained.unwrap();
+        }
+    }
+}
+
 /// The red engine card: a 2 m card on the ground plane standing at the origin, facing the eye.
 pub(super) fn engine_scene() -> RenderScene {
     build(

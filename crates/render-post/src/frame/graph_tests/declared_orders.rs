@@ -299,21 +299,40 @@ fn over_orders_same_state_frame_colour_and_depth_writers() {
     );
 }
 
+/// EXTRA fills OWN before the reader, so the read itself is satisfied. Only the declared order over
+/// A fails, because A writes OWN after the reader.
 #[test]
 fn over_must_be_met_for_each_resource_written_by_the_named_feature() {
-    let early = pass(id(A, "early"))
-        .at(FrameState::UnderOpaque)
-        .writing(&[X]);
-    let late = pass(id(A, "late")).at(FrameState::Final).writing(&[OWN]);
-    let reader = pass(id(B, "reader"))
-        .at(FrameState::OverSnapshots)
-        .writing(&[X, OWN])
-        .drawn_over(&[A]);
+    let write = |feature, name, state, target| pass(id(feature, name)).at(state).writing(&[target]);
+    let reader = |over: &[GameFeatureId]| {
+        [
+            vec![
+                write(A, "early", FrameState::UnderOpaque, X),
+                write(A, "late", FrameState::Final, OWN),
+            ],
+            vec![write(EXTRA, "fill", FrameState::UnderOpaque, OWN)],
+            vec![
+                pass(id(B, "reader"))
+                    .at(FrameState::OverSnapshots)
+                    .reading(&[X, OWN])
+                    .drawn_over(over),
+            ],
+        ]
+    };
     let error = GraphError::OrderNotMet {
         pass: id(B, "reader"),
         feature: A,
     };
-    assert_refused(&stock(), &[vec![early, late], vec![reader]], &error);
+    assert_refused(&stock(), &reader(&[A]), &error);
+
+    let chain = [
+        game(EXTRA, "fill"),
+        OPAQUE,
+        game(B, "reader"),
+        STOCK_WATER,
+        game(A, "late"),
+    ];
+    assert_order(&stock(), &reader(&[]), &chain);
 }
 
 #[test]

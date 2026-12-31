@@ -38,7 +38,7 @@ fn unsupported_content_returns_typed_errors() {
         (
             "/meshes/0/primitives/0",
             "targets",
-            json!([{"POSITION":0}]),
+            json!([{"POSITION":0,"TEXCOORD_0":0}]),
             "morph",
         ),
         ("/buffers/0", "uri", json!("buffer.bin"), "URI buffers"),
@@ -74,14 +74,17 @@ fn unsupported_content_returns_typed_errors() {
 }
 
 #[test]
-fn custom_morph_attributes_are_checked_even_when_morphing_is_unsupported() {
+fn custom_morph_attributes_are_checked_before_being_ignored() {
     for index in [0, 99] {
         let bytes = edit_glb(&triangle_glb(), |doc, _| {
+            doc["meshes"][0]["weights"] = json!([0.5]);
             doc["meshes"][0]["primitives"][0]["targets"] = json!([{"POSITION":0,"_CUSTOM":index}]);
         });
         let result = load_glb(&bytes, GltfOptions::default());
         if index == 0 {
-            assert_unsupported(result, "morph");
+            let asset = result.unwrap();
+            let vertices = asset.meshes()[0].primitives[0].mesh().lods()[0].vertices();
+            assert_eq!(vertices[1].position_millimeters, [1500, 0, 0]);
         } else {
             assert!(
                 matches!(result, Err(GltfError::Invalid(reason)) if reason.contains("_CUSTOM"))
@@ -263,7 +266,7 @@ fn unsupported_document_content_takes_precedence_over_damaged_png() {
         (
             "/meshes/0/primitives/0",
             "targets",
-            json!([{"POSITION":0}]),
+            json!([{"POSITION":0,"TEXCOORD_0":0}]),
             "morph targets",
         ),
         (

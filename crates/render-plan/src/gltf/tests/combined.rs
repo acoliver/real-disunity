@@ -78,3 +78,40 @@ fn sparse_translations_without_a_base_view_start_at_zero() {
         .collect::<Vec<_>>();
     assert_eq!(offsets, [Vec3::ZERO, Vec3::Y, Vec3::ZERO]);
 }
+
+#[test]
+fn node_pose_reaches_stock_mesh_once_without_deforming_instance_translations() {
+    let bytes = edit_glb(&triangle_glb(), |doc, _| {
+        doc["extensionsUsed"] = json!(["EXT_mesh_gpu_instancing"]);
+        doc["nodes"][0]["extensions"] = json!({
+            "EXT_mesh_gpu_instancing":{"attributes":{"TRANSLATION":0}}
+        });
+        // All three uses alias one accessor. Only the mesh gets the weighted delta.
+        doc["meshes"][0]["primitives"][0]["targets"] = json!([{"POSITION":0}]);
+        doc["nodes"][0]["weights"] = json!([1.0]);
+    });
+    let mut parts = load_glb(&bytes, GltfOptions::default())
+        .unwrap()
+        .into_parts();
+    let posed = parts.nodes()[0].mesh.unwrap();
+    let placements: Vec<_> = parts
+        .scene_mesh_placements(0)
+        .unwrap()
+        .map(|(mesh, world)| (mesh, world.w_axis.truncate()))
+        .collect();
+    assert_eq!(
+        placements,
+        [(posed, Vec3::ZERO), (posed, Vec3::X), (posed, Vec3::Y)]
+    );
+    let primitive = parts.meshes[posed].primitives.pop().unwrap();
+    let (stock, _, _) = primitive
+        .into_stock_with_losses(
+            parts.default_material.as_ref().unwrap(),
+            parts.white_texture,
+        )
+        .unwrap();
+    assert_eq!(
+        stock.lods()[0].vertices()[1].position_millimeters,
+        [2000, 0, 0]
+    );
+}

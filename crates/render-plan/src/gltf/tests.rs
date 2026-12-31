@@ -13,6 +13,7 @@ mod jpeg_contracts;
 mod json_limits;
 mod lights;
 mod material_factors;
+mod morph;
 mod node_and_geometry;
 mod png_chunks;
 mod quantization;

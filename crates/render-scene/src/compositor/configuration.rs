@@ -138,7 +138,7 @@ impl RendererConfiguration {
         snapshots::allocations(self, &mut set);
         let mut game_targets = AllocationSet::default();
         targets.allocate(&mut game_targets);
-        set.extend(game_targets.counted_at_creation());
+        set.extend(game_targets);
         set.extend(self.additional.clone());
         set
     }

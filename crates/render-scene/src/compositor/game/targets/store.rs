@@ -152,7 +152,9 @@ impl TargetStore {
         route: Option<&RouteViews>,
     ) -> Self {
         let census = worldrunner_render_gpu::census::MemoryCensus::new();
-        TargetPlan::new(previous, declarations.to_vec(), frame, borrowed).build(device, &census, route).expect("test target allocation")
+        TargetPlan::new(previous, declarations.to_vec(), frame, borrowed)
+            .build(device, &census, route)
+            .expect("test target allocation")
     }
 
     pub(crate) fn created(&self) -> u64 {

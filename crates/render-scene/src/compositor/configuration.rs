@@ -11,6 +11,7 @@ use build::{Carried, allocate};
 mod retained;
 pub(crate) mod snapshots;
 use super::FrameRenderer;
+use super::game::TargetPlan;
 use crate::device::GpuContext;
 pub use encoding::FrameEncoding;
 use worldrunner_render_gpu::configuration::{
@@ -99,6 +100,7 @@ impl RendererConfiguration {
         route: Option<&crate::compositor::RouteHandle>,
     ) -> Result<AllocationSet, PostError> {
         self.generation_plan(false, None, route)
+            .map(|(inventory, _)| inventory)
     }
     /// Inventory allocations after excluding game targets borrowed from a deferred route.
     pub fn allocations_with_route(
@@ -110,12 +112,7 @@ impl RendererConfiguration {
             .route_targets(&self.frame, route.map_or(&[], |handle| handle.targets()))?;
         Ok(self.full_inventory(false, &borrowed))
     }
-    /// The inventory of one generation when it replaces the one whose game targets are `previous`.
-    fn allocations_after(
-        &self,
-        previous: Option<&super::game::TargetStore>,
-        borrowed: &[&'static str],
-    ) -> AllocationSet {
+    fn allocations_after(&self, targets: &TargetPlan) -> AllocationSet {
         let mut set = worldrunner_render_post::allocation::target_allocations(
             self.frame,
             self.post.resolve.active_taa().is_some(),
@@ -139,10 +136,7 @@ impl RendererConfiguration {
             set.extend(ids.counted_at_creation());
         }
         snapshots::allocations(self, &mut set);
-        set.extend(
-            self.game_passes
-                .allocations(&self.frame, previous, borrowed),
-        );
+        targets.allocate(&mut set);
         set.extend(self.additional.clone());
         set
     }
@@ -159,7 +153,8 @@ impl RendererConfiguration {
         retained_effect_history: bool,
         borrowed: &[&'static str],
     ) -> AllocationSet {
-        let mut set = self.inventory_after(retained_effect_history, None, borrowed);
+        let targets = self.game_passes.target_plan(&self.frame, None, borrowed);
+        let mut set = self.inventory_after(retained_effect_history, &targets);
         if self.timing != TimingMode::Disabled {
             set.extend(worldrunner_render_post::allocation::timing_allocations());
         }
@@ -168,10 +163,9 @@ impl RendererConfiguration {
     fn inventory_after(
         &self,
         retained_effect_history: bool,
-        previous: Option<&super::game::TargetStore>,
-        borrowed: &[&'static str],
+        targets: &TargetPlan,
     ) -> AllocationSet {
-        let mut allocations = self.allocations_after(previous, borrowed);
+        let mut allocations = self.allocations_after(targets);
         if retained_effect_history && !self.post.enabled() {
             allocations.extend(worldrunner_render_post::allocation::exposure_allocations());
             let mut staging = AllocationSet::default();
@@ -185,11 +179,17 @@ impl RendererConfiguration {
         retained_effect_history: bool,
         previous: Option<&super::game::TargetStore>,
         route: Option<&crate::compositor::RouteHandle>,
-    ) -> Result<AllocationSet, PostError> {
+    ) -> Result<(AllocationSet, TargetPlan), PostError> {
         let borrowed = self
             .game_passes
             .route_targets(&self.frame, route.map_or(&[], |handle| handle.targets()))?;
-        Ok(self.inventory_after(retained_effect_history, previous, &borrowed))
+        let targets = self
+            .game_passes
+            .target_plan(&self.frame, previous, &borrowed);
+        Ok((
+            self.inventory_after(retained_effect_history, &targets),
+            targets,
+        ))
     }
     fn prepass_metadata(&self) -> Option<super::depth_reuse::Prepass> {
         super::depth_reuse::prepass_metadata(
@@ -535,7 +535,7 @@ pub struct ConfiguredFrameRenderer {
 }
 struct ReplacementPlan {
     allocations: AllocationSet,
-    game: Option<std::sync::Arc<super::game::TargetStore>>,
+    game: TargetPlan,
     route: Option<super::RouteHandle>,
     scene: Option<super::game::SceneInstance>,
 }
@@ -548,8 +548,8 @@ impl ConfiguredFrameRenderer {
         settings: RendererConfiguration,
         budget: impl Into<AllocationBudgetPolicy>,
     ) -> Result<Self, ConfigurationError<PostError>> {
-        Self::new_with(context, settings, budget, None, |settings| {
-            allocate(context, settings, Carried::default())
+        Self::new_with(context, settings, budget, None, |settings, carried| {
+            allocate(context, settings, carried)
         })
     }
 
@@ -564,30 +564,36 @@ impl ConfiguredFrameRenderer {
         scene: Option<crate::compositor::GameSceneInstance>,
     ) -> Result<Self, ConfigurationError<PostError>> {
         let route = handle.clone();
-        Self::new_with(context, settings, budget, route.as_ref(), move |settings| {
-            allocate(
-                context,
-                settings,
-                Carried {
-                    route: handle,
-                    scene: scene.map(|scene| scene.0),
-                    ..Carried::default()
-                },
-            )
-        })
+        Self::new_with(
+            context,
+            settings,
+            budget,
+            route.as_ref(),
+            move |settings, carried| {
+                allocate(
+                    context,
+                    settings,
+                    Carried {
+                        route: handle,
+                        scene: scene.map(|scene| scene.0),
+                        ..carried
+                    },
+                )
+            },
+        )
     }
     fn new_with(
         context: &GpuContext,
         settings: RendererConfiguration,
         budget: impl Into<AllocationBudgetPolicy>,
         route: Option<&crate::compositor::RouteHandle>,
-        allocate: impl FnOnce(&RendererConfiguration) -> Result<FrameRenderer, PostError>,
+        allocate: impl FnOnce(&RendererConfiguration, Carried<'_>) -> Result<FrameRenderer, PostError>,
     ) -> Result<Self, ConfigurationError<PostError>> {
         let budget = budget.into();
         settings
             .validate(context, route)
             .map_err(ConfigurationError::Allocation)?;
-        let allocations = settings
+        let (allocations, game) = settings
             .generation_plan(false, None, route)
             .map_err(ConfigurationError::Allocation)?;
         let timing = settings.timing_ring(context.device().features());
@@ -613,7 +619,7 @@ impl ConfiguredFrameRenderer {
                 device_required,
             )
             .map_err(ConfigurationError::Memory)?;
-        let renderer = allocate(&settings);
+        let renderer = allocate(&settings, Carried::initial(game));
         context.submission().check_device()?;
         let renderer = renderer.map_err(ConfigurationError::Allocation)?;
         let history = history_output(&renderer);
@@ -814,9 +820,9 @@ impl ConfiguredFrameRenderer {
                 "custom registrations require a custom replacement builder",
             ));
         }
-        let game = replacement
+        let previous_store = replacement
             .keeps_scene()
-            .then(|| previous.game.store.clone())
+            .then_some(previous.game.store.as_deref())
             .flatten();
         let scene = match replacement {
             Replacement::NewScene(scene) => scene.scene.clone().map(|scene| scene.0),
@@ -832,10 +838,10 @@ impl ConfiguredFrameRenderer {
         settings
             .validate(context, route.as_ref())
             .map_err(ConfigurationError::Allocation)?;
-        let allocations = settings
+        let (allocations, game) = settings
             .generation_plan(
                 replacement.keeps_scene() && self.has_effect_history(),
-                game.as_deref(),
+                previous_store,
                 route.as_ref(),
             )
             .map_err(ConfigurationError::Allocation)?;
@@ -874,7 +880,7 @@ impl ConfiguredFrameRenderer {
                 Carried {
                     history,
                     timing: Some(timing),
-                    game: game.as_deref(),
+                    game,
                     route,
                     scene,
                 },

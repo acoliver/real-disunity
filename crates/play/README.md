@@ -28,12 +28,20 @@ cargo run -p worldrunner-play -- breakout --frames 300 --fixed-dt 20 --key 30:a:
 - `--seed N`: Seed the game's `Random` before the scene loads, so runs with `--fixed-dt` and the same keys repeat exactly.
   Without it, as in Unity, each run differs.
 - `--font FILE`: The TrueType file to use for Unity's built-in Arial.
-- `--move FRAME X Y`: move to top-left client physical pixels `(X,Y)` before game update FRAME, without pressing a button.
-- `--click FRAME X Y`: move to top-left client physical pixels `(X,Y)`, press left before game update FRAME, then release before FRAME+1. Coordinates use the client area in physical pixels, with no DPI division. For a windowed run with `--frames`, the release must fall within the run.
+- `--move FRAME X Y`: move to `(X,Y)` before game update FRAME without pressing a button.
+- `--click FRAME X Y`: move to `(X,Y)`, press left before game update FRAME, then release before FRAME+1. For a windowed run with `--frames`, the release must fall within the run.
+  Both commands use physical pixels from the top left of the client area, with no DPI division. Play requires `0 <= X < width` and `0 <= Y < height`.
+  The default size is 960×540 for built-in games and 1920×1080 for `--player`. `--size` overrides either default.
 - `--wheel FRAME DX DY`: deliver a signed line-unit wheel delta before game update FRAME. Pointer scripts work in a window or a `--player` session. Play rejects them with `--screen` and `--read-target`.
   On Linux the default is the font `fc-match Arial` selects, usually Liberation Sans, whose metrics match Arial.
+- `--button FRAME:BUTTON:down|up`: press or release `left`, `middle` or `right` at the current
+  pointer position before game update FRAME. Schedule the release explicitly.
 
-With `--key`, `--move`, `--click` or `--wheel`, the script supplies all game input. Desktop
+Pointer events on the same frame run in command-line order. For example,
+`--move 2 23 17 --button 2:right:down --move 3 31 19 --button 4:right:up`
+presses the right button at `(23,17)`, drags to `(31,19)` and releases on frame 4.
+
+With `--key`, `--move`, `--button`, `--click` or `--wheel`, the script supplies all game input. Desktop
 keyboard, pointer and focus events do not affect the game during that run. An
 interactive run without those flags takes input from the window and cancels held
 input on focus loss. Both use the same world input queue.
@@ -101,7 +109,7 @@ Direct input commands acknowledge the input when Play accepts it. Use `step` or 
 
 Key actions are `down`, `up` and `tap`. Buttons are `left`, `middle` and `right`. An unknown key or button returns one error and leaves the connection open.
 
-`--key`, `--move`, `--click`, `--wheel` and `--capture` run at their scheduled game frames and produce no socket replies.
+`--key`, `--move`, `--button`, `--click`, `--wheel` and `--capture` run at their scheduled game frames and produce no socket replies.
 A failed scheduled write stops Play and closes the socket without replying to the unfinished command. Play reports the frame and path.
 For example, with `--capture 0:first.png`, sending `{"command":"step","ticks":2}` writes `first.png` at frame 0 and returns one reply at frame 1, tick 2.
 
@@ -187,11 +195,12 @@ For example, one operation can draw A, B, A, B. Its first reused admission check
 The registry still checks declared accesses and versions. Replacing a backing invalidates cached freshness checks. These counts measure work, not elapsed time.
 
 The list planning timers are part of `offscreen_offer_plan`, which also covers other records in the initial offer.
-Read `offscreen_offer_pack_constants` separately for packing. Both fields use seconds on `[upd]`.
+Read `offscreen_offer_pack_constants` separately for packing. `offscreen_offer_targets`, `offscreen_offer_upload` and `offscreen_offer_finish` cover target preparation, upload planning and the final assembly steps.
+All five `offscreen_offer_*` timings use seconds on `[upd]`.
 The window report sums repeated fields within each update, converts times to milliseconds in `details_ms` and sums calls in `counters`.
 Adding these nested timings to `build` would double count them. They do not predict the savings from a cache change.
 For complete per-offer coverage, `details_ms.unattributed_list_plan` is `offscreen_offer_plan` minus both list-planning timers, summed per update and excluding dropped updates.
-The report emits this residual only when each producer timer covers every offer; old captures and incomplete groups leave it absent.
+Each `offscreen_offer_targets` starts a new build. The report emits this residual only when every build has one plan and both list timers. A timer from another build cannot fill a gap.
 A cache comparison requires all three terms to reconcile, and over-attribution beyond 500 ns of seconds-field rounding per offer is an error.
 
 Each offscreen build can append a group of counters to `[upd]`, including builds during synchronous drains.
@@ -983,15 +992,20 @@ The other statuses are `software`, `unknown`, `missing`, `malformed` and `duplic
 For a hardware comparison, verify each PID against the process presenting to the measured window.
 Match the device, driver, API, save, route, effective settings, sync and focus across uncontended runs.
 Use the same external presentation events and clock for both runs. The update intervals below
-describe work inside Play and cannot establish the rate of presentation.
+measure wall time between submissions. They cannot establish GPU time or presentation rate.
+`update_ms` reports the median and nearest-rank p90 and p95 for included updates.
 Repeat for a steady interval and compare the phase sums, medians and nearest-rank p90 values in milliseconds.
 `elapsed_ms` sums every `[upd] total` in the range, including dropped updates, from the submission before the first selected update to the last selected submission.
 For the first submission of a run, the interval starts at window-loop startup.
 Like `[upd-summary]`, `update_ms` and the phase statistics exclude dropped updates; detail and host statistics and counters also exclude them.
-An all-dropped range still reports elapsed time, with zero update samples and `null` for median and p90.
+An all-dropped range still reports elapsed time, with zero update samples and `null` for median, p90 and p95.
 Only the five entries in `phases_ms` partition `update_ms`, up to rounding in the log.
 The `game` phase includes host and script execution and cannot identify individual gameplay systems.
-In `details_ms`, `advance` and `sync_drain` are inclusive, and `sync_drain_exclusive` excludes nested spans and is already counted in `render`.
+In `details_ms`, `advance` measures the whole game loop. The `game_loop` field includes its own exclusive time plus `host_advance`.
+For example, a 12 ms advance can report 9 ms of `game_loop`, including 3 ms of `host_advance`.
+`sync_drain` is inclusive. Its `sync_drain_exclusive` time already counts toward `render`.
+Read `drains` for the call count. A drain can report zero `sync_render_drain` time when no render thread is attached.
+These CPU wall times can include waits. Adding them to phase totals double counts work.
 The `gap` is already part of `total`.
 `host_ms.total_inclusive` includes the five `[advance-phase]` stages plus `host_ms.remainder`, the time outside those stages.
 The host timings overlap the submission phases; do not add them to those phases or add the inclusive host total to its parts.
@@ -999,6 +1013,7 @@ If any host record is present for a frame but a stage or the footer is missing, 
 Repeated build counters are summed within each update.
 `builds` splits the offscreen builds of the interval into `ordinary` and `synchronous` by each build's `replay_sync` flag, and sums `lists_replayed`, `lists_built` and the `replay_*` counts for each kind.
 Builds without a flag are `unclassified`, `total` covers all three, and `total.lists_built` equals `counters.lists_built`.
+`replay_repacked` is a subset of `lists_replayed`. An older build that omits the count contributes to `without_replay_detail`; an explicit zero counts as reported.
 Each build is read once from its group in the `[upd]` row; the `[drain-phase]` and `[list-runs]` rows repeat the same builds and are ignored.
 A field is `null` when no build of that kind reports it, and `without_replay_detail` counts builds that lack at least one `replay_*` field, so missing detail does not look like zero misses.
 Missing or duplicate updates invalidate the range.

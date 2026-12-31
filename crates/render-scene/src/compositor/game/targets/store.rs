@@ -7,6 +7,9 @@ use super::{
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
+
+static NEXT_BACKING_ID: AtomicU64 = AtomicU64::new(1);
 
 /// The textures behind every declared target of one renderer generation. A generation's store
 /// is made privately, from the store of the generation it replaces, and becomes the renderer's
@@ -29,56 +32,54 @@ pub(crate) struct TargetStore {
     pub(super) plan_memo: Arc<PlanMemo>,
 }
 
-impl TargetStore {
-    /// Decides which backing each declaration gets: the previous generation's when its
-    /// declaration (every field, with the extent it resolves to) is identical, a new texture
-    /// otherwise. The allocation inventory and the store are both made from this one decision.
-    fn place(
-        previous: Option<&Self>,
-        declarations: &[TargetDeclaration],
-        frame: [u32; 2],
-    ) -> Vec<(Source, [u32; 2])> {
-        let mut next = previous.map_or(0, |store| store.created);
-        declarations
-            .iter()
-            .map(|declaration| {
-                let extent = declaration.extent_in(frame);
-                let kept = previous.and_then(|store| {
-                    store.backings.iter().find(|backing| {
-                        backing.declaration == *declaration && backing.extent == extent
-                    })
-                });
-                let source = kept.map_or_else(
-                    || {
-                        next += 1;
-                        Source::Fresh(next - 1)
-                    },
-                    |backing| Source::Kept(backing.clone()),
-                );
-                (source, extent)
-            })
-            .collect()
-    }
+/// The exact placements used for admission. Building consumes the plan so a fresh texture
+/// keeps its budget identity when a later generation borrows it from the installed store.
+pub(crate) struct TargetPlan {
+    placements: Vec<(TargetDeclaration, Source, [u32; 2])>,
+    created: u64,
+    views: Arc<AtomicU64>,
+}
 
-    /// Adds the storage the declarations need to `set`: each kept backing as the one it
-    /// already is, so it counts once across generations, and each new texture as storage of its
-    /// own, which counts beside the old one until that retires. A declaration naming a route
-    /// target adds nothing: the route allocates that texture, counted under the route's owner.
-    pub(crate) fn allocate(
-        set: &mut AllocationSet,
-        previous: Option<&Self>,
-        declarations: &[TargetDeclaration],
+impl TargetPlan {
+    pub(crate) fn new(
+        previous: Option<&TargetStore>,
+        declarations: Vec<TargetDeclaration>,
         frame: [u32; 2],
         borrowed: &[&'static str],
-    ) {
-        let placed = Self::place(previous, declarations, frame);
-        for (declaration, (source, extent)) in declarations.iter().zip(placed) {
-            if borrowed.contains(&declaration.name) {
-                continue;
-            }
+    ) -> Self {
+        let placements = declarations
+            .into_iter()
+            .map(|declaration| {
+                let extent = declaration.extent_in(frame);
+                let source = if borrowed.contains(&declaration.name) {
+                    Source::Route
+                } else {
+                    let kept = previous.and_then(|store| {
+                        store.backings.iter().find(|backing| {
+                            backing.declaration == declaration && backing.extent == extent
+                        })
+                    });
+                    kept.map_or_else(
+                        || Source::Fresh(fresh_backing_id()),
+                        |backing| Source::Kept(backing.clone()),
+                    )
+                };
+                (declaration, source, extent)
+            })
+            .collect();
+        Self {
+            placements,
+            created: previous.map_or(0, |store| store.created),
+            views: previous.map_or_else(Arc::default, |store| store.views.clone()),
+        }
+    }
+
+    pub(crate) fn allocate(&self, set: &mut AllocationSet) {
+        for (declaration, source, extent) in &self.placements {
             let serial = match source {
                 Source::Kept(backing) => backing.serial,
-                Source::Fresh(serial) => serial,
+                Source::Fresh(serial) => *serial,
+                Source::Route => continue,
             };
             set.backing_texture(
                 declaration.name,
@@ -90,16 +91,38 @@ impl TargetStore {
         }
     }
 
-    /// Whether `declaration` names a route target, so the store borrows it instead of
-    /// allocating a backing.
-    fn borrows(declaration: &TargetDeclaration, borrowed: &[&'static str]) -> bool {
-        borrowed.contains(&declaration.name)
+    pub(crate) fn build(self, device: &wgpu::Device, route: Option<&RouteViews>) -> TargetStore {
+        let mut store = TargetStore {
+            created: self.created,
+            views: self.views,
+            ..TargetStore::default()
+        };
+        for (declaration, source, extent) in self.placements {
+            match source {
+                Source::Route => {
+                    let source = route.cloned().unwrap_or_else(|| RouteViews::new(|_| None));
+                    store
+                        .route_targets
+                        .push(RouteTarget::new(declaration, source));
+                }
+                Source::Kept(backing) => store.backings.push(backing),
+                Source::Fresh(serial) => {
+                    store.created += 1;
+                    store.backings.push(Arc::new(Backing::create(
+                        device,
+                        &declaration,
+                        extent,
+                        serial,
+                        store.views.clone(),
+                    )));
+                }
+            }
+        }
+        store
     }
+}
 
-    /// Makes the store of a generation of `frame` texels from `previous`, creating the textures
-    /// no previous backing serves. Nothing about `previous` changes. A declaration naming a
-    /// route target gets a [`RouteTarget`] borrow, not a backing, so the game store never
-    /// allocates a second texture under the route's name.
+impl TargetStore {
     #[cfg(test)]
     pub(crate) fn build(
         device: &wgpu::Device,
@@ -110,8 +133,7 @@ impl TargetStore {
         Self::build_with_route(device, previous, declarations, frame, &[], None)
     }
 
-    /// Makes a store that borrows the route targets named in `borrowed`, resolving each
-    /// borrow through `route`, a generation-bound lookup of the route's current views.
+    #[cfg(test)]
     pub(crate) fn build_with_route(
         device: &wgpu::Device,
         previous: Option<&Self>,
@@ -120,38 +142,7 @@ impl TargetStore {
         borrowed: &[&'static str],
         route: Option<&RouteViews>,
     ) -> Self {
-        let placed = Self::place(previous, declarations, frame);
-        let mut created = previous.map_or(0, |store| store.created);
-        let views = previous.map_or_else(Arc::default, |store| store.views.clone());
-        let mut backings = Vec::new();
-        let mut route_targets = Vec::new();
-        for (declaration, (source, extent)) in declarations.iter().zip(placed) {
-            if Self::borrows(declaration, borrowed) {
-                let source = route.cloned().unwrap_or_else(|| RouteViews::new(|_| None));
-                route_targets.push(RouteTarget::new(declaration.clone(), source));
-                continue;
-            }
-            match source {
-                Source::Kept(backing) => backings.push(backing),
-                Source::Fresh(serial) => {
-                    created += 1;
-                    backings.push(Arc::new(Backing::create(
-                        device,
-                        declaration,
-                        extent,
-                        serial,
-                        views.clone(),
-                    )));
-                }
-            }
-        }
-        Self {
-            backings,
-            route_targets,
-            created,
-            views,
-            plan_memo: Arc::default(),
-        }
+        TargetPlan::new(previous, declarations.to_vec(), frame, borrowed).build(device, route)
     }
 
     pub(crate) fn created(&self) -> u64 {
@@ -309,3 +300,15 @@ impl TargetStore {
         effects
     }
 }
+
+fn fresh_backing_id() -> u64 {
+    NEXT_BACKING_ID
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            current.checked_add(1)
+        })
+        .expect("target backing identity exhausted")
+}
+
+#[cfg(test)]
+#[path = "store_allocation_regressions.rs"]
+mod allocation_regressions;

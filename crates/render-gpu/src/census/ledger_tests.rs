@@ -159,6 +159,57 @@ fn an_owner_total_past_u64_saturates_and_releases() {
 }
 
 #[test]
+fn same_class_unknown_capacity_counts_keep_wide_live_totals_and_release_on_last_clone() {
+    let census = MemoryCensus::new();
+    assert_eq!(census.capacity(), None);
+    let largest = census
+        .reserve(ResourceClass::Texture, "overflow", u64::MAX)
+        .unwrap()
+        .count(u64::MAX)
+        .unwrap();
+    let largest_clone = largest.clone();
+    let extra = census
+        .reserve(ResourceClass::Texture, "overflow", 1)
+        .unwrap()
+        .count(1)
+        .unwrap();
+
+    census.set_capacity(u64::MAX);
+    assert_eq!(census.free(), Some(0));
+    let refused = census
+        .admits(ResourceClass::Texture, "overflow", 1)
+        .unwrap_err();
+    assert_eq!((refused.bytes, refused.free), (1, 0));
+    let snapshot = census.snapshot();
+    assert_eq!(snapshot.total(), u128::from(u64::MAX) + 1);
+    assert_eq!(snapshot.get(ResourceClass::Texture), u64::MAX);
+
+    drop(largest);
+    assert_eq!(census.snapshot().total(), u128::from(u64::MAX) + 1);
+    drop(largest_clone);
+    assert_eq!(census.snapshot().total(), 1);
+    drop(extra);
+    assert_eq!(census.snapshot().total(), 0);
+    assert_eq!(census.free(), Some(u64::MAX));
+}
+
+#[test]
+fn owner_report_tracks_surviving_bytes_after_cross_class_total_overflow() {
+    let census = MemoryCensus::new();
+    let texture = census.track_owned(ResourceClass::Texture, "shared", u64::MAX);
+    let mesh = census.track_owned(ResourceClass::Mesh, "shared", 1);
+    assert_eq!(
+        census.snapshot().owners(),
+        &[("shared".to_owned(), u64::MAX)]
+    );
+
+    drop(texture);
+    assert_eq!(census.snapshot().owners(), &[("shared".to_owned(), 1)]);
+    drop(mesh);
+    assert!(census.snapshot().owners().is_empty());
+}
+
+#[test]
 fn a_refusal_passes_on_its_device_cause() {
     use crate::configuration::DriverAllocationError;
     let refusal = |cause| MemoryRefusal {

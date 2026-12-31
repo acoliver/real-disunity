@@ -76,6 +76,21 @@ impl Remap {
     }
 }
 
+fn same_property_blocks(cached: &RendererView, current: &RendererView) -> bool {
+    let all_slots_match = match (&cached.property_block, &current.property_block) {
+        (Some(cached), Some(current)) => cached.same_bits(current),
+        (None, None) => true,
+        _ => false,
+    };
+    all_slots_match
+        && cached.slot_blocks.len() == current.slot_blocks.len()
+        && cached.slot_blocks.iter().zip(&current.slot_blocks).all(
+            |((cached_slot, cached), (current_slot, current))| {
+                cached_slot == current_slot && cached.same_bits(current)
+            },
+        )
+}
+
 impl Mapper<'_> {
     /// The renderer at `index`, reusing its mapping only when its component and content revision
     /// match the cached values, and mapping it afresh otherwise.
@@ -146,6 +161,7 @@ impl Mapper<'_> {
         if known.view.component != view.component
             || known.revision.is_none()
             || known.revision != content_revision
+            || !same_property_blocks(&known.view, view)
         {
             return Err(Remap::View);
         }

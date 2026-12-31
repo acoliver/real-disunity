@@ -54,6 +54,7 @@ pub(in crate::offscreen) struct FrameStorage {
     pub(crate) retained_list_position: usize,
     previous_retained_list_count: usize,
     pub(crate) retained_culls: FxHashMap<u64, RetainedCull>,
+    retained_world: Option<u64>,
     pub(crate) current_cull_ids: FxHashSet<u64>,
     previous_cull_ids: FxHashSet<u64>,
     pub(crate) next_revision: u64,
@@ -179,7 +180,15 @@ impl FrameStorage {
         self.renderers_written.clear();
         self.retained_list_position = 0;
         self.current_cull_ids.clear();
-        if !self.cache_drain() {
+        // Renderer indices and revisions are local to one world. An empty table
+        // gives no new identity, so keep the previous pass's reuse window.
+        let world = snapshot
+            .renderers
+            .first()
+            .map(|renderer| renderer.component.identity_parts().0)
+            .or(self.retained_world);
+        if !self.cache_drain() || world != self.retained_world {
+            self.retained_world = world;
             self.retained_lists.clear();
             self.retained_culls.clear();
             self.previous_retained_list_count = 0;

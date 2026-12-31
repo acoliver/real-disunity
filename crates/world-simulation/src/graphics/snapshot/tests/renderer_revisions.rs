@@ -392,3 +392,190 @@ fn unchanged_renderers_keep_their_revisions_when_every_renderer_is_read_again() 
         first.renderer_revisions.as_slice()
     );
 }
+
+fn renderer_work(scene: &Scene) -> Vec<&'static str> {
+    scene
+        .world
+        .graphics
+        .snapshot_rebuilds
+        .iter()
+        .copied()
+        .filter(|section| section.starts_with("renderer"))
+        .collect()
+}
+
+fn take_and_measure(
+    scene: &mut Scene,
+) -> (GraphicsSnapshot, crate::graphics::GraphicsMeasurements) {
+    use super::super::renderers::{renderer_view_reads, reset_renderer_view_reads};
+
+    reset_renderer_view_reads();
+    let snapshot = scene.frame();
+    assert_eq!(renderer_work(scene), ["renderer entries"]);
+    assert_eq!(
+        renderer_view_reads(),
+        1,
+        "only the dirty renderer is refreshed"
+    );
+    let measurements = scene.world.take_graphics_measurements().unwrap();
+    (snapshot, measurements)
+}
+
+#[test]
+fn dirty_noop_refresh_preserves_shared_renderer_sections() {
+    let (mut scene, a, _, _, _) = pair_with_handles();
+    let held = scene.frame();
+    scene.world.enable_graphics_measurements();
+    move_to(&mut scene.world, a, Vec3::X);
+    move_to(&mut scene.world, a, Vec3::ZERO);
+    let (current, metrics) = take_and_measure(&mut scene);
+
+    assert_eq!(current.renderers, held.renderers);
+    assert_eq!(current.renderer_revisions, held.renderer_revisions);
+    assert_eq!(
+        current.renderer_content_revisions,
+        held.renderer_content_revisions
+    );
+    assert_eq!(
+        current.renderers[0].local_to_world.map(f32::to_bits),
+        held.renderers[0].local_to_world.map(f32::to_bits)
+    );
+    assert_eq!(
+        (
+            metrics.renderer_vec_cow_bytes,
+            current.renderers.ptr_eq(&held.renderers),
+            current.renderer_revisions.ptr_eq(&held.renderer_revisions),
+            current
+                .renderer_content_revisions
+                .ptr_eq(&held.renderer_content_revisions),
+        ),
+        (0, true, true, true)
+    );
+}
+
+#[test]
+fn dirty_transform_refresh_copies_only_changed_shared_sections() {
+    let (mut scene, a, _, _, _) = pair_with_handles();
+    let held = scene.frame();
+    scene.world.enable_graphics_measurements();
+    move_to(&mut scene.world, a, Vec3::X);
+    let (current, metrics) = take_and_measure(&mut scene);
+
+    assert_eq!(
+        metrics.renderer_vec_cow_bytes,
+        u64::try_from(std::mem::size_of_val(held.renderers.as_slice())).unwrap()
+    );
+    assert!(!current.renderers.ptr_eq(&held.renderers));
+    assert!(!current.renderer_revisions.ptr_eq(&held.renderer_revisions));
+    assert!(
+        current
+            .renderer_content_revisions
+            .ptr_eq(&held.renderer_content_revisions)
+    );
+    assert_ne!(current.renderer_revisions[0], held.renderer_revisions[0]);
+    assert_eq!(
+        current.renderer_content_revisions[0],
+        held.renderer_content_revisions[0]
+    );
+    assert_eq!(current.renderer_revisions[1], held.renderer_revisions[1]);
+    assert_eq!(
+        current.renderer_content_revisions.as_slice(),
+        held.renderer_content_revisions.as_slice()
+    );
+    assert_eq!(
+        held.renderers[0].local_to_world[12].to_bits(),
+        0.0_f32.to_bits()
+    );
+    assert_eq!(
+        current.renderers[0].local_to_world[12].to_bits(),
+        1.0_f32.to_bits()
+    );
+}
+
+#[test]
+fn dirty_content_refresh_updates_content_revision_and_preserves_held_snapshot() {
+    let (mut scene, _, _, _, b_handle) = pair_with_handles();
+    let held = scene.frame();
+    scene.world.enable_graphics_measurements();
+    edit_renderer(&mut scene.world, b_handle, |settings| {
+        settings.sorting_order = 9;
+    });
+    let (current, metrics) = take_and_measure(&mut scene);
+
+    assert_eq!(
+        metrics.renderer_vec_cow_bytes,
+        u64::try_from(std::mem::size_of_val(held.renderers.as_slice())).unwrap()
+    );
+    assert!(!current.renderers.ptr_eq(&held.renderers));
+    assert!(!current.renderer_revisions.ptr_eq(&held.renderer_revisions));
+    assert!(
+        !current
+            .renderer_content_revisions
+            .ptr_eq(&held.renderer_content_revisions)
+    );
+    assert_ne!(current.renderer_revisions[1], held.renderer_revisions[1]);
+    assert_ne!(
+        current.renderer_content_revisions[1],
+        held.renderer_content_revisions[1]
+    );
+    assert_eq!(held.renderers[1].sorting_order, 0);
+    assert_eq!(current.renderers[1].sorting_order, 9);
+}
+
+#[test]
+fn dirty_refresh_with_prior_frame_dropped_does_not_copy_renderer_views() {
+    let (mut scene, a, _, _, _) = pair_with_handles();
+    let prior = scene.frame();
+    let prior_revision = prior.renderer_revisions[0];
+    drop(prior);
+    scene.world.enable_graphics_measurements();
+    move_to(&mut scene.world, a, Vec3::X);
+    let (current, metrics) = take_and_measure(&mut scene);
+
+    assert_eq!(metrics.renderer_vec_cow_bytes, 0);
+    assert_ne!(current.renderer_revisions[0], prior_revision);
+    assert_ne!(current.renderer_revisions[0], current.renderer_revisions[1]);
+}
+
+#[test]
+fn signed_zero_edit_refreshes_dirty_renderer_without_revision_change() {
+    let (mut scene, _, _, _, handle) = pair_with_handles();
+    let set_value = |scene: &mut Scene, value| {
+        let mut block = ShaderProperties::default();
+        block
+            .set(PropertyValue::Float("_Strength".into(), value))
+            .unwrap();
+        edit_renderer(&mut scene.world, handle, |settings| {
+            settings.property_block = Some(block);
+        });
+    };
+    set_value(&mut scene, 0.0);
+    let held = scene.frame();
+    scene.world.enable_graphics_measurements();
+    // An intermediate value ensures both edits dirty the renderer despite equal endpoints.
+    set_value(&mut scene, 1.0);
+    set_value(&mut scene, -0.0);
+    let (current, metrics) = take_and_measure(&mut scene);
+    let bits = |snapshot: &GraphicsSnapshot| {
+        snapshot.renderers[1]
+            .property_block
+            .as_ref()
+            .unwrap()
+            .float("_Strength")
+            .unwrap()
+            .to_bits()
+    };
+    assert_eq!(bits(&held), 0.0_f32.to_bits());
+    assert_eq!(bits(&current), (-0.0_f32).to_bits());
+    assert_eq!(current.renderers, held.renderers);
+    assert_eq!(current.renderer_revisions, held.renderer_revisions);
+    assert_eq!(
+        current.renderer_content_revisions,
+        held.renderer_content_revisions
+    );
+    assert!(!current.renderers.ptr_eq(&held.renderers));
+    assert_eq!(
+        metrics.renderer_vec_cow_bytes,
+        u64::try_from(std::mem::size_of_val(held.renderers.as_slice())).unwrap()
+    );
+}

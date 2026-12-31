@@ -1,10 +1,12 @@
 use super::*;
 use crate::RetainedEvent;
+use crate::retained::resource_edits::tests::{combined, material_on, mesh, object, texture};
 use crate::{
     CaptureJitter, CaptureOutput, CaptureRequestError, FrameSettings, RetainedCaptureRecipe,
     SceneContent,
 };
 use std::sync::Arc;
+use worldrunner_render_plan::{RenderScene, SceneAppend};
 use worldrunner_render_scene::simulation::UiOverlay;
 use worldrunner_world_simulation::ui::contribution::UiRenderPlan;
 
@@ -333,4 +335,103 @@ fn first_drawable_admits_an_exact_pending_scene_replacement() {
     assert_eq!(host.accepted_generation(), 1);
     assert_eq!(host.ready_generation(), 0);
     host.request_first_presented_drawable(1).unwrap();
+}
+
+fn offer_larger_scene(host: &mut RetainedHost) -> RenderScene {
+    // Distinct next handles for textures, materials and meshes: 4, 2 and 3.
+    let scene = combined(
+        host.scene(),
+        &SceneAppend {
+            textures: vec![texture(31), texture(73), texture(101)],
+            materials: vec![material_on(3)],
+            meshes: vec![mesh(137), mesh(293)],
+        },
+    );
+    host.apply(RetainedUpdate::ReplaceScene(Box::new(SceneContent {
+        scene: scene.clone(),
+        camera: crate::tests::START_CAMERA,
+        game: crate::GameRendering::default(),
+        settings: None,
+    })))
+    .unwrap();
+    let prepared = host.preparations_for_test()[0]
+        .scene
+        .as_ref()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap()
+        .unwrap();
+    assert_eq!(prepared.scene(), &scene);
+    scene
+}
+
+#[test]
+fn first_append_uses_candidate_tables_after_scene_publication() {
+    let mut host = host(2);
+    let candidate = offer_larger_scene(&mut host);
+    let generation = host.accepted_generation();
+    host.publish_front();
+    assert_eq!(
+        host.take_replacement_event(),
+        Some(RetainedEvent::SceneReplacement {
+            generation,
+            outcome: crate::SceneReplacementOutcome::Published,
+        })
+    );
+    assert_first_append(&mut host, &candidate, [4, 2, 3]);
+}
+
+#[test]
+fn first_append_uses_resident_tables_after_scene_rejection() {
+    let mut host = host(2);
+    let resident = host.scene().clone();
+    offer_larger_scene(&mut host);
+    let generation = host.accepted_generation();
+    host.reject_replacement("test admission refusal".into());
+    assert_eq!(
+        host.take_replacement_event(),
+        Some(RetainedEvent::SceneReplacement {
+            generation,
+            outcome: crate::SceneReplacementOutcome::Rejected {
+                reason: "test admission refusal".into(),
+            },
+        })
+    );
+    assert_first_append(&mut host, &resident, [1, 1, 1]);
+}
+
+fn assert_first_append(
+    host: &mut RetainedHost,
+    installed: &RenderScene,
+    [tex, mat, model]: [u32; 3],
+) {
+    assert_eq!(
+        host.resource_tables(),
+        Some((installed.resources(), installed.geometry().meshes()))
+    );
+    let append = SceneAppend {
+        textures: vec![texture(199)],
+        materials: vec![material_on(tex)],
+        meshes: vec![mesh(401)],
+    };
+    let expected = combined(installed, &append);
+    host.apply(RetainedUpdate::AppendResources(append)).unwrap();
+    let id = ObjectId(90);
+    host.apply(RetainedUpdate::Add {
+        id,
+        object: object(model, mat),
+    })
+    .unwrap();
+    let added = host.object(id).unwrap();
+    let (resources, meshes) = host.resource_tables().unwrap();
+    assert_eq!(resources, expected.resources());
+    assert_eq!(meshes, expected.geometry().meshes());
+    assert_eq!(added, object(model, mat));
+    assert_eq!(meshes[added.mesh().raw() as usize], mesh(401));
+    let material = resources.materials()[added.material().raw() as usize];
+    assert_eq!(material, material_on(tex));
+    assert_eq!(
+        resources.textures()[material.albedo().raw() as usize],
+        texture(199)
+    );
 }

@@ -237,3 +237,118 @@ fn term_recipe_exceeding_empty_pool_is_rejected_by_planning_and_admission() {
     );
     assert!(matches!(planned, Err(crate::ViewerError::Capture(error)) if error == expected));
 }
+
+fn pending_ssr(
+    enabled: bool,
+) -> (
+    crate::RetainedHost,
+    worldrunner_render_plan::SceneEffects,
+    crate::ViewerOptions,
+) {
+    let mut options = crate::tests::options();
+    options.frame_profile = crate::FrameProfile::Hdr {
+        samples: 4,
+        tone_map: crate::ToneMap::Reinhard,
+    };
+    let mut host = crate::RetainedHost::new(crate::tests::scene(false), options.clone()).unwrap();
+    let effects = host
+        .scene()
+        .effects()
+        .unwrap()
+        .clone()
+        .with_ssr(worldrunner_render_plan::SceneSsr {
+            enabled,
+            ..Default::default()
+        })
+        .unwrap();
+    host.apply(crate::RetainedUpdate::Settings(Box::new(effects.clone())))
+        .unwrap();
+    (host, effects, options)
+}
+
+fn planner_result(
+    options: &crate::ViewerOptions,
+    effects: &worldrunner_render_plan::SceneEffects,
+    recipe: &RetainedCaptureRecipe,
+) -> Result<(), crate::CaptureRequestError> {
+    match crate::plan_presentation(
+        options.size,
+        options,
+        Some(effects),
+        &wgpu::Limits::default(),
+        wgpu::Features::empty(),
+        crate::PresentationPlanning {
+            capture: PresentationCapture::Recipe(recipe),
+            retained_effect_history: false,
+        },
+    ) {
+        Ok(_) => Ok(()),
+        Err(crate::ViewerError::Capture(error)) => Err(error),
+        Err(error) => panic!("unexpected presentation error: {error:?}"),
+    }
+}
+
+fn ssr_recipe(samples: u32, max_bytes: u64) -> RetainedCaptureRecipe {
+    RetainedCaptureRecipe::new(
+        1,
+        samples,
+        CaptureJitter::None,
+        false,
+        vec![CaptureOutput::SsrConfidence],
+        max_bytes,
+    )
+    .unwrap()
+}
+
+fn assert_refusal(
+    enabled: bool,
+    recipe: &RetainedCaptureRecipe,
+    expected: crate::CaptureRequestError,
+) {
+    let (mut host, effects, options) = pending_ssr(enabled);
+    assert_eq!(
+        host.request_capture_recipe(1, recipe.clone()),
+        Err(expected)
+    );
+    assert_eq!(host.request_capture(1), Ok(0), "refusal consumed an ID");
+    assert_eq!(planner_result(&options, &effects, recipe), Err(expected));
+}
+
+#[test]
+fn recipe_plan_rejects_unavailable_output() {
+    assert_refusal(
+        false,
+        &ssr_recipe(1, u64::MAX),
+        crate::CaptureRequestError::FeatureUnavailable {
+            output: CaptureOutput::SsrConfidence,
+        },
+    );
+}
+
+#[test]
+fn recipe_plan_checks_availability_before_storage() {
+    assert_refusal(
+        false,
+        &ssr_recipe(1, 1),
+        crate::CaptureRequestError::FeatureUnavailable {
+            output: CaptureOutput::SsrConfidence,
+        },
+    );
+}
+
+#[test]
+fn recipe_plan_rejects_accumulated_feature_capture() {
+    assert_refusal(
+        true,
+        &ssr_recipe(2, u64::MAX),
+        crate::CaptureRequestError::UnsupportedRecipe,
+    );
+}
+
+#[test]
+fn recipe_plan_accepts_available_single_sample_feature() {
+    let (mut host, effects, options) = pending_ssr(true);
+    let recipe = ssr_recipe(1, u64::MAX);
+    assert_eq!(host.request_capture_recipe(1, recipe.clone()), Ok(0));
+    assert_eq!(planner_result(&options, &effects, &recipe), Ok(()));
+}

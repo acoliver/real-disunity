@@ -486,16 +486,16 @@ exceed it. Zero capacities, maximum-extent dimensions, granularity or caps, and
 empty recipe declarations fail option validation. Storage arithmetic overflow
 fails with `CaptureRequestError::InvalidRecipe`.
 
-`plan_presentation` returns an `AllocationSet` without a device or backing storage.
-Pass the physical extent, viewer settings, effective scene effects, selected device
-limits and features, and `PresentationPlanning` with the capture mode
-(`PresentationCapture::Ordinary`, `Retained`, or `Recipe(&recipe)`) and retained
-effect history. Set `retained_effect_history` to false at startup; for replacements
-use `ConfiguredFrameRenderer::has_effect_history()`. History persists after disabling
-post-processing or restoring ordinary presentation after a native-RCAS recipe.
-Recipe plans include their supersampled raster footprint and native RCAS override. Call `validate(limits)` to obtain descriptor bytes. To plan a
-replacement peak, extend one inventory with each live generation before validating;
-shared entries are counted once. The planner does not allocate or reduce quality.
+`plan_presentation` returns an `AllocationSet` without allocating or reducing quality. Pass the
+physical extent, viewer settings, effective scene effects, device limits and features, and
+`PresentationPlanning`. Choose `PresentationCapture::Ordinary`, `Retained`, or `Recipe(&recipe)`.
+Set `retained_effect_history` to false at startup and `ConfiguredFrameRenderer::has_effect_history()`
+for replacements. History persists after disabling post-processing or restoring ordinary presentation
+after a native-RCAS recipe. Like the host, recipe planning checks auxiliary outputs before recipe
+storage. Missing effects give `FeatureUnavailable`; unsupported accumulation gives `UnsupportedRecipe`.
+Plans include the supersampled raster footprint and native RCAS override. Call `validate(limits)`
+to obtain descriptor bytes. For a replacement peak, extend one inventory with each live generation
+before validating so shared entries count once.
 A derived plan describes startup sizing with the supplied effects. When planning
 replacement effects for an existing host, pass `CapturePoolPolicy::Fixed` with
 that host's `capture_pool_bytes` statistic to preserve its lifetime capacity.

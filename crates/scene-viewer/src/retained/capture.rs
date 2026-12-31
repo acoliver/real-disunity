@@ -525,6 +525,15 @@ pub(crate) fn ao_format_from_settings(
     }
 }
 
+impl RetainedCaptureRecipe {
+    pub(crate) fn validate_effects(
+        &self,
+        effects: Option<&worldrunner_render_plan::SceneEffects>,
+    ) -> Result<(), CaptureRequestError> {
+        RetainedHost::validate_capture_features(features(effects), self)
+    }
+}
+
 impl RetainedHost {
     fn validate_capture_features(
         available: [bool; 6],

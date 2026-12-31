@@ -296,6 +296,18 @@ mod tests {
         let command: SessionCommand =
             serde_json::from_str(r#"{"command":"step","ticks":3}"#).unwrap();
         assert_eq!(command, SessionCommand::Step { ticks: 3 });
+
+        let lines = [
+            r#"{"command":"button","button":"left","action":"down"}"#,
+            r#"{"command":"button","button":"left","action":"up"}"#,
+            r#"{"command":"wheel","dx":1.5,"dy":-2.0}"#,
+        ];
+        let decoded = lines.map(serde_json::from_str::<SessionCommand>);
+        assert!(decoded.iter().all(Result::is_ok), "{decoded:?}");
+        for (line, command) in lines.into_iter().zip(decoded) {
+            let expected: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(serde_json::to_value(command.unwrap()).unwrap(), expected);
+        }
     }
 
     #[test]

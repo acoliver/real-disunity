@@ -30,7 +30,10 @@ impl SettledMemo {
 
 // Even a fitting batch must wait for commit: staging a write also registers its
 // publication on the caller's encoder, which may be submitted after a refusal.
-type PendingBatches = Vec<(BatchKey, Option<batch::Growth>)>;
+#[derive(Default)]
+struct PendingBatches {
+    growths: Vec<(BatchKey, Option<batch::Growth>)>,
+}
 
 enum Flush<'a> {
     Borrowed(&'a mut PendingBatches),
@@ -42,9 +45,9 @@ impl Instances {
         &mut self,
         context: &mut PrepareContext<'_>,
     ) -> Result<(), worldrunner_render_gpu::census::MemoryRefusal> {
-        let mut pending = Vec::new();
+        let mut pending = PendingBatches::default();
         self.flush_batches(context, Flush::Borrowed(&mut pending))?;
-        if !pending.is_empty() {
+        if !pending.growths.is_empty() {
             context.hold_resource(self.scene, pending);
         }
         Ok(())
@@ -59,7 +62,7 @@ impl Instances {
         let Some(pending) = context.take_resource::<PendingBatches>(self.scene) else {
             return;
         };
-        for (key, growth) in pending {
+        for (key, growth) in pending.growths {
             let batch = self
                 .batches
                 .get_mut(&key)
@@ -103,7 +106,7 @@ impl Instances {
             settled = false;
             let growth = batch::prepare_growth(batch, context.device(), &self.census, track)?;
             match &mut flush {
-                Flush::Borrowed(pending) => pending.push((key, growth)),
+                Flush::Borrowed(pending) => pending.growths.push((key, growth)),
                 Flush::Direct(candidates) => {
                     let (ranges, candidate) = batch::flush_installed(batch, context, track, growth);
                     candidates.extend(candidate);

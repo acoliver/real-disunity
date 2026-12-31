@@ -32,8 +32,14 @@ cargo run -p worldrunner-play -- breakout --frames 300 --fixed-dt 20 --key 30:a:
 - `--click FRAME X Y`: move to top-left client physical pixels `(X,Y)`, press left before game update FRAME, then release before FRAME+1. Coordinates use the client area in physical pixels, with no DPI division. For a windowed run with `--frames`, the release must fall within the run.
 - `--wheel FRAME DX DY`: deliver a signed line-unit wheel delta before game update FRAME. Pointer scripts work in a window or a `--player` session. Play rejects them with `--screen` and `--read-target`.
   On Linux the default is the font `fc-match Arial` selects, usually Liberation Sans, whose metrics match Arial.
+- `--button FRAME:BUTTON:down|up`: press or release `left`, `middle` or `right` at the current
+  pointer position before game update FRAME. Schedule the release explicitly.
 
-With `--key`, `--move`, `--click` or `--wheel`, the script supplies all game input. Desktop
+Pointer events on the same frame run in command-line order. For example,
+`--move 2 23 17 --button 2:right:down --move 3 31 19 --button 4:right:up`
+presses the right button at `(23,17)`, drags to `(31,19)` and releases on frame 4.
+
+With `--key`, `--move`, `--button`, `--click` or `--wheel`, the script supplies all game input. Desktop
 keyboard, pointer and focus events do not affect the game during that run. An
 interactive run without those flags takes input from the window and cancels held
 input on focus loss. Both use the same world input queue.
@@ -101,7 +107,7 @@ Direct input commands acknowledge the input when Play accepts it. Use `step` or 
 
 Key actions are `down`, `up` and `tap`. Buttons are `left`, `middle` and `right`. An unknown key or button returns one error and leaves the connection open.
 
-`--key`, `--move`, `--click`, `--wheel` and `--capture` run at their scheduled game frames and produce no socket replies.
+`--key`, `--move`, `--button`, `--click`, `--wheel` and `--capture` run at their scheduled game frames and produce no socket replies.
 A failed scheduled write stops Play and closes the socket without replying to the unfinished command. Play reports the frame and path.
 For example, with `--capture 0:first.png`, sending `{"command":"step","ticks":2}` writes `first.png` at frame 0 and returns one reply at frame 1, tick 2.
 

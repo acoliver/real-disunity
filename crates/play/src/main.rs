@@ -32,12 +32,12 @@ const WINDOW_SIZE: [u32; 2] = [1920, 1080];
 
 const USAGE: &str = "usage: play <snake|pong|breakout> [--size WxH] [--frames N] [--fixed-dt MS]
             [--key FRAME:KEY:down|up]... [--capture FRAME:FILE.png]... [--font FILE.ttf] [--seed N]
-            [--move FRAME X Y]... [--click FRAME X Y]... [--wheel FRAME DX DY]...
+            [--move FRAME X Y]... [--button FRAME:BUTTON:down|up]... [--click FRAME X Y]... [--wheel FRAME DX DY]...
        play shader-census <player data directory> [texture property]...
        play compute-census <player data directory>
        play --player <player data directory> [--scene FILE] [--frames N] [--fixed-dt MS]
             [--size WxH] [--key FRAME:KEY:down|up]... [--capture FRAME:FILE.png]... [--arg VALUE]...
-            [--move FRAME X Y]... [--click FRAME X Y]... [--wheel FRAME DX DY]...
+            [--move FRAME X Y]... [--button FRAME:BUTTON:down|up]... [--click FRAME X Y]... [--wheel FRAME DX DY]...
             [--session SOCKET] [--screen FRAME:FILE.png]... [--stand-ins declared|magenta]
             [--report-each-frame] [--update-phase-timers] [--trace-lifecycle SCRIPT] [--global NAME=v0,v1,v2,v3]...
             [--player-font NAME=FILE]... [--read-target FRAME:RECORD:FILE.png]... [--plugins DIRECTORY]...";
@@ -130,6 +130,28 @@ fn pointer_move(option: &str, frame: u64, x: f64, y: f64) -> Result<ScheduledPoi
     })
 }
 
+/// `FRAME:BUTTON:down|up`, with BUTTON `left`, `middle` or `right`.
+fn button(text: &str) -> Result<ScheduledPointer, String> {
+    let [frame, button, state] = text.split(':').collect::<Vec<_>>()[..] else {
+        return Err(format!("--button `{text}` is not FRAME:BUTTON:down|up"));
+    };
+    let button = match button {
+        "left" => PointerButton::Left,
+        "middle" => PointerButton::Middle,
+        "right" => PointerButton::Right,
+        _ => return Err(format!("--button `{text}`: unknown button `{button}`")),
+    };
+    let pressed = match state {
+        "down" => true,
+        "up" => false,
+        _ => return Err(format!("--button `{text}`: the state is down or up")),
+    };
+    Ok(ScheduledPointer {
+        frame: number(frame, "--button frame")?,
+        event: PointerEvent::Button { button, pressed },
+    })
+}
+
 fn click(frame: u64, x: f64, y: f64) -> Result<[ScheduledPointer; 3], String> {
     let movement = pointer_move("--click", frame, x, y)?;
     let release = frame
@@ -189,6 +211,7 @@ fn option(arguments: &mut Arguments, name: &str, value: &str) -> Result<(), Stri
             ));
         }
         "--key" => arguments.keys.push(key(value)?),
+        "--button" => arguments.pointer_events.push(button(value)?),
         "--capture" => arguments.captures.push(frame_file("--capture", value)?),
         "--screen" => arguments.screens.push(frame_file("--screen", value)?),
         "--read-target" => {
@@ -493,7 +516,7 @@ fn check_screens(arguments: &Arguments) -> Result<(), String> {
         || !arguments.captures.is_empty()
     {
         return Err(
-            "--screen writes from a windowless run, which takes no --key, --move, --click, --wheel or --capture".into(),
+            "--screen writes from a windowless run, which takes no --key, --move, --button, --click, --wheel or --capture".into(),
         );
     }
     Ok(())
@@ -550,7 +573,7 @@ fn check_reads(arguments: &Arguments) -> Result<(), String> {
         || !arguments.screens.is_empty()
     {
         return Err(
-            "--read-target reads from a headless run, which takes no --screen, --key, --move, --click, --wheel or --capture"
+            "--read-target reads from a headless run, which takes no --screen, --key, --move, --button, --click, --wheel or --capture"
                 .into(),
         );
     }

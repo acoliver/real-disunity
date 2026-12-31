@@ -34,6 +34,7 @@ impl Renderer {
             first_drawable_capture: None,
             first_drawable_pending: None,
             light_capture: super::light_diagnostics::LightCaptures::default(),
+            shadow_caster_report: None,
             #[cfg(test)]
             test_hooks: super::retained::test_hooks::RenderHooks::default(),
         };

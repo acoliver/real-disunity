@@ -49,6 +49,7 @@ pub use resource_storage::ResourceAllocations;
 pub use resource_storage::ResourceReservations;
 mod blend_summary;
 mod caster_edits;
+mod caster_report;
 mod celestial;
 mod compaction;
 #[cfg(test)]
@@ -112,6 +113,7 @@ pub use pass_statistics::ObjectRecording;
 pub use pass_statistics::PassDrawStatistics;
 mod streaming;
 mod terrain_runtime;
+pub use caster_report::{ShadowCasterReport, ShadowCasterRow, ShadowCasterStage};
 pub(crate) use publication::ColorDraw;
 pub(crate) use publication::DrawPublications;
 pub(crate) use publication::DrawnObjects;

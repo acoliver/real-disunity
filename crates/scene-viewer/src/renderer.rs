@@ -93,6 +93,7 @@ pub(super) struct Renderer {
     first_drawable_capture: Option<readback::Capture>,
     first_drawable_pending: Option<readback::FirstDrawable>,
     light_capture: light_diagnostics::LightCaptures,
+    shadow_caster_report: Option<worldrunner_render_scene::draw::ShadowCasterReport>,
     #[cfg(test)]
     pub(crate) test_hooks: retained::test_hooks::RenderHooks,
 }

@@ -1,5 +1,10 @@
 # Desktop and windowless scene host
 
+Call `RetainedHost::request_shadow_caster_report` or the event-host equivalent to attach one
+object caster report to the next submitted frame's `RetainedFrameStatistics`. Read the report and
+its frame number from that statistics snapshot. No report is computed without a request; plain
+scenes return an empty report.
+
 `ViewerOptions` configures the scene host, including `RetainedHost`. A frame is
 requested whenever the renderer admits it; pacing is the surface present mode's:
 a vsync mode paces frames at the display, and an uncapped mode leaves them

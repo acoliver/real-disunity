@@ -220,6 +220,7 @@ pub use scene::SceneLodMaterialSlot;
 pub use scene::TerrainColorization;
 pub use scene::TerrainColorizationChannels;
 pub use scene::TerrainLayer;
+pub use scene::TerrainLayeredLayout;
 pub use scene::TerrainLayeredSource;
 pub use scene::TerrainSplatFilter;
 pub use scene::TerrainTypeGrid;

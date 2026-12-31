@@ -48,6 +48,7 @@ pub(super) fn load(
     document: &gltf::Document,
     space: GltfSpace,
     limits: GltfLimits,
+    light_count: usize,
 ) -> Result<NodeTables, GltfError> {
     let budget = Budget::new("nodes", limits.max_nodes);
     let mut nodes = budget.try_collect(
@@ -59,6 +60,12 @@ pub(super) fn load(
                 parent: None,
                 local_transform: transform(local, space),
                 mesh: node.mesh().map(|mesh| mesh.index()),
+                camera: node.camera().map(|camera| camera.index()),
+                light: super::lights::binding(
+                    node.extension_value(super::lights::EXT),
+                    node.index(),
+                    light_count,
+                )?,
             })
         }),
     )?;
@@ -203,7 +210,7 @@ fn affine_transform(index: usize, columns: [[f32; 4]; 4]) -> Result<Mat4, GltfEr
     Ok(matrix)
 }
 
-fn transform(matrix: Mat4, space: GltfSpace) -> Mat4 {
+pub(super) fn transform(matrix: Mat4, space: GltfSpace) -> Mat4 {
     if space == GltfSpace::Authored {
         return matrix;
     }

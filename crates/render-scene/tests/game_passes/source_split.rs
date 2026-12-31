@@ -138,7 +138,7 @@ fn rig(seen: Shared) -> Rig {
         )
         .unwrap();
     Rig::with_ssao_view(&scene, (fixture::SIZE, perspective()), ssao(), |settings| {
-        settings.game_passes = GamePasses::new().with(factory)
+        settings.game_passes = GamePasses::new().with(factory);
     })
 }
 

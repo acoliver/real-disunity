@@ -14,14 +14,23 @@ pub(super) fn validate(doc: &Value, limits: GltfLimits) -> Result<(), GltfError>
 }
 
 fn validate_entry(name: &str, index: usize, item: &Value) -> Result<(), GltfError> {
+    if matches!(name, "nodes" | "meshes")
+        && let Some(weights) = item.get("weights")
+    {
+        let valid = weights
+            .as_array()
+            .is_some_and(|values| values.iter().all(Value::is_number));
+        if !valid {
+            return Err(GltfError::invalid("morph weights must be a numeric array"));
+        }
+    }
     match name {
         "accessors" => {
             numeric(item, "componentType", &[5120, 5121, 5122, 5123, 5125, 5126])?;
             within_u32(item, "byteOffset", "accessor", index)?;
             within_u32(item, "count", "accessor", index)?;
             if let Some(sparse) = child(item, "sparse")? {
-                child(sparse, "indices")?;
-                child(sparse, "values")?;
+                sparse_fields(item, sparse, index)?;
             }
         }
         "buffers" => within_u32(item, "byteLength", "buffer", index)?,
@@ -55,11 +64,31 @@ fn validate_entry(name: &str, index: usize, item: &Value) -> Result<(), GltfErro
     Ok(())
 }
 
+fn sparse_fields(accessor: &Value, sparse: &Value, index: usize) -> Result<(), GltfError> {
+    if accessor["bufferView"].is_null() && !accessor["byteOffset"].is_null() {
+        return Err(GltfError::invalid(
+            "sparse accessor offset requires a base view",
+        ));
+    }
+    within_u32(sparse, "count", "sparse accessor", index)?;
+    if let Some(indices) = child(sparse, "indices")? {
+        within_u32(indices, "byteOffset", "sparse indices", index)?;
+        numeric(indices, "componentType", &[5121, 5123, 5125])
+            .map_err(|_| GltfError::invalid("invalid sparse index component type"))?;
+    }
+    if let Some(values) = child(sparse, "values")? {
+        within_u32(values, "byteOffset", "sparse values", index)?;
+    }
+    Ok(())
+}
+
 fn primitives(mesh: &Value) -> Result<(), GltfError> {
     for p in table(mesh, "primitives")? {
         // Attribute semantics are arbitrary keys, not record field names.
         object(&p["attributes"], "attributes")?;
-        table(p, "targets")?;
+        if table(p, "targets")?.is_empty() && p.get("targets").is_some() {
+            return Err(GltfError::invalid("empty morph target list"));
+        }
         numeric(p, "mode", &[0, 1, 2, 3, 4, 5, 6])?;
     }
     Ok(())
@@ -91,6 +120,7 @@ pub(super) const TEXTURE_SLOTS: &[(&str, &[&str])] = &[
         &["specularTexture", "specularColorTexture"],
     ),
     ("KHR_materials_transmission", &["transmissionTexture"]),
+    ("KHR_materials_volume", &["thicknessTexture"]),
 ];
 
 pub(super) fn material_record<'a>(material: &'a Value, key: &str) -> &'a Value {
@@ -108,7 +138,25 @@ fn material(value: &Value) -> Result<(), GltfError> {
             child(material_record(value, key), slot)?;
         }
     }
+    validate_volume_texture(value)?;
     super::material_factors::validate(value)
+}
+
+fn validate_volume_texture(material: &Value) -> Result<(), GltfError> {
+    let Some(info) = material["extensions"]["KHR_materials_volume"].get("thicknessTexture") else {
+        return Ok(());
+    };
+    object(info, "thicknessTexture")?;
+    for source in [info, &info["extensions"]["KHR_texture_transform"]] {
+        if let Some(set) = source.get("texCoord")
+            && set.as_u64().and_then(|n| u32::try_from(n).ok()).is_none()
+        {
+            return Err(GltfError::invalid(
+                "thicknessTexture texCoord must be a u32",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn object(value: &Value, name: &str) -> Result<(), GltfError> {

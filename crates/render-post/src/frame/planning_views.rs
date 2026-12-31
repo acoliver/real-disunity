@@ -9,6 +9,7 @@ use std::ops::Deref;
 pub struct PlanningViews<'a> {
     views: &'a mut Vec<AttachmentView>,
     by_resource: Option<PlanMap<ResourceRef, usize>>,
+    prepared_marks: Vec<usize>,
 }
 
 impl<'a> PlanningViews<'a> {
@@ -16,7 +17,22 @@ impl<'a> PlanningViews<'a> {
         Self {
             views,
             by_resource: None,
+            prepared_marks: Vec::new(),
         }
+    }
+
+    pub(crate) fn checkpoint(&self) -> (usize, usize) {
+        (self.views.len(), self.prepared_marks.len())
+    }
+
+    pub(crate) fn rollback(&mut self, checkpoint: (usize, usize)) {
+        let (view_len, mark_len) = checkpoint;
+        for &index in &self.prepared_marks[mark_len..] {
+            self.views[index].prepared = false;
+        }
+        self.prepared_marks.truncate(mark_len);
+        self.views.truncate(view_len);
+        self.by_resource = None;
     }
 
     /// Appends a view for the frame to validate with the rest of the plan.
@@ -74,9 +90,15 @@ impl<'a> PlanningViews<'a> {
         match self
             .views
             .iter_mut()
-            .find(|v| v.resource() == view.resource())
+            .enumerate()
+            .find(|(_, known)| known.resource() == view.resource())
         {
-            Some(known) => *known = known.clone().with_prepared_contents(),
+            Some((index, known)) => {
+                if !known.prepared_contents() {
+                    self.prepared_marks.push(index);
+                }
+                *known = known.clone().with_prepared_contents();
+            }
             None => self.push(view.with_prepared_contents()),
         }
     }

@@ -176,7 +176,7 @@ pub(super) fn texture_buffer(
     }
     Ok(spans)
 }
-fn physical_extent(texture: &wgpu::Texture, mip: u32) -> [u32; 2] {
+pub(crate) fn physical_extent(texture: &wgpu::Texture, mip: u32) -> [u32; 2] {
     let (bw, bh) = texture.format().block_dimensions();
     [
         (texture.width() >> mip).max(1).div_ceil(bw) * bw,

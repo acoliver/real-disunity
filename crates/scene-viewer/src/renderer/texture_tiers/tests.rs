@@ -303,3 +303,90 @@ fn frame_statistics_follow_the_committed_texture_generation() {
     assert_eq!(choice.saved_bytes(), 0);
     run.shutdown().unwrap();
 }
+
+/// Leave every terrain texture fixed. Only the extra 64 by 64 chain may lose levels.
+fn layered_tier_scene() -> worldrunner_render_plan::RenderScene {
+    let base = crate::retained::layered_scene();
+    let mut textures = base.resources().textures().to_vec();
+    let extra = TextureHandle::from_raw(u32::try_from(textures.len()).unwrap());
+    textures.push(prepared(&[0]).scene().resources().textures()[0].clone());
+    let resources = worldrunner_render_plan::SceneResources::new(
+        textures,
+        base.resources().materials().to_vec(),
+    )
+    .unwrap();
+    base.with_resources(resources, base.geometry().clone(), base.effects().cloned())
+        .unwrap()
+        .with_reducible_textures(vec![extra])
+        .unwrap()
+}
+
+/// Size the pool independently of the tier estimate. The unpaged scene already owns the source.
+fn with_exact_page_budget(
+    scene: &worldrunner_render_plan::RenderScene,
+    limits: &wgpu::Limits,
+) -> (PreparedScene, u64) {
+    let terrain = scene.terrain().unwrap();
+    let policy = terrain.page_policy().unwrap();
+    let unpaged = terrain.clone().with_page_policy(None).unwrap();
+    let bytes = |terrain| {
+        let scene = scene.with_terrain(terrain).unwrap();
+        PreparedScene::new(&scene)
+            .unwrap()
+            .resident_bytes_besides_textures(limits)
+            .unwrap()
+    };
+    let bare = bytes(None);
+    let source = bytes(Some(unpaged.into())) - bare;
+    assert!(source > 0);
+    let settings = policy.settings();
+    let slots = policy.slots();
+    let pool = settings
+        .layout(slots, 3)
+        .unwrap()
+        .total_bytes(source)
+        .unwrap();
+    let exact = worldrunner_render_plan::TerrainPagePolicy::new(settings, slots, pool).unwrap();
+    let paged = terrain.clone().with_page_policy(Some(exact)).unwrap();
+    let scene = scene.with_terrain(Some(paged.into())).unwrap();
+    (PreparedScene::new(&scene).unwrap(), bare + pool)
+}
+
+#[test]
+fn a_layered_page_pool_counts_its_source_once_when_choosing_the_texture_tier() {
+    const LIVE: u64 = 4_096;
+    const RESERVED: u64 = 512;
+    const REPLACEMENT: u64 = 1_024;
+    const AUTHORED: u64 = 21_844;
+    let limits = wgpu::Limits::default();
+    let fixed = PreparedScene::new(&crate::retained::layered_scene())
+        .unwrap()
+        .texture_bytes_where(|_| true);
+    assert!(fixed > 0);
+    let scene = layered_tier_scene();
+    let (mut incoming, expected) = with_exact_page_budget(&scene, &limits);
+    let other = LIVE + RESERVED + REPLACEMENT + fixed + expected;
+    let census = MemoryCensus::new();
+    census.set_capacity(other + AUTHORED);
+    let _live = census.track_owned(ResourceClass::TerrainPage, "old terrain", LIVE);
+    let _reserved = census
+        .reserve(ResourceClass::Mesh, "pending upload", RESERVED)
+        .unwrap();
+    let planned = planned_bytes(&incoming, &limits, None, REPLACEMENT);
+    let exact = tiers()
+        .apply_to_census(&mut incoming, &census, planned)
+        .unwrap();
+    census.set_capacity(other + AUTHORED - 1);
+    let mut retry = PreparedScene::new(incoming.scene()).unwrap();
+    let short = tiers()
+        .apply_to_census(&mut retry, &census, planned)
+        .unwrap();
+
+    assert_eq!((exact.dropped_levels, short.dropped_levels), (0, 1));
+    assert_eq!((exact.kept_bytes, short.kept_bytes), (AUTHORED, 5_460));
+    for choice in [exact, short] {
+        assert_eq!(choice.authored_bytes, AUTHORED);
+        assert_eq!(choice.other_bytes, other);
+        assert!(choice.fits);
+    }
+}

@@ -52,7 +52,7 @@ impl Captures {
     pub(crate) fn resize_reservation(
         &mut self,
         id: u64,
-        size: [u32; 2],
+        size: impl Into<crate::capture_pool::CaptureExtents>,
         limit: u64,
     ) -> Result<(), CaptureRequestError> {
         let Some(recipe) = self.recipes.get(&id) else {

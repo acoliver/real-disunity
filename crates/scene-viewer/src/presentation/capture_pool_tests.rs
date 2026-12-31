@@ -489,7 +489,7 @@ fn effect_format_pool(recipe: RetainedCaptureRecipe) -> CapturePoolPolicy {
     }
 }
 
-fn gather() -> worldrunner_render_plan::SceneSsao {
+pub(super) fn gather() -> worldrunner_render_plan::SceneSsao {
     use worldrunner_render_plan::*;
     SceneSsao {
         receiver: SceneSsaoReceiver::DepthAwareGather,

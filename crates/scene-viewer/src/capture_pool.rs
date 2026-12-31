@@ -57,15 +57,14 @@ impl CapturePoolPolicy {
         limit: u64,
         reserved: u64,
     ) -> Result<u64, CaptureRequestError> {
-        let current = recipe.pool_bytes(size, limit, reserved)?;
-        match self {
-            Self::Fixed(_) => Ok(current),
-            Self::Derived { max_extent, .. } => RetainedCaptureRecipe::pool_reservation_bytes(
-                current.max(recipe.storage_requirement(*max_extent)?),
-                limit,
-                reserved,
-            ),
-        }
+        let current = recipe.storage_bytes(size)?;
+        let reservation = match self {
+            Self::Fixed(_) => current,
+            Self::Derived { max_extent, .. } => {
+                current.max(recipe.storage_requirement(*max_extent)?)
+            }
+        };
+        RetainedCaptureRecipe::pool_reservation_bytes(reservation, limit, reserved)
     }
 
     pub(crate) fn effective_bytes(

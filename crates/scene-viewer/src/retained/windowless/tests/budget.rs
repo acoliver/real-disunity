@@ -85,11 +85,25 @@ fn windowless_resize_refusal_closes_the_run() {
         .unwrap();
     assert!(run.frame_settled().unwrap());
     run.with_renderer(|renderer| renderer.drain()).unwrap();
-    let before_resize = run.host().statistics().unwrap().resident_bytes.total();
-    run.with_renderer(move |renderer| {
-        renderer.set_census_capacity_for_test(u64::try_from(before_resize).unwrap() + 1);
-    });
+    let size = run.host().size();
+    let census = run.with_renderer(|renderer| renderer.census_for_test().clone());
+    let before = census.snapshot();
+    let capacity = u64::try_from(before.total()).unwrap();
+    census.set_capacity(capacity);
+    assert_eq!(census.free(), Some(0));
 
+    let unchanged = run.resize(size);
+
+    assert!(
+        unchanged.is_ok(),
+        "an identical physical resize needs no spare capacity: {unchanged:?}"
+    );
+    assert!(!run.is_closed());
+    assert_eq!(census.snapshot(), before);
+    assert!(run.frame_settled().unwrap());
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
+
+    census.set_capacity(capacity + 1);
     let result = run.resize([2048, 2048]);
 
     assert!(

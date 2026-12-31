@@ -750,3 +750,6 @@ fn capture_writes(
 #[cfg(test)]
 #[path = "capture_contract_tests.rs"]
 mod contract_tests;
+#[cfg(test)]
+#[path = "metadata_census_tests.rs"]
+mod metadata_census_tests;

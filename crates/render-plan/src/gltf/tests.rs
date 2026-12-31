@@ -27,6 +27,8 @@ mod tangent_weighting;
 mod triangle_modes;
 mod undecoded_images;
 mod variants;
+mod volume;
+mod volume_textures;
 
 fn assert_unsupported(result: Result<GltfAsset, GltfError>, feature: &str) {
     let err = result.unwrap_err();

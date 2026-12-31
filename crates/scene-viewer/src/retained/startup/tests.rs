@@ -142,6 +142,51 @@ fn resolve_startup(host: &mut RetainedHost, surface_extent: [u32; 2]) -> Result<
 }
 
 #[test]
+fn supplier_startup_rejects_capture_outputs_removed_by_its_stock_declaration() {
+    let mut host = RetainedHost::with_initial_content(crate::tests::options(), |_| {
+        let mut content = synthetic_content();
+        let effects = content
+            .scene
+            .effects()
+            .unwrap()
+            .clone()
+            .with_ssr(worldrunner_render_plan::SceneSsr {
+                enabled: true,
+                ..Default::default()
+            })
+            .unwrap();
+        content.scene = content
+            .scene
+            .with_objects_and_effects(vec![], Some(effects))
+            .unwrap();
+        content.game = crate::presentation::game_tests::replacing(
+            worldrunner_render_scene::compositor::StockReplacement::REFLECTIONS,
+        );
+        Ok(content)
+    })
+    .unwrap();
+    let recipe = crate::RetainedCaptureRecipe::new(
+        1,
+        1,
+        crate::CaptureJitter::None,
+        false,
+        vec![crate::CaptureOutput::SsrConfidence],
+        u64::MAX,
+    )
+    .unwrap();
+    assert_eq!(host.request_capture_recipe(0, recipe), Ok(0));
+
+    assert!(matches!(
+        resolve_startup(&mut host, [64, 64]),
+        Err(crate::ViewerError::Capture(
+            crate::CaptureRequestError::FeatureUnavailable {
+                output: crate::CaptureOutput::SsrConfidence
+            }
+        ))
+    ));
+}
+
+#[test]
 fn supplier_startup_rejects_recipe_over_its_limit_at_physical_extent() {
     let mut options = crate::tests::options();
     options.size = [32, 32];
@@ -253,4 +298,32 @@ fn concrete_suspended_admission_uses_configured_extent_until_resize_resumes() {
         })
     );
     assert_eq!(host.request_capture_recipe(0, srgb_recipe(100_000)), Ok(1));
+}
+
+#[test]
+fn supplier_reserves_bounded_hdr_and_native_display_on_a_wide_surface() {
+    let display_bytes = 5120 * 80 * 12;
+    let hdr_bytes = 4096 * 64 * 40;
+    let mut options = crate::tests::options();
+    options.size = [2560, 40];
+    options.window_size_unit = crate::WindowSizeUnit::Logical;
+    options.capture_pool = crate::CapturePoolPolicy::Fixed(display_bytes + hdr_bytes);
+    let mut host =
+        RetainedHost::with_initial_content(options, |_| Ok(synthetic_content())).unwrap();
+    let hdr = crate::RetainedCaptureRecipe::new(
+        1,
+        1,
+        crate::CaptureJitter::None,
+        false,
+        vec![crate::CaptureOutput::LinearHdr],
+        hdr_bytes,
+    )
+    .unwrap();
+    assert_eq!(host.request_capture_recipe(0, hdr), Ok(0));
+    resolve_startup(&mut host, [5120, 80]).unwrap();
+    assert_eq!(host.size(), [5120, 80]);
+    assert_eq!(
+        host.request_capture_recipe(0, srgb_recipe(display_bytes)),
+        Ok(1)
+    );
 }

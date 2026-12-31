@@ -345,7 +345,10 @@ fn click_expands_to_a_move_press_and_next_frame_release() {
         let Err(error) = parsed(&["--button", bad]) else {
             panic!("accepted --button {bad}");
         };
-        assert!(error.contains("--button") && error.contains(reason), "{error}");
+        assert!(
+            error.contains("--button") && error.contains(reason),
+            "{error}"
+        );
     }
     let outside = parsed(&["--button", "2:left:down", "--frames", "2"]).unwrap();
     assert_eq!(

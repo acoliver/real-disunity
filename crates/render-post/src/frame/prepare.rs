@@ -71,6 +71,8 @@ pub struct PrepareContext<'a> {
     pub(super) texture_views: Vec<usize>,
     pub(super) passes: &'a [PassDeclaration],
     pub(super) completed: Vec<PassEntry>,
+    /// Physical subresources written by the frame's completed geometry prefix.
+    pub(super) prefix_written: Vec<crate::chain::PrefixCell>,
     /// Whether features are preparing, the only time prepared commands may be staged.
     pub(super) preparing: bool,
     /// The views the staged prepared commands write, in staging order.
@@ -96,6 +98,7 @@ impl<'a> PrepareContext<'a> {
             texture_views: Vec::new(),
             passes: &[],
             completed: Vec::new(),
+            prefix_written: Vec::new(),
             preparing: false,
             prepared_written: Vec::new(),
             compute: super::ComputeStaging::default(),

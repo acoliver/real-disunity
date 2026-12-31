@@ -1,4 +1,5 @@
 //! Refusal boundaries for imports handed to real game draws.
+use super::common::FixedPassSourceExt;
 use super::draw_admission as shared;
 use super::fixture::{self, Rig};
 use std::sync::{Arc, Mutex};
@@ -111,7 +112,8 @@ impl GameFeatureFactory for ImportGame {
             right_import,
             wrong_import,
         };
-        Ok(build.draw_feature(pass_specs(self.case), move |context| frame.prepare(context)))
+        Ok(build
+            .fixed_game_pass_source(pass_specs(self.case), move |context| frame.prepare(context)))
     }
 }
 fn cached_setup(

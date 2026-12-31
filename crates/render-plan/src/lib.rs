@@ -95,6 +95,7 @@ pub use scene::SceneWaterSurface;
 pub use scene::SkeletonHandle;
 pub use scene::SkinPoseHandle;
 pub use scene::TerrainLodPolicy;
+pub use scene::TerrainPageLayout;
 pub use scene::TerrainPagePolicy;
 pub use scene::TerrainPageSettings;
 pub use scene::TerrainPageSettingsError;

@@ -1,4 +1,5 @@
 //! GPU checks for prepared game feature refusal and frame-owned external groups.
+use super::common::FixedPassSourceExt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use worldrunner_render_post::{
@@ -90,7 +91,7 @@ impl GameFeatureFactory for IndexedGame {
         )?;
         let spec = GamePassSpec::new(GamePlace::BeforePost, 0).writing([ColorOutput::Frame]);
         Ok(
-            build.draw_feature(vec![spec], move |context: &mut PrepareContext<'_>| {
+            build.fixed_game_pass_source(vec![spec], move |context: &mut PrepareContext<'_>| {
                 let import = resources
                     .import_buffer(EngineSemantic::named("frame color"), color_buffer)
                     .map_err(|error| FrameError::FeaturePreparation {
@@ -138,7 +139,7 @@ impl GameFeatureFactory for PreparationFailure {
     fn build(&self, build: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
         let spec = GamePassSpec::new(GamePlace::BeforePost, 0).writing([ColorOutput::Frame]);
         Ok(
-            build.draw_feature(vec![spec], |_context: &mut PrepareContext<'_>| {
+            build.fixed_game_pass_source(vec![spec], |_context: &mut PrepareContext<'_>| {
                 Err(FrameError::FeaturePreparation {
                     feature: "prepared draw failure",
                     reason: "synthetic preparation refusal".to_owned(),
@@ -187,7 +188,7 @@ impl GameFeatureFactory for ColorGame {
         let next_group = self.next_group.clone();
         let spec = GamePassSpec::new(GamePlace::BeforePost, 0).writing([ColorOutput::Frame]);
         Ok(
-            build.draw_feature(vec![spec], move |context: &mut PrepareContext<'_>| {
+            build.fixed_game_pass_source(vec![spec], move |context: &mut PrepareContext<'_>| {
                 let frame_index = next_group.fetch_add(1, Ordering::Relaxed);
                 let group = frame_index % buffers.len();
                 let import = resources
@@ -362,7 +363,7 @@ impl GameFeatureFactory for ZeroUniformGame {
         let resources = build.resources.clone();
         let spec = GamePassSpec::new(GamePlace::BeforePost, 0).writing([ColorOutput::Frame]);
         Ok(
-            build.draw_feature(vec![spec], move |context: &mut PrepareContext<'_>| {
+            build.fixed_game_pass_source(vec![spec], move |context: &mut PrepareContext<'_>| {
                 let import = resources
                     .import_buffer(EngineSemantic::named("frame color"), buffer)
                     .map_err(|error| FrameError::FeaturePreparation {
@@ -415,7 +416,7 @@ impl GameFeatureFactory for StencilWriteGame {
             .writing([ColorOutput::Frame])
             .with_depth(DepthAccess::ReadOnly);
         Ok(
-            build.draw_feature(vec![spec], move |context: &mut PrepareContext<'_>| {
+            build.fixed_game_pass_source(vec![spec], move |context: &mut PrepareContext<'_>| {
                 let entry = PassEntry::new(PassSlot::Game(GamePlace::BeforePost));
                 let mut state = PassTarget::of(context, entry)?.render_state(RasterState {
                     cull: None,
@@ -451,16 +452,16 @@ fn stencil_write_without_stencil_attachment_is_refused() {
     );
 }
 
-struct EmptyDrawFeature;
+struct EmptyGamePassSource;
 
-impl GameFeatureFactory for EmptyDrawFeature {
+impl GameFeatureFactory for EmptyGamePassSource {
     fn name(&self) -> &'static str {
-        "empty draw feature"
+        "empty game pass source"
     }
 
     fn build(&self, build: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
         Ok(
-            build.draw_feature(Vec::new(), |_context: &mut PrepareContext<'_>| {
+            build.fixed_game_pass_source(Vec::new(), |_context: &mut PrepareContext<'_>| {
                 Ok(Vec::new())
             }),
         )
@@ -468,16 +469,11 @@ impl GameFeatureFactory for EmptyDrawFeature {
 }
 
 #[test]
-fn empty_draw_feature_is_refused_with_the_declared_error() {
+fn empty_game_pass_plan_completes_the_frame() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let scene = super::fixture::quad_scene();
     let mut rig = super::fixture::Rig::new(&scene, super::fixture::SIZE, |settings| {
-        settings.game_passes = GamePasses::new().with(Arc::new(EmptyDrawFeature));
+        settings.game_passes = GamePasses::new().with(Arc::new(EmptyGamePassSource));
     });
-    let error = rig.render().unwrap_err();
-    assert!(matches!(
-        error,
-        FrameError::FeaturePreparation { reason, .. }
-            if reason == "a draw feature declared no passes"
-    ));
+    rig.render().unwrap();
 }

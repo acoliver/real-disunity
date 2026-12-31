@@ -801,7 +801,7 @@ Each batch draw carries its split visibility mask and flags along with its layer
 ## Jobs and native containers
 
 - `Unity.Jobs.IJob`, `IJobParallelFor`, `IJobFor`, `JobHandle`: `Schedule` and `ScheduleParallel` run a copy of the job on the engine's shared job pool after its dependencies, and `Run` runs it on the calling thread.
-  `JobHandle.Complete` and `CompleteAll` wait for the job and throw what it threw. A job whose dependency failed still runs.
+  `JobHandle.Complete` and `CompleteAll` wait for the job and throw what it threw. Called inside a job, they run queued parts of the awaited jobs and their dependencies while they wait. A job whose dependency failed still runs.
   `JobsUtility.JobWorkerMaximumCount` is the number of job parts the shared pool runs at once. With `JobWorkerCount` 0 a job runs on the scheduling thread before `Schedule` returns.
   `ThreadIndex` is 0 on the main thread and 1 to `JobWorkerCount` in a job part.
   `JobsUtility` lets a custom job producer register an execute function and schedule through it; reflection data not made by `CreateJobReflectionData` throws `InvalidOperationException`.

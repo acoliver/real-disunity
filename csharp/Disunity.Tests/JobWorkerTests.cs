@@ -29,6 +29,8 @@ internal static unsafe class JobWorkerTests
         ("low-level scheduling modes", LowLevelSchedulingModes),
         ("parts that run together have different thread indexes", RunningPartsHaveTheirOwnIndex),
         ("a null reference in a job reaches Complete", ANullReferenceReachesComplete),
+        ("a job can complete queued jobs on the only worker", AJobCompletesQueuedJobsOnTheOnlyWorker),
+        ("a waiting job leaves unrelated queued jobs alone", AWaitingJobLeavesUnrelatedJobsAlone),
     ];
 
     [ManagedTest("job-workers", Library = LibraryUse.Before, InFullRun = true, Order = 120)]
@@ -173,6 +175,85 @@ internal static unsafe class JobWorkerTests
         RequireWorkers();
         var handle = new NullReferenceJob().Schedule();
         Expect.Throws<NullReferenceException>(handle.Complete, "a null reference on a pool thread");
+    }
+
+    private struct NestedCompleteJob : IJob
+    {
+        public NativeArray<int> Counter;
+        public NativeArray<int> Thread;
+
+        public void Execute()
+        {
+            var first = new CountJob { Counter = Counter }.Schedule();
+            new CountJob { Counter = Counter }.Schedule(first).Complete();
+            Counter[0] *= 10;
+            Thread[0] = JobsUtility.IsExecutingJob ? JobsUtility.ThreadIndex : -1;
+        }
+    }
+
+    private static void AJobCompletesQueuedJobsOnTheOnlyWorker()
+    {
+        RequireWorkers();
+        JobsUtility.JobWorkerCount = 1;
+        var counter = new NativeArray<int>(1, Allocator.TempJob);
+        var thread = new NativeArray<int>(1, Allocator.TempJob);
+        var handle = new NestedCompleteJob { Counter = counter, Thread = thread }.Schedule();
+        var finished = SpinWait.SpinUntil(() => handle.IsCompleted, Bound);
+        // A second worker runs the queued jobs if the first one is stuck, so a failure does not hang the later checks.
+        JobsUtility.ResetJobWorkerCount();
+        handle.Complete();
+        var (count, index) = (counter[0], thread[0]);
+        counter.Dispose();
+        thread.Dispose();
+        Expect.That(finished, "a job that completes a queued job finishes with one worker");
+        Expect.Equal(20, count, "both queued jobs ran before Complete returned");
+        Expect.Equal(1, index, "the waiting job keeps its thread index");
+    }
+
+    private struct GatedNestedJob : IJob
+    {
+        public Gate Release;
+        public NativeArray<int> Counter;
+
+        public void Execute()
+        {
+            Release.Wait("the nesting job was not released");
+            new CountJob { Counter = Counter }.Schedule().Complete();
+        }
+    }
+
+    private struct SeesFinishedJob : IJob
+    {
+        public JobHandle Other;
+        public NativeArray<int> Seen;
+
+        public void Execute()
+        {
+            // Bounded in place of Other.Complete(), which would hang the test run instead of failing it.
+            var other = Other;
+            Seen[0] = SpinWait.SpinUntil(() => other.IsCompleted, Bound) ? 1 : 0;
+        }
+    }
+
+    private static void AWaitingJobLeavesUnrelatedJobsAlone()
+    {
+        RequireWorkers();
+        JobsUtility.JobWorkerCount = 1;
+        var counter = new NativeArray<int>(1, Allocator.TempJob);
+        var seen = new NativeArray<int>(1, Allocator.TempJob);
+        var release = new Gate();
+        var nesting = new GatedNestedJob { Release = release, Counter = counter }.Schedule();
+        var watching = new SeesFinishedJob { Other = nesting, Seen = seen }.Schedule();
+        release.Open();
+        SpinWait.SpinUntil(() => nesting.IsCompleted && watching.IsCompleted, 2 * Bound);
+        // As above, more workers free a stuck job so a failure does not hang the later checks.
+        JobsUtility.ResetJobWorkerCount();
+        JobHandle.CompleteAll(ref nesting, ref watching);
+        var (count, finished) = (counter[0], seen[0]);
+        counter.Dispose();
+        seen.Dispose();
+        Expect.Equal(1, count, "the nested job ran");
+        Expect.Equal(1, finished, "the queued job that waits for the nesting job did not run inside it");
     }
 
     private static void HandleReportsTheRealState()

@@ -28,7 +28,7 @@ impl SceneGpu {
             },
             &view.selection.ranges,
         );
-        view.drawn(objects)
+        view.drawn(objects, crate::draw::DrawCount::default())
     }
 }
 

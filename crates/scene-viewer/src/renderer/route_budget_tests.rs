@@ -90,6 +90,7 @@ fn a_borrowed_route_target_does_not_count_against_the_startup_budget() {
         crate::tests::CLAMP,
         None,
         (&policy(BORROWED, budget), Some(route)),
+        None,
     );
     assert!(
         result.is_ok(),
@@ -112,6 +113,7 @@ fn a_game_target_outside_the_route_still_counts_against_the_startup_budget() {
         crate::tests::CLAMP,
         None,
         (&policy("unborrowed game target", budget), Some(route)),
+        None,
     );
     assert!(matches!(
         result,

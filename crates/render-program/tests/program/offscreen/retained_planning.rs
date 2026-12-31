@@ -6,7 +6,7 @@ use worldrunner_render_program::ids::{CameraId, MaterialId, MeshId, RendererId, 
 use worldrunner_render_program::layers::TextureInput;
 use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_render_program::runtime::RuntimeStats;
-use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
+use worldrunner_render_program::unity::offscreen::frame::{MeshIndices, OffscreenFrame, Record};
 use worldrunner_render_program::unity::shader::{PassSelector, ProgramShader};
 use worldrunner_render_program::unity::synthetic::shaders::camera_passes;
 
@@ -376,6 +376,7 @@ fn malformed_public_slot_mapping_refuses_before_clobbering_warm_retained_records
 #[path = "retained_lists.rs"]
 mod list_reuse;
 
+pub(super) use list_reuse::{cleared, crowded, image, lists_frame};
 #[path = "retained_shared_dependencies.rs"]
 mod shared_dependencies;
 
@@ -446,8 +447,16 @@ fn set_separate_mesh(rig: &mut Rig, depth: f32) {
         .unwrap();
 }
 
+pub(super) fn set_separate_mesh_with_new_layout(rig: &mut Rig, depth: f32) {
+    let mut mesh = quad(depth);
+    mesh.indices = MeshIndices::U32(vec![0, 1, 2, 0, 2, 3]);
+    rig.state
+        .set_mesh(&mut rig.runtime, SEPARATE_MESH, &mesh)
+        .unwrap();
+}
+
 #[test]
-fn a_global_state_read_and_a_mesh_replacement_reselect_only_their_draws() {
+fn a_global_state_read_and_a_mesh_layout_change_reselect_only_their_draws() {
     let mut rig = Rig::new();
     let mut frame = with_state_read(&mut rig);
     let first = rgba(&mut rig, &frame);
@@ -459,12 +468,12 @@ fn a_global_state_read_and_a_mesh_replacement_reselect_only_their_draws() {
     assert_eq!(work(before_state, rig.runtime.stats()), [0, 4, 1, 1]);
 
     let before_mesh = rig.runtime.stats();
-    set_separate_mesh(&mut rig, 0.25);
+    set_separate_mesh_with_new_layout(&mut rig, 0.25);
     let changed_mesh = rgba(&mut rig, &frame);
     assert_eq!(work(before_mesh, rig.runtime.stats()), [0, 4, 1, 1]);
     let mut cold = Rig::new();
     with_state_read(&mut cold);
-    set_separate_mesh(&mut cold, 0.25);
+    set_separate_mesh_with_new_layout(&mut cold, 0.25);
     assert_eq!(changed_mesh, rgba(&mut cold, &frame));
 }
 

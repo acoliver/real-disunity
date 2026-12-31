@@ -77,6 +77,8 @@ mod registry;
 mod replacement;
 mod resources;
 mod sampled;
+#[cfg(test)]
+mod scene_instance_tests;
 mod scene_meshes;
 mod scene_textures;
 mod shadows;
@@ -144,6 +146,7 @@ pub use registry::GameFeatureFactory;
 pub use registry::GamePasses;
 pub use registry::GameReturns;
 pub use registry::GameScene;
+pub use registry::GameSceneInstance;
 pub use registry::GameSubmission;
 pub use registry::GameSubmissionKind;
 pub(crate) use registry::Installed;

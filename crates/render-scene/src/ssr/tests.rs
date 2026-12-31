@@ -88,6 +88,7 @@ fn frame() -> FrameUniform {
         exposure: 1.0,
         unlit: false,
         animation_time_milliseconds: 0,
+        selected_animation_time: None,
         temporal: None,
         material_mip_bias: 0.0,
         raster_viewport: [65, 65],

@@ -42,7 +42,8 @@ impl Streaming {
             (presentation.cap_bytes, candidate.capture_pool),
             &candidate.game,
         );
-        let route = self.replacement_route(context, front.generation, &candidate.game)?;
+        let (route, scene_instance) =
+            self.replacement_route(context, front.generation, &candidate.game)?;
         let look = (candidate.frame.frame_profile, &policy, route.as_ref());
         let plan = replacement_plan(context, presentation, host, look, scene, viewport)?;
         let beside = replacement_beside(&plan.settings, route.as_ref(), &context.device().limits());
@@ -71,6 +72,7 @@ impl Streaming {
                 ),
                 environment: bindings,
                 route,
+                scene: scene_instance,
             },
         )?;
         let Some(pending) = self.preparing.take() else {
@@ -99,15 +101,26 @@ impl Streaming {
         context: &GpuContext,
         front: u64,
         game: &crate::GameRendering,
-    ) -> Result<Option<RouteHandle>, ViewerError> {
-        if let Some((generation, _, route)) = &self.replacement_registration
-            && super::registration_matches(*generation, Some(front))
+    ) -> Result<
+        (
+            Option<RouteHandle>,
+            Option<worldrunner_render_scene::compositor::GameSceneInstance>,
+        ),
+        ViewerError,
+    > {
+        if let Some(registration) = &self.replacement_registration
+            && super::registration_matches(registration.generation, Some(front))
         {
-            return Ok(route.clone());
+            return Ok((registration.route.clone(), registration.scene.clone()));
         }
-        let (declared, route) = environment::Declared::register(context, game)?;
-        self.replacement_registration = Some((front, declared, route.clone()));
-        Ok(route)
+        let registered = environment::Declared::register(context, game)?;
+        self.replacement_registration = Some(super::ReplacementRegistration {
+            generation: front,
+            declared: registered.declared,
+            route: registered.route.clone(),
+            scene: registered.scene.clone(),
+        });
+        Ok((registered.route, registered.scene))
     }
 }
 

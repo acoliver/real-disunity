@@ -4,6 +4,7 @@ mod capture_waiting;
 mod celestial;
 mod convention;
 mod declared_route;
+mod declared_scene;
 mod encode_counters;
 pub(crate) mod environment;
 mod errors;

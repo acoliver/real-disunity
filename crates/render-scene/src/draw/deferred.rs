@@ -1,9 +1,19 @@
 //! The engine's deferred route: a game names the targets of its G-buffer, and the engine draws
 //! the game-declared meshes into them with the game's material programs in the depth prefix.
 mod frame_depth;
+mod frame_source;
+#[cfg(test)]
+mod frame_source_animation_tests;
+#[cfg(test)]
+mod frame_source_tests;
 pub(crate) use frame_depth::GbufferFrame;
+pub use frame_source::{
+    DeclaredChoiceConstants, DeclaredFrame, DeclaredFrameSource, DeclaredFrameView,
+    DeclaredPoseLookup,
+};
 mod lighting;
 pub(crate) mod lighting_inputs;
+use super::object_runtime::declared_groups;
 use lighting::Lighting;
 use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 use worldrunner_render_post::{
@@ -30,6 +40,7 @@ pub struct DeferredRoute {
     lighting: Option<LightingStage>,
     lighting_vertex: Option<LightingStage>,
     lighting_imports: ImportTable,
+    group_source: Option<frame_source::Source>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,7 +65,20 @@ impl DeferredRoute {
             lighting: None,
             lighting_vertex: None,
             lighting_imports: ImportTable::new(),
+            group_source: None,
         }
+    }
+
+    /// Selects the complete ordered group list and its per-choice constants from each active
+    /// frame camera and the resident pose lookup.
+    #[must_use]
+    pub fn with_group_source(mut self, source: std::sync::Arc<dyn DeclaredFrameSource>) -> Self {
+        self.group_source = Some(frame_source::Source(source));
+        self
+    }
+
+    pub(super) fn has_group_source(&self) -> bool {
+        self.group_source.is_some()
     }
 
     /// Names the G-buffer depth so game passes can borrow it as their depth target.
@@ -175,6 +199,7 @@ impl DeferredSlot {
 #[derive(Debug)]
 pub(crate) struct Deferred {
     route: DeferredRoute,
+    selected_frame: parking_lot::RwLock<Option<std::sync::Arc<DeclaredFrame>>>,
     /// The targets made for the frame size last planned, shared with any handle a game
     /// inventory borrows from, so a resize replaces what every borrow sees.
     targets: std::sync::Arc<parking_lot::RwLock<Option<Targets>>>,
@@ -315,6 +340,7 @@ impl Deferred {
     pub(super) fn with_slot(route: DeferredRoute, slot: &DeferredSlot) -> Self {
         Self {
             route,
+            selected_frame: parking_lot::RwLock::new(None),
             targets: slot.shared(),
             lighting: parking_lot::RwLock::default(),
         }
@@ -322,6 +348,29 @@ impl Deferred {
 
     pub(super) fn formats(&self) -> Vec<wgpu::TextureFormat> {
         self.route.formats()
+    }
+
+    pub(super) fn select_groups(
+        &self,
+        camera: &crate::frame::FrameUniform,
+        poses: &dyn DeclaredPoseLookup,
+    ) -> Result<Option<DeclaredFrame>, FrameError> {
+        let Some(source) = &self.route.group_source else {
+            return Ok(None);
+        };
+        source
+            .0
+            .select(&DeclaredFrameView {
+                camera,
+                animation_time: camera.animation_time(),
+                poses,
+            })
+            .map(Some)
+            .map_err(|error| frame_source::selection_error(&error))
+    }
+
+    pub(crate) fn selected_frame(&self) -> Option<std::sync::Arc<DeclaredFrame>> {
+        self.selected_frame.read().clone()
     }
 
     /// Makes the route's targets for a frame of `size`, unless they already have that size.
@@ -514,6 +563,9 @@ impl super::SceneGpu {
     ) {
         self.declared_route.clone_from(&route);
         self.deferred = route.map(|route| Deferred::with_slot(route, &slot.unwrap_or_default()));
+        if !self.has_frame_source() {
+            self.objects.restore_registered_groups();
+        }
     }
 
     /// The deferred route's shared target slot, for a renderer generation that borrows the
@@ -569,11 +621,6 @@ impl super::SceneGpu {
             .is_some_and(|deferred| deferred.route.lighting.is_some())
     }
 
-    /// Whether this scene has a registered deferred G-buffer route.
-    pub fn has_deferred_route(&self) -> bool {
-        self.deferred.is_some()
-    }
-
     /// Makes the deferred route's targets for a frame of `size` before its depth prefix is
     /// encoded, since a game's prefix pass may write them ahead of the G-buffer pass.
     pub(crate) fn prepare_route_targets(
@@ -615,50 +662,55 @@ impl super::SceneGpu {
         )
     }
 
-    /// Prepares the game pipelines the G-buffer pass draws with before the pass opens.
+    /// Prepares the game pipelines the G-buffer pass draws `frame` with, in the winding of its
+    /// camera, before the pass opens.
     ///
     /// # Errors
     /// Fails when the runtime refuses a game's program, set or pipeline.
     pub(crate) fn prepare_gbuffer(
         &self,
         pipelines: &crate::renderer::ScenePipelines,
+        frame: &crate::frame::FrameUniform,
         mode: crate::renderer::depth::DepthMode,
     ) -> Result<(), FrameError> {
         let Some(deferred) = &self.deferred else {
             return Ok(());
         };
-        let context = pipelines
+        let context = self
+            .selected_pipelines(pipelines, frame)
             .object_context()
             .gbuffer(&deferred.formats(), mode);
-        super::object_runtime::declared_groups::prepare_registered_group_pipelines(
-            &self.objects,
-            &context,
-            &self.instances.pipelines,
-        )?;
+        let (objects, indices) = (&self.objects, &self.instances.pipelines);
+        if deferred.route.has_group_source() {
+            declared_groups::prepare_every_choice(objects, &context, indices)?;
+        }
+        declared_groups::prepare_registered_group_pipelines(objects, &context, indices)?;
         self.prepare_declared_context(&context)
     }
 
     /// Draws the game-declared meshes into the G-buffer pass, with the G-buffer context of the
-    /// camera's object pipelines.
+    /// camera's object pipelines. Returns the instance groups it drew.
     pub(crate) fn draw_gbuffer(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         pipelines: &crate::renderer::ScenePipelines,
         mode: crate::renderer::depth::DepthMode,
-    ) -> Result<super::DrawnObjects, worldrunner_render_post::FrameError> {
+    ) -> Result<super::DrawCount, worldrunner_render_post::FrameError> {
         let deferred = self.deferred.as_ref().ok_or_else(|| {
             worldrunner_render_post::FrameError::FeaturePreparation {
                 feature: "deferred G-buffer",
                 reason: "G-buffer route is absent".to_owned(),
             }
         })?;
-        let context = pipelines
+        let context = self
+            .selected_pipelines(pipelines, &self.drawing_uniform())
             .object_context()
             .gbuffer(&deferred.formats(), mode);
         if mode == crate::renderer::depth::DepthMode::Prepass {
             pass.set_stencil_reference(crate::renderer::depth::DEFERRED_STENCIL);
         }
         self.draw_objects_prepared(pass, &self.drawing_frame_group(), &context)
+            .map(|drawn| drawn.groups)
     }
 
     /// The texture of G-buffer target `index`, once a frame planned it.

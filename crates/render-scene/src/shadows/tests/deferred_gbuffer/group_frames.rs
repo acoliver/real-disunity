@@ -4,6 +4,7 @@ use super::super::deferred_refusals::{executed_passes, forget_executed_passes};
 use super::groups::{group_program, registered_group_program};
 use super::*;
 use crate::compositor::{ColorDepth, ConfiguredFrameRenderer, RendererConfiguration};
+use crate::draw::DrawCount;
 use crate::shadows::ShadowError;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_gpu::submission::PrepareError;
@@ -140,6 +141,11 @@ impl StockScene {
     }
 
     fn draw(&mut self) -> Result<(), FrameError> {
+        self.encode()?.submit().unwrap().index().unwrap();
+        Ok(())
+    }
+
+    fn encode(&mut self) -> Result<worldrunner_render_gpu::submission::PreparedFrame, FrameError> {
         let targets = self.renderer.targets();
         let color = AttachmentView::new(ResourceRef::new("scene color"), targets.scene().texture())
             .unwrap();
@@ -160,9 +166,91 @@ impl StockScene {
             },
             self.uniform,
         )?;
-        encoder.finish().submit().unwrap().index().unwrap();
-        Ok(())
+        Ok(encoder.finish())
     }
+
+    fn drawn_groups(&self) -> DrawCount {
+        self.gpu.statistics().passes.gbuffer_groups
+    }
+}
+
+/// What a frame that draws the registered group's two instances counts.
+const REGISTERED: DrawCount = DrawCount {
+    calls: 1,
+    instances: 2,
+};
+
+#[test]
+fn stock_frame_counts_its_groups_only_when_it_is_submitted() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let mut stock = StockScene::new();
+    stock
+        .gpu
+        .set_game_material_programs(&registered_group_program())
+        .unwrap();
+    stock.encode().unwrap().cancel();
+    assert_eq!(
+        stock.drawn_groups(),
+        DrawCount::default(),
+        "a dropped frame counts nothing"
+    );
+    stock.draw().unwrap();
+    assert_eq!(
+        stock.drawn_groups(),
+        REGISTERED,
+        "the colour pass keeps the count of the G-buffer before it"
+    );
+    stock
+        .gpu
+        .set_game_material_programs(&GameMaterialPrograms::default())
+        .unwrap();
+    stock.encode().unwrap().cancel();
+    assert_eq!(
+        stock.drawn_groups(),
+        REGISTERED,
+        "a dropped frame keeps the last submitted count"
+    );
+    stock.draw().unwrap();
+    assert_eq!(
+        stock.drawn_groups(),
+        DrawCount::default(),
+        "a G-buffer without groups counts zero"
+    );
+}
+
+#[test]
+fn stock_frame_without_a_route_clears_the_group_count() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let mut stock = StockScene::new();
+    stock
+        .gpu
+        .set_game_material_programs(&registered_group_program())
+        .unwrap();
+    stock.draw().unwrap();
+    assert_eq!(stock.drawn_groups(), REGISTERED);
+    stock.gpu.set_deferred_route(None);
+    stock.draw().unwrap();
+    assert_eq!(stock.drawn_groups(), DrawCount::default());
+}
+
+#[test]
+fn shadowed_frame_without_a_route_clears_the_group_count() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let scene = super::super::declared_casters::declared_scene_without_declared_placements();
+    let mut renderer = shadowed(&context, &scene, settings()).unwrap();
+    renderer
+        .scene_mut()
+        .set_game_material_programs(&registered_group_program())
+        .unwrap();
+    renderer.scene_mut().set_deferred_route(Some(route()));
+    frame(&mut renderer, &context);
+    let groups =
+        |renderer: &mut ShadowedScene| renderer.scene_mut().statistics().passes.gbuffer_groups;
+    assert_eq!(groups(&mut renderer), REGISTERED);
+    renderer.scene_mut().set_deferred_route(None);
+    frame(&mut renderer, &context);
+    assert_eq!(groups(&mut renderer), DrawCount::default());
 }
 
 #[test]

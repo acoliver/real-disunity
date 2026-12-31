@@ -11,6 +11,8 @@ pub(crate) struct SelectionPublication {
 pub(crate) struct DrawnObjects {
     pub selection: SelectionPublication,
     pub objects: super::ObjectDraws,
+    /// Instance groups recorded after the objects.
+    pub groups: super::DrawCount,
 }
 
 pub(crate) struct ColorDraw {
@@ -27,6 +29,8 @@ pub(crate) struct ColorDraw {
 pub(crate) enum SceneDrawn {
     /// The main camera's depth/normal prepass.
     Prepass(DrawnObjects),
+    /// The instance groups the deferred G-buffer pass drew.
+    Gbuffer(super::DrawCount),
     /// One shadow cascade's objects and the terrain it drew.
     Casters {
         index: u32,
@@ -45,6 +49,19 @@ pub(crate) enum SceneDrawn {
 }
 
 impl super::SceneGpu {
+    /// Draws the G-buffer pass and hands back the instance groups it drew.
+    pub(crate) fn record_gbuffer(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        pipelines: &crate::renderer::ScenePipelines,
+        mode: crate::renderer::depth::DepthMode,
+    ) -> worldrunner_render_post::DrawRecord {
+        match self.draw_gbuffer(pass, pipelines, mode) {
+            Ok(groups) => worldrunner_render_post::DrawRecord::new(SceneDrawn::Gbuffer(groups)),
+            Err(error) => worldrunner_render_post::DrawRecord::failed(error),
+        }
+    }
+
     /// What a colour pass that drew `draw` hands back, with the terrain geometry it drew.
     pub(crate) fn colour_drawn(&self, draw: ColorDraw) -> SceneDrawn {
         SceneDrawn::Colour {
@@ -60,6 +77,7 @@ impl super::SceneGpu {
 pub(crate) struct DrawPublications {
     selections: Vec<SelectionPublication>,
     color_recorded: bool,
+    gbuffer_ran: bool,
     effects: super::EffectStatistics,
     geometry: Option<super::TerrainGeometryStatistics>,
 }
@@ -78,6 +96,10 @@ impl DrawPublications {
                 self.effects.ssao.prepass = super::PassExecution::Ran;
                 counters.prepass_objects.stage(frame, drawn.objects);
                 self.selections.push(drawn.selection);
+            }
+            SceneDrawn::Gbuffer(groups) => {
+                self.gbuffer_ran = true;
+                counters.gbuffer_groups.stage(frame, groups);
             }
             SceneDrawn::Casters {
                 index,
@@ -130,10 +152,16 @@ impl DrawPublications {
                 super::EffectEnabled::from_enabled(ao.is_some_and(|ao| ao.intensity_micro != 0));
         }
         self.effects = effects;
+        self.gbuffer_ran = context.completed_in_prefix(worldrunner_render_post::PassEntry::new(
+            worldrunner_render_post::PassSlot::DeferredGbuffer,
+        ));
     }
 
-    pub fn prepass_ran(&self) -> bool {
-        self.effects.ssao.prepass == super::PassExecution::Ran
+    pub fn earlier_passes(&self) -> super::pass_statistics::EarlierPasses {
+        super::pass_statistics::EarlierPasses {
+            prepass: self.effects.ssao.prepass == super::PassExecution::Ran,
+            gbuffer: self.gbuffer_ran,
+        }
     }
 
     pub fn publish(

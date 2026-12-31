@@ -128,6 +128,8 @@ pub struct FrameUniform {
     pub unlit: bool,
     /// Deterministic animation clock shared by every geometry pass.
     pub animation_time_milliseconds: u32,
+    /// Exact selected animation time before shader-millisecond quantization.
+    pub selected_animation_time: Option<std::time::Duration>,
     /// Previous-frame view data; present only while projection jitter is on.
     ///
     /// Not encoded in [`to_bytes`](Self::to_bytes). See [`temporal`] for the separate block.
@@ -144,6 +146,14 @@ pub struct FrameUniform {
 }
 
 impl FrameUniform {
+    /// Exact animation time carried by this frame, including the millisecond fallback.
+    #[must_use]
+    pub fn animation_time(&self) -> std::time::Duration {
+        self.selected_animation_time.unwrap_or_else(|| {
+            std::time::Duration::from_millis(u64::from(self.animation_time_milliseconds))
+        })
+    }
+
     pub(crate) fn front_face(&self) -> wgpu::FrontFace {
         match self.view_convention.handedness {
             worldrunner_camera::ViewHandedness::RightHanded => wgpu::FrontFace::Ccw,
@@ -224,6 +234,7 @@ impl FrameUniform {
             exposure: environment.scene_exposure,
             unlit: false,
             animation_time_milliseconds: 0,
+            selected_animation_time: None,
             temporal: None,
             material_mip_bias: 0.0,
             raster_viewport: [view.viewport().width, view.viewport().height],
@@ -252,6 +263,7 @@ impl FrameUniform {
             exposure: 1.0,
             unlit: true,
             animation_time_milliseconds: 0,
+            selected_animation_time: None,
             temporal: None,
             material_mip_bias: 0.0,
             raster_viewport: [view.viewport().width, view.viewport().height],

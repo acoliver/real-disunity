@@ -183,6 +183,7 @@ pub(super) fn masked_declared_scene() -> RenderScene {
 pub(super) fn game_program(format_id: u16) -> GameMaterialProgram {
     GameMaterialProgram {
         format_id,
+        choice: 0,
         stages: crate::object::GameStageSources::new(
             worldrunner_render_program::module::StageModule {
                 source: StageSource::Wgsl(Arc::from(GAME_WGSL)),
@@ -217,6 +218,7 @@ pub(super) fn game_program(format_id: u16) -> GameMaterialProgram {
         imports: BTreeMap::new(),
         frame_constants: Vec::new(),
         streams: crate::object::InstanceStreams::Engine,
+        vertex_attributes: None,
     }
 }
 

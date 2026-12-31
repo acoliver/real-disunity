@@ -37,6 +37,7 @@ use worldrunner_render_gpu::configuration::AllocationScope;
 use super::DrawError;
 use super::prepared::{DeclaredLevel, PreparedMesh};
 use crate::object::layout::GeometryLayout;
+use crate::object::prepared::declared::DeclaredSelector;
 
 /// The format of every index in every chunk.
 pub(super) const INDEX_FORMAT: IndexFormat = IndexFormat::Uint32;
@@ -282,10 +283,12 @@ impl MeshArena {
     }
 }
 
-/// How a level the game packed is drawn: its declared format and the offset of its unpack slot.
+/// How a level the game packed is drawn: its declared format, the program choice and faces it is
+/// drawn with, and the offset of its unpack slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct DeclaredDraw {
     pub format: u16,
+    pub selector: DeclaredSelector,
     pub unpack_offset: u32,
 }
 
@@ -301,6 +304,7 @@ fn declared_draw(
     })?;
     Ok(DeclaredDraw {
         format,
+        selector: DeclaredSelector::default(),
         unpack_offset,
     })
 }

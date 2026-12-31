@@ -39,6 +39,7 @@ mod list_replay;
 mod list_stamp;
 mod list_steps;
 mod list_values;
+mod mesh_upload;
 mod meshes;
 mod mips;
 mod operations;
@@ -178,6 +179,10 @@ struct AssemblyStorage<'a> {
     missing: BTreeSet<String>,
     counts: DrawCounts,
     shares: Vec<Arc<Reservation>>,
+    mesh_uploads: Vec<(
+        worldrunner_render_post::contracts::AllocationKey,
+        mesh_upload::PendingWrite,
+    )>,
     lists: list_replay::ListBuild,
 }
 
@@ -207,6 +212,12 @@ impl OffscreenState {
             selection_inputs: selection_inputs::SelectionInputs::default(),
             lists: list_replay::ListBook::default(),
         }
+    }
+
+    /// The held buffer identity for a registered mesh, for layout retention tests.
+    #[cfg(feature = "test-support")]
+    pub fn mesh_buffer_id(&self, id: MeshId) -> Option<u64> {
+        self.meshes.get(id).ok().map(|mesh| mesh.buffer.test_id())
     }
 
     /// Sets the most bytes one constants buffer may hold, which the device's buffer size also

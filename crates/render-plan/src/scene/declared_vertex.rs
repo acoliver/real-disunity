@@ -41,6 +41,7 @@ impl Eq for DeclaredVertices {}
 pub enum AttributeFormat {
     Sint16x2,
     Sint16x4,
+    Unorm8x2,
     Unorm8x4,
     Snorm8x4,
     Uint8x4,
@@ -61,6 +62,7 @@ impl AttributeFormat {
             | Self::Uint8x4
             | Self::Float32
             | Self::Uint32 => 4,
+            Self::Unorm8x2 => 2,
             Self::Sint16x4 | Self::Float32x2 | Self::Uint32x2 => 8,
             Self::Float32x3 => 12,
             Self::Float32x4 => 16,
@@ -147,6 +149,29 @@ mod tests {
             offset,
             format: AttributeFormat::Float32x3,
         }
+    }
+
+    #[test]
+    fn packed_two_channel_colour_uses_two_bytes() {
+        assert_eq!(AttributeFormat::Unorm8x2.byte_size(), 2);
+        let format = DeclaredVertexFormat {
+            name: "position-rg".into(),
+            stride: 24,
+            skinned: false,
+            attributes: vec![
+                DeclaredAttribute {
+                    location: 0,
+                    offset: 0,
+                    format: AttributeFormat::Float32x3,
+                },
+                DeclaredAttribute {
+                    location: 2,
+                    offset: 20,
+                    format: AttributeFormat::Unorm8x2,
+                },
+            ],
+        };
+        assert!(format.validate().is_ok());
     }
 
     #[test]

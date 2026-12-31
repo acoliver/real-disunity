@@ -30,7 +30,7 @@ use worldrunner_render_program::runtime::{PassCommands, PreparedPipeline};
 use super::compaction::SelectionView;
 use super::lod_material::{BoundState, Draw, DrawSink};
 use super::mesh_arena::GpuMesh;
-use super::{DrawnObjects, ObjectDraws, SceneGpu, ShadowCascade};
+use super::{DrawCount, DrawnObjects, ObjectDraws, SceneGpu, ShadowCascade};
 use crate::object::layout::{GeometryLayout, vertex_layout};
 use crate::object::prepared::PreparedObjects;
 use crate::object::prepared::declared::DeclaredPair;
@@ -62,12 +62,20 @@ impl Named {
 
 /// The buffers of the instances the walk named: placements, previous placements and skin stream.
 struct Instances {
-    current: Buffer,
+    /// `None` for a group whose program reads only the vertex stream.
+    current: Option<Buffer>,
     previous: Option<Buffer>,
     skin: Option<Buffer>,
 }
 
 impl Instances {
+    /// The placements of a draw the walk named.
+    fn placements(&self) -> &Buffer {
+        self.current
+            .as_ref()
+            .expect("the walk names the instances of its draws")
+    }
+
     /// Whether `other` names the same previous-placement and skin streams, so that instances
     /// that follow one another in the current buffer are read alike from both.
     fn streams_equal(&self, other: &Self) -> bool {
@@ -284,6 +292,8 @@ struct Recorder<'a, P: ?Sized> {
     current: Option<Arc<PreparedPipeline>>,
     /// The set 3 binding of the declared pipeline in `current`.
     unpack: DeclaredUnpackBinding,
+    /// The instance group being recorded, whose own set 1 follows its pipeline.
+    group: Option<Arc<crate::object::prepared::declared::groups::PreparedGroup>>,
     failure: Option<worldrunner_render_program::error::ProgramError>,
     /// Sends pipeline index `i` to the pipeline of key `i ^ mask`, as the capture tests do for
     /// the keys no material reaches.
@@ -314,6 +324,7 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
                 transparent: false,
                 current: None,
                 unpack: DeclaredUnpackBinding::NotRequired,
+                group: None,
                 failure: None,
                 #[cfg(test)]
                 mask: 0,
@@ -335,8 +346,10 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
 
     /// Records the draws the sink holds, those that share a pipeline, then a material, then
     /// buffers together and those that tie in the order the walk named them. Call it after the
-    /// walk.
-    pub(super) fn finish(mut self) -> Result<(), worldrunner_render_program::error::ProgramError> {
+    /// walk. Returns the registered groups it drew after them.
+    pub(super) fn finish(
+        mut self,
+    ) -> Result<DrawCount, worldrunner_render_program::error::ProgramError> {
         let SinkScratch {
             names,
             held,
@@ -372,9 +385,12 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
             let mut draw = held_first.draw.clone();
             let instances = &names.instances[held_first.instances as usize].0;
             // Draws of one mesh level whose instances follow one another in the same buffers are
-            // one draw of all their instances.
+            // one draw of all their instances. An indirect draw takes its instances from its own
+            // argument record, so it joins no other.
             next = order.next();
             while let Some(position) = next
+                && held_first.indirect.is_none()
+                && held[position as usize].indirect.is_none()
                 && keys[position as usize].continues(&keys[first as usize], draw.instances.end)
                 && names.instances[held[position as usize].instances as usize]
                     .0
@@ -413,17 +429,20 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
     }
 
     /// Lets the held draws go and records the registered groups after them.
-    fn record_after_held(&mut self) -> Result<(), worldrunner_render_program::error::ProgramError> {
+    fn record_after_held(
+        &mut self,
+    ) -> Result<DrawCount, worldrunner_render_program::error::ProgramError> {
         self.scratch.clear();
+        let mut groups = DrawCount::default();
         if let Some((meshes, view_projection, pipeline_indices)) = self.groups {
-            declared_groups::record_registered_groups(
+            groups = declared_groups::record_registered_groups(
                 &mut self.recorder,
                 meshes,
                 view_projection,
                 pipeline_indices,
             );
         }
-        self.recorder.failure.take().map_or(Ok(()), Err)
+        self.recorder.failure.take().map_or(Ok(groups), Err)
     }
 }
 
@@ -453,7 +472,7 @@ impl<P: PassCommands + ?Sized> DrawSink for PreparedSink<'_, P> {
         let current_buffer = names.current_buffers.number(current);
         names.instances.push((
             Instances {
-                current: current.clone(),
+                current: Some(current.clone()),
                 previous: previous.cloned(),
                 skin: skin.cloned(),
             },
@@ -582,7 +601,7 @@ impl SceneGpu {
         let result = sink.finish();
         self.sink_scratch.give(scratch);
         result
-            .map(|()| view.drawn(objects))
+            .map(|groups| view.drawn(objects, groups))
             .map_err(recording_error("scene objects"))
     }
 
@@ -610,7 +629,7 @@ impl SceneGpu {
         let result = sink.finish();
         self.sink_scratch.give(scratch);
         result
-            .map(|()| view.drawn(objects))
+            .map(|groups| view.drawn(objects, groups))
             .map_err(recording_error("shadow casters"))
     }
 

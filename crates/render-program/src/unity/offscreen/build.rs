@@ -108,6 +108,7 @@ struct Finished {
     operations: OperationList,
     uploads: usize,
     constants: Vec<AllocationKey>,
+    mesh_writes: Vec<(AllocationKey, super::mesh_upload::PendingWrite)>,
 }
 
 #[cfg(feature = "test-support")]
@@ -383,6 +384,27 @@ impl OffscreenState {
         finished
     }
 
+    /// Imports each mesh buffer with an unsubmitted write as mutable, before any list reads it.
+    fn import_pending_meshes(
+        &mut self,
+        runtime: &ProgramRuntime,
+        storage: &mut AssemblyStorage<'_>,
+    ) -> Result<(), OffscreenError> {
+        for (buffer, write) in self.meshes.pending_writes() {
+            let gpu_buffer = runtime.gpu_buffer(buffer)?;
+            let key = storage.tracker.import_buffer(
+                &gpu_buffer,
+                worldrunner_render_post::contracts::ResourceLifetime::PersistentMutable,
+                None,
+            )?;
+            storage
+                .shares
+                .push(runtime.store.buffer_reservation(buffer)?);
+            storage.mesh_uploads.push((key, write));
+        }
+        Ok(())
+    }
+
     fn plan_assembly<'a>(
         &mut self,
         runtime: &mut ProgramRuntime,
@@ -411,8 +433,10 @@ impl OffscreenState {
             missing: BTreeSet::new(),
             counts: DrawCounts::default(),
             shares: Vec::new(),
+            mesh_uploads: Vec::new(),
             lists: ListBuild::for_frame(attempt.mode, attempt.offer, frame),
         };
+        self.import_pending_meshes(runtime, &mut storage)?;
         let records = self.plan_records(
             runtime,
             frame,
@@ -483,6 +507,11 @@ impl OffscreenState {
             #[cfg(feature = "test-support")]
             original_roster: finished.original_roster(),
             operations: finished.operations,
+            mesh_writes: finished
+                .mesh_writes
+                .into_iter()
+                .map(|(key, write)| (key, write.hold))
+                .collect(),
             reads: records.reads,
             exports: Vec::new(),
             shares: storage.shares,
@@ -519,10 +548,20 @@ impl OffscreenState {
         )?;
         let mut operations = self.operation_storage.take();
         let capacity = operations.capacity();
-        let upload_count = uploads.len();
+        let mesh_writes = std::mem::take(&mut storage.mesh_uploads);
+        let mesh_count = mesh_writes.len();
+        let upload_count = mesh_count + uploads.len();
         operations.reserve(upload_count + steps.len());
         if operations.capacity() != capacity {
             runtime.counters.offscreen_operation_list_grew();
+        }
+        for (index, (key, write)) in mesh_writes.iter().enumerate() {
+            operations.push(super::mesh_upload::operation(
+                &storage.tracker,
+                *key,
+                &write.bytes,
+                index,
+            )?);
         }
         let constants_keys: Vec<AllocationKey> = uploads
             .into_iter()
@@ -560,6 +599,7 @@ impl OffscreenState {
             operations,
             uploads: upload_count,
             constants,
+            mesh_writes,
         }))
     }
 

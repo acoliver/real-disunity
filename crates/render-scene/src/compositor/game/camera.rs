@@ -35,15 +35,9 @@ pub struct FrameCamera {
 }
 
 impl FrameCamera {
-    pub(crate) fn of(
-        frame: &crate::frame::FrameUniform,
-        frame_slot: usize,
-        selected_time: Option<Duration>,
-    ) -> Self {
+    pub(crate) fn of(frame: &crate::frame::FrameUniform, frame_slot: usize) -> Self {
         Self {
-            animation_time: selected_time.unwrap_or_else(|| {
-                Duration::from_millis(u64::from(frame.animation_time_milliseconds))
-            }),
+            animation_time: frame.animation_time(),
             animation_time_milliseconds: frame.animation_time_milliseconds,
             view_projection: frame.view_projection,
             scene_view: frame.scene_view,

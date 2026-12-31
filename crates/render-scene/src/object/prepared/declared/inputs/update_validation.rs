@@ -1,6 +1,9 @@
+use super::super::constants::check_block;
+use super::super::error::ConstantsFault;
 use super::super::{DeclaredMaterial, GameProgramError};
 use super::StagedWrite;
 use crate::object::GameMaterialInputUpdate;
+use std::sync::Arc;
 
 /// Checks one `update` against the installed backing of `format_id` and names its write.
 pub(super) fn validate_update<'a>(
@@ -23,39 +26,33 @@ pub(super) fn validate_update<'a>(
 }
 
 fn validate_frame_constants<'a>(
-    format_id: u16,
+    format: u16,
     material: &'a DeclaredMaterial,
     block: u32,
-    bytes: &'a [u8],
+    bytes: &'a Arc<[u8]>,
 ) -> Result<StagedWrite<'a>, GameProgramError> {
-    let Some(buffer) = &material.frame_constants else {
-        return Err(GameProgramError::UnknownFrameConstantBlock {
-            format: format_id,
-            block,
-        });
+    let unknown = GameProgramError::UnknownFrameConstantBlock { format, block };
+    let Some(constants) = &material.frame_constants else {
+        return Err(unknown);
     };
-    let declared = material
-        .program
-        .frame_constants
-        .iter()
-        .find(|declared| declared.index == block)
-        .ok_or(GameProgramError::UnknownFrameConstantBlock {
-            format: format_id,
+    check_block(&material.program, block, bytes).map_err(|fault| match fault {
+        ConstantsFault::Undeclared | ConstantsFault::Missing => unknown,
+        ConstantsFault::Size { declared, got } => GameProgramError::FrameConstantSize {
+            format,
             block,
-        })?;
-    if bytes.len() != declared.bytes as usize {
-        return Err(GameProgramError::FrameConstantSize {
-            format: format_id,
-            block,
-            declared: declared.bytes,
-            got: bytes.len(),
-        });
-    }
-    let (offset, _) = buffer.blocks[&block];
+            declared,
+            got,
+        },
+        ConstantsFault::Unaligned { got } => {
+            GameProgramError::FrameConstantAlignment { format, block, got }
+        }
+    })?;
+    let (offset, _) = constants.blocks[&block];
     Ok(StagedWrite {
-        buffer: &buffer.buffer,
+        buffer: &constants.buffer,
         offset,
         bytes,
+        constants: Some((constants, block)),
     })
 }
 
@@ -64,7 +61,7 @@ fn validate_instance_records<'a>(
     material: &'a DeclaredMaterial,
     first: u32,
     count: u32,
-    bytes: &'a [u8],
+    bytes: &'a Arc<[u8]>,
 ) -> Result<StagedWrite<'a>, GameProgramError> {
     let stride = material.program.instance_stride;
     let records = material.program.instance_count().unwrap_or(0);
@@ -97,5 +94,6 @@ fn validate_instance_records<'a>(
         buffer,
         offset: u64::from(first) * u64::from(stride),
         bytes,
+        constants: None,
     })
 }

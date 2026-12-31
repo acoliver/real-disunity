@@ -2,6 +2,7 @@ use super::super::PreparedObjects;
 use super::{FrameConstants, GameProgramError};
 use crate::object::{GameMaterialInputUpdate, GameMaterialProgram};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 pub(super) fn validate_frame_constant_blocks(
     format: u16,
@@ -37,7 +38,9 @@ pub(super) fn frame_constant_layout(
 pub(super) struct StagedWrite<'a> {
     pub(super) buffer: &'a wgpu::Buffer,
     pub(super) offset: u64,
-    pub(super) bytes: &'a [u8],
+    pub(super) bytes: &'a Arc<[u8]>,
+    /// The frame-constant block the range covers.
+    pub(super) constants: Option<(&'a FrameConstants, u32)>,
 }
 
 /// The zeroed frame-constant backing of `program`, or `None` when it declares no blocks.
@@ -68,7 +71,7 @@ pub(super) fn frame_constants_buffer(
             mapped_at_creation: false,
         },
     )?;
-    Ok(Some(FrameConstants { buffer, blocks }))
+    Ok(Some(FrameConstants::new(buffer, blocks)))
 }
 
 impl PreparedObjects {
@@ -79,6 +82,9 @@ impl PreparedObjects {
     /// nothing. Updates never re-register the program, rebuild pipelines or re-upload
     /// instance data.
     ///
+    /// Frame constants belong to the registered groups. While a frame source owns the active
+    /// groups they are kept, and written once the source is left.
+    ///
     /// # Errors
     /// [`GameProgramError`] for a format with no installed program, an unknown frame-constant
     /// block, a size-mismatched or out-of-range update; nothing is written then.
@@ -87,7 +93,25 @@ impl PreparedObjects {
         format_id: u16,
         updates: &[GameMaterialInputUpdate],
     ) -> Result<(), GameProgramError> {
-        let Some(material) = self.declared.materials.get(&format_id) else {
+        if !self
+            .declared
+            .materials
+            .keys()
+            .any(|(format, _)| *format == format_id)
+        {
+            return Err(GameProgramError::NoProgram(format_id));
+        }
+        self.refuse_sourced_updates(updates)?;
+        if updates.iter().all(|update| {
+            matches!(
+                update,
+                GameMaterialInputUpdate::GroupRecords { .. }
+                    | GameMaterialInputUpdate::SelectDraw { .. }
+            )
+        }) {
+            return Ok(());
+        }
+        let Some(material) = self.declared.materials.get(&(format_id, 0)) else {
             return Err(GameProgramError::NoProgram(format_id));
         };
         let mut staged = Vec::with_capacity(updates.len());
@@ -96,7 +120,16 @@ impl PreparedObjects {
                 format_id, material, update,
             )?);
         }
+        let sourced = self.registered_groups().sourced;
         for write in staged {
+            if let Some((constants, block)) = write.constants {
+                constants.sent.write().insert(block, write.bytes.clone());
+                if sourced {
+                    continue;
+                }
+                let mut submitted = constants.submitted.write();
+                submitted.insert(block, write.bytes.clone());
+            }
             self.authority
                 .write_buffer(write.buffer, write.offset, write.bytes);
         }

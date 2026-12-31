@@ -22,9 +22,10 @@ fn group_with(
     InstanceGroup {
         id: 31,
         format,
+        choice: 0,
         bounds,
         count,
-        records: bytes.into(),
+        data: crate::object::GroupData::Records(bytes.into()),
         draw,
     }
 }
@@ -35,6 +36,7 @@ fn valid_draw() -> GroupDraw {
         mesh: 2,
         level: 0,
         indices: 0..6,
+        winding: crate::object::Winding::Ordinary,
     }
 }
 
@@ -196,7 +198,7 @@ fn group_indices_must_be_nonempty_and_in_range() {
 #[test]
 fn group_record_length_must_match_count_and_stride() {
     let mut group = valid_group();
-    group.records = vec![0; 31].into();
+    group.data = crate::object::GroupData::Records(vec![0; 31].into());
     assert_group_refusal_preserves_scene(
         &candidate(group),
         &group_scene(),

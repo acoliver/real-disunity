@@ -191,8 +191,8 @@ impl Streaming {
         if self
             .replacement_registration
             .as_ref()
-            .is_some_and(|(generation, _, _)| {
-                !registration_matches(*generation, candidate_generation)
+            .is_some_and(|registration| {
+                !registration_matches(registration.generation, candidate_generation)
             })
         {
             self.replacement_registration = None;
@@ -520,9 +520,9 @@ impl Streaming {
         previous: Option<&mut Resident>,
     ) -> Result<(), ViewerError> {
         if matches!(&front.update, QueuedUpdate::ReplaceScene(_)) {
-            if let Some((generation, declared, _)) = self.replacement_registration.as_mut()
-                && *generation == front.generation
-                && let Some(declared) = declared.take()
+            if let Some(registration) = self.replacement_registration.as_mut()
+                && registration.generation == front.generation
+                && let Some(declared) = registration.declared.take()
             {
                 declared.install(next)?;
             }
@@ -573,6 +573,13 @@ struct PreparedResident {
     chosen: Option<worldrunner_render_scene::texture::TierChoice>,
 }
 
+struct ReplacementRegistration {
+    generation: u64,
+    declared: Option<super::environment::Declared>,
+    route: Option<worldrunner_render_scene::compositor::RouteHandle>,
+    scene: Option<worldrunner_render_scene::compositor::GameSceneInstance>,
+}
+
 pub(super) struct Streaming {
     pub captures: super::capture::Captures,
     pub objects: super::retained::Objects,
@@ -586,11 +593,7 @@ pub(super) struct Streaming {
     pub tiers: TextureTiers,
     pub ui: super::ui_targets::UiStaging,
     preparing: Option<PreparedResident>,
-    replacement_registration: Option<(
-        u64,
-        Option<super::environment::Declared>,
-        Option<worldrunner_render_scene::compositor::RouteHandle>,
-    )>,
+    replacement_registration: Option<ReplacementRegistration>,
     retired_reservations: std::collections::VecDeque<(u64, Vec<Arc<AllocationReservation>>)>,
 }
 impl Streaming {

@@ -127,6 +127,7 @@ pub use game::GameResources;
 pub use game::GameReturns;
 pub use game::GameSampler;
 pub use game::GameScene;
+pub use game::GameSceneInstance;
 pub use game::GameSubmission;
 pub use game::GameSubmissionKind;
 pub use game::GameTargets;

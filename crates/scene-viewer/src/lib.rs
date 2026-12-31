@@ -76,9 +76,6 @@ pub use worldrunner_render_scene::draw::DeferredRoute;
 use worldrunner_render_scene::{CameraPose, shadows::DirectionalShadowSettings};
 pub use worldrunner_render_scene::{GameMaterialProgram, GameMaterialPrograms};
 
-/// The presentation cap of a host that sets none: 1 GiB.
-pub const DEFAULT_PRESENTATION_CAP_BYTES: u64 = 1 << 30;
-
 /// Explicit caller-owned desktop presentation settings.
 #[derive(Clone, Debug)]
 pub struct ViewerOptions {
@@ -86,12 +83,6 @@ pub struct ViewerOptions {
     pub activity_reason: ActivityReason,
     /// Retained recipe storage policy, shared by desktop and windowless hosts.
     pub capture_pool: CapturePoolPolicy,
-    /// The most bytes the viewer may hold for presentation, or [`DEFAULT_PRESENTATION_CAP_BYTES`]
-    /// when `None`. It counts frame targets, capture storage, the scene's textures, meshes, skin
-    /// palette and specular cubes, environment preparation, resource edits, and generations that
-    /// are still retiring. Shadow maps and other users of the device are outside it. The device's
-    /// own capacity is checked separately. Zero is refused.
-    pub presentation_cap_bytes: Option<u64>,
     /// Raster camera convention; use the shared right-handed default unless selected explicitly.
     pub camera_convention: worldrunner_camera::ViewConvention,
     /// Optional startup SSR override. Requires authored scene effects and HDR.

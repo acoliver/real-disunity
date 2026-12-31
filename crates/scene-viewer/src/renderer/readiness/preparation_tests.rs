@@ -86,7 +86,6 @@ fn declared_store_charge_lasts_until_the_retired_resident_is_collected() {
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-            presentation_cap_bytes: None,
             recipes: false,
             capture_pool: crate::CapturePoolPolicy::default(),
         },
@@ -328,7 +327,6 @@ fn first_resident_registers_declared_programs_and_deferred_route() {
             game: game.clone(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::None,
-            presentation_cap_bytes: None,
             recipes: false,
             capture_pool: crate::CapturePoolPolicy::default(),
         },
@@ -592,7 +590,6 @@ fn setup(
         profile,
         old.effects(),
         &crate::presentation::PresentationPolicy {
-            presentation_cap_bytes: None,
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,

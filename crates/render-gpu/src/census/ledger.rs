@@ -52,6 +52,13 @@ impl MemoryCensus {
         self.stated.store(bytes, Ordering::Relaxed);
     }
 
+    /// Capacity used for device negotiation before the submission authority exists.
+    /// Zero device-local bytes means unknown. A known size up to headroom gives `Some(0)`.
+    #[must_use]
+    pub fn capacity_for_device_local(bytes: u64) -> Option<u64> {
+        (bytes > 0).then_some(bytes.saturating_sub(HEADROOM_BYTES))
+    }
+
     /// The bytes allocations may use: the stated capacity, or device-local memory less
     /// [`HEADROOM_BYTES`]. `None` while neither is known.
     pub fn capacity(&self) -> Option<u64> {
@@ -60,7 +67,7 @@ impl MemoryCensus {
             return Some(stated);
         }
         self.device_local()
-            .map(|bytes| bytes.saturating_sub(HEADROOM_BYTES))
+            .and_then(Self::capacity_for_device_local)
     }
 
     fn reserved_bytes(&self) -> std::sync::MutexGuard<'_, u128> {

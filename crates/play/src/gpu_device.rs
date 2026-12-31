@@ -7,53 +7,35 @@
 
 use std::path::Path;
 
-use worldrunner_render_gpu::adapter_memory::AdapterMemory;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_gpu::device::{
     DeviceRequirements, request_device, storage_images_per_stage,
 };
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_program::runtime::ProgramRuntime;
-use worldrunner_scene_viewer::{SharedGpu, ViewerOptions};
+use worldrunner_scene_viewer::{AdapterIdentity, SharedGpu, ViewerOptions};
 
-use crate::storage_budget::{self, Choice, host_available_bytes};
 use crate::vulkan_setup::VulkanSetup;
 
-/// Inputs sampled once when a player starts, so its adapter requests use one storage policy.
-#[derive(Clone, Debug)]
-pub(crate) struct PlayerStartupInputs {
-    host_available_bytes: Option<u64>,
-}
-
-impl PlayerStartupInputs {
-    /// Takes the process input that determines the storage budget besides the adapter's own
-    /// memory: the host's available memory.
-    pub(crate) fn capture() -> Self {
-        Self::from_snapshot(host_available_bytes())
-    }
-
-    /// Holds a startup snapshot, also used to make parity checks independent of host memory.
-    pub(crate) fn from_snapshot(host_available_bytes: Option<u64>) -> Self {
-        Self {
-            host_available_bytes,
-        }
-    }
-}
-
-/// What the player asks of an adapter and the storage budget it runs with there.
+/// What the player asks of an adapter and the shared census capacity it runs with.
 pub(crate) struct PlayerDevice {
     pub requirements: DeviceRequirements,
-    pub choice: Choice,
+    pub capacity: u64,
+    pub identity: AdapterIdentity,
 }
 
-/// What the player asks of `adapter`: the requirements of its device, and the storage budget the
-/// runtime on it may hold, whose largest buffer those requirements allow.
-pub(crate) fn player_device(adapter: &wgpu::Adapter, inputs: &PlayerStartupInputs) -> PlayerDevice {
-    let choice = storage_choice(adapter, inputs);
-    PlayerDevice {
-        requirements: device_requirements(choice.bytes, &adapter.limits()),
-        choice,
-    }
+/// Captures the adapter census input and sizes the player device from its capacity.
+pub(crate) fn player_device(
+    adapter: &wgpu::Adapter,
+    identity: AdapterIdentity,
+) -> Result<PlayerDevice, String> {
+    let capacity = worldrunner_render_scene::device::memory_census_capacity(&identity)
+        .ok_or_else(|| "no GPU memory capacity for the selected adapter".to_owned())?;
+    Ok(PlayerDevice {
+        requirements: device_requirements(capacity, &adapter.limits()),
+        capacity,
+        identity,
+    })
 }
 
 /// Where a window gets the device its offscreen work shares with the viewer. The viewer owns the
@@ -61,7 +43,7 @@ pub(crate) fn player_device(adapter: &wgpu::Adapter, inputs: &PlayerStartupInput
 /// size its requirements, then the device made for those requirements and the viewer's own.
 pub(crate) trait DeviceSource {
     /// The adapter the device will be made on.
-    fn adapter(&mut self) -> Result<wgpu::Adapter, String>;
+    fn adapter(&mut self) -> Result<(wgpu::Adapter, AdapterIdentity), String>;
 
     /// The one device, with the submission authority every user of it records and submits
     /// through, made to satisfy `requirements` and the viewer's own.
@@ -79,9 +61,11 @@ pub(crate) struct SharedDevice<'a> {
 }
 
 impl DeviceSource for SharedDevice<'_> {
-    fn adapter(&mut self) -> Result<wgpu::Adapter, String> {
+    fn adapter(&mut self) -> Result<(wgpu::Adapter, AdapterIdentity), String> {
         let _setup = VulkanSetup::acquire();
-        self.gpu.adapter().map_err(|error| error.to_string())
+        self.gpu
+            .adapter_with_identity()
+            .map_err(|error| error.to_string())
     }
 
     fn device(
@@ -93,13 +77,6 @@ impl DeviceSource for SharedDevice<'_> {
             .device(self.options, requirements)
             .map_err(|error| error.to_string())
     }
-}
-
-/// The storage budget for `adapter`: see [`storage_budget`].
-fn storage_choice(adapter: &wgpu::Adapter, inputs: &PlayerStartupInputs) -> Choice {
-    let info = adapter.get_info();
-    let device_local = AdapterMemory::probe(&info).map(|memory| memory.device_local);
-    storage_budget::choose(info.device_type, device_local, inputs.host_available_bytes)
 }
 
 /// The device the player asks for, headless or in a window: the default limits, block
@@ -166,27 +143,24 @@ pub(crate) fn headless_shared_gpu() -> SharedGpu {
 /// # Errors
 /// Fails with the reason when the machine has no adapter or device, or the player cannot be read.
 pub fn compute_census(data: &Path) -> Result<(String, crate::offscreen::ComputeCensus), String> {
-    let inputs = PlayerStartupInputs::capture();
     let setup = VulkanSetup::acquire();
     let instance = headless_gpu_instance(&setup);
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
             .map_err(|error| format!("no adapter: {error}"))?;
-    let wanted = player_device(&adapter, &inputs);
-    let budget = wanted.choice.bytes;
+    let wanted = player_device(&adapter, adapter.get_info().into())?;
+    let budget = wanted.capacity;
     let (device, queue, _) = pollster::block_on(request_device(&adapter, &wanted.requirements))
         .map_err(|error| format!("no device: {error}"))?;
     drop(setup);
     let name = format!(
         "{}, {} storage images in a stage",
-        adapter.get_info().name,
+        wanted.identity.name,
         device.limits().max_storage_textures_per_shader_stage
     );
-    let runtime = ProgramRuntime::new(
-        device,
-        SubmissionAuthority::new(queue),
-        AllocationBudget(budget),
-    );
+    let authority = SubmissionAuthority::new(queue);
+    worldrunner_render_scene::device::configure_memory_census(&wanted.identity, authority.census());
+    let runtime = ProgramRuntime::new(device, authority, AllocationBudget(budget));
     crate::offscreen::compute_census(data, &runtime)
         .map(|census| (name, census))
         .map_err(|error| error.to_string())

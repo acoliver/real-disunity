@@ -78,7 +78,6 @@ fn game(builds: &Arc<Mutex<u32>>) -> crate::GameRendering {
 
 fn policy(game: crate::GameRendering) -> PresentationPolicy {
     PresentationPolicy {
-        presentation_cap_bytes: None,
         receiver_gradients:
             worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
         capture_pool: crate::CapturePoolPolicy::default(),

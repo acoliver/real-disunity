@@ -182,13 +182,13 @@ fn raw(
     Ok(())
 }
 
-// Baseline: the public raw path has no prepared-write accounting.
+// Keep the raw control separate from the checked preparation path.
 fn copy_cell(
     context: &mut PrepareContext<'_>,
     source: ResourceRef,
     destination: ResourceRef,
 ) -> Result<(), FrameError> {
-    raw(context, source, destination)
+    context.copy_retained_cell(source, destination)
 }
 
 #[derive(Clone, Copy)]

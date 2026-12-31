@@ -475,6 +475,8 @@ The same mapping serves the values of a material and of a property block.
 `OffscreenHost` is the player's side of a device: the `ProgramRuntime` and its arena (made once), the `OffscreenState`, the `OffscreenAdapter` and a `ComputeAdapter`.
 `ComputeAdapter` asks a `ComputeSupply` for the `StageProgram` of a kernel, the way `ShaderSupply` gives a shader's passes, and keeps it until the shader's generation rises.
 A dispatch is prepared by name: the properties pack into the kernel's constant buffers, the textures the properties name bind to the texture parameters the kernel declares (`StageProgram::texture_targets`), and the kernel's named storage buffers bind to game buffers from a pool shared by frame offers and synchronous flushes (`StageProgram::buffer_targets`).
+Ordinary frames, terminal frames and synchronous flushes start one pool update per snapshot before mapping draws.
+Play passes the adapter the handles it obtained for materials, batches and indirect arguments and counts upload failures under `materialbuffer:BufferUpload`. A missing buffer is handled separately as a stale reference.
 The pool skips uploads at an unchanged snapshot generation, writes changed data in queue order, and replaces the allocation when the data outgrows it.
 Released storage remains held until the submission authority reports completion.
 A reference to a missing buffer retires it immediately. Since snapshots only include referenced buffers, an unreferenced buffer expires after three idle offers.

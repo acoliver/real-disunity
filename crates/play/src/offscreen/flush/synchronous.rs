@@ -9,10 +9,12 @@ use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record
 use worldrunner_render_program::unity::offscreen::{BuildKind, BuildOffer};
 use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
 
+#[cfg(test)]
+use super::{AdaptInputs, Gpu};
 use super::{
-    AdaptInputs, Assets, BufferWrite, DispatchTrace, FlushError, FlushOutcome, FrameWork, Gpu,
-    OffscreenError, OffscreenHost, OffscreenOperations, PixelAnswer, Prepared, Probe, Report,
-    Settling, Wanted, ids, parts,
+    Assets, BufferWrite, DispatchTrace, FlushError, FlushOutcome, FrameWork, OffscreenError,
+    OffscreenHost, OffscreenOperations, PixelAnswer, Prepared, Probe, Report, Settling, Wanted, ids,
+    parts,
 };
 use crate::offscreen::UiBatch;
 use crate::offscreen::adapter::{Reclaiming, build_for};
@@ -130,29 +132,7 @@ impl OffscreenHost {
         self.state.bind_as_storage(storage);
         // The materials' buffers go up before the frame is adapted, and a dispatch that binds one
         // of them finds it held.
-        let uploaded = {
-            let _span = crate::update_timing::Profile::span("material_uploads");
-            self.game_buffers
-                .upload_material_buffers(&mut self.runtime, snapshot)
-        };
-        let mut gpu = Gpu {
-            state: &mut self.state,
-            runtime: &mut self.runtime,
-        };
-        let mut adapted = self.adapter.adapt_frame(
-            work,
-            assets,
-            &mut gpu,
-            AdaptInputs {
-                probe: true,
-                buffers: &uploaded.handles,
-                settling: Settling::Wait,
-                producer: None,
-            },
-        );
-        adapted
-            .report
-            .count_many("materialbuffer:BufferUpload", uploaded.refused);
+        let mut adapted = self.adapt_material_work(work, assets, true, Settling::Wait, None);
         let reclaimed = self.adapter.make_room(
             &mut self.state,
             &mut self.runtime,

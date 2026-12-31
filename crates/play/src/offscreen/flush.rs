@@ -243,6 +243,42 @@ pub struct OffscreenHost {
 }
 
 impl OffscreenHost {
+    /// Start one buffer pool update per snapshot so materials, batches and indirect draws
+    /// use the same handles as any dispatch that follows in this flush.
+    fn adapt_material_work(
+        &mut self,
+        work: FrameWork<'_>,
+        assets: &dyn Assets,
+        probe: bool,
+        settling: Settling,
+        producer: Option<ProducerSelection<'_>>,
+    ) -> Adapted {
+        let uploaded = {
+            let _span = crate::update_timing::Profile::span("material_uploads");
+            self.game_buffers
+                .upload_material_buffers(&mut self.runtime, work.snapshot)
+        };
+        let mut gpu = Gpu {
+            state: &mut self.state,
+            runtime: &mut self.runtime,
+        };
+        let mut adapted = self.adapter.adapt_frame(
+            work,
+            assets,
+            &mut gpu,
+            AdaptInputs {
+                probe,
+                buffers: &uploaded.handles,
+                settling,
+                producer,
+            },
+        );
+        adapted
+            .report
+            .count_many("materialbuffer:BufferUpload", uploaded.refused);
+        adapted
+    }
+
     pub(crate) fn startup_shader_times(&self) -> [std::time::Duration; 3] {
         let [modules, pipelines] = self.runtime.shader_build_times();
         [

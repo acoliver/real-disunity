@@ -10,9 +10,7 @@ use worldrunner_render_program::unity::offscreen::{BuildOffer, OffscreenError, R
 use worldrunner_render_program::unity::offscreen::producer::AuthoredProducer;
 
 use super::super::adapter::Settling;
-use super::super::adapter::{
-    AdaptInputs, BuiltOperations, Gpu, Reclaiming, build_for, build_terminal,
-};
+use super::super::adapter::{BuiltOperations, Reclaiming, build_for, build_terminal};
 use super::super::frame::{AdaptProducerError, Adapted};
 use super::super::taps;
 use super::{FrameBuild, FrameGoal, FrameWork};
@@ -60,29 +58,7 @@ impl super::OffscreenHost {
         let live_before = self.runtime.live_bytes();
         let started = std::time::Instant::now();
         self.frame_writes_screen = false;
-        let uploaded = {
-            let _span = crate::update_timing::Profile::span("material_uploads");
-            self.game_buffers
-                .upload_material_buffers(&mut self.runtime, work.snapshot)
-        };
-        let mut gpu = Gpu {
-            state: &mut self.state,
-            runtime: &mut self.runtime,
-        };
-        let mut adapted = self.adapter.adapt_frame(
-            work,
-            assets,
-            &mut gpu,
-            AdaptInputs {
-                probe: false,
-                buffers: &uploaded.handles,
-                settling,
-                producer,
-            },
-        );
-        adapted
-            .report
-            .count_many("materialbuffer:BufferUpload", uploaded.refused);
+        let mut adapted = self.adapt_material_work(work, assets, false, settling, producer);
         adapted.report.phases.adapt = started.elapsed();
         if let Some(error) = adapted.ui_error.take() {
             let error = OffscreenError::Refused(error);

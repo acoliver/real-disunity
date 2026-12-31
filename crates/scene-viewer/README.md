@@ -433,9 +433,10 @@ from both calls.
 
 ## Memory admission
 
-The device memory census admits presentation storage. It counts live and reserved resources by class and owner against the device capacity. Presentation configuration reports `ViewerError::Configuration(ConfigurationError::Memory(refusal))`. A scene upload can instead report `ViewerError::Draw(DrawError::Memory(refusal))`. Use `ViewerError::capacity_refusal()` to get the required and available bytes for a capacity refusal through either path. No rendering quality is reduced to fit the capacity. If the selected adapter has no usable memory size, the census assumes 8 GiB of device-local memory. Software, virtual and unclassified adapters receive that assumption even if their reported memory is known, because `gpu_usable_memory()` does not classify that size as usable. A positive capacity set with `MemoryCensus::set_capacity` takes precedence.
+The device memory census counts live and reserved resources by class and owner. Presentation configuration can return `ViewerError::Configuration(ConfigurationError::Memory(refusal))` and scene upload can return `ViewerError::Draw(DrawError::Memory(refusal))`. `ViewerError::capacity_refusal()` returns the required and available bytes for either capacity refusal. It returns `None` for a device allocation failure with an underlying cause.
+The viewer preserves authored mip levels unless you enable [texture residency tiers](#texture-residency-tiers). The tier policy selects how many top mip levels to drop before upload. A capacity refusal does not trigger a lower-quality retry.
 
-Each scene-viewer device creation prints one startup line to stderr with the census capacity in bytes and its source. For example: `GPU memory census: capacity 7516192768 bytes (macOS)`. Sources are `sysfs`, `nvidia-smi`, `macOS`, `declared` and `assumed because unknown`.
+Device creation prints the census capacity and source to stderr, for example `GPU memory census: capacity 7516192768 bytes (macOS)`. Sources are `sysfs`, `nvidia-smi`, `macOS`, `declared` and `assumed because unknown`. The census assumes 8 GiB of device-local memory when `gpu_usable_memory()` is absent or zero, including software, virtual and unclassified adapters. A positive `MemoryCensus::set_capacity` overrides the derived capacity. `set_capacity(0)` clears the override.
 
 The census is the only limit on the viewer's device memory. It counts frame targets, GPU
 readback buffers, shadow maps, the scene's resources, older generations until they retire, and
@@ -614,10 +615,9 @@ rechecks the physical size. Input, exit and concrete scene validation and pre-st
 Desktop and windowless retained startup apply the decision before presentation
 target allocation, scene preparation or residency. They use the existing option,
 selected-adapter capability and census admission, with the same
-`ViewerError::InvalidOptions` and `ViewerError::Configuration` errors. No quality
-reduction or alternate allocation path is used. Every prequeued retained settings
-generation is revalidated against the resolved profile before presentation
-allocation, and before device creation on owned paths; incompatible effects fail
+`ViewerError::InvalidOptions` and `ViewerError::Configuration` errors. Startup checks
+every queued settings generation against the resolved profile before presentation
+allocation and, on owned paths, before device creation. Incompatible effects fail
 as `ViewerError::UnsupportedScene`, even if a later generation removes them.
 Derived capture-pool capacity uses the resolved sample count and ambient occlusion format. `RetainedHost::options()`
 exposes the effective settings from the first driver update.

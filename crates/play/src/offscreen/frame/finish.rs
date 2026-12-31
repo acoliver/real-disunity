@@ -230,10 +230,8 @@ impl<'a> Mapper<'a> {
     }
 
     pub(super) fn finish(mut self) -> Adapted {
-        self.storage
-            .mesh_draws
-            .lists
-            .truncate(usize::try_from(self.script.mesh_draws).unwrap_or(usize::MAX));
+        let draw_count = usize::try_from(self.script.mesh_draws).unwrap_or(usize::MAX);
+        self.storage.mesh_draws.truncate(draw_count);
         let mut used = self.textures.used().clone();
         let mut temporaries = BTreeSet::new();
         for record in &self.frame.records {

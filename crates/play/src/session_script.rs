@@ -17,7 +17,8 @@ use worldrunner_disunity_runtime::{DisunityHost, HostError};
 use worldrunner_scene_viewer::RetainedTick;
 use worldrunner_world_simulation::{PointerButton, PointerEvent, TextInput};
 
-use crate::{PlayError, keys::key_code, window_script::Turn};
+use crate::window_script::{Turn, WindowScript};
+use crate::{PlayError, keys::key_code};
 
 pub(crate) struct SessionScript {
     session: Session,
@@ -147,7 +148,7 @@ impl SessionScript {
         // A newly accepted click starts on its next advancing turn. Popping its press
         // on the held command turn would give both edges the same host timestamp.
         if let Some(event) = self.pending_pointer.pop_front() {
-            push_pointer(host, event)?;
+            WindowScript::push_pointer(host, event)?;
         }
         for command in self.session.take_due() {
             self.apply_due(host, &command)?;
@@ -167,17 +168,17 @@ impl SessionScript {
                     return Ok(());
                 };
                 match action {
-                    KeyAction::Down => push_key(host, code, true)?,
-                    KeyAction::Up => push_key(host, code, false)?,
+                    KeyAction::Down => WindowScript::push_key(host, code, true)?,
+                    KeyAction::Up => WindowScript::push_key(host, code, false)?,
                     KeyAction::Tap => {
-                        push_key(host, code, true)?;
-                        push_key(host, code, false)?;
+                        WindowScript::push_key(host, code, true)?;
+                        WindowScript::push_key(host, code, false)?;
                     }
                 }
                 self.reply_ok(host, None);
             }
             SessionCommand::Text { text } => {
-                match push_text(host, &TextInput::Commit(text.clone())) {
+                match WindowScript::push_text(host, &TextInput::Commit(text.clone())) {
                     Ok(()) => self.reply_ok(host, None),
                     Err(PlayError::Host(HostError::Native { message, .. })) => {
                         self.reply_error(message);
@@ -186,7 +187,7 @@ impl SessionScript {
                 }
             }
             SessionCommand::Pointer { x, y } => {
-                push_pointer(host, PointerEvent::Moved([*x, *y]))?;
+                WindowScript::push_pointer(host, PointerEvent::Moved([*x, *y]))?;
                 self.reply_ok(host, None);
             }
             SessionCommand::Click { x, y, button } => {
@@ -194,7 +195,7 @@ impl SessionScript {
                     self.reply_error(format!("unknown pointer button `{button}`"));
                     return Ok(());
                 };
-                push_pointer(host, PointerEvent::Moved([*x, *y]))?;
+                WindowScript::push_pointer(host, PointerEvent::Moved([*x, *y]))?;
                 self.pending_pointer.extend(button_edges(parsed));
                 self.reply_ok(host, None);
             }
@@ -305,7 +306,7 @@ impl SessionScript {
         command: &SessionCommand,
         viewport: [u32; 2],
     ) -> Result<(), PlayError> {
-        let labels = host.ui_labels(viewport).map_err(host_error)?;
+        let labels = host.ui_labels(viewport)?;
         match command {
             SessionCommand::UiTree => {
                 self.reply_labels(
@@ -404,28 +405,6 @@ impl SessionScript {
 fn clocks(host: &DisunityHost) -> (f64, f64, f64) {
     let game = host.input_time().map_or(0.0, |d| d.as_secs_f64());
     (game, game, game)
-}
-
-fn push_key(host: &mut DisunityHost, code: u16, pressed: bool) -> Result<(), PlayError> {
-    let at = host.input_time().map_err(host_error)? + Duration::from_nanos(1);
-    host.push_key(at, code, pressed).map_err(host_error)?;
-    Ok(())
-}
-
-fn push_pointer(host: &mut DisunityHost, event: PointerEvent) -> Result<(), PlayError> {
-    let at = host.input_time().map_err(host_error)? + Duration::from_nanos(1);
-    host.push_pointer(at, event).map_err(host_error)?;
-    Ok(())
-}
-
-fn push_text(host: &mut DisunityHost, text: &TextInput) -> Result<(), PlayError> {
-    let at = host.input_time().map_err(host_error)? + Duration::from_nanos(1);
-    host.push_text(at, text).map_err(host_error)?;
-    Ok(())
-}
-
-fn host_error(error: HostError) -> PlayError {
-    PlayError::Host(error)
 }
 
 pub(crate) fn find_labels(

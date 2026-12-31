@@ -359,36 +359,47 @@ impl AudioMixer {
         }
     }
     fn mix_frame(&mut self, frame: &mut [f32; 2]) {
+        if self.routing.has_rules() {
+            self.mix_frame_with_rules(frame);
+        } else {
+            for voice in &mut self.voices {
+                let sample = voice_sample(voice, self.rate).unwrap_or_default();
+                let gain = voice.bus.map(|bus| self.routing.gain(bus));
+                accumulate_sample(frame, sample, gain);
+            }
+        }
+    }
+    fn mix_frame_with_rules(&mut self, frame: &mut [f32; 2]) {
         let mut samples = [[0.0; 2]; MAX_VOICES];
         self.routing.begin_frame();
         for (voice, sample) in self.voices.iter_mut().zip(&mut samples) {
-            if voice.suspended {
-                continue;
-            }
             let Some(mixed) = voice_sample(voice, self.rate) else {
                 continue;
             };
             *sample = mixed;
-            if let Some(positional) = &mut voice.positional {
-                *sample = positional.apply(*sample);
-            }
             if let Some(bus) = voice.bus {
                 self.routing.observe(bus, *sample);
             }
         }
         self.routing.advance();
         for (voice, sample) in self.voices.iter().zip(samples) {
-            for channel in 0..2 {
-                frame[channel] += if let Some(bus) = voice.bus {
-                    sample[channel] * self.routing.gain(bus)
-                } else {
-                    sample[channel]
-                };
-            }
+            let gain = voice.bus.map(|bus| self.routing.gain(bus));
+            accumulate_sample(frame, sample, gain);
         }
     }
 }
+fn accumulate_sample(frame: &mut [f32; 2], sample: [f32; 2], gain: Option<f32>) {
+    for channel in 0..2 {
+        frame[channel] += match gain {
+            Some(gain) => sample[channel] * gain,
+            None => sample[channel],
+        };
+    }
+}
 fn voice_sample(voice: &mut Voice, rate: u32) -> Option<[f32; 2]> {
+    if voice.suspended {
+        return None;
+    }
     let index = usize::try_from(voice.position / u64::from(rate)).ok()?;
     let samples = voice.clip.samples();
     let current = samples.get(index)?;
@@ -399,5 +410,8 @@ fn voice_sample(voice: &mut Voice, rate: u32) -> Option<[f32; 2]> {
         (current[channel] + (next[channel] - current[channel]) * fraction) * voice.gain
     });
     voice.position += voice.step;
-    Some(frame)
+    Some(match &mut voice.positional {
+        Some(positional) => positional.apply(frame),
+        None => frame,
+    })
 }

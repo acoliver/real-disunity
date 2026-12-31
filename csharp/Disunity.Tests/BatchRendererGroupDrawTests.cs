@@ -528,19 +528,26 @@ internal static unsafe class BatchRendererGroupDrawTests
         light.type = LightType.Directional;
         light.renderingLayerMask = 0b10;
         GraphicsProbe.Take();
+        Expect.Sequence(new[] { shared.Line(0, "5", "ShadowCaster") }, DrawShadows(light, true), "only a range with a shared bit draws");
+        Expect.Sequence(new[] { disjoint.Line(0, "4", "ShadowCaster"), shared.Line(0, "5", "ShadowCaster") }, DrawShadows(light, false),
+            "the disabled test keeps both ranges");
+        UnityEngine.Object.DestroyImmediate(light.gameObject);
+    }
+
+    /// <summary>Culls for itself, because reading the records ends the frame that holds the culling result.</summary>
+    private static string[] DrawShadows(Light light, bool layerTest)
+    {
         var context = default(ScriptableRenderContext);
         var parameters = CameraParameters();
         var culling = context.Cull(ref parameters);
         var lightIndex = Array.FindIndex(culling.visibleLights.ToArray(), visible => visible.light == light);
         Expect.That(lightIndex >= 0, "the directional light is visible");
-        var split = new ShadowSplitData { cullingSphere = new Vector4(0f, 0f, 0f, 40f) };
-        var enabled = new ShadowDrawingSettings(culling, lightIndex) { splitData = split, useRenderingLayerMaskTest = true };
-        var tested = context.CreateShadowRendererList(ref enabled);
-        var disabled = new ShadowDrawingSettings(culling, lightIndex) { splitData = split };
-        var untested = context.CreateShadowRendererList(ref disabled);
-        Expect.Sequence(new[] { shared.Line(0, "5", "ShadowCaster") }, DrawAll(context, tested), "only a range with a shared bit draws");
-        Expect.Sequence(new[] { disjoint.Line(0, "4", "ShadowCaster"), shared.Line(0, "5", "ShadowCaster") }, DrawAll(context, untested), "the disabled test keeps both ranges");
-        UnityEngine.Object.DestroyImmediate(light.gameObject);
+        var settings = new ShadowDrawingSettings(culling, lightIndex)
+        {
+            splitData = new ShadowSplitData { cullingSphere = new Vector4(0f, 0f, 0f, 40f) },
+            useRenderingLayerMaskTest = layerTest,
+        };
+        return DrawAll(context, context.CreateShadowRendererList(ref settings));
     }
 
     private static void ACallbackMayRemoveTheEmptyBatchBeforeEmitting()

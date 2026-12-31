@@ -315,8 +315,9 @@ fn ui_overlay_item_is_recorded_in_command_order() {
 #[test]
 fn shadow_layer_test_carries_the_light_mask_only_when_enabled() {
     let world = new_world();
-    cull(world, 1);
     for (enabled, mask, expected) in [(1, 0x6, Some(6)), (1, 0, Some(0)), (0, 0x6, None)] {
+        // Each snapshot below ends the frame, and its culling result with it.
+        cull(world, 1);
         let desc = DisunityShadowRendererList {
             rendering_layer_test: enabled,
             light_rendering_layers: mask,

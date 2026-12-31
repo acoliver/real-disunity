@@ -390,7 +390,13 @@ To select a material variant, append its zero-based decimal index in the GLB's `
 cargo run -p worldrunner --no-default-features --features gltf,scene --example gltf-viewer -- asset.glb capture.png 0
 ```
 
-The viewer frames and renders the default scene, the first scene if no default is declared, or all nodes if the asset has no scenes. Before allocating scene objects, it releases decoded textures that the selected scene's resolved stock materials do not use. These include textures used only by other scenes or by effects lost during conversion. Repeated placements share mesh and texture storage. Different morph poses keep distinct geometry, and colour and linear data uses of the same image keep separate mip chains. Loading still validates and charges all images against the texture budget.
+Use `--scene` followed by a zero-based authored scene index to choose a scene. It works with or without a variant index. For example, select scene 1 with the base materials:
+
+```sh
+cargo run -p worldrunner --no-default-features --features gltf,scene --example gltf-viewer -- asset.glb capture.png --scene 1
+```
+
+With `--scene`, the viewer frames and renders only that scene, and rejects an index the asset does not define before requesting a GPU device. Without it, the viewer uses the default scene, the first scene if no default is declared, or all nodes if the asset has no scenes. Before allocating scene objects, it releases decoded textures that the selected scene's resolved stock materials do not use. These include textures used only by other scenes or by effects lost during conversion. Repeated placements share mesh and texture storage. Different morph poses keep distinct geometry, and colour and linear data uses of the same image keep separate mip chains. Loading still validates and charges all images against the texture budget.
 For `EXT_mesh_gpu_instancing`, the viewer places each copy on the CPU and frames their combined bounds. It converts each shared mesh once. A mesh with three primitives placed twice counts as six of the viewer's 100,000 primitive placements. The loader separately limits instanced copies across all nodes with `GltfLimits::max_mesh_instances` (100,000 by default).
 
 ## Next steps

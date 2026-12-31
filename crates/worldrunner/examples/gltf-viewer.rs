@@ -2,7 +2,7 @@
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs::File,
     io::BufWriter,
     path::Path,
@@ -53,30 +53,33 @@ fn parse_args(
 fn parse_options(
     mut args: impl Iterator<Item = OsString>,
 ) -> Result<(OsString, OsString, Selection), Error> {
-    let usage = "usage: gltf-viewer <file.glb> <capture.png> [variant-index]";
+    let usage = "usage: gltf-viewer <file.glb> <capture.png> [variant-index] [--scene N]";
     let input = args.next().ok_or(usage)?;
     let output = args.next().ok_or(usage)?;
-    let Some(arg) = args.next() else {
-        return Ok((input, output, Selection::default()));
-    };
+    let mut selection = Selection::default();
+    let mut next = args.next();
+    if let Some(arg) = next.take_if(|arg| *arg != "--scene") {
+        selection.variant = Some(parse_index(&arg, "variant")?);
+        next = args.next();
+    }
+    if let Some(flag) = next {
+        if flag != "--scene" {
+            return Err(usage.into());
+        }
+        selection.scene = Some(parse_index(&args.next().ok_or(usage)?, "scene")?);
+    }
     if args.next().is_some() {
         return Err(usage.into());
     }
-    let digits = arg
-        .to_str()
+    Ok((input, output, selection))
+}
+
+fn parse_index(arg: &OsStr, name: &str) -> Result<usize, Error> {
+    arg.to_str()
         .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-        .ok_or("variant index must contain only decimal digits")?;
-    let index = digits
-        .parse::<usize>()
-        .map_err(|_| "variant index is too large")?;
-    Ok((
-        input,
-        output,
-        Selection {
-            variant: Some(index),
-            scene: None,
-        },
-    ))
+        .ok_or_else(|| format!("{name} index must contain only decimal digits"))?
+        .parse()
+        .map_err(|_| format!("{name} index is too large").into())
 }
 
 fn main() -> Result<(), Error> {
@@ -198,6 +201,20 @@ fn scene_placements(parts: &GltfAssetParts) -> Result<Vec<(usize, Mat4)>, Error>
     }
 }
 
+fn selected_placements(
+    parts: &GltfAssetParts,
+    scene: Option<usize>,
+) -> Result<Vec<(usize, Mat4)>, Error> {
+    match scene {
+        Some(index) => collect_placements(
+            parts
+                .scene_mesh_placements(index)
+                .ok_or("the requested GLB scene does not exist")?,
+        ),
+        None => scene_placements(parts),
+    }
+}
+
 fn collect_placements(
     placements: impl Iterator<Item = (usize, Mat4)>,
 ) -> Result<Vec<(usize, Mat4)>, Error> {
@@ -246,7 +263,7 @@ fn prepare_selected(
             .into());
         }
     }
-    let instances = scene_placements(&parts)?;
+    let instances = selected_placements(&parts, selection.scene)?;
     let count = placement_count(
         instances
             .iter()

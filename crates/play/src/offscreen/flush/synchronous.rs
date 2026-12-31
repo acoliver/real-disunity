@@ -13,8 +13,8 @@ use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
 use super::{AdaptInputs, Gpu};
 use super::{
     Assets, BufferWrite, DispatchTrace, FlushError, FlushOutcome, FrameWork, OffscreenError,
-    OffscreenHost, OffscreenOperations, PixelAnswer, Prepared, Probe, Report, Settling, Wanted, ids,
-    parts,
+    OffscreenHost, OffscreenOperations, PixelAnswer, Prepared, Probe, Report, Settling, Wanted,
+    ids, parts,
 };
 use crate::offscreen::UiBatch;
 use crate::offscreen::adapter::{Reclaiming, build_for};

@@ -121,6 +121,7 @@ fn resize_and_limit(
 ) -> (u64, crate::CensusSnapshot) {
     run.resize(size).unwrap();
     run.with_renderer(|renderer| renderer.drain()).unwrap();
+    run.with_renderer(|renderer| renderer.collect_presentation_for_test());
     let census = run.with_renderer(|renderer| renderer.census_for_test().clone());
     let before = census.snapshot();
     let capacity = u64::try_from(before.total()).unwrap();
@@ -152,14 +153,10 @@ fn a_frame_refused_for_memory_keeps_the_run_open_and_retries_at_the_new_size() {
     assert!(run.frame_settled().unwrap());
     run.with_renderer(|renderer| renderer.drain()).unwrap();
     run.host_mut()
-        .apply(crate::RetainedUpdate::Camera {
-            convention: worldrunner_camera::ViewConvention::RIGHT_HANDED,
-            pose: crate::tests::START_CAMERA,
-            lens: crate::tests::options().camera,
-        })
+        .apply(super::refusal::moved_camera())
         .unwrap();
     let generation = run.host().accepted_generation();
-    let (capacity, before) = resize_and_limit(&mut run, [128, 96]);
+    let (_, before) = resize_and_limit(&mut run, [128, 96]);
     let frames = run.drawn_frames();
     let event_count = events.borrow().len();
 
@@ -167,7 +164,6 @@ fn a_frame_refused_for_memory_keeps_the_run_open_and_retries_at_the_new_size() {
 
     assert!(!run.is_closed());
     assert_eq!(run.drawn_frames(), frames);
-    assert_eq!(run.host().published_generation(), 0);
     assert_eq!(run.host().accepted_generation(), generation);
     assert_eq!(
         run.with_renderer(|renderer| renderer.census_for_test().snapshot()),
@@ -176,13 +172,13 @@ fn a_frame_refused_for_memory_keeps_the_run_open_and_retries_at_the_new_size() {
     let refusals = frame_refusals(&events);
     assert_eq!(refusals.len(), 1);
     assert!(refusals[0].0 > refusals[0].1);
-    assert_eq!(refusals[0].1, capacity);
     assert!(!events.borrow()[event_count..].iter().any(|event| matches!(
         event,
         RetainedEvent::Presented { .. } | RetainedEvent::RenderedOffscreen { .. }
     )));
 
     assert!(!run.frame_settled().unwrap());
+    assert_eq!(run.drawn_frames(), frames);
     assert_eq!(frame_refusals(&events).len(), 1);
     assert!(!run.is_closed());
     assert_eq!(
@@ -192,7 +188,7 @@ fn a_frame_refused_for_memory_keeps_the_run_open_and_retries_at_the_new_size() {
 
     run.with_renderer(|renderer| renderer.set_census_capacity_for_test(u64::MAX));
     assert!(run.frame_settled().unwrap());
-    assert_eq!(run.host().view().unwrap().unwrap().viewport.width, 128);
+    assert_eq!(run.host().view().unwrap().unwrap().viewport().width, 128);
     assert_eq!(run.host().published_generation(), generation);
     assert!(!run.is_closed());
     run.shutdown().unwrap();

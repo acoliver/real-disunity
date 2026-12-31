@@ -10,6 +10,11 @@ impl Renderer {
         self.context.submission().census().set_capacity(capacity);
     }
 
+    #[cfg(test)]
+    pub(crate) fn collect_presentation_for_test(&mut self) {
+        self.presentation.scheduler.collect();
+    }
+
     #[cfg(all(test, feature = "test-support", target_os = "linux"))]
     pub(crate) fn windowless_startup_untouched(
         &self,

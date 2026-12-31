@@ -344,7 +344,10 @@ fn compute_read_hazards_include_frame_and_snapshot_reads_without_mutation() {
 
 #[test]
 fn invalid_maximum_mip_read_is_kept_for_view_validation_without_overflow() {
-    let invalid = ResourceRef { mip: u32::MAX, ..chain().layer(0) };
+    let invalid = ResourceRef {
+        mip: u32::MAX,
+        ..chain().layer(0)
+    };
     assert_eq!(targets().subresource_reads(&[invalid], &[]), [invalid]);
 }
 

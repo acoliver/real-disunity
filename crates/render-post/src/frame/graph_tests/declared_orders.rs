@@ -304,9 +304,7 @@ fn over_must_be_met_for_each_resource_written_by_the_named_feature() {
     let early = pass(id(A, "early"))
         .at(FrameState::UnderOpaque)
         .writing(&[X]);
-    let late = pass(id(A, "late"))
-        .at(FrameState::Final)
-        .writing(&[OWN]);
+    let late = pass(id(A, "late")).at(FrameState::Final).writing(&[OWN]);
     let reader = pass(id(B, "reader"))
         .at(FrameState::OverSnapshots)
         .writing(&[X, OWN])
@@ -335,4 +333,24 @@ fn a_stock_node_with_a_game_slot_returns_a_typed_graph_error() {
         kept: &[],
     };
     assert_eq!(order(&input), Err(GraphError::InvalidStockSlot(entry)));
+}
+
+#[test]
+fn an_order_over_a_feature_that_also_draws_in_a_later_state_is_met_by_its_earlier_pass() {
+    let write = |feature, name, state| pass(id(feature, name)).at(state).writing(&[X]);
+    let features = [
+        vec![
+            write(A, "early", FrameState::UnderOpaque),
+            write(A, "late", FrameState::Final),
+        ],
+        vec![write(B, "between", FrameState::OverSnapshots).drawn_over(&[A])],
+    ];
+    let chain = [
+        game(A, "early"),
+        OPAQUE,
+        game(B, "between"),
+        STOCK_WATER,
+        game(A, "late"),
+    ];
+    assert_order(&stock(), &features, &chain);
 }

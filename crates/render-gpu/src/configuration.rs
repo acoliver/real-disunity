@@ -204,9 +204,9 @@ impl AllocationSet {
         self.push(name, Storage::External(bytes), 1, false);
     }
     /// Marks every entry as storage whose creation charges the census itself. The entries still
-    /// count against budgets and admission unless they are shared storage already held by the
-    /// current or a retired generation, but a counted [`Configuration`] neither counts nor
-    /// reserves them a second time.
+    /// count against budgets and admission, except that admission leaves out a
+    /// [`Self::backing_texture`] the current or a retired generation already holds. A counted
+    /// [`Configuration`] neither counts nor reserves them a second time.
     #[must_use]
     pub fn counted_at_creation(mut self) -> Self {
         for entry in &mut self.0 {
@@ -533,13 +533,15 @@ impl<T> Configuration<T> {
                 .iter()
                 .map(|generation| &generation.allocations),
         );
-        // Kept storage that charged the census when it was created already has its room.
+        // A kept backing that charged the census when it was created already has its room. Other
+        // shared entries have no identity: a new scene describes its new storage the same way.
         let bytes = total_where(allocations.clone(), limits, |entry| {
             let kept = entry.counted_at_creation
-                && entry.shared
-                && existing.clone().flat_map(|set| &set.0).any(|held| {
-                    held.shared && held.name == entry.name && held.backing == entry.backing
-                });
+                && entry.backing != 0
+                && existing
+                    .clone()
+                    .flat_map(|set| &set.0)
+                    .any(|held| held.name == entry.name && held.backing == entry.backing);
             !kept && !matches!(entry.storage, Storage::Cpu(_))
         })
         .unwrap_or(u64::MAX);

@@ -80,6 +80,7 @@ fn pipeline(decoders: usize, encoders: usize) -> Pipeline {
         in_flight_count: 0,
         transient: Vec::new(),
         transient_total: 0,
+        large_script_total: 0,
         stats: DecodeStats::default(),
     }
 }
@@ -88,7 +89,7 @@ fn submit_two(pipe: &mut Pipeline) {
     pipe.transient = vec![10, 20];
     pipe.transient_total = 30;
     for seq in 0..2 {
-        pipe.submit_in_flight(seq, 100);
+        pipe.submit_in_flight(seq, 0, ClassId::MONO_BEHAVIOUR, TRANSIENT_BYTE_BUDGET + 1);
         pipe.decode_tx
             .send(DecodeMsg::Work(seq, key(seq)))
             .expect("a decoder is running");
@@ -99,6 +100,7 @@ fn assert_nothing_charged(pipe: &Pipeline) {
     assert_eq!(pipe.in_flight_total, 0);
     assert_eq!(pipe.in_flight_count, 0);
     assert_eq!(pipe.transient_total, 0);
+    assert_eq!(pipe.large_script_total, 0);
 }
 
 fn assert_io<T>(result: Result<T, PlayerError>, path: &Path, text: &str) {
@@ -230,4 +232,13 @@ fn failed_decoder_spawn_stops_the_started_threads() {
 #[test]
 fn failed_encoder_spawn_stops_the_started_threads() {
     assert_spawn_failure(8, "cannot start thread encode-0: no threads left");
+}
+
+#[test]
+fn stopped_decoder_releases_large_script_charge() {
+    let mut pipe = pipeline(0, 0);
+    pipe.submit_in_flight(0, 0, ClassId::MONO_BEHAVIOUR, TRANSIENT_BYTE_BUDGET + 1);
+    assert_ne!(pipe.large_script_total, 0);
+    assert!(pipe.take(0, ClassId::MONO_BEHAVIOUR).is_none());
+    assert_nothing_charged(&pipe);
 }

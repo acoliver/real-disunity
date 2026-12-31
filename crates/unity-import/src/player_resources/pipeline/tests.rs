@@ -58,8 +58,13 @@ fn test_script_decoded(seq: usize, string_len: usize) -> Decoded {
 #[test]
 fn decoded_bytes_charges_mesh_and_script_payloads() {
     assert_eq!(test_decoded(0, 1234).decoded_bytes(), 1234);
-    // The script charge is the field name plus the string payload.
-    assert_eq!(test_script_decoded(0, 10).decoded_bytes(), 5 + 10);
+    // The script charge includes allocated slots and owned payloads.
+    let charged = test_script_decoded(0, 10).decoded_bytes();
+    let tuple_size = std::mem::size_of::<(
+        std::sync::Arc<str>,
+        worldrunner_unity_serialized::script_data::Value<std::sync::Arc<str>>,
+    )>() as u64;
+    assert!(charged >= 5 + 10 + tuple_size);
     let key: ObjectKey = (PathBuf::new(), 0);
     let errored = Decoded {
         seq: 0,
@@ -128,6 +133,7 @@ fn charge_correction_replaces_estimate_with_actual() {
     let mut charge = InFlightCharge {
         estimate: 10,
         decoded: None,
+        large_script_charge: None,
     };
     assert_eq!(charge.charged(), 10);
     charge.decoded = Some(70);
@@ -185,9 +191,10 @@ fn zero_estimate_counts_as_in_flight_from_submit() {
         in_flight_count: 0,
         transient: Vec::new(),
         transient_total: 0,
+        large_script_total: 0,
         stats: DecodeStats::default(),
     };
-    pipe.submit_in_flight(0, 0);
+    pipe.submit_in_flight(0, 0, ClassId::MESH, 0);
     assert_eq!(pipe.in_flight_count, 1);
     let mut stats = DecodeStats::default();
     stats.note_arrival(ArrivalClass::Mesh, 0, pipe.in_flight_count);
@@ -243,6 +250,7 @@ fn encode_bytes_waits_when_backlog_is_over_budget() {
         in_flight_count: 0,
         transient: Vec::new(),
         transient_total: 0,
+        large_script_total: 0,
         stats: DecodeStats::default(),
     };
     let (started_tx, started_rx) = mpsc::sync_channel::<()>(1);
@@ -302,6 +310,7 @@ fn encode_backlog_releases_on_encoder_completion() {
         in_flight_count: 0,
         transient: Vec::new(),
         transient_total: 0,
+        large_script_total: 0,
         stats: DecodeStats::default(),
     };
     pipe.note_encode(33_554_704);
@@ -418,6 +427,7 @@ fn encode_test_pipeline(
         in_flight_count: 0,
         transient: Vec::new(),
         transient_total: 0,
+        large_script_total: 0,
         stats: DecodeStats::default(),
     }
 }
@@ -592,4 +602,158 @@ fn encode_bytes_stops_waiting_when_encoder_thread_ends() {
         format!("{error}").contains("encoder thread ended"),
         "got: {error}"
     );
+}
+
+fn script_data(
+    fields: Vec<(
+        std::sync::Arc<str>,
+        worldrunner_unity_serialized::script_data::Value<std::sync::Arc<str>>,
+    )>,
+) -> OwnedScriptData {
+    OwnedScriptData {
+        class: None,
+        name: String::new(),
+        enabled: true,
+        fields,
+    }
+}
+
+#[test]
+fn numeric_array_charges_value_slots() {
+    use worldrunner_unity_serialized::script_data::Value;
+    let count: usize = 100;
+    let data = script_data(vec![(
+        std::sync::Arc::<str>::from("nums"),
+        Value::Array(
+            (0..count)
+                .map(|value| Value::Int(i64::try_from(value).expect("test index fits i64")))
+                .collect(),
+        ),
+    )]);
+    assert!(
+        script_decoded_bytes(&data)
+            >= count as u64 * std::mem::size_of::<Value<std::sync::Arc<str>>>() as u64
+    );
+}
+
+#[test]
+fn nested_struct_and_array_charge_heap_slots() {
+    use worldrunner_unity_serialized::script_data::Value;
+    let data = script_data(vec![(
+        std::sync::Arc::<str>::from("outer"),
+        Value::Struct(vec![(
+            std::sync::Arc::<str>::from("inner"),
+            Value::Array(vec![Value::Int(1), Value::Int(2)]),
+        )]),
+    )]);
+    let value_size = std::mem::size_of::<Value<std::sync::Arc<str>>>() as u64;
+    let tuple_size =
+        std::mem::size_of::<(std::sync::Arc<str>, Value<std::sync::Arc<str>>)>() as u64;
+    assert!(script_decoded_bytes(&data) >= 3 * value_size + 2 * tuple_size);
+}
+
+#[test]
+fn script_payload_charge_uses_capacity_and_arc_header() {
+    use worldrunner_unity_serialized::script_data::Value;
+    let name = std::sync::Arc::<str>::from("field");
+    let name_len = name.len() as u64;
+    let text = String::with_capacity(128);
+    let string_capacity = text.capacity() as u64;
+    let data = script_data(vec![(name, Value::String(text))]);
+    let arc_header = 2 * std::mem::size_of::<usize>() as u64;
+    assert!(script_decoded_bytes(&data) >= name_len + arc_header + string_capacity);
+}
+
+#[test]
+fn decoded_large_script_does_not_block_small_decode_budget() {
+    let mut pipe = empty_test_pipeline();
+    pipe.submit_in_flight(0, 0, ClassId::MONO_BEHAVIOUR, TRANSIENT_BYTE_BUDGET + 1);
+    let before = pipe.in_flight_total;
+    pipe.correct_in_flight(0, 8 * 1024 * 1024);
+    assert_eq!(pipe.in_flight_total, before);
+    assert!(budget_allows(
+        pipe.in_flight_total,
+        1024,
+        DECODE_BYTE_BUDGET
+    ));
+}
+
+#[test]
+fn large_scripts_overlap_only_when_estimates_fit() {
+    let budget = LARGE_SCRIPT_BYTE_BUDGET;
+    let first = 300 * 1024 * 1024;
+    let fits = budget - first;
+    assert!(large_script_admitted(first, fits, budget));
+    assert!(!large_script_admitted(first, fits + 1, budget));
+}
+
+#[test]
+fn one_oversized_large_script_is_admitted_with_nothing_charged() {
+    assert!(large_script_admitted(
+        0,
+        LARGE_SCRIPT_BYTE_BUDGET + 1,
+        LARGE_SCRIPT_BYTE_BUDGET
+    ));
+}
+
+#[test]
+fn correcting_large_script_actual_size_frees_admission_room() {
+    let mut pipe = empty_test_pipeline();
+    let serialized = 10 * 1024 * 1024;
+    pipe.submit_in_flight(0, 0, ClassId::MONO_BEHAVIOUR, serialized);
+    assert_eq!(pipe.large_script_total, large_script_estimate(serialized));
+    pipe.correct_in_flight(0, 32 * 1024 * 1024);
+    assert_eq!(pipe.large_script_total, 32 * 1024 * 1024);
+    assert!(large_script_admitted(
+        pipe.large_script_total,
+        200 * 1024 * 1024,
+        LARGE_SCRIPT_BYTE_BUDGET
+    ));
+}
+
+#[test]
+fn large_script_charge_releases_after_consumption_and_failed_decode() {
+    let mut pipe = empty_test_pipeline();
+    pipe.submit_in_flight(0, 0, ClassId::MONO_BEHAVIOUR, TRANSIENT_BYTE_BUDGET + 1);
+    let failed = Decoded {
+        seq: 0,
+        result: not_script(&(PathBuf::new(), 0)),
+        mesh: not_mesh(&(PathBuf::new(), 0)),
+        texture: not_texture(&(PathBuf::new(), 0)),
+        sprite: not_sprite(&(PathBuf::new(), 0)),
+    };
+    pipe.correct_in_flight(0, failed.decoded_bytes());
+    pipe.release_in_flight(&failed);
+    assert_eq!(pipe.large_script_total, 0);
+
+    pipe.submit_in_flight(1, 0, ClassId::MONO_BEHAVIOUR, TRANSIENT_BYTE_BUDGET + 1);
+    let consumed = test_script_decoded(1, 10);
+    pipe.correct_in_flight(1, consumed.decoded_bytes());
+    pipe.release_in_flight(&consumed);
+    assert_eq!(pipe.large_script_total, 0);
+}
+
+fn empty_test_pipeline() -> Pipeline {
+    Pipeline {
+        decode_tx: mpsc::sync_channel::<DecodeMsg>(16).0,
+        encode_tx: mpsc::sync_channel::<EncodeMsg>(8).0,
+        decode_rx: mpsc::channel::<Decoded>().1,
+        encode_done: mpsc::channel::<EncodeDone>().1,
+        workers: Vec::new(),
+        encoders: Vec::new(),
+        io: None,
+        next_submit: 0,
+        prefetched: Vec::new(),
+        pending: VecDeque::new(),
+        pending_encodes: 0,
+        encode_backlog: 0,
+        first_encode_error: None,
+        in_flight: Vec::new(),
+        in_flight_total: 0,
+        in_flight_count: 0,
+        transient: Vec::new(),
+        transient_total: 0,
+        large_script_total: 0,
+        stats: DecodeStats::default(),
+    }
 }

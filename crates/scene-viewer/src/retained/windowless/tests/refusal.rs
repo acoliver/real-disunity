@@ -241,6 +241,7 @@ fn a_budget_error_without_a_refusal_is_still_an_error() {
         ),
         "{result:?}"
     );
+    assert!(run.is_closed());
     assert!(refusals(&events).is_empty());
 }
 

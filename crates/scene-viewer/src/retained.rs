@@ -325,6 +325,11 @@ pub enum RetainedEvent {
     RenderedOffscreen {
         frame: u64,
     },
+    /// A frame could not be prepared because the memory census refused its targets.
+    FrameRefused {
+        required: u64,
+        available: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]

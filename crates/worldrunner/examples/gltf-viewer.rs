@@ -22,7 +22,7 @@ use worldrunner::scene::{
         MaterialHandle, MeshHandle, RenderScene, SceneAmbient, SceneAntiAlias, SceneCamera,
         SceneColor, SceneColorGrading, SceneDirection, SceneEffects, SceneEffectsParts,
         SceneGeometry, SceneMaterial, SceneMesh, SceneObject, SceneParts, SceneResources,
-        SceneShadowCascades, SceneSky, SceneSun, SceneTransform,
+        SceneShadowCascades, SceneSky, SceneSun, SceneTransform, TextureHandle,
     },
 };
 
@@ -182,6 +182,7 @@ fn prepare(mut parts: GltfAssetParts) -> Result<(RenderScene, SceneView), Error>
     let view = frame_asset(&parts, &instances)?;
     let mut placement = Placement::default();
     let handles = placement.convert_meshes(&mut parts, &instances)?;
+    let resources = stock_resources(SceneResources::new(parts.textures, placement.materials)?)?;
     let mut objects = Vec::new();
     objects.try_reserve_exact(count)?;
     for (index, world) in instances {
@@ -193,12 +194,48 @@ fn prepare(mut parts: GltfAssetParts) -> Result<(RenderScene, SceneView), Error>
         );
     }
     let scene = RenderScene::new(SceneParts {
-        resources: SceneResources::new(parts.textures, placement.materials)?,
+        resources,
         geometry: SceneGeometry::new(placement.meshes, objects)?,
         terrain: None,
         effects: Some(lighting()?),
     })?;
     Ok((scene, view))
+}
+
+// Only stock conversion's five slots can keep a GLB texture alive. Start with
+// validated tables so even an unreachable malformed payload still fails.
+fn stock_resources(resources: SceneResources) -> Result<SceneResources, Error> {
+    let mut remap = vec![None; resources.textures().len()];
+    for material in resources.materials() {
+        material.try_map_stock_textures(|handle| {
+            remap[handle.raw() as usize] = Some(handle);
+            Ok::<_, Error>(handle)
+        })?;
+    }
+    if remap.iter().all(Option::is_some) {
+        return Ok(resources);
+    }
+
+    let (mut textures, mut materials) = resources
+        .try_into_tables()
+        .map_err(|_| "the viewer's GLB resource tables are shared")?;
+    // Move each live entry into the next gap in source order. Handles, not
+    // image indices, distinguish colour and data mips of the same image.
+    let mut kept = 0;
+    for (source, destination) in remap.iter_mut().enumerate() {
+        if let Some(handle) = destination {
+            *handle = TextureHandle::from_raw(u32::try_from(kept)?);
+            textures.swap(source, kept);
+            kept += 1;
+        }
+    }
+    textures.truncate(kept);
+    for material in &mut materials {
+        *material = material.try_map_stock_textures(|handle| {
+            remap[handle.raw() as usize].ok_or("missing stock texture mapping")
+        })?;
+    }
+    Ok(SceneResources::new(textures, materials)?)
 }
 
 fn placement_count(counts: impl IntoIterator<Item = usize>, limit: usize) -> Result<usize, Error> {

@@ -419,6 +419,7 @@ Both stock conversions also check the current values they use, including caller 
   `StockLoss::ClampedEmission` at `emissiveStrength` means at least one effective channel exceeded 64.0 and lossy conversion capped it at 64.0.
   Both losses can apply to the same material. Strict conversion rejects active textured emission and effective channels above 64.0.
   Lossy conversion still returns `StockConversionError` for blend, incompatible UV mappings across active stock slots and invalid geometry. A failure during tangent regeneration or application carries the typed loader error.
+- `SceneMaterial::try_map_stock_textures` remaps the albedo, normal, roughness/metallic, occlusion and emission handles without rebuilding the material. The GLB viewer uses these slots after conversion to keep only the mip chains its selected scene needs. Auxiliary texture bindings on other scene materials are outside this mapping.
 - Decoded texture entries do not carry samplers. Each texture binding carries its sampler.
   Stock sampling uses repeat, linear magnification and trilinear minification.
 - `lights()` returns the `KHR_lights_punctual` table in file order on the asset and its owned parts, including unused lights. The JSON scan enforces `max_lights` (8,192 by default).

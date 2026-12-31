@@ -270,10 +270,7 @@ mod tests {
         let (packet, settlement) = slot.take();
         assert_eq!(packet, Some(5));
         Settlement::finish(settlement, Ok::<_, &str>(9)).unwrap();
-        assert!(matches!(
-            receipt.outcome(),
-            super::OffscreenOutcome::Enqueued(9)
-        ));
+        assert_eq!(receipt.0.get(), Some(&Outcome::Enqueued(9)));
     }
 
     #[test]
@@ -283,8 +280,8 @@ mod tests {
         let (packet, settlement) = slot.take();
         let newer = slot.offer(8);
         slot.put_back(packet.unwrap(), settlement.unwrap());
-        assert!(matches!(older.outcome(), super::OffscreenOutcome::Replaced));
-        assert!(matches!(newer.outcome(), super::OffscreenOutcome::Pending));
+        assert_eq!(older.0.get(), Some(&Outcome::Replaced));
+        assert!(newer.0.get().is_none());
         assert_eq!(slot.as_ref(), Some(&8));
     }
 
@@ -295,10 +292,7 @@ mod tests {
         let (packet, settlement) = slot.take();
         slot.close();
         slot.put_back(packet.unwrap(), settlement.unwrap());
-        assert!(matches!(
-            receipt.outcome(),
-            super::OffscreenOutcome::Cancelled
-        ));
+        assert_eq!(receipt.0.get(), Some(&Outcome::Cancelled));
         assert!(slot.is_none());
     }
 

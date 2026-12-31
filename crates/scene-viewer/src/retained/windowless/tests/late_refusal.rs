@@ -57,7 +57,10 @@ fn late_capture_refusal_keeps_the_request_pending_for_retry() {
     run.shutdown().unwrap();
 }
 
-fn add_instances(run: &mut crate::WindowlessRetained<'_>, existing: crate::SceneObject) {
+fn add_instances(
+    run: &mut crate::WindowlessRetained<'_>,
+    existing: worldrunner_render_plan::SceneObject,
+) {
     let edits = (0..64)
         .map(|index| crate::SceneObjectEdit::Add {
             id: crate::ObjectId(10_000 + index),

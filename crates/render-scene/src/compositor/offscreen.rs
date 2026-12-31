@@ -5,6 +5,7 @@
 use super::FrameRenderer;
 use crate::draw::SceneGpu;
 use crate::renderer::ScenePipelines;
+use std::sync::Arc;
 use worldrunner_render_post::{FrameEntries, FrameError, PassDeclaration};
 use worldrunner_render_program::offscreen::AdmittedOffscreen;
 use worldrunner_render_program::runtime::AdmittedPrograms;

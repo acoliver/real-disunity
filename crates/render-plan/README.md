@@ -345,6 +345,12 @@ Enabling `gltf` also enables `serde_json/float_roundtrip` for the whole build, s
 Vertex attributes, instance transforms and primitive indices support sparse accessors. Packed replacements override a packed or interleaved attribute stream or a packed index stream. Omit the base `bufferView` and `byteOffset` to start from zeros.
 Replacement slots must be strictly increasing unsigned 8-, 16- or 32-bit indices within the accessor. Both replacement views must be tightly packed and omit `target`.
 Before decoding images the loader checks sparse ranges and slot order, even for unused accessors. `GltfLimits::max_sparse_entries` defaults to 12,000,000 replacements per file, counting shared data once per accessor. The vertex and index limits still charge the full logical streams.
+
+List `KHR_mesh_quantization` in both `extensionsUsed` and `extensionsRequired` to use the additional vertex formats. `POSITION` and `TEXCOORD_n` can use signed or unsigned bytes or shorts, raw or normalized. `NORMAL` and `TANGENT` can use normalized signed bytes or shorts. Colour and index formats stay unchanged.
+Raw integers keep their numeric values. Normalized components divide by the largest positive value of their type, clamping signed results at −1. For example, a normalized signed byte of −128 decodes to −1, and a raw byte of 64 decodes to 64.
+Use node transforms for position scale and offset and `KHR_texture_transform` for UV scale and offset. The loader never infers a transform from accessor bounds. Material variants use the same decoded UV sets as the base material.
+Keep vertex accessor offsets and strides aligned to four bytes. For example, a byte `VEC3` needs a stride of at least four bytes in its base view. Sparse replacements still use three bytes each.
+
 Application-specific vertex attributes beginning with `_` are ignored after checking their accessor indices.
 Multiple buffers are unsupported; raising `max_buffers` above one has no effect.
 Animated PNG and lossless, arithmetic-coded, differential, hierarchical, 12-bit non-baseline JPEG, and JPEG with zero height or a component count other than one or three return `GltfError::Unsupported`.

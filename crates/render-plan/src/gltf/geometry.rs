@@ -1,3 +1,4 @@
+mod attributes;
 pub(super) mod position_predicate;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,18 +28,24 @@ pub(super) fn load_meshes(
     table: &MaterialTable<'_>,
     options: GltfOptions,
 ) -> Result<Vec<GltfMesh>, GltfError> {
+    let quantization = document
+        .as_json()
+        .extensions_required
+        .iter()
+        .any(|name| name == super::extensions::QUANTIZATION);
+    let input = attributes::Input { blob, quantization };
     let mut budget = GeometryBudget::new(options.limits);
     Budget::new("meshes", options.limits.max_meshes).try_collect(
         document.meshes().len(),
         document
             .meshes()
-            .map(|mesh| load(&mesh, blob, &mut budget, table, options)),
+            .map(|mesh| load(&mesh, input, &mut budget, table, options)),
     )
 }
 
 fn load(
     mesh: &gltf::Mesh<'_>,
-    blob: &[u8],
+    input: attributes::Input<'_>,
     budget: &mut GeometryBudget,
     table: &MaterialTable<'_>,
     options: GltfOptions,
@@ -47,7 +54,7 @@ fn load(
     let primitives = allocation.try_collect(
         mesh.primitives().len(),
         mesh.primitives().map(|primitive| {
-            load_primitive(&primitive, blob, budget, table, options, mesh.index())
+            load_primitive(&primitive, input, budget, table, options, mesh.index())
         }),
     )?;
     Ok(GltfMesh {
@@ -91,7 +98,7 @@ struct Streams {
 
 fn load_primitive(
     primitive: &Primitive<'_>,
-    blob: &[u8],
+    input: attributes::Input<'_>,
     budget: &mut GeometryBudget,
     table: &MaterialTable<'_>,
     options: GltfOptions,
@@ -109,7 +116,7 @@ fn load_primitive(
         &mut budget.variant_bindings,
     )?;
     let extra_uvs = material_uvs(primitive, material, table.materials, &mappings)?;
-    let mut data = read_streams(primitive, blob, budget, extra_uvs, options.space)?;
+    let mut data = read_streams(primitive, input, budget, extra_uvs, options.space)?;
     data.validate_authored_frames(options.space, mesh, primitive.index())?;
     let rounding = rounding_losses(options.space, &data);
     data.generate_flat_normals(budget, mesh, primitive.index())?;
@@ -214,28 +221,25 @@ fn validate_material_uvs(
 
 fn read_streams(
     primitive: &Primitive<'_>,
-    blob: &[u8],
+    input: attributes::Input<'_>,
     budget: &mut GeometryBudget,
     extra_uvs: BTreeSet<u32>,
     space: GltfSpace,
 ) -> Result<Streams, GltfError> {
-    let count = validate_streams(primitive)?;
+    let position = validate_streams(primitive, input.quantization)?;
+    let count = position.count();
     budget.vertices.charge(count)?;
     let index_count = charge_indices(primitive, count, &mut budget.indices)?;
-    let reader = primitive.reader(|_| Some(blob));
-    let positions = reader
-        .read_positions()
-        .ok_or(GltfError::Missing("POSITION"))?;
     let vertices = &budget.vertices;
-    let positions = vertices.collect(count, positions.map(Vec3::from_array))?;
+    let positions = attributes::vectors(position, input.blob, vertices)?;
     if positions.iter().any(|v| !v.is_finite()) {
         return Err(GltfError::invalid("nonfinite vertex data"));
     }
-    let indices = read_indices(primitive, blob, count, index_count, &budget.indices)?;
+    let indices = read_indices(primitive, input.blob, count, index_count, &budget.indices)?;
     let read_uv = |set| {
-        reader
-            .read_tex_coords(set)
-            .map(|uv| vertices.collect(count, uv.into_f32()))
+        primitive
+            .get(&Semantic::TexCoords(set))
+            .map(|accessor| attributes::uvs(accessor, input.blob, vertices))
             .transpose()
     };
     let mut extra = BTreeMap::new();
@@ -243,14 +247,14 @@ fn read_streams(
         let coords = read_uv(set)?.ok_or(GltfError::Missing("material UVs"))?;
         extra.insert(set, coords);
     }
-    let normals = reader
-        .read_normals()
-        .map(|n| vertices.collect(count, n.map(Vec3::from_array)))
+    let normals = primitive
+        .get(&Semantic::Normals)
+        .map(|accessor| attributes::vectors(accessor, input.blob, vertices))
         .transpose()?;
     let tangents = normals
         .as_ref()
-        .and_then(|_| reader.read_tangents())
-        .map(|t| vertices.collect(count, t))
+        .and_then(|_| primitive.get(&Semantic::Tangents))
+        .map(|accessor| attributes::tangents(accessor, input.blob, vertices))
         .transpose()?;
     let packed_positions =
         vertices.try_collect(count, positions.iter().map(|&v| packed_position(space, v)))?;
@@ -262,7 +266,8 @@ fn read_streams(
         uv0: read_uv(0)?,
         uv1: read_uv(1)?,
         extra_uvs: extra,
-        colors: reader
+        colors: primitive
+            .reader(|_| Some(input.blob))
             .read_colors(0)
             .map(|color| vertices.collect(count, color.into_rgba_f32()))
             .transpose()?,
@@ -273,11 +278,14 @@ fn read_streams(
     Ok(data)
 }
 
-fn validate_streams(primitive: &Primitive<'_>) -> Result<usize, GltfError> {
-    use gltf::accessor::{DataType, Dimensions};
+fn validate_streams<'a>(
+    primitive: &Primitive<'a>,
+    quantization: bool,
+) -> Result<gltf::Accessor<'a>, GltfError> {
     let position = primitive
         .get(&Semantic::Positions)
         .ok_or(GltfError::Missing("POSITION"))?;
+    let count = position.count();
     for (semantic, accessor) in primitive.attributes() {
         // A zero base has no vertex stride. Sparse replacements are packed separately.
         if let Some(view) = accessor.view() {
@@ -286,24 +294,11 @@ fn validate_streams(primitive: &Primitive<'_>) -> Result<usize, GltfError> {
                 return Err(GltfError::invalid("invalid vertex alignment or stride"));
             }
         }
-        let ty = accessor.data_type();
-        let dims = accessor.dimensions();
-        let float = ty == DataType::F32 && !accessor.normalized();
-        let normalized = matches!(ty, DataType::U8 | DataType::U16) && accessor.normalized();
-        let valid = match semantic {
-            Semantic::Positions | Semantic::Normals => dims == Dimensions::Vec3 && float,
-            Semantic::Tangents => dims == Dimensions::Vec4 && float,
-            Semantic::TexCoords(_) => dims == Dimensions::Vec2 && (float || normalized),
-            Semantic::Colors(_) => {
-                matches!(dims, Dimensions::Vec3 | Dimensions::Vec4) && (float || normalized)
-            }
-            _ => unreachable!("unsupported semantics passed document validation"),
-        };
-        if !valid || accessor.count() != position.count() {
+        if accessor.count() != count || !attributes::valid(&semantic, &accessor, quantization) {
             return Err(GltfError::Invalid(format!("invalid {semantic:?} accessor")));
         }
     }
-    Ok(position.count())
+    Ok(position)
 }
 
 fn charge_indices(

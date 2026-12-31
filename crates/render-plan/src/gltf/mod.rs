@@ -288,7 +288,7 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     metadata::strip_extras(&mut json);
     let root =
         serde_json::from_value::<gltf::json::Root>(json).map_err(gltf::Error::Deserialize)?;
-    extensions::validate_required(&root.extensions_required)?;
+    extensions::validate_required(&root)?;
     let document = validate_document(root, options.limits)?;
     buffers::validate(&document, blob, options.limits.max_sparse_entries)?;
     load_asset(

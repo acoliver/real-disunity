@@ -248,9 +248,11 @@ impl RawSheen {
     }
 }
 
-pub(super) fn validate_required(names: &[String]) -> Result<(), GltfError> {
+pub(super) const QUANTIZATION: &str = "KHR_mesh_quantization";
+
+pub(super) fn validate_required(root: &gltf::json::Root) -> Result<(), GltfError> {
     let mut bits = 0;
-    for name in names {
+    for name in &root.extensions_required {
         let bit = 1
             << match name.as_str() {
                 "KHR_texture_transform" => 0,
@@ -263,6 +265,7 @@ pub(super) fn validate_required(names: &[String]) -> Result<(), GltfError> {
                 super::lights::EXT => 7,
                 super::variants::EXT => 8,
                 "EXT_mesh_gpu_instancing" => 9,
+                QUANTIZATION => 10,
                 _ => return Err(GltfError::unsupported(name)),
             };
         if bits & bit != 0 {
@@ -271,6 +274,16 @@ pub(super) fn validate_required(names: &[String]) -> Result<(), GltfError> {
             )));
         }
         bits |= bit;
+    }
+    if root
+        .extensions_required
+        .iter()
+        .any(|name| name == QUANTIZATION)
+        && !root.extensions_used.iter().any(|name| name == QUANTIZATION)
+    {
+        return Err(GltfError::invalid(
+            "required KHR_mesh_quantization missing from extensionsUsed",
+        ));
     }
     Ok(())
 }

@@ -62,7 +62,6 @@ impl<T: Send> Queued for Slot<T> {
 struct State {
     queue: VecDeque<Arc<dyn Queued>>,
     active: usize,
-    frames: usize,
     pool: Option<Arc<ThreadPool>>,
 }
 
@@ -71,29 +70,18 @@ pub(crate) struct Lane {
     state: Mutex<State>,
     ended: Condvar,
     cap: usize,
-    yields_to_frames: bool,
-}
-
-pub(crate) struct FrameWait(Arc<Lane>);
-impl Drop for FrameWait {
-    fn drop(&mut self) {
-        lock(&self.0.state).frames -= 1;
-        self.0.schedule();
-    }
 }
 
 impl Lane {
-    pub(crate) fn new(pool: ThreadPool, cap: usize, yields_to_frames: bool) -> Arc<Self> {
+    pub(crate) fn new(pool: ThreadPool, cap: usize) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(State {
                 queue: VecDeque::new(),
                 active: 0,
-                frames: 0,
                 pool: Some(Arc::new(pool)),
             }),
             ended: Condvar::new(),
             cap,
-            yields_to_frames,
         })
     }
 
@@ -116,24 +104,15 @@ impl Lane {
         Ticket::new(cell, Some(slot))
     }
 
-    /// Registers a frame batch and returns the pool to run it on.
-    pub(crate) fn frame(self: &Arc<Self>) -> Option<(FrameWait, Arc<ThreadPool>)> {
-        let mut state = lock(&self.state);
-        let pool = state.pool.clone()?;
-        state.frames += 1;
-        drop(state);
-        Some((FrameWait(Arc::clone(self)), pool))
+    /// Returns the pool while this lane is running.
+    pub(crate) fn pool(&self) -> Option<Arc<ThreadPool>> {
+        lock(&self.state).pool.clone()
     }
 
     /// Stops the lane and hands its queued jobs and pool to the caller.
     pub(crate) fn stop(&self) -> (VecDeque<Arc<dyn Queued>>, Option<Arc<ThreadPool>>) {
         let mut state = lock(&self.state);
         (std::mem::take(&mut state.queue), state.pool.take())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn waiting_frames(&self) -> usize {
-        lock(&self.state).frames
     }
 
     fn schedule(self: &Arc<Self>) {
@@ -156,7 +135,7 @@ impl Lane {
 
     fn next(&self) -> Option<(Arc<dyn Queued>, Arc<ThreadPool>)> {
         let mut state = lock(&self.state);
-        if state.active >= self.cap || (self.yields_to_frames && state.frames != 0) {
+        if state.active >= self.cap {
             return None;
         }
         let pool = state.pool.clone()?;
@@ -166,14 +145,7 @@ impl Lane {
     }
 
     fn start(self: Arc<Self>, task: Arc<dyn Queued>) {
-        let mut state = lock(&self.state);
-        let stopped = state.pool.is_none();
-        if !stopped && self.yields_to_frames && state.frames != 0 {
-            state.queue.push_front(task);
-            state.active -= 1;
-            return;
-        }
-        drop(state);
+        let stopped = lock(&self.state).pool.is_none();
         if stopped {
             task.cancel();
         } else {

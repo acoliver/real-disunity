@@ -1,4 +1,4 @@
-//! Shared frame, CPU and blocking-I/O job lanes.
+//! Shared indexed, CPU background and blocking-I/O work.
 
 mod completions;
 mod exits;
@@ -51,7 +51,7 @@ impl Drop for Inner {
     }
 }
 
-/// A worker pool with a prioritized frame lane, bounded CPU background lane and two I/O threads.
+/// A worker pool with indexed work, a bounded CPU background lane and two I/O threads.
 ///
 /// Dropping the last handle cancels queued jobs and waits for running ones. A job that drops it
 /// deadlocks if another running job waits for that job.
@@ -94,8 +94,8 @@ impl JobSystem {
         let io = pool(&io_exits, IO_THREADS, "worldrunner io", start_default);
         Self {
             inner: Arc::new(Inner {
-                cpu: Lane::new(cpu, workers.saturating_sub(1).max(1), workers == 1),
-                io: Lane::new(io, IO_THREADS, false),
+                cpu: Lane::new(cpu, workers.saturating_sub(1).max(1)),
+                io: Lane::new(io, IO_THREADS),
                 cpu_exits,
                 io_exits,
                 workers,
@@ -113,17 +113,17 @@ impl JobSystem {
         static SHARED: OnceLock<JobSystem> = OnceLock::new();
         SHARED.get_or_init(Self::for_machine)
     }
-    /// Runs up to `streams` jobs at once and returns values by index. Panics resume here.
+    /// Runs up to `streams` jobs at once and returns values by index. With one worker, runs on the caller. Panics resume here.
     pub fn run_indexed<T: Send>(
         &self,
         count: usize,
         streams: usize,
         job: impl Fn(usize) -> T + Sync,
     ) -> Vec<T> {
-        if on_worker_thread() {
+        if on_worker_thread() || self.inner.workers == 1 {
             return (0..count).map(job).collect();
         }
-        let Some((_waiting, pool)) = self.inner.cpu.frame() else {
+        let Some(pool) = self.inner.cpu.pool() else {
             unreachable!("a live handle keeps its pool")
         };
         let next = AtomicUsize::new(0);

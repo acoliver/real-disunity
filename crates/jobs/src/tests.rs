@@ -602,37 +602,31 @@ fn jobs_that_finish_in_reverse_are_delivered_in_submission_order() {
 #[test]
 fn a_nested_batch_on_another_system_runs_no_other_job_of_the_callers_pool() {
     let outer = JobSystem::new(1);
-    let inner = JobSystem::new(1);
+    let inner = JobSystem::new(2);
     let (started_tx, started_rx) = mpsc::channel();
     let (go_tx, go_rx) = mpsc::channel::<()>();
-    let (frame_ran_tx, frame_ran_rx) = mpsc::channel::<()>();
-    let frame_ran_rx = std::sync::Mutex::new(frame_ran_rx);
+    let (other_ran_tx, other_ran_rx) = mpsc::channel::<()>();
+    let other_ran_rx = std::sync::Mutex::new(other_ran_rx);
     let nested = outer.background(move || {
         started_tx.send(()).unwrap();
         go_rx.recv_timeout(WAIT).unwrap();
-        // While this batch runs, a frame stream waits for the outer worker.
+        // While this batch runs, another job waits for the outer worker.
         inner.run_indexed(1, 1, |_| {
-            frame_ran_rx.lock().unwrap().recv_timeout(SHORT).is_err()
+            other_ran_rx.lock().unwrap().recv_timeout(SHORT).is_err()
         })
     });
     started_rx.recv_timeout(WAIT).unwrap();
-    let frame_jobs = outer.clone();
-    let (frame_tx, frame_rx) = mpsc::channel();
-    let frame = std::thread::spawn(move || {
-        go_tx.send(()).unwrap();
-        let values = frame_jobs.run_indexed(1, 1, |_| {
-            let _ = frame_ran_tx.send(());
-            7
-        });
-        frame_tx.send(values).unwrap();
+    let other = outer.background(move || {
+        let _ = other_ran_tx.send(());
+        7
     });
+    go_tx.send(()).unwrap();
     assert_eq!(
         wait_ticket(nested),
         Ok(vec![true]),
-        "the outer worker ran a frame job inside the nested batch"
+        "the outer worker ran another job inside the nested batch"
     );
-    assert_eq!(frame_rx.recv_timeout(WAIT).unwrap(), vec![7]);
-    frame.join().unwrap();
+    assert_eq!(wait_ticket(other), Ok(7));
 }
 
 #[test]
@@ -660,48 +654,6 @@ fn a_cancelled_bounded_job_frees_its_place_exactly_once() {
     assert_eq!(wait_ticket(first), Ok(()));
     assert_eq!(wait_ticket(second), Ok(()));
     assert_eq!(wait_ticket(waiting), Ok(2));
-}
-
-#[test]
-fn one_worker_runs_a_waiting_frame_before_earlier_queued_background_work() {
-    one_worker_frame_runs_first(1);
-}
-
-#[test]
-fn one_worker_runs_a_waiting_frame_of_two_streams_before_queued_background_work() {
-    one_worker_frame_runs_first(2);
-}
-
-fn one_worker_frame_runs_first(streams: usize) {
-    let jobs = JobSystem::new(1);
-    let (started_tx, started_rx) = mpsc::channel();
-    let (release_tx, release_rx) = mpsc::channel();
-    let running = jobs.background(held(started_tx, release_rx));
-    started_rx.recv_timeout(WAIT).unwrap();
-    let (order_tx, order_rx) = mpsc::channel();
-    let frame_order_tx = order_tx.clone();
-    let queued = jobs.background(move || order_tx.send("background").unwrap());
-    let frame_jobs = jobs.clone();
-    let frame = std::thread::spawn(move || {
-        frame_jobs.run_indexed(streams, streams, |_| frame_order_tx.send("frame").unwrap());
-    });
-    // Reads the lane only to know that the batch is waiting before the release.
-    let deadline = std::time::Instant::now() + WAIT;
-    while jobs.inner.cpu.waiting_frames() == 0 {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the batch never waited"
-        );
-        std::thread::yield_now();
-    }
-    release_tx.send(()).unwrap();
-    for _ in 0..streams {
-        assert_eq!(order_rx.recv_timeout(WAIT), Ok("frame"));
-    }
-    assert_eq!(order_rx.recv_timeout(WAIT), Ok("background"));
-    frame.join().unwrap();
-    assert_eq!(wait_ticket(running), Ok(()));
-    assert_eq!(wait_ticket(queued), Ok(()));
 }
 
 #[test]
@@ -838,4 +790,29 @@ fn every_cpu_worker_runs_at_user_interactive_qos() {
 fn background_work_leaves_one_of_several_workers_free() {
     let limits = [1, 2, 5].map(|workers| JobSystem::new(workers).background_threads());
     assert_eq!(limits, [1, 1, 4]);
+}
+
+#[test]
+fn one_worker_frame_runs_on_caller_while_background_job_waits_for_it() {
+    let jobs = JobSystem::new(1);
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (frame_tx, frame_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let background = jobs.background(move || {
+        entered_tx.send(()).unwrap();
+        frame_rx
+            .recv_timeout(WAIT)
+            .expect("frame work returns while background job waits");
+        release_rx.recv_timeout(WAIT).unwrap();
+    });
+    entered_rx.recv_timeout(WAIT).unwrap();
+    let caller = std::thread::current().id();
+    let frame = jobs.run_indexed(1, 1, |_| {
+        assert_eq!(std::thread::current().id(), caller);
+        assert!(!on_worker_thread());
+        frame_tx.send(()).unwrap();
+    });
+    release_tx.send(()).unwrap();
+    assert_eq!(frame, vec![()]);
+    assert_eq!(wait_ticket(background), Ok(()));
 }

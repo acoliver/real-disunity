@@ -1,4 +1,5 @@
 using Disunity.Hosting;
+using Disunity.Native;
 using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Jobs;
@@ -29,6 +30,11 @@ internal static unsafe class JobWorkerTests
         ("low-level scheduling modes", LowLevelSchedulingModes),
         ("parts that run together have different thread indexes", RunningPartsHaveTheirOwnIndex),
         ("a null reference in a job reaches Complete", ANullReferenceReachesComplete),
+        ("failed pool submits finish their own fences and recover", FailedPoolSubmitsRecover),
+        ("a submit failure while another worker is busy leaves work queued", SubmitFailureWaitsForBusyWorker),
+        ("a worker-limit change handles a failed submit without losing queued work", CountSetterSubmitFailure),
+        ("a lowered worker limit checks busy indexes above the limit", LoweredLimitSubmitFailureWaitsForBusyWorker),
+        ("a submit failure after a part finishes fails only the queued fence", RunPartSubmitFailureKeepsFinishedFence),
         ("a job can complete queued jobs on the only worker", AJobCompletesQueuedJobsOnTheOnlyWorker),
         ("a waiting job leaves unrelated queued jobs alone", AWaitingJobLeavesUnrelatedJobsAlone),
     ];
@@ -137,11 +143,15 @@ internal static unsafe class JobWorkerTests
     {
         [NativeDisableUnsafePtrRestriction] public int* InUse;
         [NativeDisableUnsafePtrRestriction] public int* Shared;
+        public Meeting Overlap;
 
         public void Execute(int index)
         {
-            var mine = InUse + JobsUtility.ThreadIndex;
+            var threadIndex = JobsUtility.ThreadIndex;
+            if ((uint)threadIndex >= (uint)JobsUtility.ThreadIndexCount) throw new InvalidOperationException($"thread index {threadIndex} is out of range");
+            var mine = InUse + threadIndex;
             if (Interlocked.Increment(ref *mine) != 1) Interlocked.Increment(ref *Shared);
+            Overlap.Arrive();
             Thread.SpinWait(200);
             Interlocked.Decrement(ref *mine);
         }
@@ -152,9 +162,10 @@ internal static unsafe class JobWorkerTests
         RequireWorkers();
         var inUse = new NativeArray<int>(JobsUtility.ThreadIndexCount, Allocator.TempJob);
         var shared = new NativeArray<int>(1, Allocator.TempJob);
-        var job = new ClaimIndexJob { InUse = (int*)inUse.GetUnsafePtr(), Shared = (int*)shared.GetUnsafePtr() };
-        var first = job.Schedule(2000, 1);
-        var second = job.Schedule(2000, 1);
+        var overlap = new Meeting(Math.Min(2, JobsUtility.JobWorkerMaximumCount));
+        var job = new ClaimIndexJob { InUse = (int*)inUse.GetUnsafePtr(), Shared = (int*)shared.GetUnsafePtr(), Overlap = overlap };
+        var first = job.Schedule(2, 1);
+        var second = job.Schedule(2, 1);
         JobHandle.CompleteAll(ref first, ref second);
         var clashes = shared[0];
         inUse.Dispose();
@@ -199,13 +210,15 @@ internal static unsafe class JobWorkerTests
         var thread = new NativeArray<int>(1, Allocator.TempJob);
         var handle = new NestedCompleteJob { Counter = counter, Thread = thread }.Schedule();
         var finished = SpinWait.SpinUntil(() => handle.IsCompleted, Bound);
-        // A second worker runs the queued jobs if the first one is stuck, so a failure does not hang the later checks.
-        JobsUtility.ResetJobWorkerCount();
+        if (!finished)
+        {
+            JobsUtility.ResetJobWorkerCount();
+            throw new TimeoutException("a job that completes queued jobs did not finish with one worker; native data remains allocated");
+        }
         handle.Complete();
         var (count, index) = (counter[0], thread[0]);
         counter.Dispose();
         thread.Dispose();
-        Expect.That(finished, "a job that completes a queued job finishes with one worker");
         Expect.Equal(20, count, "both queued jobs ran before Complete returned");
         Expect.Equal(1, index, "the waiting job keeps its thread index");
     }
@@ -245,15 +258,171 @@ internal static unsafe class JobWorkerTests
         var nesting = new GatedNestedJob { Release = release, Counter = counter }.Schedule();
         var watching = new SeesFinishedJob { Other = nesting, Seen = seen }.Schedule();
         release.Open();
-        SpinWait.SpinUntil(() => nesting.IsCompleted && watching.IsCompleted, 2 * Bound);
-        // As above, more workers free a stuck job so a failure does not hang the later checks.
-        JobsUtility.ResetJobWorkerCount();
+        var finished = SpinWait.SpinUntil(() => nesting.IsCompleted && watching.IsCompleted, 2 * Bound);
+        if (!finished)
+        {
+            JobsUtility.ResetJobWorkerCount();
+            throw new TimeoutException("nested and unrelated jobs did not finish; native data remains allocated");
+        }
         JobHandle.CompleteAll(ref nesting, ref watching);
-        var (count, finished) = (counter[0], seen[0]);
+        var (count, finishedValue) = (counter[0], seen[0]);
         counter.Dispose();
         seen.Dispose();
         Expect.Equal(1, count, "the nested job ran");
-        Expect.Equal(1, finished, "the queued job that waits for the nesting job did not run inside it");
+        Expect.Equal(1, finishedValue, "the queued job that waits for the nesting job did not run inside it");
+    }
+
+    private static DisunityResult SubmitFailure() => new() { code = 3, detail = 5 };
+
+    private static void FailNextSubmit() => FailSubmits(1);
+
+    private static void FailSubmits(int attempts)
+    {
+        var remaining = attempts;
+        JobWorkers.SubmitOverride = _ => Interlocked.Decrement(ref remaining) >= 0 ? SubmitFailure() : null;
+    }
+
+    private static void FailedPoolSubmitsRecover()
+    {
+        RequireWorkers(2);
+        var calls = new NativeArray<int>(3, Allocator.TempJob);
+        FailNextSubmit();
+        var failed = new IndexedCountJob { Counter = calls }.Schedule(3, 1);
+        Expect.Throws<DisunityException>(failed.Complete, "the failed multi-part fence reports its submit error");
+        Expect.Equal(0, calls[0] + calls[1] + calls[2], "parts from a failed submit were not run");
+
+        var dependent = new CountJob { Counter = calls }.Schedule(failed);
+        Expect.Throws<DisunityException>(dependent.Complete, "the dependent carries the submit failure");
+        Expect.Equal(1, calls[0], "the dependent job still ran");
+
+        var recovered = new CountJob { Counter = calls }.Schedule();
+        recovered.Complete();
+        Expect.Equal(2, calls[0], "a later schedule submits normally");
+        calls.Dispose();
+        JobWorkers.SubmitOverride = null;
+    }
+
+    private static void SubmitFailureWaitsForBusyWorker()
+    {
+        RequireWorkers(2);
+        var calls = new NativeArray<int>(2, Allocator.TempJob);
+        var release = new Gate();
+        var started = new Gate();
+        try
+        {
+            var running = new GatedCountJob { Counter = calls, Release = release, Started = started }.Schedule();
+            started.Wait("the first job did not start");
+            FailNextSubmit();
+            var queued = new CountJob { Counter = calls }.Schedule();
+            release.Open();
+            JobHandle.CompleteAll(ref running, ref queued);
+            Expect.Equal(2, calls[0], "the failed submit left queued work for the running worker to dispatch");
+            calls.Dispose();
+        }
+        finally
+        {
+            release.Open();
+            JobWorkers.SubmitOverride = null;
+        }
+    }
+
+    private static void LoweredLimitSubmitFailureWaitsForBusyWorker()
+    {
+        RequireWorkers(2);
+        var calls = new NativeArray<int>(3, Allocator.TempJob);
+        var firstRelease = new Gate();
+        var firstStarted = new Gate();
+        var secondRelease = new Gate();
+        try
+        {
+            var first = new GatedCountJob { Counter = calls, Release = firstRelease, Started = firstStarted }.Schedule();
+            firstStarted.Wait("the first job did not start");
+            var secondStarted = new Gate();
+            var second = new GatedCountJob { Counter = calls, Release = secondRelease, Started = secondStarted }.Schedule();
+            secondStarted.Wait("the second worker did not start");
+            JobsUtility.JobWorkerCount = 1;
+            var queued = new CountJob { Counter = calls }.Schedule();
+            FailSubmits(2);
+            firstRelease.Open();
+            first.Complete();
+            secondRelease.Open();
+            second.Complete();
+            Expect.Throws<DisunityException>(queued.Complete, "worker 2 retries pending work after leaving the lowered limit");
+            Expect.Equal(2, calls[0], "the failed queued part did not run and neither finished job was failed");
+            calls.Dispose();
+        }
+        finally
+        {
+            firstRelease.Open();
+            secondRelease.Open();
+            JobWorkers.SubmitOverride = null;
+        }
+    }
+
+    private static void CountSetterSubmitFailure()
+    {
+        RequireWorkers(2);
+        var calls = new NativeArray<int>(2, Allocator.TempJob);
+        JobsUtility.JobWorkerCount = 1;
+        var release = new Gate();
+        var started = new Gate();
+        try
+        {
+            var running = new GatedCountJob { Counter = calls, Release = release, Started = started }.Schedule();
+            started.Wait("the first job did not start");
+            var queued = new CountJob { Counter = calls }.Schedule();
+            FailNextSubmit();
+            JobsUtility.JobWorkerCount = 2;
+            release.Open();
+            JobHandle.CompleteAll(ref running, ref queued);
+            Expect.Equal(2, calls[0], "the queued part ran after a failed submit from the worker-count setter");
+            calls.Dispose();
+        }
+        finally
+        {
+            release.Open();
+            JobWorkers.SubmitOverride = null;
+        }
+    }
+
+    private static void RunPartSubmitFailureKeepsFinishedFence()
+    {
+        RequireWorkers();
+        var calls = new NativeArray<int>(2, Allocator.TempJob);
+        JobsUtility.JobWorkerCount = 1;
+        var release = new Gate();
+        var started = new Gate();
+        try
+        {
+            var finished = new GatedCountJob { Counter = calls, Release = release, Started = started }.Schedule();
+            started.Wait("the first job did not start");
+            var queued = new CountJob { Counter = calls }.Schedule();
+            JobWorkers.SubmitOverride = _ => SubmitFailure();
+            release.Open();
+            finished.Complete();
+            Expect.Throws<DisunityException>(queued.Complete, "the queued job owns the submit error");
+            Expect.Equal(1, calls[0], "the completed job was not given the later submit failure");
+            calls.Dispose();
+        }
+        finally
+        {
+            release.Open();
+            JobWorkers.SubmitOverride = null;
+        }
+    }
+
+    private unsafe struct GatedCountJob : IJob
+    {
+        public NativeArray<int> Counter;
+        public Gate Release;
+        public Gate Started;
+
+        public void Execute()
+        {
+            Started.Open();
+            Release.Wait("the held job was not released");
+            Interlocked.Increment(ref *(int*)Counter.GetUnsafePtr());
+        }
     }
 
     private static void HandleReportsTheRealState()
@@ -522,6 +691,19 @@ internal static unsafe class JobWorkerTests
         }
     }
 
+    /// <summary>Holds each arriving part until <paramref name="count"/> parts are running together.</summary>
+    private sealed class Meeting(int count)
+    {
+        private readonly Gate _met = new();
+        private int _arrived;
+
+        public void Arrive()
+        {
+            if (Interlocked.Increment(ref _arrived) >= count) _met.Open();
+            _met.Wait($"{count} parts did not run together");
+        }
+    }
+
     private sealed class Flag
     {
         private volatile bool _set;
@@ -611,6 +793,12 @@ internal static unsafe class JobWorkerTests
     {
         public string Message;
         public void Execute(int index) => throw new InvalidOperationException(Message);
+    }
+
+    private struct IndexedCountJob : IJobParallelFor
+    {
+        public NativeArray<int> Counter;
+        public void Execute(int index) => Counter[index]++;
     }
 
     private struct CountJob : IJob

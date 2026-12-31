@@ -9,8 +9,8 @@ namespace Unity.Jobs;
 
 /// <summary>
 /// Runs job parts on the engine's shared job pool, which starts no thread for C# alone. Each part is one pool job that holds
-/// a worker index from 1 to <see cref="Count"/> while it runs. With a count of zero, parts that were already queued still
-/// finish on worker 1.
+/// an assigned worker index from 1 to <see cref="Maximum"/> while it runs. A worker already running when the count is lowered
+/// keeps its index until its part ends; with a count of zero, already queued parts still finish on worker 1.
 /// </summary>
 internal static unsafe class JobWorkers
 {
@@ -27,6 +27,7 @@ internal static unsafe class JobWorkers
     private static int _starting;
     private static int _waitingJobs;
 
+    internal static Func<uint, DisunityResult?>? SubmitOverride;
     [ThreadStatic] private static int _threadIndex;
     [ThreadStatic] private static bool _executing;
 
@@ -39,22 +40,26 @@ internal static unsafe class JobWorkers
         get { lock (Sync) return _count; }
         set
         {
+            (List<Work> parts, ExceptionDispatchInfo? error) failed;
             lock (Sync)
             {
                 _count = Math.Clamp(value, 0, Maximum);
-                StartWorkers();
+                failed = StartWorkers();
             }
+            FinishFailed(failed.parts, failed.error);
         }
     }
 
     internal static void Enqueue(JobFence fence, int parts, Action<int> part)
     {
+        (List<Work> parts, ExceptionDispatchInfo? error) failed;
         lock (Sync)
         {
             for (var index = 0; index < parts; index++) Pending.AddLast(new Work(fence, part, index));
-            StartWorkers();
+            failed = StartWorkers();
             if (_waitingJobs > 0) Monitor.PulseAll(Sync);
         }
+        FinishFailed(failed.parts, failed.error);
     }
 
     /// <summary>
@@ -108,48 +113,102 @@ internal static unsafe class JobWorkers
 
     private static int PoolWorkers()
     {
+        // A job can be the first engine call a program makes.
+        DisunityHost.EnsureLoaded();
         uint workers;
         DisunityHost.ThrowIfError(NativeBindings.disunity_job_workers(&workers));
         return (int)Math.Clamp(workers, 1u, (uint)JobsUtility.MaxJobThreadCount);
     }
 
-    /// <summary>Submits a pool job for each waiting part that a free worker index allows. Called with <see cref="Sync"/> held.</summary>
-    private static void StartWorkers()
+    /// <summary>Submits waiting parts or returns them with a submit error. Called with <see cref="Sync"/> held.</summary>
+    private static (List<Work> parts, ExceptionDispatchInfo? error) StartWorkers()
     {
         var limit = Math.Max(_count, 1);
         for (var index = 1; index <= limit && _starting < Pending.Count; index++)
         {
             if (Busy[index]) continue;
-            DisunityHost.ThrowIfError(NativeBindings.disunity_job_submit(&RunPart, (uint)index));
+            try
+            {
+                var result = SubmitOverride?.Invoke((uint)index) ?? NativeBindings.disunity_job_submit(&RunPart, (uint)index);
+                DisunityHost.ThrowIfError(result);
+            }
+            catch (Exception error)
+            {
+                if (Busy.Any(busy => busy)) return ([], null);
+                var parts = Pending.ToList();
+                Pending.Clear();
+                return (parts, ExceptionDispatchInfo.Capture(error));
+            }
             Busy[index] = true;
             _starting++;
+        }
+        return ([], null);
+    }
+
+    private static void FinishFailed(List<Work> parts, ExceptionDispatchInfo? error)
+    {
+        if (error is null) return;
+        foreach (var work in parts)
+        {
+            work.Fence.Fail(error);
+            work.Fence.PartDone();
         }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void RunPart(uint worker)
     {
-        Work work;
-        lock (Sync)
+        Work work = default;
+        var hasWork = false;
+        var completionStarted = false;
+        (List<Work> parts, ExceptionDispatchInfo? error) failed = ([], null);
+        try
         {
-            _starting--;
-            if (Pending.First is not { } next)
+            lock (Sync)
             {
-                Busy[worker] = false;
+                _starting--;
+                if (worker > Math.Max(_count, 1))
+                {
+                    Busy[worker] = false;
+                    failed = StartWorkers();
+                }
+                else if (Pending.First is { } next)
+                {
+                    work = next.Value;
+                    Pending.RemoveFirst();
+                    hasWork = true;
+                }
+                else
+                {
+                    Busy[worker] = false;
+                }
+            }
+            if (!hasWork)
+            {
+                FinishFailed(failed.parts, failed.error);
                 return;
             }
-            work = next.Value;
-            Pending.RemoveFirst();
+            (_threadIndex, _executing) = ((int)worker, true);
+            Execute(work);
+            (_threadIndex, _executing) = (0, false);
+            lock (Sync)
+            {
+                Busy[worker] = false;
+                failed = StartWorkers();
+            }
+            FinishFailed(failed.parts, failed.error);
+            completionStarted = true;
+            work.Fence.PartDone();
         }
-        (_threadIndex, _executing) = ((int)worker, true);
-        Execute(work);
-        (_threadIndex, _executing) = (0, false);
-        lock (Sync)
+        catch (Exception error)
         {
-            Busy[worker] = false;
-            StartWorkers();
+            (_threadIndex, _executing) = (0, false);
+            if (hasWork && !completionStarted)
+            {
+                work.Fence.Fail(ExceptionDispatchInfo.Capture(error));
+                try { work.Fence.PartDone(); } catch { }
+            }
         }
-        work.Fence.PartDone();
     }
 
     private static void Execute(Work work)

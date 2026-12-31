@@ -70,6 +70,14 @@ public sealed partial class Shader
     public static void SetGlobalMatrixArray(string name, Matrix4x4[] values) => SetGlobalMatrixArray(PropertyToID(name), values);
     public static void SetGlobalMatrixArray(int nameID, Matrix4x4[] values) => StoreMatrixArray(nameID, PropertyStore.CopyChecked(values, nameof(SetGlobalMatrixArray)));
 
+    /// <summary>Snapshot arrays must be privately copied and checked. Commands can replay after a store replacement, so do not edit them in place.</summary>
+    internal static void SetGlobalVectorArraySnapshot(string name, Vector4[] snapshot) =>
+        StoreVectorArray(PropertyToID(name), snapshot);
+
+    /// <summary>Snapshot arrays must be privately copied and checked. Commands can replay after a store replacement, so do not edit them in place.</summary>
+    internal static void SetGlobalMatrixArraySnapshot(string name, Matrix4x4[] snapshot) =>
+        StoreMatrixArray(PropertyToID(name), snapshot);
+
     private static NotSupportedException FloatArrayUnsupported([System.Runtime.CompilerServices.CallerMemberName] string member = "") =>
         new($"Shader.{member}: float arrays are not supported yet, because the world and the host have no float array");
 

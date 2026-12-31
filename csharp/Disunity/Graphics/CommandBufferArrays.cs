@@ -34,7 +34,7 @@ public sealed partial class CommandBuffer
         ThrowIfReleased();
         WorldGraphics.CheckName(name, nameof(SetGlobalVectorArray));
         var copy = PropertyStore.CopyChecked(values, nameof(SetGlobalVectorArray));
-        Record(() => Shader.SetGlobalVectorArray(name, copy));
+        Record(() => Shader.SetGlobalVectorArraySnapshot(name, copy));
     }
 
     private void RecordVectors(string name, List<Vector4>? values)
@@ -42,7 +42,7 @@ public sealed partial class CommandBuffer
         ThrowIfReleased();
         WorldGraphics.CheckName(name, nameof(SetGlobalVectorArray));
         var copy = PropertyStore.CopyChecked(values, nameof(SetGlobalVectorArray));
-        Record(() => Shader.SetGlobalVectorArray(name, copy));
+        Record(() => Shader.SetGlobalVectorArraySnapshot(name, copy));
     }
 
     private void RecordMatrices(string name, Matrix4x4[]? values)
@@ -50,7 +50,7 @@ public sealed partial class CommandBuffer
         ThrowIfReleased();
         WorldGraphics.CheckName(name, nameof(SetGlobalMatrixArray));
         var copy = PropertyStore.CopyChecked(values, nameof(SetGlobalMatrixArray));
-        Record(() => Shader.SetGlobalMatrixArray(name, copy));
+        Record(() => Shader.SetGlobalMatrixArraySnapshot(name, copy));
     }
 
     private void RecordMatrices(string name, List<Matrix4x4>? values)
@@ -58,7 +58,7 @@ public sealed partial class CommandBuffer
         ThrowIfReleased();
         WorldGraphics.CheckName(name, nameof(SetGlobalMatrixArray));
         var copy = PropertyStore.CopyChecked(values, nameof(SetGlobalMatrixArray));
-        Record(() => Shader.SetGlobalMatrixArray(name, copy));
+        Record(() => Shader.SetGlobalMatrixArraySnapshot(name, copy));
     }
 
     /// <summary>The name of a property id; a released buffer throws before an unknown id does.</summary>

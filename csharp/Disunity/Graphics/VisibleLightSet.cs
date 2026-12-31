@@ -1,4 +1,5 @@
 using Disunity.Hosting;
+using Disunity.Native;
 using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 
@@ -15,6 +16,10 @@ internal sealed class VisibleLightSet
     private const int PlaneCount = 6;
     private const int NearPlane = 4;
     private const int FarPlane = 5;
+
+    // Emptied after each collection, so they keep their capacity and hold no light.
+    [ThreadStatic] private static List<(Light Light, VisibleLight Data)>? _directional;
+    [ThreadStatic] private static List<(Light Light, VisibleLight Data)>? _others;
 
     private int[]? _indexMap;
 
@@ -55,29 +60,36 @@ internal sealed class VisibleLightSet
     public static VisibleLightSet Collect(in ScriptableCullingParameters parameters)
     {
         var planes = GeometryUtility.CalculateFrustumPlanes(parameters.cullingMatrix);
-        var directional = new List<(Light Light, VisibleLight Data)>();
-        var others = new List<(Light Light, VisibleLight Data)>();
-        foreach (var light in DisunityHost.NativeComponentsOf<Light>())
+        var directional = _directional ??= [];
+        var others = _others ??= [];
+        try
         {
-            if (!light || !light.isActiveAndEnabled || !LightsAnyLayerOf(light, parameters.cullingMask)) continue;
-            var type = light.type;
-            if (type == LightType.Directional) directional.Add((light, Describe(light, type, VisibleLightFlags.None)));
-            else if (TrySphere(planes, light, out var flags)) others.Add((light, Describe(light, type, flags)));
+            foreach (var light in DisunityHost.NativeComponentsOf<Light>())
+            {
+                if (!light) continue;
+                var settings = light.Read();
+                if (settings.enabled != 1 || !light.gameObject.activeInHierarchy || (settings.culling_mask & parameters.cullingMask) == 0) continue;
+                if ((LightType)settings.kind == LightType.Directional) directional.Add((light, Describe(light, settings, VisibleLightFlags.None)));
+                else if (TrySphere(planes, light.transform.position, settings.range, out var flags)) others.Add((light, Describe(light, settings, flags)));
+            }
+            var lights = GC.AllocateUninitializedArray<VisibleLight>(directional.Count + others.Count, pinned: true);
+            var owners = new Light[lights.Length];
+            for (var index = 0; index < lights.Length; index++)
+                (owners[index], lights[index]) = index < directional.Count ? directional[index] : others[index - directional.Count];
+            return new VisibleLightSet(lights, owners);
         }
-        var ordered = directional.Concat(others).ToArray();
-        var lights = GC.AllocateUninitializedArray<VisibleLight>(ordered.Length, pinned: true);
-        for (var index = 0; index < ordered.Length; index++) lights[index] = ordered[index].Data;
-        return new VisibleLightSet(lights, ordered.Select(entry => entry.Light).ToArray());
+        finally
+        {
+            directional.Clear();
+            others.Clear();
+        }
     }
-
-    private static bool LightsAnyLayerOf(Light light, uint cameraMask) => (unchecked((uint)light.cullingMask) & cameraMask) != 0;
 
     /// <summary>Whether the sphere at the light's position, with its range as radius, is outside none of the planes, and the
     /// near and far planes it crosses. The plane normals point into the frustum, so a negative distance beyond the radius is outside.</summary>
-    private static bool TrySphere(Plane[] planes, Light light, out VisibleLightFlags flags)
+    private static bool TrySphere(Plane[] planes, Vector3 center, float radius, out VisibleLightFlags flags)
     {
         flags = VisibleLightFlags.None;
-        var (center, radius) = (light.transform.position, light.range);
         for (var index = 0; index < PlaneCount; index++)
         {
             var distance = planes[index].GetDistanceToPoint(center);
@@ -89,14 +101,14 @@ internal sealed class VisibleLightSet
         return true;
     }
 
-    private static VisibleLight Describe(Light light, LightType type, VisibleLightFlags flags) => new()
+    private static VisibleLight Describe(Light light, in DisunityLight settings, VisibleLightFlags flags) => new()
     {
-        lightType = type,
-        finalColor = FinalColor(light),
+        lightType = (LightType)settings.kind,
+        finalColor = FinalColor(settings),
         screenRect = new Rect(0f, 0f, 1f, 1f),
         localToWorldMatrix = light.transform.localToWorldMatrix,
-        range = light.range,
-        spotAngle = light.spotAngle,
+        range = settings.range,
+        spotAngle = settings.spot_angle,
         light = light,
         flags = flags,
         occlusionMaskChannel = -1,
@@ -104,11 +116,11 @@ internal sealed class VisibleLightSet
 
     /// <summary>The light's color times its intensity, with the color converted to linear first when the project is in linear
     /// color space and lights use linear intensity. Alpha is the light's own.</summary>
-    private static Color FinalColor(Light light)
+    private static Color FinalColor(in DisunityLight settings)
     {
-        var color = light.color;
+        var color = new Color(settings.r, settings.g, settings.b, settings.a);
         if (QualitySettings.activeColorSpace == ColorSpace.Linear && GraphicsSettings.lightsUseLinearIntensity) color = color.linear;
-        var intensity = light.intensity;
+        var intensity = settings.intensity;
         return new Color(color.r * intensity, color.g * intensity, color.b * intensity, color.a);
     }
 }

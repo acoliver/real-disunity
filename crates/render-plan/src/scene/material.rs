@@ -315,6 +315,25 @@ impl SceneMaterial {
         })
     }
 
+    /// Maps the five stock texture handles while preserving all other material state.
+    ///
+    /// Additional texture features are not remapped by this method.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first error produced while mapping a stock texture handle.
+    pub fn try_map_stock_textures<E>(
+        mut self,
+        mut map: impl FnMut(TextureHandle) -> Result<TextureHandle, E>,
+    ) -> Result<Self, E> {
+        self.albedo = map(self.albedo)?;
+        self.normal = self.normal.map(&mut map).transpose()?;
+        self.roughness_metallic = self.roughness_metallic.map(&mut map).transpose()?;
+        self.ambient_occlusion = self.ambient_occlusion.map(&mut map).transpose()?;
+        self.self_illumination = self.self_illumination.map(&mut map).transpose()?;
+        Ok(self)
+    }
+
     /// Returns the mandatory albedo texture handle.
     #[must_use]
     pub const fn albedo(&self) -> TextureHandle {

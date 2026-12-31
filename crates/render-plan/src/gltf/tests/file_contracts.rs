@@ -28,12 +28,6 @@ fn custom_vertex_attribute_is_ignored_after_checking_its_accessor() {
 #[test]
 fn unsupported_content_returns_typed_errors() {
     let cases = [
-        (
-            "/accessors/0",
-            "sparse",
-            json!({"count":1,"indices":{"bufferView":0,"componentType":5121},"values":{"bufferView":0}}),
-            "sparse",
-        ),
         ("", "skins", json!([{"joints":[0]}]), "skins"),
         (
             "",
@@ -44,7 +38,7 @@ fn unsupported_content_returns_typed_errors() {
         (
             "/meshes/0/primitives/0",
             "targets",
-            json!([{"POSITION":0}]),
+            json!([{"POSITION":0,"TEXCOORD_0":0}]),
             "morph",
         ),
         ("/buffers/0", "uri", json!("buffer.bin"), "URI buffers"),
@@ -80,14 +74,17 @@ fn unsupported_content_returns_typed_errors() {
 }
 
 #[test]
-fn custom_morph_attributes_are_checked_even_when_morphing_is_unsupported() {
+fn custom_morph_attributes_are_checked_before_being_ignored() {
     for index in [0, 99] {
         let bytes = edit_glb(&triangle_glb(), |doc, _| {
+            doc["meshes"][0]["weights"] = json!([0.5]);
             doc["meshes"][0]["primitives"][0]["targets"] = json!([{"POSITION":0,"_CUSTOM":index}]);
         });
         let result = load_glb(&bytes, GltfOptions::default());
         if index == 0 {
-            assert_unsupported(result, "morph");
+            let asset = result.unwrap();
+            let vertices = asset.meshes()[0].primitives[0].mesh().lods()[0].vertices();
+            assert_eq!(vertices[1].position_millimeters, [1500, 0, 0]);
         } else {
             assert!(
                 matches!(result, Err(GltfError::Invalid(reason)) if reason.contains("_CUSTOM"))
@@ -269,7 +266,7 @@ fn unsupported_document_content_takes_precedence_over_damaged_png() {
         (
             "/meshes/0/primitives/0",
             "targets",
-            json!([{"POSITION":0}]),
+            json!([{"POSITION":0,"TEXCOORD_0":0}]),
             "morph targets",
         ),
         (
@@ -338,6 +335,33 @@ fn unsupported_document_content_takes_precedence_over_damaged_png() {
         let bytes = edit_glb(&source, |doc, _| doc[field] = value.clone());
         assert_unsupported(load_glb(&bytes, GltfOptions::default()), feature);
     }
+}
+
+#[test]
+fn sparse_replacement_can_share_the_base_view() {
+    let bytes = edit_glb(&triangle_glb(), |doc, bin| {
+        // The first byte selects vertex zero. Its replacement follows the base positions.
+        bin.extend([2_f32, 0., 0.].into_iter().flat_map(f32::to_le_bytes));
+        doc["buffers"][0]["byteLength"] = json!(bin.len());
+        doc["bufferViews"][0]["byteLength"] = json!(bin.len());
+        doc["accessors"][0]["sparse"] = json!({
+            "count": 1,
+            "indices": {"bufferView": 0, "componentType": 5121},
+            "values": {"bufferView": 0, "byteOffset": 36}
+        });
+        doc["accessors"][0]["max"] = json!([2, 1, 0]);
+    });
+    let asset = load_glb(&bytes, GltfOptions::default()).unwrap();
+    let primitive = &asset.meshes()[0].primitives[0];
+    assert_eq!(
+        primitive.mesh().lods()[0].vertices()[0].position_millimeters,
+        [2000, 0, 0]
+    );
+}
+
+#[test]
+fn sparse_structure_is_checked_before_damaged_png() {
+    let source = textured_quad("image/png", b"damaged PNG");
     let sparse = edit_glb(&source, |doc, _| {
         doc["accessors"][0]["sparse"] = json!({
             "count": 1,
@@ -345,9 +369,18 @@ fn unsupported_document_content_takes_precedence_over_damaged_png() {
             "values": {"bufferView": 0}
         });
     });
-    assert_unsupported(
+    assert!(matches!(
         load_glb(&sparse, GltfOptions::default()),
-        "sparse accessors",
+        Err(GltfError::Image { index: 0, .. })
+    ));
+    let invalid = edit_glb(&sparse, |doc, _| {
+        doc["accessors"][0]["sparse"]["count"] = json!(2);
+    });
+    // The first two u16 entries are both zero, so the indices repeat.
+    let err = load_glb(&invalid, GltfOptions::default()).unwrap_err();
+    assert!(
+        matches!(&err, GltfError::Invalid(reason) if reason.contains("sparse")),
+        "{err}"
     );
 }
 

@@ -205,6 +205,8 @@ fn assert_resize_peak(renderer: &mut Renderer, host: &mut crate::RetainedHost) {
     renderer.resize([16, 8]).unwrap();
     assert_eq!(renderer.presentation.scheduler.generation(), generation + 1);
     assert_eq!(retained_output_bytes(&census), output);
+    // The next frame grows the scene to the new surface, which replaces the generation again.
+    census.set_capacity(u64::MAX);
     host.input(crate::RetainedInput::Resized([16, 8]));
     assert!(renderer.render_retained(host).unwrap().is_some());
     renderer.drain().unwrap();

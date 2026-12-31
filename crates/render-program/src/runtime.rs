@@ -293,12 +293,7 @@ impl ProgramRuntime {
     /// plus reserved bytes, so admission sees reservations the census holds for planned work.
     fn census_bytes(&self) -> u64 {
         if self.viewer_counted {
-            let census = self.authority.census();
-            let Some(capacity) = census.capacity() else {
-                // The census sums in u128; more than u64 holds leaves no room at all.
-                return u64::try_from(census.snapshot().total()).unwrap_or(u64::MAX);
-            };
-            capacity.saturating_sub(census.free().unwrap_or(0))
+            u64::try_from(self.authority.census().held_bytes()).unwrap_or(u64::MAX)
         } else {
             0
         }

@@ -16,11 +16,19 @@ use worldrunner_world_simulation::graphics::{
 };
 
 /// What one walk of the sections named: stored assets and render textures, the latter not yet
-/// filtered to the ones that exist.
-#[derive(Clone, Default)]
+/// filtered to the ones that exist. The sets are shared with the frames that reuse the walk, which
+/// add their own names with [`add_name`].
+#[derive(Clone)]
 pub(super) struct SectionNames {
-    pub(super) stored: BTreeSet<u64>,
-    pub(super) targets: BTreeSet<RenderTextureId>,
+    pub(super) stored: Arc<BTreeSet<u64>>,
+    pub(super) targets: Arc<BTreeSet<RenderTextureId>>,
+}
+
+/// Adds `name` to a set that may be shared, which is copied only when it lacks the name.
+pub(super) fn add_name<T: Copy + Ord>(names: &mut Arc<BTreeSet<T>>, name: T) {
+    if !names.contains(&name) {
+        Arc::make_mut(names).insert(name);
+    }
 }
 
 /// The sections a walk read. Holding a clone keeps the section alive, so a freed address reused
@@ -84,7 +92,8 @@ impl SectionReferences {
 }
 
 fn walk(snapshot: &GraphicsSnapshot) -> SectionNames {
-    let mut names = SectionNames::default();
+    let mut stored = BTreeSet::new();
+    let mut targets = BTreeSet::new();
     for properties in snapshot
         .materials
         .values()
@@ -95,10 +104,10 @@ fn walk(snapshot: &GraphicsSnapshot) -> SectionNames {
         for (_, slot) in &properties.textures {
             match &slot.texture {
                 TextureRef::Asset(identity) => {
-                    names.stored.insert(*identity);
+                    stored.insert(*identity);
                 }
                 TextureRef::Render(id) => {
-                    names.targets.insert(*id);
+                    targets.insert(*id);
                 }
                 _ => {}
             }
@@ -107,7 +116,10 @@ fn walk(snapshot: &GraphicsSnapshot) -> SectionNames {
     if let Some(reflection) = &snapshot.environment.reflection
         && let TextureRef::Asset(identity) = reflection.source()
     {
-        names.stored.insert(*identity);
+        stored.insert(*identity);
     }
-    names
+    SectionNames {
+        stored: Arc::new(stored),
+        targets: Arc::new(targets),
+    }
 }

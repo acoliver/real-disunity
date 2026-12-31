@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use glam::{Quat, Vec3};
 use worldrunner_world_simulation::graphics::{
@@ -137,7 +138,7 @@ fn named_targets_include_global_material_and_draw_block_references_only() {
         .into()
     );
     assert!(!named.contains(&ids::render_texture(unreferenced)));
-    assert_eq!(stored, [11, 12, 13, 14, collision].into());
+    assert_eq!(*stored, [11, 12, 13, 14, collision].into());
 }
 
 fn temporary_desc() -> WorldRenderTexture {
@@ -266,6 +267,49 @@ fn frames_sharing_their_sections_walk_them_once_and_still_read_their_own_work() 
     assert!(after.stored.contains(&77), "work is read on every frame");
 }
 
+/// `frame` with a blit of the stored texture `identity` added to its work.
+fn with_blit_of(frame: &GraphicsSnapshot, identity: u64) -> GraphicsSnapshot {
+    let mut frame = frame.clone();
+    frame.work.make_mut().push(OffscreenWork::Blit {
+        source: TextureRef::Asset(identity),
+        target: TargetRef::CameraTarget,
+        material: None,
+        pass: 0,
+    });
+    frame
+}
+
+#[test]
+fn frames_that_name_no_other_stored_texture_share_one_set() {
+    let mut world = world();
+    material_with_texture(&mut world, "_Material", TextureRef::Asset(31));
+    let plain = snapshot(&mut world);
+    let mut sections = SectionReferences::default();
+
+    let first = walked(&mut sections, &plain);
+    let again = walked(&mut sections, &plain);
+    let known = walked(&mut sections, &with_blit_of(&plain, 31));
+
+    assert!(Arc::ptr_eq(&first.stored, &again.stored));
+    assert!(Arc::ptr_eq(&first.stored, &known.stored));
+}
+
+#[test]
+fn a_texture_only_one_frame_names_does_not_reach_the_next_frame() {
+    let mut world = world();
+    material_with_texture(&mut world, "_Material", TextureRef::Asset(31));
+    let plain = snapshot(&mut world);
+    let mut sections = SectionReferences::default();
+
+    let before = walked(&mut sections, &plain);
+    let blit = walked(&mut sections, &with_blit_of(&plain, 7));
+    let after = walked(&mut sections, &plain);
+
+    assert_eq!(*blit.stored, [7, 31].into());
+    assert_eq!(*after.stored, [31].into());
+    assert!(Arc::ptr_eq(&before.stored, &after.stored));
+}
+
 #[test]
 fn an_edited_material_is_walked_again_and_its_new_texture_is_named() {
     let mut world = world();
@@ -280,8 +324,8 @@ fn an_edited_material_is_walked_again_and_its_new_texture_is_named() {
     let after = walked(&mut sections, &second);
 
     assert_eq!(sections.walks(), 2);
-    assert_eq!(before.stored, [31].into());
-    assert_eq!(after.stored, [31, 32].into());
+    assert_eq!(*before.stored, [31].into());
+    assert_eq!(*after.stored, [31, 32].into());
 }
 
 #[test]
@@ -304,8 +348,8 @@ fn a_changed_renderer_block_is_walked_again_and_its_new_texture_is_named() {
     let after = walked(&mut sections, &second);
 
     assert_eq!(sections.walks(), 2);
-    assert_eq!(before.stored, [13, 14].into());
-    assert_eq!(after.stored, [14, 91].into());
+    assert_eq!(*before.stored, [13, 14].into());
+    assert_eq!(*after.stored, [14, 91].into());
     assert_eq!(after.targets, [ids::render_texture(slot)].into());
 }
 
@@ -348,8 +392,8 @@ fn a_changed_global_or_environment_is_walked_again() {
         [&first, &second, &second, &third].map(|snapshot| walked(&mut sections, snapshot).stored);
 
     assert_eq!(sections.walks(), 3, "the repeated second snapshot reused");
-    assert_eq!(named[0], [41].into());
-    assert_eq!(named[1], [42].into());
+    assert_eq!(*named[0], [41].into());
+    assert_eq!(*named[1], [42].into());
     assert_eq!(named[2], named[1]);
 }
 

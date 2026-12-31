@@ -49,6 +49,9 @@ pub fn plan_presentation(
         effects,
     )?;
     options.capture_pool.validate()?;
+    if let PresentationCapture::Recipe(recipe) = capture {
+        recipe.validate_effects(effects)?;
+    }
     let policy = super::PresentationPolicy {
         receiver_gradients: crate::presentation::receiver_reservation(options.shadows),
         recipes: !matches!(capture, PresentationCapture::Ordinary),

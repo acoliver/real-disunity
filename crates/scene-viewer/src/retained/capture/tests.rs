@@ -117,6 +117,8 @@ fn unavailable_execution_modes_are_rejected_without_consuming_request_ids() {
     assert_eq!(host.request_capture(0).unwrap(), 0);
 }
 
+mod recipe_pool;
+
 use super::*;
 use crate::{RetainedHost, RetainedInput, RetainedUpdate};
 

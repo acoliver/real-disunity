@@ -195,7 +195,7 @@ pub(crate) struct RenderReturns {
     replacements: VecDeque<(u64, SceneReplacementOutcome)>,
     light: super::light_diagnostics::LightDiagnosticsState,
     timing: super::timing::GpuTimings,
-    captures: VecDeque<capture::CaptureEvent>,
+    captures: VecDeque<capture::CaptureDelivery>,
     captures_waiting: usize,
     submitted_sample: Option<u64>,
     capture_pool: u64,
@@ -751,7 +751,7 @@ impl super::RetainedHost {
         let event = self
             .capture_events
             .pop_front()
-            .map(capture::CaptureEvent::into_event)
+            .map(capture::CaptureDelivery::into_event)
             .or_else(|| self.render.captures.take_event());
         self.capture_counts.undelivered -= usize::from(event.is_some());
         event

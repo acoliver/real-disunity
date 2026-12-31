@@ -215,10 +215,10 @@ fn failed_later_recording_preserves_the_last_successful_chunk_cache() {
         .submission()
         .begin(rig.context.device())
         .unwrap();
-    let mut encoded = None;
-    let observation = entry_observation::observe(|| encoded = Some(rig.encode(&mut encoder)));
+    let mut outcome = None;
+    let observation = entry_observation::observe(|| outcome = Some(rig.encode(&mut encoder)));
     assert_eq!(
-        encoded.unwrap().expect_err("later draw fails"),
+        outcome.unwrap().expect_err("later draw fails"),
         record_error()
     );
     assert_eq!(*entries.lock().unwrap(), [LATER_ENTRY]);

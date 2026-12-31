@@ -212,6 +212,44 @@ fn dds_channels(bytes: &[u8], declared: TextureColorSpace) -> Result<u32, SceneV
     }
 }
 
+/// Count only bytes the renderer can prepare as mip levels. The channel check
+/// also excludes formats supported for other uses but unavailable to terrain.
+pub(super) fn terrain_payload_bytes(texture: &SceneTexture) -> Result<u64, SceneValidationError> {
+    texture.validate()?;
+    channel_count(texture)?;
+    match texture.payload() {
+        SceneTexture::Texels { bytes, .. } => Ok(bytes.len() as u64),
+        SceneTexture::Encoded {
+            bytes, color_space, ..
+        } => {
+            // dds_channels has already checked the magic, DX10 code and color space.
+            let word = |offset: usize| {
+                u32::from_le_bytes(
+                    bytes[offset..offset + 4]
+                        .try_into()
+                        .expect("validated header"),
+                )
+            };
+            let (format, _) = super::SceneDdsFormat::from_dxgi(word(128))
+                .ok_or(invalid("terrain layered texture format"))?;
+            super::SceneDdsDescriptor {
+                format,
+                color_space: *color_space,
+                width: word(16),
+                height: word(12),
+                mips: word(28).max(1),
+                logical_bytes: bytes.len() as u64,
+            }
+            .payload_bytes()
+        }
+        SceneTexture::Released(super::SceneTextureDescriptor::Texels(texels)) => {
+            Ok(texels.logical_bytes)
+        }
+        SceneTexture::Released(super::SceneTextureDescriptor::Dds(dds)) => dds.payload_bytes(),
+        _ => Err(invalid("terrain layered texture format")),
+    }
+}
+
 fn invalid(part: &'static str) -> SceneValidationError {
     SceneValidationError::UnsupportedInput { part }
 }

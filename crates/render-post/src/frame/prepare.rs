@@ -80,6 +80,7 @@ pub struct PrepareContext<'a> {
     pub(super) prepared_written: Vec<ResourceRef>,
     /// The compute passes the frame records and the work staged for each.
     pub(super) compute: super::ComputeStaging,
+    pub(super) retained: Vec<wgpu::Buffer>,
     /// What each pass samples, at the pass's index in `passes`, from the frame's checked compile.
     pub(super) sampled: Vec<Vec<super::SampledRead>>,
     resources: Vec<(u64, Box<dyn Any + Send + Sync>)>,
@@ -104,6 +105,7 @@ impl<'a> PrepareContext<'a> {
             preparing: false,
             prepared_written: Vec::new(),
             compute: super::ComputeStaging::default(),
+            retained: Vec::new(),
             sampled: Vec::new(),
             resources: Vec::new(),
         })

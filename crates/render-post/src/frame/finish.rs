@@ -15,7 +15,7 @@ use super::{FrameError, PrepareContext, PreparedCompute, Staged, prepared};
 const COMPUTE_RUN: &str = "prepared compute";
 
 impl PrepareContext<'_> {
-    /// Publishes staged copies and dispatches only after all fallible preparations succeed.
+    /// Publishes staged copies and dispatches after preparations and prepared commands succeed.
     ///
     /// # Panics
     /// When the owner of staged prepared commands refuses to record them. Only the features'
@@ -26,16 +26,24 @@ impl PrepareContext<'_> {
             .unwrap_or_else(|error| panic!("{error}"))
     }
 
-    /// Publishes staged copies, dispatches and prepared commands, in staging order, only after
-    /// all fallible preparations succeed. Compute work staged one after another shares one
-    /// compute pass.
+    /// Records work staged since the previous point and returns buffers retained by both points.
+    /// Prepared commands are recorded after preparation and before commits; commit work is
+    /// recorded here. Compute work staged one after another shares one compute pass within each
+    /// recording point.
     ///
     /// # Errors
     /// [`FrameError::PreparedRefused`] when the owner of staged prepared commands refuses to
     /// record them; what was staged before them is recorded and the frame must be cancelled.
-    pub(crate) fn finish_preparation(self) -> Result<Vec<wgpu::Buffer>, FrameError> {
+    pub(crate) fn finish_preparation(mut self) -> Result<Vec<wgpu::Buffer>, FrameError> {
+        self.record_staged()?;
+        Ok(self.retained)
+    }
+
+    /// Records work staged since the previous point, retaining buffers until the frame submits.
+    /// Prepared commands may refuse only at the pre-commit recording point.
+    pub(crate) fn record_staged(&mut self) -> Result<(), FrameError> {
         let mut retained = Vec::with_capacity(self.staged.len());
-        let mut staged = self.staged.into_iter();
+        let mut staged = std::mem::take(&mut self.staged).into_iter();
         'runs: loop {
             // Declare the pass first so the current item and unvisited tail drop before it.
             let mut pass;
@@ -71,7 +79,8 @@ impl PrepareContext<'_> {
             }
             staged = rest;
         }
-        Ok(retained)
+        self.retained.extend(retained);
+        Ok(())
     }
 }
 

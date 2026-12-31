@@ -534,8 +534,8 @@ impl<F: StageFactory> PostChain<F> {
         }
     }
 
-    /// Prepares every feature of the frame and records what they staged for the frame's
-    /// preparation, returning what they staged for its compute passes.
+    /// Prepares every feature, records prepared work before commits and commit work afterward,
+    /// returning what they staged for the frame's compute passes.
     fn prepare_features(
         &mut self,
         device: &wgpu::Device,
@@ -584,6 +584,8 @@ impl<F: StageFactory> PostChain<F> {
             feature.built_mut()?.prepare(&mut context)?;
         }
         context.close_preparation(raster)?;
+        // Commits replace resident buffers, while their staged copies and uploads cannot refuse.
+        context.record_staged()?;
         for feature in borrowed.iter_mut() {
             feature.prepared.commit(&mut context);
         }

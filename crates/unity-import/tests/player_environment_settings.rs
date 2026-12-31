@@ -405,7 +405,7 @@ fn a_cubemap_reference_is_valid_only_in_the_texture_role() {
     assert_eq!(role["shader"], Json::Null);
     assert_eq!(role["textures"][0]["name"], "_Tex");
     assert_eq!(role["textures"][0].get("unsent"), None);
-    let cube_index = role["textures"][0]["texture"].as_u64().unwrap() as usize;
+    let cube_index = usize::try_from(role["textures"][0]["texture"].as_u64().unwrap()).unwrap();
     assert_eq!(assets[cube_index]["type"], "Cubemap");
     assert_eq!(assets[cube_index]["name"], "Dome");
     assert_eq!(
@@ -446,7 +446,7 @@ fn a_material_named_in_either_role_is_refused_and_not_planned() {
 fn a_shader_reference_is_unsent_only_in_the_texture_role() {
     let (role, assets, differences) =
         planned_role(ptr(0, 9), &[("_Tex", ptr(0, 9)), ("_Empty", ptr(0, 0))]);
-    let shader_index = role["shader"].as_u64().unwrap() as usize;
+    let shader_index = usize::try_from(role["shader"].as_u64().unwrap()).unwrap();
     assert_eq!(assets[shader_index]["type"], "Shader");
     assert_eq!(role["textures"][0]["name"], "_Tex");
     assert_eq!(role["textures"][0]["texture"], Json::Null);

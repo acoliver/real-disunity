@@ -424,18 +424,14 @@ fn cube_scene(preparing: bool) -> PreparedScene {
 fn assert_environment_cube_budget(preparing: bool) {
     let limits = wgpu::Limits::default();
     let mut source = cube_scene(preparing);
-    let resident = source
-        .resident_allocations()
-        .merged()
-        .gpu_bytes(&limits)
-        .unwrap();
+    // Upload admission includes material uniforms beside the resident descriptors.
+    let upload = source.upload_allocations().gpu_bytes(&limits).unwrap();
     let transient =
         worldrunner_render_scene::draw::source_environment::transient_allocations(source.scene())
             .unwrap()
             .gpu_bytes(&limits)
             .unwrap();
-    // The presentation reserves the resident inventory and preparation together.
-    let capacity = resident + transient;
+    let capacity = upload + transient;
     let expected_other = capacity - 21_844;
     let planned = planned_bytes(&source, &limits, None, 0);
     let census = MemoryCensus::new();

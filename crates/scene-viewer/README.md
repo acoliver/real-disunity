@@ -457,18 +457,18 @@ replacement peak must fit.
 `ViewerOptions::capture_pool` defaults to `CapturePoolPolicy::Fixed(256 * 1024 * 1024)`.
 Choose a positive fixed capacity or `CapturePoolPolicy::Derived { recipes,
 max_extent, headroom_bytes, granularity_bytes, cap_bytes }`. Supply a nonempty
-recipe set and a nonzero maximum physical surface extent. At host creation, the
-largest declared recipe's storage requirement at `max_extent` gets the same
-checked headroom, rounding and optional cap. Recipe
-storage includes staging, decoded products and accumulation storage. The initial
-frame samples and AO format determine the derived capacity.
+recipe set and a nonzero maximum physical surface extent. At startup the viewer
+sizes each declaration at `max_extent` using the initial frame samples and AO format.
+It counts staging, decoded products and accumulation storage even if the recipe's
+`max_bytes` would prevent a capture at that extent. It applies checked headroom,
+rounding and the optional cap to the largest storage requirement.
 
-The pool stays constant for the host's lifetime, including physical resize,
-effect reconfiguration and temporary supersampled raster extents. Replacement
-inventories count the same shared CPU descriptor once, while target allocations
-count every unretired generation. The pool reserves descriptor bytes without
-eagerly allocating its capacity. `RetainedFrameStatistics::capture_pool_bytes`
-reports that constant capacity.
+Physical resize, effect reconfiguration and temporary supersampling keep the
+pool capacity unchanged. Publishing a replacement scene installs its derived
+capacity. Replacement inventories count identical shared CPU storage once and
+include targets from every unretired generation. The pool reserves descriptor
+bytes without eagerly allocating its capacity. `RetainedFrameStatistics::capture_pool_bytes`
+reports the current capacity.
 
 Declarations size the pool. Any recipe can run if concurrent requests fit. The derived policy reserves
 whichever needs more storage: the current extent or `max_extent`. Admission checks `max_bytes` at the

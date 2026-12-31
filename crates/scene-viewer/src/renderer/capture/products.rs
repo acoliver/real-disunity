@@ -52,7 +52,7 @@ impl Native {
                 context.device(),
                 context.submission().census(),
                 FrameConfig::new(target.size, target.texture.format(), 1),
-                256 * 1024 * 1024,
+                crate::renderer::CAPTURE_READBACK_REQUEST_BYTES,
             )?,
             mapping: None,
             done: false,

@@ -249,6 +249,7 @@ fn capture_segment_records_do_not_evict_shared_chunk_geometry() {
     let mut rig = Rig::new(&scene, SIZE, |settings| {
         settings.game_passes = GamePasses::new().with(factory);
     });
+    rig.settle_terrain();
     let mut capture = fitted(&rig, &lit_scene(), SCENE_FORMAT);
     set_mode(&seen, Mode::Ordinary);
     rig.render().expect("ordinary render seeds chunk geometry");

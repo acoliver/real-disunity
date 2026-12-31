@@ -306,6 +306,7 @@ pub(super) fn rig_for_steps(frame_steps: Vec<Step>) -> (Rig, Shared) {
             steps: frame_steps,
         }));
     });
+    rig.settle_terrain();
     (rig, calls)
 }
 

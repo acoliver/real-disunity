@@ -16,8 +16,8 @@ impl SceneGpu {
         self.indirect_draws.store(supported);
     }
 
-    pub(crate) fn set_cascade_culling_for_test(enabled: bool) {
-        cull::set_enabled(enabled);
+    pub(crate) fn set_cascade_culling_for_test(&self, enabled: bool) {
+        self.cascade_culling.store(enabled);
     }
 
     pub(crate) fn cascade_cull_dispatches_for_test(&self, view: usize) -> usize {

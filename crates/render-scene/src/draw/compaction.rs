@@ -382,7 +382,7 @@ impl SceneGpu {
             return;
         }
         #[cfg(test)]
-        if !cull::enabled() {
+        if !self.cascade_culling.load() {
             return;
         }
         let compaction = &self.views[selection_reuse::view_index(Some(cascade))].compaction;
@@ -806,7 +806,7 @@ impl SceneGpu {
             .and_then(|indirect| indirect.culling.as_ref())
             .map(|culling| &*culling.output);
         #[cfg(test)]
-        let culled = culled.filter(|_| cull::enabled());
+        let culled = culled.filter(|_| self.cascade_culling.load());
         sink.instances(
             culled.unwrap_or(&buffers.current),
             buffers.previous.as_deref().map(|buffer| &**buffer),

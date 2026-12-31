@@ -43,7 +43,7 @@ pub(crate) struct SceneMetadata {
     pub(crate) receiver_backing: Option<receiver::ReceiverBacking>,
     pub passes: crate::ssao::passes::ScreenPasses,
     pub(crate) uniform: wgpu::Buffer,
-    _counted: Option<CensusEntry>,
+    counted: Option<CensusEntry>,
 }
 
 impl Geometry {
@@ -76,7 +76,7 @@ impl SceneMetadata {
             bytes,
         )?;
         let mut metadata = Self::new(device, size, crate::ssr::neutral_ao())?;
-        metadata._counted = Some(reservation.count(bytes)?);
+        metadata.counted = Some(reservation.count(bytes)?);
         Ok(metadata)
     }
 
@@ -150,8 +150,12 @@ impl SceneMetadata {
             receiver: None,
             receiver_backing: None,
             uniform,
-            _counted: None,
+            counted: None,
         })
+    }
+
+    pub(crate) fn census_entry(&self) -> Option<CensusEntry> {
+        self.counted.clone()
     }
 
     pub(crate) fn geometry_for_depth(&self, depth: crate::renderer::depth::DepthMode) -> Geometry {

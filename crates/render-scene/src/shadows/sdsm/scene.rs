@@ -17,7 +17,7 @@ use worldrunner_render_post::AttachmentView;
 pub(crate) struct SceneDepthFitting {
     settings: SdsmSettings,
     metadata: Option<crate::scene_metadata::SceneMetadata>,
-    retired_metadata: Vec<crate::scene_metadata::SceneMetadata>,
+    bound_charge: Option<worldrunner_render_gpu::census::CensusEntry>,
     fitting: Option<DepthFitting>,
     pending: Vec<PendingReduction>,
     current: Option<AdoptedFit>,
@@ -569,7 +569,7 @@ impl SceneDepthFitting {
         Ok(Self {
             settings,
             metadata: None,
-            retired_metadata: Vec::new(),
+            bound_charge: None,
             fitting: None,
             pending: Vec::new(),
             current: None,
@@ -610,14 +610,11 @@ impl SceneDepthFitting {
                 .as_ref()
                 .is_none_or(|source| source.size != size)
         {
-            let replacement = crate::scene_metadata::SceneMetadata::counted_fallback(
+            self.metadata = Some(crate::scene_metadata::SceneMetadata::counted_fallback(
                 context.device(),
                 context.submission().census(),
                 size,
-            )?;
-            if let Some(previous) = self.metadata.replace(replacement) {
-                self.retired_metadata.push(previous);
-            }
+            )?);
         }
         Ok(scheduler
             .ssao
@@ -658,7 +655,7 @@ impl SceneDepthFitting {
                 },
             )?);
         }
-        self.retired_metadata.clear();
+        self.bound_charge = metadata.census_entry();
         Ok(metadata)
     }
 }

@@ -258,3 +258,81 @@ fn cycle_error_reports_only_the_component_of_the_smallest_cyclic_pass() {
     let error = GraphError::Cycle(vec![game(A, "cycle"), game(B, "cycle")]);
     assert_refused(&stock(), &features, &error);
 }
+
+#[test]
+fn unordered_stock_and_game_writers_of_a_gbuffer_target_are_refused() {
+    let game_pass = pass(id(A, "gbuffer")).writing(&[ALBEDO]);
+    let error = GraphError::NoOrder {
+        first: GBUFFER,
+        second: game(A, "gbuffer"),
+    };
+    assert_refused(&stock_with_deferred_gbuffer(), &[vec![game_pass]], &error);
+}
+
+#[test]
+fn an_existing_edge_orders_stock_and_game_writers_of_a_gbuffer_target() {
+    let game_pass = prefix_pass(id(A, "gbuffer"))
+        .writing(&[ALBEDO])
+        .over_stock_gbuffer();
+    let chain = [PREPASS, GBUFFER, game(A, "gbuffer"), PYRAMID];
+    assert_order(&stock_with_deferred_gbuffer(), &[vec![game_pass]], &chain);
+}
+
+#[test]
+fn over_orders_same_state_frame_colour_and_depth_writers() {
+    let first = pass(id(A, "colour"))
+        .at(FrameState::OverSnapshots)
+        .writing(&[COLOR]);
+    let second = pass(id(B, "depth"))
+        .at(FrameState::OverSnapshots)
+        .writing(&[DEPTH])
+        .drawn_over(&[A]);
+    assert_order(
+        &stock(),
+        &[vec![first], vec![second]],
+        &[
+            DEPTH_SNAPSHOT,
+            game(A, "colour"),
+            game(B, "depth"),
+            STOCK_WATER,
+        ],
+    );
+}
+
+#[test]
+fn over_must_be_met_for_each_resource_written_by_the_named_feature() {
+    let early = pass(id(A, "early"))
+        .at(FrameState::UnderOpaque)
+        .writing(&[X]);
+    let late = pass(id(A, "late"))
+        .at(FrameState::Final)
+        .writing(&[OWN]);
+    let reader = pass(id(B, "reader"))
+        .at(FrameState::OverSnapshots)
+        .writing(&[X, OWN])
+        .drawn_over(&[A]);
+    let error = GraphError::OrderNotMet {
+        pass: id(B, "reader"),
+        feature: A,
+    };
+    assert_refused(&stock(), &[vec![early, late], vec![reader]], &error);
+}
+
+#[test]
+fn a_stock_node_with_a_game_slot_returns_a_typed_graph_error() {
+    let entry = PassEntry::new(PassSlot::Game(id(A, "bad stock")));
+    let stock = [StockNode {
+        entry,
+        pre_alpha_reflections: false,
+        reads: Vec::new(),
+        writes: Vec::new(),
+    }];
+    let input = GraphInput {
+        stock: &stock,
+        game: &[],
+        color: None,
+        depth: None,
+        kept: &[],
+    };
+    assert_eq!(order(&input), Err(GraphError::InvalidStockSlot(entry)));
+}

@@ -541,6 +541,23 @@ fn graph_refusal_preserves_the_pass_list() {
 }
 
 #[test]
+fn duplicate_game_pass_ids_with_different_occurrences_are_refused_unchanged() {
+    let duplicate = id("duplicate", "pass", 0);
+    let mut passes = vec![
+        PassDeclaration::nth(PassSlot::Game(duplicate), 1),
+        state_pass(duplicate, FrameState::Final),
+    ];
+    let before = passes.clone();
+    assert_eq!(
+        forward_order(&mut passes, &[], &[], None),
+        Err(FrameError::DuplicatePass(PassEntry::new(PassSlot::Game(
+            duplicate
+        ))))
+    );
+    assert_eq!(passes, before);
+}
+
+#[test]
 fn read_only_depth_is_a_dependency_on_the_depth_writer() {
     let resource = ResourceRef::new("depth");
     let mut prepass = PassDeclaration::new(PassSlot::DepthNormalPrepass);

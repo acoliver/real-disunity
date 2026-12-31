@@ -333,6 +333,22 @@ fn a_compute_pass_and_a_render_pass_cannot_share_an_id() {
 }
 
 #[test]
+fn compute_read_hazards_include_frame_and_snapshot_reads_without_mutation() {
+    let resource = chain().mip(0, 0);
+    let spec = GameComputeSpec::new(compute_id("hazard", 0))
+        .at(FrameState::OverSnapshots)
+        .writing_mips([resource])
+        .sampling_frame([resource]);
+    assert_eq!(refusal(&spec), FrameError::AttachmentHazard(resource));
+}
+
+#[test]
+fn invalid_maximum_mip_read_is_kept_for_view_validation_without_overflow() {
+    let invalid = ResourceRef { mip: u32::MAX, ..chain().layer(0) };
+    assert_eq!(targets().subresource_reads(&[invalid], &[]), [invalid]);
+}
+
+#[test]
 fn a_compute_pass_may_read_the_snapshots_its_factory_declared_and_no_others() {
     let reads = GameComputeSpec::new(game_id("snapshot compute", 0))
         .at(FrameState::OverSnapshots)

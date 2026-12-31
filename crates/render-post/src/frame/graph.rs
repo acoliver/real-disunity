@@ -112,6 +112,7 @@ pub enum GraphError {
     Cycle(Vec<GraphPass>),
     MissingState(GamePassId),
     StateInPrefix(GamePassId),
+    InvalidStockSlot(PassEntry),
     OrderNotMet {
         pass: GamePassId,
         feature: GameFeatureId,
@@ -137,6 +138,7 @@ impl fmt::Display for GraphError {
             Self::Cycle(passes) => write!(formatter, "cycle among {passes:?}"),
             Self::MissingState(pass) => write!(formatter, "{pass} has no required state"),
             Self::StateInPrefix(pass) => write!(formatter, "prefix pass {pass} declares a state"),
+            Self::InvalidStockSlot(entry) => write!(formatter, "stock node has game slot {entry}"),
             Self::OrderNotMet { pass, feature } => {
                 write!(formatter, "{pass} does not follow feature {}", feature.0)
             }

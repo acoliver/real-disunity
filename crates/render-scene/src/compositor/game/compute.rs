@@ -172,18 +172,19 @@ impl GameTargets {
             writes.push(StorageWrite::new(resource, view.format(), view.size()));
             added.push(view);
         }
-        let mut reads = self.subresource_reads(&spec.reads, &spec.mip_reads);
-        for &read in &reads {
-            if spec.writes.contains(&read) {
-                return Err(FrameError::AttachmentHazard(read));
-            }
+        let target_reads = self.subresource_reads(&spec.reads, &spec.mip_reads);
+        let mut reads = target_reads.clone();
+        reads.extend(spec.frame_reads.iter().copied());
+        reads.extend(spec.snapshots.resources());
+        if let Some(read) = reads.iter().find(|read| spec.writes.contains(read)) {
+            return Err(FrameError::AttachmentHazard(*read));
+        }
+        for read in target_reads {
             added.push(self.view(read)?);
         }
         self.check_snapshot_reads(spec.entry(), spec.snapshots)?;
         views.extend_checked(added)?;
         let mut declaration = PassDeclaration::compute_pass(PassSlot::Game(spec.id), 0, writes);
-        reads.extend(spec.frame_reads.iter().copied());
-        reads.extend(spec.snapshots.resources());
         declaration.game = Some(worldrunner_render_post::GameOrder {
             prefix: false,
             over_stock_gbuffer: false,

@@ -29,7 +29,7 @@
 //! Resource dependencies can move game passes within their declared windows. The graph preserves
 //! listed order for a feature's touching passes and uses its topological tie-break otherwise.
 use crate::compositor::pass_plan::OpaqueRouting;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use worldrunner_render_post::AttachmentView;
 use worldrunner_render_post::{
     FeatureDeclaration, FrameError, GameNode, GraphError, GraphInput, GraphPass, PassDeclaration,
@@ -68,6 +68,7 @@ pub(crate) fn forward_order(
     views: &[AttachmentView],
     early: Option<&FeatureDeclaration>,
 ) -> Result<(), FrameError> {
+    reject_duplicate_game_ids(passes)?;
     let early = early_entries(early);
     if !passes
         .iter()
@@ -101,6 +102,20 @@ pub(crate) fn forward_order(
         PassSlot::Game(id) => rank[&GraphPass::Game(id)],
         _ => rank[&GraphPass::Stock(pass.entry())],
     });
+    Ok(())
+}
+
+fn reject_duplicate_game_ids(passes: &[PassDeclaration]) -> Result<(), FrameError> {
+    let mut ids = HashSet::new();
+    for pass in passes {
+        if let PassSlot::Game(id) = pass.slot
+            && !ids.insert(id)
+        {
+            return Err(FrameError::DuplicatePass(PassEntry::new(PassSlot::Game(
+                id,
+            ))));
+        }
+    }
     Ok(())
 }
 

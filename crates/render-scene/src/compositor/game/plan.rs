@@ -238,7 +238,8 @@ impl GameTargets {
     /// Without stock mesh alpha, the selected Opaque entry may have a nonzero occurrence.
     ///
     /// Passes of one feature retain their listed order when they share a resource. `.over`
-    /// places a pass after another feature's passes. Reads and writes order the remaining passes.
+    /// orders this pass after named-feature passes only when they share a resource or relevant
+    /// dependency. Reads and writes order the remaining passes.
     /// A pass that writes the frame's colour or depth outside the prefix must declare a state.
     ///
     /// The walk also refuses a pass whose colour outputs differ in size or sample count:
@@ -384,13 +385,13 @@ impl GameTargets {
         let mut reads = Vec::new();
         let mut seen = HashSet::new();
         for resource in layers {
-            let expanded = match self.mips(resource.name) {
-                Some(count) if resource.mip < count => 0..count,
-                // Leave invalid reads for the view check to refuse by resource.
-                _ => resource.mip..resource.mip + 1,
+            let (first, last) = match self.mips(resource.name) {
+                Some(count) if resource.mip < count => (0, count - 1),
+                // Leave invalid reads intact for the view check to refuse by resource.
+                _ => (resource.mip, resource.mip),
             };
             reads.extend(
-                expanded
+                (first..=last)
                     .map(|mip| ResourceRef { mip, ..*resource })
                     .filter(|&read| seen.insert(read)),
             );

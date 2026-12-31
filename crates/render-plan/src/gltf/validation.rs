@@ -124,6 +124,9 @@ fn validate_meshes(root: &Root, limit: usize) -> Result<(), GltfError> {
     let mut positions = Budget::new("accessors", limit).capacity(root.accessors.len())?;
     positions.resize(root.accessors.len(), false);
     for (mesh_index, mesh) in root.meshes.iter().enumerate() {
+        if let Some(weights) = &mesh.weights {
+            validate_weights(mesh, weights)?;
+        }
         for (index, primitive) in mesh.primitives.iter().enumerate() {
             let path = || {
                 Path::new()
@@ -135,16 +138,19 @@ fn validate_meshes(root: &Root, limit: usize) -> Result<(), GltfError> {
             // The upstream primitive hook clones POSITION bounds on every reference.
             check(root, &primitive.mode, || path().field("mode"))?;
             validate_primitive_features(primitive)?;
+            let targets = primitive.targets.as_deref().unwrap_or_default();
+            if targets.len() != target_count(mesh) {
+                return Err(GltfError::invalid("inconsistent morph target counts"));
+            }
+            for target in targets {
+                if let Some(accessor) = &target.positions {
+                    check_position(root, &mut positions, accessor.value())?;
+                }
+            }
             for (semantic, accessor) in &primitive.attributes {
                 check(root, semantic, || path().field("attributes"))?;
                 if *semantic == Checked::Valid(Semantic::Positions) {
-                    let index = accessor.value();
-                    let invalid = || GltfError::invalid("invalid POSITION accessor reference");
-                    let checked = positions.get_mut(index).ok_or_else(invalid)?;
-                    if !*checked {
-                        validate_bounds(root.accessors.get(index).ok_or_else(invalid)?, index)?;
-                        *checked = true;
-                    }
+                    check_position(root, &mut positions, accessor.value())?;
                 }
             }
             if !primitive
@@ -155,19 +161,54 @@ fn validate_meshes(root: &Root, limit: usize) -> Result<(), GltfError> {
             }
         }
     }
+    for node in &root.nodes {
+        if let Some(weights) = &node.weights {
+            let mesh = node
+                .mesh
+                .as_ref()
+                .and_then(|index| root.meshes.get(index.value()))
+                .ok_or_else(|| GltfError::invalid("node weights require a mesh"))?;
+            validate_weights(mesh, weights)?;
+        }
+    }
+    Ok(())
+}
+
+fn target_count(mesh: &gltf::json::Mesh) -> usize {
+    mesh.primitives
+        .first()
+        .and_then(|primitive| primitive.targets.as_ref())
+        .map_or(0, Vec::len)
+}
+
+fn validate_weights(mesh: &gltf::json::Mesh, weights: &[f32]) -> Result<(), GltfError> {
+    if weights.is_empty()
+        || weights.len() != target_count(mesh)
+        || weights.iter().any(|w| !w.is_finite())
+    {
+        return Err(GltfError::invalid(
+            "expected one finite weight per morph target",
+        ));
+    }
+    Ok(())
+}
+
+fn check_position(root: &Root, positions: &mut [bool], index: usize) -> Result<(), GltfError> {
+    let invalid = || GltfError::invalid("invalid POSITION accessor reference");
+    let checked = positions.get_mut(index).ok_or_else(invalid)?;
+    if !*checked {
+        validate_bounds(root.accessors.get(index).ok_or_else(invalid)?, index)?;
+        *checked = true;
+    }
     Ok(())
 }
 
 fn validate_primitive_features(primitive: &Primitive) -> Result<(), GltfError> {
-    if primitive.mode != Checked::Valid(Mode::Triangles) {
+    if !matches!(
+        primitive.mode,
+        Checked::Valid(Mode::Triangles | Mode::TriangleStrip | Mode::TriangleFan)
+    ) {
         return Err(GltfError::unsupported("non-triangle primitive mode"));
-    }
-    if primitive
-        .targets
-        .as_ref()
-        .is_some_and(|targets| !targets.is_empty())
-    {
-        return Err(GltfError::unsupported("morph targets"));
     }
     if primitive.attributes.keys().any(|semantic| {
         matches!(

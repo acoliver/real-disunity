@@ -145,15 +145,11 @@ impl RetainedHost {
                 self.initial_scene = Some(bundle.scene);
                 let candidate = candidate?;
                 self.options = candidate.options;
-                let options = self.options.clone();
                 self.capture_pool = candidate.capture_pool;
-                let render = self.lent();
-                render.capture_pool = candidate.capture_pool;
-                render
-                    .captures
-                    .resolve_frame(&options, candidate.capture_pool)?;
+                self.lent().capture_pool = candidate.capture_pool;
             }
-            return Ok(());
+            // Concrete hosts already checked features against each request's generation.
+            return self.reserve_initial_captures(context.surface_extent);
         }
         let supplier = self
             .initial_content
@@ -168,6 +164,7 @@ impl RetainedHost {
         self.lent().capture_pool = candidate.capture_pool;
         self.capture_pool = candidate.capture_pool;
         self.validate_initial_captures()?;
+        self.reserve_initial_captures(context.surface_extent)?;
         self.size = context.surface_extent;
         self.input_state.surface_extent = Some(context.surface_extent);
         self.initial_scene = Some(scene.clone());

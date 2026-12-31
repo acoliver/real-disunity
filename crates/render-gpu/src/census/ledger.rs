@@ -75,14 +75,20 @@ impl MemoryCensus {
         self.free_with_reserved(*reserved)
     }
 
+    /// Live and reserved bytes, including storage above capacity or held before it is known.
+    pub fn held_bytes(&self) -> u128 {
+        let reserved = self.reserved_bytes();
+        self.held_with_reserved(*reserved)
+    }
+
+    fn held_with_reserved(&self, reserved: u128) -> u128 {
+        // Take the locks in the same order as a reservation transfer: reserved, then live.
+        let live = self.live_totals();
+        reserved.saturating_add(live.total())
+    }
+
     fn free_with_reserved(&self, reserved: u128) -> Option<u64> {
-        // Admission needs only the class totals. Avoid cloning and sorting the owners under lock.
-        let live: u128 = self
-            .counters
-            .iter()
-            .map(|c| u128::from(c.load(Ordering::Relaxed)))
-            .sum();
-        let held = live.saturating_add(reserved);
+        let held = self.held_with_reserved(reserved);
         self.capacity()
             .map(|capacity| u64::try_from(u128::from(capacity).saturating_sub(held)).unwrap_or(0))
     }

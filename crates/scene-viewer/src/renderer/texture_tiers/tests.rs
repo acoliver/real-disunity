@@ -134,6 +134,61 @@ fn a_reservation_lowers_the_chosen_tier() {
 }
 
 #[test]
+fn unknown_capacity_keeps_the_authored_chain_and_counts_live_reserved_and_planned_bytes() {
+    let census = MemoryCensus::new();
+    let _live = census.track_owned(ResourceClass::Mesh, "live", 1_000);
+    let reservation = census
+        .reserve(ResourceClass::ShadowMap, "reserved", 2_000)
+        .unwrap();
+    let mut source = prepared(&[0]);
+    let planned = planned_bytes(&source, &wgpu::Limits::default(), None, 3_000);
+    let fixed = source.texture_bytes_where(|handle| handle != TextureHandle::from_raw(0));
+
+    let choice = tiers()
+        .apply_to_census(&mut source, &census, planned)
+        .unwrap();
+
+    assert_eq!(choice.dropped_levels, 0);
+    assert_eq!(choice.kept_bytes, choice.authored_bytes);
+    assert_eq!(choice.other_bytes, 1_000 + 2_000 + fixed + planned);
+    drop(reservation);
+    let released = tiers()
+        .apply_to_census(&mut source, &census, planned)
+        .unwrap();
+    assert_eq!(released.other_bytes, 1_000 + fixed + planned);
+}
+
+#[test]
+fn reducing_capacity_below_held_bytes_refuses_until_the_live_hold_is_released() {
+    let census = MemoryCensus::new();
+    let mut source = prepared(&[0]);
+    let planned = planned_bytes(&source, &wgpu::Limits::default(), None, 0);
+    let fixed = source.texture_bytes_where(|handle| handle != TextureHandle::from_raw(0));
+    let capacity = planned + fixed + 2_000;
+    census.set_capacity(capacity + 1);
+    let held = census.track_owned(ResourceClass::Mesh, "held", capacity);
+    let _reservation = census
+        .reserve(ResourceClass::ShadowMap, "reserved", 1)
+        .unwrap();
+    census.set_capacity(capacity);
+
+    let refused = tiers()
+        .apply_to_census(&mut source, &census, planned)
+        .unwrap();
+    assert!(!refused.fits);
+    assert_eq!(census.free(), Some(0));
+    assert_eq!(refused.other_bytes, capacity + 1 + planned + fixed);
+
+    drop(held);
+    let choice = tiers()
+        .apply_to_census(&mut prepared(&[0]), &census, planned)
+        .unwrap();
+    assert!(choice.fits);
+    assert_eq!(choice.other_bytes, 1 + planned + fixed);
+    assert_eq!(choice.dropped_levels, 2);
+}
+
+#[test]
 fn cross_class_resident_total_above_u64_max_cannot_fit_a_texture_tier() {
     let census = MemoryCensus::new();
     let _texture = census.track_owned(ResourceClass::Texture, "held", u64::MAX);
@@ -302,6 +357,90 @@ fn frame_statistics_follow_the_committed_texture_generation() {
     assert_eq!(choice.kept_bytes, 4);
     assert_eq!(choice.saved_bytes(), 0);
     run.shutdown().unwrap();
+}
+
+fn cube_scene(preparing: bool) -> PreparedScene {
+    use worldrunner_render_plan::{SceneResources, SceneSpecularCube, SceneSpecularPreparation};
+
+    let base = prepared(&[]);
+    let source =
+        SceneSpecularCube::rgba16_float(4, 3, vec![0; (16 + 4 + 1) * 8 * 6].into()).unwrap();
+    let cube = if preparing {
+        source
+            .with_preparation(SceneSpecularPreparation {
+                convention: worldrunner_render_plan::SceneSpecularConvention::default(),
+                cube_size: 4,
+                mip_count: 3,
+                samples: 8,
+                source_lod_tail: 1,
+            })
+            .unwrap()
+    } else {
+        source
+    };
+    let mut textures = base.scene().resources().textures().to_vec();
+    textures.push(SceneTexture::SpecularCube(cube));
+    let resources =
+        SceneResources::new(textures, base.scene().resources().materials().to_vec()).unwrap();
+    let scene = base
+        .scene()
+        .with_resources(
+            resources,
+            base.scene().geometry().clone(),
+            base.scene().effects().cloned(),
+        )
+        .unwrap()
+        .with_reducible_textures(vec![TextureHandle::from_raw(0)])
+        .unwrap();
+    PreparedScene::new(&scene).unwrap()
+}
+
+fn assert_environment_cube_budget(preparing: bool) {
+    let limits = wgpu::Limits::default();
+    let mut source = cube_scene(preparing);
+    let resident = source
+        .resident_allocations()
+        .merged()
+        .gpu_bytes(&limits)
+        .unwrap();
+    let transient =
+        worldrunner_render_scene::draw::source_environment::transient_allocations(source.scene())
+            .unwrap()
+            .gpu_bytes(&limits)
+            .unwrap();
+    // The presentation reserves the resident inventory and preparation together.
+    let capacity = resident + transient;
+    let expected_other = capacity - 21_844;
+    let planned = planned_bytes(&source, &limits, None, 0);
+    let census = MemoryCensus::new();
+    census.set_capacity(capacity);
+    let exact = tiers()
+        .apply_to_census(&mut source, &census, planned)
+        .unwrap();
+    census.set_capacity(capacity - 1);
+    let short = tiers()
+        .apply_to_census(&mut cube_scene(preparing), &census, planned)
+        .unwrap();
+    assert_eq!(
+        (exact.other_bytes, exact.dropped_levels),
+        (expected_other, 0)
+    );
+    assert_eq!(
+        (short.other_bytes, short.dropped_levels),
+        (expected_other, 1)
+    );
+    assert!(exact.fits && short.fits);
+    assert_eq!((exact.kept_bytes, short.kept_bytes), (21_844, 5_460));
+}
+
+#[test]
+fn prefiltered_specular_cube_counts_its_six_face_output_once_for_tiering() {
+    assert_environment_cube_budget(false);
+}
+
+#[test]
+fn runtime_filtered_specular_cube_counts_gpu_preparation_without_cpu_staging() {
+    assert_environment_cube_budget(true);
 }
 
 /// Leave every terrain texture fixed. Only the extra 64 by 64 chain may lose levels.

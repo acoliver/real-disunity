@@ -398,3 +398,55 @@ fn compressed_colorization_validates_consumed_components() {
         }
     }
 }
+
+#[test]
+fn packed_source_counts_descriptors_and_only_referenced_mips() {
+    let terrain = terrain(
+        SceneTerrainAppearance {
+            layered: Some(layer()),
+            ..SceneTerrainAppearance::NEUTRAL
+        },
+        2,
+    );
+    let mut source = source();
+    source.colorization = Some(TerrainColorization {
+        texture: TextureHandle::from_raw(3),
+        channels: TerrainColorizationChannels::Grayscale,
+        origin_millimeters: [0; 2],
+        extent_millimeters: [1000; 2],
+    });
+    let mut textures = explicit_textures();
+    let SceneTexture::Encoded { bytes, .. } = compressed_colorization(80) else {
+        unreachable!()
+    };
+    let mut bytes = bytes.to_vec();
+    bytes[28..32].copy_from_slice(&3_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 16 + 7]); // Two more BC4 levels, then unused container bytes.
+    textures.push(
+        SceneTexture::Encoded {
+            encoding: TextureEncoding::DdsContainer,
+            color_space: TextureColorSpace::Linear,
+            bytes: bytes.into(),
+        }
+        .with_sampler(TextureSampler::default()),
+    );
+    textures.push(compressed_colorization(77));
+    let layout = source
+        .packed_layout(terrain.surfaces(), textures.iter())
+        .unwrap();
+    assert_eq!(layout.total_bytes(), 64 + 128 + 4 + 5 * 16 + 9 + 24);
+    assert!(matches!(
+        source.packed_layout(terrain.surfaces(), textures[..3].iter()),
+        Err(SceneValidationError::HandleOutOfRange { handle: 3, .. })
+    ));
+}
+
+#[test]
+fn packed_source_rejects_alignment_and_total_overflow() {
+    assert_eq!(TerrainLayeredLayout::buffer_bytes(u64::MAX), None);
+    assert_eq!(
+        TerrainLayeredLayout::buffer_bytes(u64::MAX - 3),
+        Some(u64::MAX - 3)
+    );
+    assert!(TerrainLayeredLayout::new(1, 9, 3, u64::MAX).is_none());
+}

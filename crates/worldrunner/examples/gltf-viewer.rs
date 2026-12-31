@@ -39,16 +39,23 @@ const MAX_PLACEMENTS: usize = 100_000;
 fn parse_args(
     mut args: impl Iterator<Item = OsString>,
 ) -> Result<(OsString, OsString, Option<usize>), Error> {
-    let input = args
-        .next()
-        .ok_or("usage: gltf-viewer <file.glb> <capture.png>")?;
-    let output = args
-        .next()
-        .ok_or("usage: gltf-viewer <file.glb> <capture.png>")?;
+    let usage = "usage: gltf-viewer <file.glb> <capture.png> [variant-index]";
+    let input = args.next().ok_or(usage)?;
+    let output = args.next().ok_or(usage)?;
+    let Some(arg) = args.next() else {
+        return Ok((input, output, None));
+    };
     if args.next().is_some() {
-        return Err("usage: gltf-viewer <file.glb> <capture.png>".into());
+        return Err(usage.into());
     }
-    Ok((input, output, None))
+    let digits = arg
+        .to_str()
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .ok_or("variant index must contain only decimal digits")?;
+    let index = digits
+        .parse::<usize>()
+        .map_err(|_| "variant index is too large")?;
+    Ok((input, output, Some(index)))
 }
 
 fn main() -> Result<(), Error> {
@@ -86,6 +93,7 @@ impl Placement {
         &mut self,
         asset: &mut GltfAssetParts,
         placements: &[(usize, Mat4)],
+        variant: Option<usize>,
     ) -> Result<Vec<Vec<PrimitiveHandles>>, Error> {
         let mut used = vec![false; asset.meshes.len()];
         for &(index, _) in placements {
@@ -97,7 +105,12 @@ impl Placement {
             let mut primitives = Vec::new();
             if used {
                 for primitive in mesh.primitives {
-                    primitives.push(self.convert_primitive(asset, primitive, &mut reported)?);
+                    primitives.push(self.convert_primitive(
+                        asset,
+                        primitive,
+                        variant,
+                        &mut reported,
+                    )?);
                 }
             }
             handles.push(primitives);
@@ -109,9 +122,10 @@ impl Placement {
         &mut self,
         asset: &GltfAssetParts,
         primitive: GltfPrimitive,
+        variant: Option<usize>,
         reported: &mut HashSet<(Option<usize>, String)>,
     ) -> Result<PrimitiveHandles, Error> {
-        let index = primitive.material;
+        let index = primitive.material_for_variant(variant);
         let material = match index {
             Some(i) => &asset.materials[i],
             None => asset
@@ -185,8 +199,17 @@ fn prepare(parts: GltfAssetParts) -> Result<(RenderScene, SceneView), Error> {
 
 fn prepare_variant(
     mut parts: GltfAssetParts,
-    _variant: Option<usize>,
+    variant: Option<usize>,
 ) -> Result<(RenderScene, SceneView), Error> {
+    if let Some(index) = variant {
+        let count = parts.variants().len();
+        if index >= count {
+            return Err(format!(
+                "GLB variant index {index} is out of range; the asset defines {count} variants"
+            )
+            .into());
+        }
+    }
     let instances = scene_placements(&parts)?;
     let count = placement_count(
         instances
@@ -196,7 +219,7 @@ fn prepare_variant(
     )?;
     let view = frame_asset(&parts, &instances)?;
     let mut placement = Placement::default();
-    let handles = placement.convert_meshes(&mut parts, &instances)?;
+    let handles = placement.convert_meshes(&mut parts, &instances, variant)?;
     let resources = stock_resources(SceneResources::new(parts.textures, placement.materials)?)?;
     let mut objects = Vec::new();
     objects.try_reserve_exact(count)?;

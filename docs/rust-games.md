@@ -378,8 +378,19 @@ fn inspect(path: &std::path::Path) -> Result<(), worldrunner::gltf::GltfError> {
 - Static morph targets apply `POSITION`, `NORMAL` and `TANGENT` deltas at load time. Node weights replace mesh defaults, which otherwise start at zero. Nodes with the same source mesh and weights share a pose. Use the mesh index from the node or placement iterator for stock conversion. The original mesh index selects the default pose.
 - Draco, KTX2, meshopt, skins, animations, other morph target semantics, points, lines, multiple buffers and URI resources return `GltfError::Unsupported`. Optional Draco, meshopt and Basis Universal remain unsupported even with fallbacks. Differential JPEG is also unsupported. Missing or malformed mesh, buffer, or image data returns a typed load error.
 
-Use the [headless viewer example](../crates/worldrunner/examples/gltf-viewer.rs) to see how to submit meshes and material handles to the stock renderer: `cargo run -p worldrunner --no-default-features --features gltf,scene --example gltf-viewer -- asset.glb capture.png`. The viewer frames and renders the default scene, the first scene if no default is declared, or all nodes if the asset has no scenes.
-Before allocating scene objects, the viewer releases decoded textures that the selected scene's stock materials do not use. These include textures used only by other scenes or by effects lost during conversion. Repeated placements share mesh and texture storage. Different morph poses keep distinct geometry, and colour and linear data uses of the same image keep separate mip chains. Loading still validates and charges all images against the texture budget.
+Use the [headless viewer example](../crates/worldrunner/examples/gltf-viewer.rs) to see how to submit meshes and material handles to the stock renderer. With no variant argument, the viewer keeps each primitive's base material:
+
+```sh
+cargo run -p worldrunner --no-default-features --features gltf,scene --example gltf-viewer -- asset.glb capture.png
+```
+
+To select a material variant, append its zero-based decimal index in the GLB's `KHR_materials_variants` table. The viewer rejects an invalid index or a missing table before requesting a GPU device. Each primitive without a matching entry keeps its base material, including the implicit default. To select the first variant:
+
+```sh
+cargo run -p worldrunner --no-default-features --features gltf,scene --example gltf-viewer -- asset.glb capture.png 0
+```
+
+The viewer frames and renders the default scene, the first scene if no default is declared, or all nodes if the asset has no scenes. Before allocating scene objects, it releases decoded textures that the selected scene's resolved stock materials do not use. These include textures used only by other scenes or by effects lost during conversion. Repeated placements share mesh and texture storage. Different morph poses keep distinct geometry, and colour and linear data uses of the same image keep separate mip chains. Loading still validates and charges all images against the texture budget.
 For `EXT_mesh_gpu_instancing`, the viewer places each copy on the CPU and frames their combined bounds. It converts each shared mesh once. A mesh with three primitives placed twice counts as six of the viewer's 100,000 primitive placements. The loader separately limits instanced copies across all nodes with `GltfLimits::max_mesh_instances` (100,000 by default).
 
 ## Next steps

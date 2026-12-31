@@ -321,7 +321,7 @@ impl RetainedHost {
     /// A full queue returns `ViewerError::BackPressure` without changing scene state.
     /// CPU texture, geometry and terrain preparation run off-thread. GPU allocation and upload still
     /// run on the event thread at an admitted frame boundary. They wait for the GPU only when a
-    /// resource edit exceeds the presentation budget while replaced storage is still in use.
+    /// resource edit needs room held by replaced storage that is still in use.
     pub fn with_preparation_limit(
         scene: RenderScene,
         options: ViewerOptions,

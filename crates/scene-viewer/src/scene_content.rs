@@ -104,11 +104,6 @@ pub(crate) fn validate(scene: &RenderScene, options: &ViewerOptions) -> Result<(
 
 fn validate_presentation(options: &ViewerOptions) -> Result<(), ViewerError> {
     options.capture_pool.validate()?;
-    if options.presentation_cap_bytes == Some(0) {
-        return Err(ViewerError::InvalidOptions(
-            "presentation cap must be positive when set",
-        ));
-    }
     if options.desired_maximum_frame_latency == 0 {
         return Err(ViewerError::InvalidOptions(
             "desired maximum frame latency must be positive",

@@ -200,7 +200,6 @@ fn options() -> ViewerOptions {
     ViewerOptions {
         activity_reason: ActivityReason::default(),
         capture_pool: CapturePoolPolicy::default(),
-        presentation_cap_bytes: None,
         camera_convention: ViewConvention::RIGHT_HANDED,
         ssr: None,
         title: "My game".into(),
@@ -273,8 +272,7 @@ The viewer example in `crates/worldrunner/examples/scene-viewer.rs` builds a sce
 
 `viewer.apply(RetainedUpdate::Settings(...))` queues a settings change.
 The viewer checks the memory needed to keep the current scene while preparing its replacement.
-If that peak exceeds the presentation cap or the free device memory, the last published scene stays available.
-`ViewerOptions::presentation_cap_bytes` sets the cap; `None` means 1 GiB.
+If that peak exceeds the free device memory, the last published scene stays available.
 Your driver receives `RetainedEvent::SettingsRefused` with the refused generation and the memory refusal.
 The viewer skips that submission. `WindowlessRetained::frame` returns `Ok(false)` and the next frame can run another update.
 Base your next edit on that scene and resubmit any changes that depended on the refused settings.

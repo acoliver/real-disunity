@@ -67,33 +67,38 @@ fn rendering(factory: &Arc<Factory>) -> GameRendering {
 }
 
 fn setup(factory: &Arc<Factory>) -> (RetainedHost, Renderer) {
-    setup_capped(factory, None)
+    setup_with_pool(
+        factory,
+        crate::CapturePoolPolicy::Derived {
+            recipes: vec![
+                RetainedCaptureRecipe::new(
+                    1,
+                    1,
+                    CaptureJitter::None,
+                    false,
+                    vec![CaptureOutput::AmbientOcclusion],
+                    4 * 1024 * 1024,
+                )
+                .unwrap(),
+            ],
+            max_extent: [80, 72],
+            headroom_bytes: 512 * 1024,
+            granularity_bytes: 1,
+            cap_bytes: None,
+        },
+    )
 }
 
-fn setup_capped(factory: &Arc<Factory>, cap: Option<u64>) -> (RetainedHost, Renderer) {
+fn setup_with_pool(
+    factory: &Arc<Factory>,
+    capture_pool: crate::CapturePoolPolicy,
+) -> (RetainedHost, Renderer) {
     let mut host = RetainedHost::new(
         source(),
         crate::ViewerOptions {
             size: [64, 64],
-            presentation_cap_bytes: cap,
             game: rendering(factory),
-            capture_pool: crate::CapturePoolPolicy::Derived {
-                recipes: vec![
-                    RetainedCaptureRecipe::new(
-                        1,
-                        1,
-                        CaptureJitter::None,
-                        false,
-                        vec![CaptureOutput::AmbientOcclusion],
-                        4 * 1024 * 1024,
-                    )
-                    .unwrap(),
-                ],
-                max_extent: [80, 72],
-                headroom_bytes: 512 * 1024,
-                granularity_bytes: 1,
-                cap_bytes: None,
-            },
+            capture_pool,
             ..crate::tests::options()
         },
     )
@@ -387,40 +392,68 @@ fn factory_refusal_keeps_old_frame() {
 }
 
 #[test]
-fn a_scene_replacement_keeps_the_configured_cap() {
-    const CAP: u64 = 512 * 1024 * 1024;
+fn replacement_admission_uses_device_census_when_host_capture_pool_exceeds_default_cap() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    const HOST_POOL: u64 = GIB + 512 * 1024 * 1024;
+    const RETRY_HEADROOM: u64 = 8 * 1024 * 1024;
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
-    let factory = Arc::new(Factory::default());
-    let (mut host, mut renderer) = setup_capped(&factory, Some(CAP));
-    let generation = replace(&mut host, &factory);
+    let old_factory = Arc::new(Factory::default());
+    let new_factory = Arc::new(Factory::default());
+    let (mut host, mut renderer) =
+        setup_with_pool(&old_factory, crate::CapturePoolPolicy::Fixed(HOST_POOL));
+    assert_eq!(host.capture_pool_bytes(), HOST_POOL);
+    assert_eq!(renderer.capture_pool_bytes(), HOST_POOL);
+    assert!(host.capture_pool_bytes() > GIB);
+
+    let census = renderer.context.submission().census().clone();
+    let live = u64::try_from(census.snapshot().total()).unwrap();
+    census.set_capacity(live);
+    let refused_generation = replace(&mut host, &new_factory);
+    let refused = outcome(&mut host, &mut renderer);
+    assert!(
+        matches!(
+            &refused,
+            RetainedEvent::SceneReplacement {
+                generation,
+                outcome: crate::SceneReplacementOutcome::Rejected { reason },
+            } if *generation == refused_generation
+                && reason.contains("device memory are free")
+                && !reason.contains("budget is")
+        ),
+        "expected a device-census refusal, got {refused:?}"
+    );
+    assert_eq!(host.ready_generation(), 0);
+    assert_eq!(host.capture_pool_bytes(), HOST_POOL);
+    assert_eq!(renderer.capture_pool_bytes(), HOST_POOL);
+    // Drawing the old scene also needs room for frame-local allocations.
+    census.set_capacity(live + RETRY_HEADROOM);
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
+    let accepted_generation = replace(&mut host, &new_factory);
+    assert!(accepted_generation > refused_generation);
     assert_eq!(
         outcome(&mut host, &mut renderer),
         RetainedEvent::SceneReplacement {
-            generation,
+            generation: accepted_generation,
             outcome: crate::SceneReplacementOutcome::Published,
         }
     );
-    assert_eq!(renderer.presentation.scheduler.budget().0, CAP);
+    assert_eq!(host.ready_generation(), accepted_generation);
+    assert_eq!(host.capture_pool_bytes(), HOST_POOL);
+    assert_eq!(renderer.capture_pool_bytes(), HOST_POOL);
+    assert!(HOST_POOL > live + RETRY_HEADROOM);
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
 }
 
 #[test]
-fn a_scene_replacement_over_the_cap_keeps_the_old_scene() {
+fn a_scene_replacement_over_census_capacity_keeps_the_old_scene() {
+    const RETRY_HEADROOM: u64 = 8 * 1024 * 1024;
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let factory = Arc::new(Factory::default());
-    let held = {
-        let (_host, renderer) = setup(&factory);
-        renderer
-            .presentation
-            .scheduler
-            .resident_bytes(&renderer.context.device().limits())
-            .unwrap()
-    };
-    let (mut host, mut renderer) = setup_capped(&factory, Some(held + 1));
-    renderer
-        .context
-        .submission()
-        .census()
-        .set_capacity(u64::MAX);
+    let (mut host, mut renderer) = setup(&factory);
+    let census = renderer.context.submission().census().clone();
+    let live = u64::try_from(census.snapshot().total()).unwrap();
+    census.set_capacity(live);
+
     let rejected = replace(&mut host, &factory);
     let event = outcome(&mut host, &mut renderer);
     assert!(
@@ -429,10 +462,13 @@ fn a_scene_replacement_over_the_cap_keeps_the_old_scene() {
             RetainedEvent::SceneReplacement {
                 generation,
                 outcome: crate::SceneReplacementOutcome::Rejected { reason },
-            } if *generation == rejected && reason.contains(&format!("budget is {}", held + 1))
+            } if *generation == rejected
+                && reason.contains("device memory are free")
+                && !reason.contains("budget is")
         ),
         "{event:?}"
     );
     assert_eq!(host.ready_generation(), 0);
+    census.set_capacity(live + RETRY_HEADROOM);
     assert!(renderer.render_retained(&mut host).unwrap().is_some());
 }

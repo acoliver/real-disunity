@@ -12,16 +12,27 @@ mod test_support;
 /// Assumed device-local memory for adapters whose usable size is unknown.
 const ASSUMED_DEVICE_LOCAL_BYTES: u64 = 8 << 30;
 
-/// Sets the census device-local size from the selected adapter or the documented unknown-size assumption.
-pub(crate) fn configure_memory_census(
+/// Sets the census from the adapter's usable memory. A zero or unknown size defaults to 8 GiB.
+pub fn configure_memory_census(
     identity: &AdapterIdentity,
     census: &worldrunner_render_gpu::census::MemoryCensus,
 ) {
-    census.set_device_local(
-        identity
-            .gpu_usable_memory()
-            .unwrap_or(ASSUMED_DEVICE_LOCAL_BYTES),
-    );
+    census.set_device_local(adapter_device_local_bytes(identity));
+}
+
+/// Capacity used to request a device, before its submission authority exists.
+#[must_use]
+pub fn memory_census_capacity(identity: &AdapterIdentity) -> Option<u64> {
+    worldrunner_render_gpu::census::MemoryCensus::capacity_for_device_local(
+        adapter_device_local_bytes(identity),
+    )
+}
+
+fn adapter_device_local_bytes(identity: &AdapterIdentity) -> u64 {
+    identity
+        .gpu_usable_memory()
+        .filter(|bytes| *bytes > 0)
+        .unwrap_or(ASSUMED_DEVICE_LOCAL_BYTES)
 }
 
 /// The scene device request against an adapter offering `available` limits: the one place that
@@ -94,6 +105,7 @@ pub enum DeviceError {
 #[derive(Debug)]
 pub struct GpuContext {
     adapter: Adapter,
+    adapter_identity: AdapterIdentity,
     device: Device,
     submission: worldrunner_render_gpu::submission::SubmissionAuthority,
     unavailable_optional_limits: Vec<String>,
@@ -160,6 +172,19 @@ impl GpuContext {
         adapter: Adapter,
         request: &DeviceRequest,
     ) -> Result<Self, DeviceError> {
+        let identity = AdapterIdentity::from(adapter.get_info());
+        Self::from_adapter_with_identity(adapter, request, identity).await
+    }
+
+    /// Acquires a device while retaining the identity previously read from this adapter.
+    ///
+    /// # Errors
+    /// Returns [`DeviceError`] under the same conditions as [`Self::from_adapter`].
+    pub async fn from_adapter_with_identity(
+        adapter: Adapter,
+        request: &DeviceRequest,
+        adapter_identity: AdapterIdentity,
+    ) -> Result<Self, DeviceError> {
         let required_features = request.features
             | if request.timing == worldrunner_render_post::TimingMode::Required {
                 request.timing.features()
@@ -186,16 +211,14 @@ impl GpuContext {
         let submission =
             worldrunner_render_gpu::submission::SubmissionAuthority::new(queue.clone());
         submission.set_indirect_draw_support(negotiated.downlevel_flags, device.features());
-        configure_memory_census(
-            &AdapterIdentity::from(adapter.get_info()),
-            submission.census(),
-        );
+        configure_memory_census(&adapter_identity, submission.census());
         let report_loss = submission.device_loss_reporter();
         device.set_device_lost_callback(move |reason, message| {
             report_loss(format!("{reason:?}: {message}"));
         });
         Ok(Self {
             adapter,
+            adapter_identity,
             device,
             submission,
             unavailable_optional_limits: negotiated.unavailable_optional_limits,
@@ -222,7 +245,7 @@ impl GpuContext {
 
     /// Identity of the adapter used by this device.
     pub fn adapter_identity(&self) -> AdapterIdentity {
-        self.adapter.get_info().into()
+        self.adapter_identity.clone()
     }
 
     /// Returns the adapter, the only source of truth about format support.

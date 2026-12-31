@@ -589,3 +589,64 @@ fn intact_reflections_supply_both_stock_confidence_banks() {
         ],
     );
 }
+
+fn mixed_resolution_options() -> crate::ViewerOptions {
+    crate::ViewerOptions {
+        size: [64, 64],
+        frame_profile: crate::FrameProfile::HdrUpscaled {
+            samples: 1,
+            tone_map: crate::ToneMap::Reinhard,
+            scale: worldrunner_render_plan::post::RenderScale::new(500_000).unwrap(),
+            upscale: worldrunner_render_plan::post::UpscaleSettings {
+                mode: worldrunner_render_plan::post::UpscaleMode::Easu,
+                sharpness: None,
+            },
+        },
+        capture_pool: crate::CapturePoolPolicy::Fixed(1_000_000),
+        ..crate::tests::options()
+    }
+}
+
+// Both rows are already aligned: 64 RGBA8 texels and 32 RGBA16Float texels.
+const MIXED_BYTES: u64 = 64 * 64 * 12 + 32 * 32 * 40;
+const ACCUMULATED_BYTES: u64 = 64 * 64 * (12 + 40 + 2 * 48 + 4);
+
+fn check_mixed_budget(temporal_samples: u32, limit: u64, required: u64) {
+    let options = mixed_resolution_options();
+    let mut host = crate::RetainedHost::new(crate::tests::scene(false), options.clone()).unwrap();
+    let recipe = RetainedCaptureRecipe::new(
+        1,
+        temporal_samples,
+        CaptureJitter::None,
+        false,
+        vec![CaptureOutput::Srgb8, CaptureOutput::LinearHdr],
+        limit,
+    )
+    .unwrap();
+    let planned = planner_result(&options, host.scene().effects().unwrap(), &recipe);
+    let admitted = host.request_capture_recipe(0, recipe);
+    if limit < required {
+        let error = crate::CaptureRequestError::RecipeBudget { required, limit };
+        assert_eq!((planned, admitted), (Err(error), Err(error)));
+        assert_eq!(host.request_capture(0), Ok(0));
+    } else {
+        assert_eq!((planned, admitted), (Ok(()), Ok(0)));
+        assert_eq!(host.request_capture(0), Ok(1));
+    }
+}
+
+#[test]
+fn ordinary_mixed_resolution_recipe_fits_its_exact_product_budget() {
+    check_mixed_budget(1, MIXED_BYTES, MIXED_BYTES);
+}
+
+#[test]
+fn ordinary_mixed_resolution_recipe_rejects_one_byte_below_and_preserves_id() {
+    check_mixed_budget(1, MIXED_BYTES - 1, MIXED_BYTES);
+}
+
+#[test]
+fn accumulated_mixed_resolution_recipe_keeps_full_extent_storage_charges() {
+    check_mixed_budget(2, ACCUMULATED_BYTES - 1, ACCUMULATED_BYTES);
+    check_mixed_budget(2, ACCUMULATED_BYTES, ACCUMULATED_BYTES);
+}

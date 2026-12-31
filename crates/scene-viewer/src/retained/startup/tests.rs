@@ -110,3 +110,88 @@ fn supplier_sees_the_monitor_before_the_first_frame() {
     assert_eq!(*seen.lock().unwrap(), Some(Some(display)));
     assert_eq!(host.size(), display.physical_size);
 }
+
+fn srgb_recipe(max_bytes: u64) -> crate::RetainedCaptureRecipe {
+    crate::RetainedCaptureRecipe::new(
+        1,
+        1,
+        crate::CaptureJitter::None,
+        false,
+        vec![crate::CaptureOutput::Srgb8],
+        max_bytes,
+    )
+    .unwrap()
+}
+
+fn synthetic_content() -> SceneContent {
+    SceneContent {
+        camera: crate::tests::START_CAMERA,
+        game: crate::GameRendering::default(),
+        scene: crate::tests::scene(false),
+        settings: None,
+    }
+}
+
+fn resolve_startup(host: &mut RetainedHost, surface_extent: [u32; 2]) -> Result<(), ViewerError> {
+    host.resolve_initial_content(crate::InitialContext {
+        adapter: &identity(),
+        surface_extent,
+        display: None,
+        presentable_backends: None,
+    })
+}
+
+#[test]
+fn supplier_startup_rejects_recipe_over_its_limit_at_physical_extent() {
+    let mut options = crate::tests::options();
+    options.size = [32, 32];
+    let mut host =
+        RetainedHost::with_initial_content(options, |_| Ok(synthetic_content())).unwrap();
+    host.request_capture_recipe(0, srgb_recipe(20_480)).unwrap();
+
+    let result = resolve_startup(&mut host, [64, 64]);
+    assert!(
+        matches!(
+            &result,
+            Err(crate::ViewerError::Capture(
+                crate::CaptureRequestError::RecipeBudget {
+                    required: 49_152,
+                    limit: 20_480,
+                }
+            ))
+        ),
+        "unexpected startup result: {result:?}"
+    );
+}
+
+#[test]
+fn supplier_startup_accepts_exact_fit_at_smaller_physical_extent() {
+    let mut options = crate::tests::options();
+    options.size = [64, 64];
+    let mut host =
+        RetainedHost::with_initial_content(options, |_| Ok(synthetic_content())).unwrap();
+    host.request_capture_recipe(0, srgb_recipe(20_480)).unwrap();
+
+    resolve_startup(&mut host, [32, 32]).unwrap();
+    assert_eq!(host.size(), [32, 32]);
+}
+
+#[test]
+fn concrete_startup_reserves_prestart_recipe_at_physical_extent() {
+    let mut options = crate::tests::options();
+    options.size = [32, 32];
+    options.capture_pool = crate::CapturePoolPolicy::Fixed(98_303);
+    let mut host = RetainedHost::new(crate::tests::scene(false), options).unwrap();
+    host.request_capture_recipe(0, srgb_recipe(98_303)).unwrap();
+
+    resolve_startup(&mut host, [64, 64]).unwrap();
+    let _ = host.input(crate::RetainedInput::Resized([64, 64]));
+    assert_eq!(host.size(), [64, 64]);
+    assert_eq!(
+        host.request_capture_recipe(0, srgb_recipe(98_303)),
+        Err(crate::CaptureRequestError::RecipeBudget {
+            required: 98_304,
+            limit: 98_303,
+        })
+    );
+}

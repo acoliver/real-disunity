@@ -239,6 +239,11 @@ arithmetic and voice order are unchanged, even when buses and rules exist.
 Routed voices multiply their interpolated, voice-scaled samples by bus gain and
 ducking gain before the creation-order sum. Master gain/mute and clipping follow.
 
+Without ducking rules the mixer sums each voice as it samples it. Bus gain and
+mute still apply. With rules, the mixer stages one frame of voice samples so a
+source can duck a target created earlier in the same mix. Removing the last rule
+restores the configured bus gain on the next frame.
+
 `replace_ducking_rules(Vec<DuckingRule>)` validates and replaces the entire set
 atomically. Failed validation leaves the running set and envelopes unchanged.
 A successful replacement resets envelopes; an empty set disables ducking. There

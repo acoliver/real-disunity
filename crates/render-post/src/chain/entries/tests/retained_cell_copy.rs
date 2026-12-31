@@ -37,7 +37,11 @@ fn info(texture: &Texture, cell: ResourceRef) -> wgpu::TexelCopyTextureInfo<'_> 
     wgpu::TexelCopyTextureInfo {
         texture,
         mip_level: cell.mip,
-        origin: wgpu::Origin3d { x: 0, y: 0, z: cell.layer },
+        origin: wgpu::Origin3d {
+            x: 0,
+            y: 0,
+            z: cell.layer,
+        },
         aspect: wgpu::TextureAspect::All,
     }
 }
@@ -46,7 +50,11 @@ fn array(device: &Device, cell: ResourceRef) -> Texture {
     let side = 2 << cell.mip;
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some(cell.name),
-        size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 3 },
+        size: wgpu::Extent3d {
+            width: side,
+            height: side,
+            depth_or_array_layers: 3,
+        },
         mip_level_count: cell.mip + 2,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -76,7 +84,10 @@ impl Cells {
             }
         }
         queue.submit([]);
-        Self { source, destination }
+        Self {
+            source,
+            destination,
+        }
     }
 
     fn plan(&self, views: &mut PlanningViews<'_>, mode: Mode) {
@@ -111,7 +122,10 @@ impl Cells {
                 info(texture, cell),
                 wgpu::TexelCopyBufferInfo {
                     buffer: &staging,
-                    layout: wgpu::TexelCopyBufferLayout { offset, ..Default::default() },
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset,
+                        ..Default::default()
+                    },
                 },
                 BLOCK,
             );
@@ -140,11 +154,18 @@ impl PreparedCommands for EarlierUpload {
         Ok(())
     }
 
-    fn record(&self, encoder: &mut wgpu::CommandEncoder, label: &str) -> Result<(), PreparedRefusal> {
+    fn record(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        label: &str,
+    ) -> Result<(), PreparedRefusal> {
         self.recordings.fetch_add(1, Ordering::SeqCst);
         encoder.push_debug_group(label);
         encoder.copy_buffer_to_texture(
-            wgpu::TexelCopyBufferInfo { buffer: &self.input, layout: Default::default() },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &self.input,
+                layout: Default::default(),
+            },
             info(&self.target, SOURCE),
             BLOCK,
         );
@@ -164,7 +185,10 @@ fn stage_source(
     };
     context.record_prepared(
         "earlier source upload",
-        PreparedAccess { reads: &[], writes: &[SOURCE] },
+        PreparedAccess {
+            reads: &[],
+            writes: &[SOURCE],
+        },
         Box::new(upload),
     )?;
     assert!(context.prepared_contains(SOURCE));
@@ -272,7 +296,11 @@ fn encode(
 
 fn exercise(mode: Mode, expected: Result<(), FrameError>) {
     let (device, queue) = compressed_device();
-    assert!(device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC));
+    assert!(
+        device
+            .features()
+            .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
+    );
     let cells = Cells::submitted(&device, &queue, mode);
     cells.check(&device, &queue, 13);
     let authority = crate::test_authority(&queue);

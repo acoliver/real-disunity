@@ -155,13 +155,15 @@ pub use terrain_channels::{TerrainLayerChannel, TerrainLayerChannelMap, TerrainL
 #[cfg(test)]
 mod terrain_layered_tests;
 pub use terrain_layered::{
-    TerrainColorization, TerrainColorizationChannels, TerrainLayer, TerrainLayeredSource,
-    TerrainSplatFilter, TerrainTypeGrid,
+    TerrainColorization, TerrainColorizationChannels, TerrainLayer, TerrainLayeredLayout,
+    TerrainLayeredSource, TerrainSplatFilter, TerrainTypeGrid,
 };
 mod terrain_page_policy;
 pub use terrain_page_policy::TerrainPagePolicy;
 mod terrain_pages;
-pub use terrain_pages::{TerrainPageSettings, TerrainPageSettingsError, TerrainPageSettingsParts};
+pub use terrain_pages::{
+    TerrainPageLayout, TerrainPageSettings, TerrainPageSettingsError, TerrainPageSettingsParts,
+};
 #[cfg(test)]
 mod terrain_pages_tests;
 pub use effects::{

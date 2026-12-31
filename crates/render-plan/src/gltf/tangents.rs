@@ -43,11 +43,20 @@ impl Frame {
 
 struct Group {
     frame: Frame,
-    sum: DVec3,
+    // Only groups built from UV derivatives participate in sign selection.
+    sum: Option<DVec3>,
     next: Option<u32>,
     /// Triangle index, in the input, that first contributed
     /// this frame. Names the triangle when the quantized frame fails.
     triangle: usize,
+}
+
+impl Group {
+    fn direction(&self) -> Vec3 {
+        self.sum
+            .and_then(DVec3::try_normalize)
+            .map_or(self.frame.direction, DVec3::as_vec3)
+    }
 }
 
 struct Groups {
@@ -61,11 +70,11 @@ impl Groups {
         &mut self,
         source: u32,
         frame: Frame,
-        area: f64,
+        area: Option<f64>,
         triangle: usize,
         budget: &mut Budget,
     ) -> Result<u32, GltfError> {
-        let weighted = frame.direction.as_dvec3() * area;
+        let weighted = area.map(|weight| frame.direction.as_dvec3() * weight);
         let mut current = source;
         loop {
             let slot = self
@@ -82,7 +91,9 @@ impl Groups {
                 return Ok(current);
             };
             if group.frame.compatible(&frame) {
-                group.sum += weighted;
+                if let (Some(sum), Some(delta)) = (&mut group.sum, weighted) {
+                    *sum += delta;
+                }
                 return Ok(current);
             }
             if let Some(next) = group.next {
@@ -108,6 +119,51 @@ impl Groups {
             triangle,
         }));
         Ok(next)
+    }
+
+    // A corner can have several valid groups of either sign. Give it one
+    // vote per sign and keep the smallest final direction for each sign.
+    fn choices(&self, source: u32) -> [Option<u32>; 2] {
+        let mut choices: [Option<(u32, [f32; 3])>; 2] = [None; 2];
+        let mut cursor = Some(source);
+        while let Some(index) = cursor {
+            let Some(group) = &self.frames[index as usize] else {
+                break;
+            };
+            cursor = group.next;
+            if group.sum.is_none() {
+                continue;
+            }
+            let best = &mut choices[usize::from(group.frame.negative)];
+            let direction = group.direction().to_array();
+            if best.is_none_or(|(_, prior)| direction < prior) {
+                *best = Some((index, direction));
+            }
+        }
+        choices.map(|choice| choice.map(|(index, _)| index))
+    }
+
+    fn resolve_collapsed(
+        &mut self,
+        tri: &mut [u32; 3],
+        triangle: usize,
+        normals: &Normals<'_>,
+        vertices: &mut Budget,
+    ) -> Result<(), GltfError> {
+        let choices = tri.map(|source| self.choices(source));
+        let votes = |sign: usize| choices.iter().filter(|pair| pair[sign].is_some()).count();
+        let negative = votes(1) > votes(0);
+        for (index, pair) in tri.iter_mut().zip(choices) {
+            if let Some(selected) = pair[usize::from(negative)] {
+                *index = selected;
+            } else {
+                let normal = normals.direction(*index as usize);
+                let mut fallback = Frame::at(normal, DVec3::ZERO, DVec3::ZERO);
+                fallback.negative = negative;
+                *index = self.vertex(*index, fallback, None, triangle, vertices)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -183,62 +239,58 @@ pub(super) fn generate(
     vertices: &mut Budget,
     index_budget: &Budget,
 ) -> Result<Tangents, GltfError> {
-    let Inputs {
-        positions,
-        normals,
-        uv,
-        transform,
-        scope,
-        space,
-    } = inputs;
-    let count = positions.len();
-    let linear = transform.linear();
-    if normals.len() != count || uv.len() != count || !linear.is_finite() {
+    let count = inputs.positions.len();
+    let linear = inputs.transform.linear();
+    if inputs.normals.len() != count || inputs.uv.len() != count || !linear.is_finite() {
         return Err(GltfError::invalid("invalid tangent inputs"));
     }
-    let linear = (!transform.is_singular()).then_some(linear);
     let mut groups = Groups {
         frames: vertices.collect(count, std::iter::repeat_with(|| None).take(count))?,
         splits: Vec::new(),
     };
-    // Use source vertex triples to fix both seam assignment and summation order.
     let (triangles, remainder) = indices.as_chunks_mut::<3>();
     if !remainder.is_empty() {
         return Err(GltfError::invalid("incomplete tangent triangle"));
     }
-    let mut order = index_budget.collect(
-        triangles.len(),
-        triangles
-            .iter_mut()
-            .enumerate()
-            .map(|(i, tri)| (*tri, i, tri)),
-    )?;
-    order.sort_unstable_by_key(|&(key, i, _)| (key, i));
-    for (key, triangle, tri) in order {
-        let [a, b, c] = key.map(|i| i as usize);
-        let point = |i| positions.get(i).copied().ok_or_else(invalid_index);
-        let tex = |i| {
-            uv.get(i)
-                .copied()
-                .map(|p: [f32; 2]| DVec2::from_array(p.map(f64::from)))
-                .ok_or_else(invalid_index)
+    // Fix seam assignment and summation order before rewriting any indices.
+    let mut order = index_budget.collect(triangles.len(), 0..triangles.len())?;
+    order.sort_unstable_by_key(|&i| (triangles[i], i));
+    let linear = (!inputs.transform.is_singular()).then_some(linear);
+    let mut deferred = 0;
+    for i in 0..order.len() {
+        let triangle = order[i];
+        let tri = &mut triangles[triangle];
+        let Some((tangent, bitangent, area)) = derivatives(&inputs, *tri, linear)? else {
+            // Reuse the consumed prefix for faces that need the final groups.
+            order[deferred] = triangle;
+            deferred += 1;
+            continue;
         };
-        let points = [point(a)?, point(b)?, point(c)?];
-        let origin_uv = tex(a)?;
-        let uv_edges = [tex(b)? - origin_uv, tex(c)? - origin_uv];
-        let (tangent, bitangent) = derivatives(points, uv_edges, linear);
-        let area = source_cross(points).length();
         for index in tri {
-            let normal = normals.direction(*index as usize);
-            *index = groups.vertex(
-                *index,
-                Frame::at(normal, tangent, bitangent),
-                area,
-                triangle,
-                vertices,
-            )?;
+            let normal = inputs.normals.direction(*index as usize);
+            let frame = Frame::at(normal, tangent, bitangent);
+            *index = groups.vertex(*index, frame, Some(area), triangle, vertices)?;
         }
     }
+    for &triangle in &order[..deferred] {
+        groups.resolve_collapsed(
+            &mut triangles[triangle],
+            triangle,
+            &inputs.normals,
+            vertices,
+        )?;
+    }
+    finish(inputs, groups, vertices)
+}
+
+fn finish(inputs: Inputs<'_>, groups: Groups, vertices: &Budget) -> Result<Tangents, GltfError> {
+    let Inputs {
+        normals,
+        scope,
+        space,
+        ..
+    } = inputs;
+    let count = normals.len();
     let total = groups.frames.len();
     let frames = vertices.try_collect(
         total,
@@ -252,10 +304,7 @@ pub(super) fn generate(
             let (frame, triangle) = match group {
                 Some(g) => (
                     Frame {
-                        direction: g
-                            .sum
-                            .try_normalize()
-                            .map_or(g.frame.direction, DVec3::as_vec3),
+                        direction: g.direction(),
                         negative: g.frame.negative,
                     },
                     Some(g.triangle),
@@ -315,17 +364,36 @@ fn validated(
     Ok(tangent)
 }
 
-fn derivatives(points: [Vec3; 3], uv: [DVec2; 2], linear: Option<DMat2>) -> (DVec3, DVec3) {
-    let det = uv[0].perp_dot(uv[1]);
-    // A singular mapping has no directional derivative. For a nonsingular
-    // mapping only the orientation of its determinant survives normalization.
-    let Some(linear) = linear.filter(|_| det != 0.0) else {
-        return (DVec3::ZERO, DVec3::ZERO);
+fn derivatives(
+    inputs: &Inputs<'_>,
+    tri: [u32; 3],
+    linear: Option<DMat2>,
+) -> Result<Option<(DVec3, DVec3, f64)>, GltfError> {
+    let indices = tri.map(|i| i as usize);
+    if indices.iter().any(|&i| i >= inputs.positions.len()) {
+        return Err(invalid_index());
+    }
+    let Some(linear) = linear else {
+        return Ok(None);
     };
+    let coords = indices.map(|i| inputs.uv[i]);
+    // Subtracting even in f64 can turn collinear f32 coordinates into a
+    // nonzero determinant. Compute the orientation on the original points.
+    let det = source_cross(coords.map(|[u, v]| Vec3::new(u, v, 0.0))).z;
+    if det == 0.0 {
+        return Ok(None);
+    }
+    let points = indices.map(|i| inputs.positions[i]);
+    let [a, b, c] = coords.map(|p| DVec2::from_array(p.map(f64::from)));
+    let uv = [b - a, c - a];
     let sign = det.signum() * linear.determinant().signum();
     // Convert only after combining the exact position edges. Rounding them
     // independently can erase the small difference that sets the direction.
     let (tangent, bitangent) =
         source_derivative_numerators(points, uv.map(|d| (linear * d).to_array()));
-    (tangent * sign, bitangent * sign)
+    Ok(Some((
+        tangent * sign,
+        bitangent * sign,
+        source_cross(points).length(),
+    )))
 }

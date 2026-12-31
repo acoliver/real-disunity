@@ -28,7 +28,7 @@ pub struct TerrainChunkNeighbor {
 /// [`crate::geometry::vertex_attributes`], with positions in scene metres. Indices are `u32`
 /// triangle lists including the skirts. The buffers are the renderer's own: read them in the
 /// frame that lent them and do not write them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TerrainChunkBuffers {
     pub vertices: wgpu::Buffer,
     pub indices: wgpu::Buffer,

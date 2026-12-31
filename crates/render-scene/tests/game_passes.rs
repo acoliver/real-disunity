@@ -107,6 +107,30 @@ mod snapshot_gaps;
 mod snapshot_water;
 #[path = "game_passes/snapshots.rs"]
 mod snapshots;
+#[path = "game_passes/source_admission.rs"]
+mod source_admission;
+#[path = "game_passes/source_chunk_cancel.rs"]
+mod source_chunk_cancel;
+#[path = "game_passes/source_chunk_draws.rs"]
+mod source_chunk_draws;
+#[path = "game_passes/source_chunk_recording.rs"]
+mod source_chunk_recording;
+#[path = "game_passes/source_chunk_refusals.rs"]
+mod source_chunk_refusals;
+#[path = "game_passes/source_chunk_segment.rs"]
+mod source_chunk_segment;
+#[path = "game_passes/source_compute.rs"]
+mod source_compute;
+#[path = "game_passes/source_dispatch.rs"]
+mod source_dispatch;
+#[path = "game_passes/source_draws.rs"]
+mod source_draws;
+#[path = "game_passes/source_entries.rs"]
+mod source_entries;
+#[path = "game_passes/source_geometry.rs"]
+mod source_geometry;
+#[path = "game_passes/source_split.rs"]
+mod source_split;
 #[path = "game_passes/stores.rs"]
 mod stores;
 #[path = "game_passes/strip.rs"]
@@ -122,3 +146,7 @@ mod window_readback;
 
 #[path = "game_passes/box_copy_depth.rs"]
 mod box_copy_depth;
+#[path = "game_passes/source_lifecycle.rs"]
+mod source_lifecycle;
+#[path = "game_passes/source_refusal.rs"]
+mod source_refusal;

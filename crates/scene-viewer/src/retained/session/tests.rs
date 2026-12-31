@@ -349,3 +349,80 @@ fn assert_recipe_cancellations(events: &[RetainedEvent], id: u64) {
         ]
     );
 }
+
+#[test]
+fn suspended_settings_cancellation_frees_only_the_refused_recipe() {
+    use crate::{CaptureJitter, CaptureOutput, CaptureRequestError, RetainedCaptureRecipe};
+    use worldrunner_render_gpu::configuration::ConfigurationError;
+
+    let scene = crate::renderer::retained_tests::source();
+    let settings = scene.effects().unwrap().clone();
+    let mut options = crate::tests::options();
+    options.size = [32, 32];
+    options.capture_pool = crate::CapturePoolPolicy::Fixed(40_960);
+    let mut host = RetainedHost::new(scene, options).unwrap();
+    let _ = host.input(RetainedInput::Resized([0, 32]));
+    let recipe = RetainedCaptureRecipe::new(
+        1,
+        1,
+        CaptureJitter::None,
+        false,
+        vec![CaptureOutput::Srgb8],
+        20_480,
+    )
+    .unwrap();
+    let full = Err(CaptureRequestError::RecipeBudget {
+        required: 61_440,
+        limit: 40_960,
+    });
+    assert_eq!(host.request_capture_recipe(0, recipe.clone()), Ok(0));
+    host.apply(crate::RetainedUpdate::Settings(Box::new(settings)))
+        .unwrap();
+    assert_eq!(host.request_capture_recipe(1, recipe.clone()), Ok(1));
+    assert_eq!(host.request_capture_recipe(1, recipe.clone()), full);
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut driver = Consumer(events.clone());
+    let mut session = Session::new(host, &mut driver);
+    let refusal = ViewerError::Configuration(ConfigurationError::Budget {
+        required: 101,
+        budget: 100,
+    });
+    assert!(session.host.reject_settings(&refusal));
+    assert!(session.frame_output(Err(refusal)).unwrap().is_none());
+    // Before the callback, precisely one reservation should be available again.
+    assert_eq!(
+        session.host.request_capture_recipe(0, recipe.clone()),
+        Ok(2)
+    );
+    assert_eq!(session.host.request_capture_recipe(0, recipe.clone()), full);
+    session.notifications().unwrap();
+    assert_eq!(session.host.request_capture_recipe(0, recipe), full);
+    assert!(session.host.view().unwrap().is_none());
+    assert_eq!(events.borrow().len(), 2);
+    session.shutdown().unwrap();
+    drop(session);
+    assert_suspended_cancellations(&events.borrow());
+}
+
+fn assert_suspended_cancellations(events: &[RetainedEvent]) {
+    let cancelled = |id, generation| RetainedEvent::Capture {
+        id,
+        generation,
+        outcome: crate::RetainedCaptureOutcome::Cancelled,
+    };
+    assert_eq!(
+        events,
+        [
+            RetainedEvent::SettingsRefused {
+                generation: 1,
+                required: 101,
+                available: 100
+            },
+            cancelled(1, 1),
+            cancelled(0, 0),
+            cancelled(2, 0),
+            RetainedEvent::Shutdown,
+        ]
+    );
+}

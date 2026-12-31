@@ -80,7 +80,12 @@ impl Cells {
             (&destination, NEIGHBOUR, 59),
         ] {
             if cell != SOURCE || !matches!(mode, Mode::SiblingOnly) {
-                queue.write_texture(info(texture, cell), &[byte; 8], Default::default(), BLOCK);
+                queue.write_texture(
+                    info(texture, cell),
+                    &[byte; 8],
+                    wgpu::TexelCopyBufferLayout::default(),
+                    BLOCK,
+                );
             }
         }
         queue.submit([]);
@@ -112,7 +117,7 @@ impl Cells {
 
     fn check(&self, device: &Device, queue: &Queue, expected: u8) {
         let staging = buffer(device, 768, BufferUsages::COPY_DST | BufferUsages::MAP_READ);
-        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         for (texture, cell, offset) in [
             (&self.destination, DESTINATION, 0),
             (&self.destination, NEIGHBOUR, 256),
@@ -164,7 +169,7 @@ impl PreparedCommands for EarlierUpload {
         encoder.copy_buffer_to_texture(
             wgpu::TexelCopyBufferInfo {
                 buffer: &self.input,
-                layout: Default::default(),
+                layout: wgpu::TexelCopyBufferLayout::default(),
             },
             info(&self.target, SOURCE),
             BLOCK,
@@ -294,7 +299,7 @@ fn encode(
     )
 }
 
-fn exercise(mode: Mode, expected: Result<(), FrameError>) {
+fn exercise(mode: Mode, expected: &Result<(), FrameError>) {
     let (device, queue) = compressed_device();
     assert!(
         device
@@ -327,30 +332,30 @@ fn exercise(mode: Mode, expected: Result<(), FrameError>) {
     assert_eq!(copy.commits, usize::from(result.is_ok()));
     assert_eq!(copy.published.load(Ordering::SeqCst), usize::from(submit));
     cells.check(&device, &queue, if submit { 37 } else { 13 });
-    assert_eq!(result, expected);
+    assert_eq!(&result, expected);
 }
 
 #[test]
 fn raw_copy_does_not_credit_a_prepared_destination() {
-    exercise(Mode::Raw, Err(FrameError::UnstagedWrite(DESTINATION)));
+    exercise(Mode::Raw, &Err(FrameError::UnstagedWrite(DESTINATION)));
 }
 
 #[test]
 fn retained_bc_tail_copies_only_the_selected_cell_on_submission() {
-    exercise(Mode::Submit, Ok(()));
+    exercise(Mode::Submit, &Ok(()));
 }
 
 #[test]
 fn cancelling_a_prepared_bc_tail_copy_preserves_both_cells() {
-    exercise(Mode::Cancel, Ok(()));
+    exercise(Mode::Cancel, &Ok(()));
 }
 
 #[test]
 fn a_later_plan_writing_the_retained_source_refuses_the_copy_even_after_staging() {
-    exercise(Mode::Conflict, Err(FrameError::AttachmentHazard(SOURCE)));
+    exercise(Mode::Conflict, &Err(FrameError::AttachmentHazard(SOURCE)));
 }
 
 #[test]
 fn a_submitted_sibling_does_not_supply_the_selected_source_cell() {
-    exercise(Mode::SiblingOnly, Err(FrameError::MissingProducer(SOURCE)));
+    exercise(Mode::SiblingOnly, &Err(FrameError::MissingProducer(SOURCE)));
 }

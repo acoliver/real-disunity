@@ -4,7 +4,7 @@ using UnityEngine;
 /// <summary>Native copies remain accounted for after their managed textures change state.</summary>
 internal static partial class NativeTextureHoldingsTests
 {
-    [ManagedTest("native-texture-holdings", Library = LibraryUse.Before, InFullRun = true, Order = 101)]
+    [ManagedTest("native-texture-holdings", Library = LibraryUse.Before, InFullRun = true, Order = 101, Members = ["NativeTextureHoldingsTests.Run"])]
     public static void Run()
     {
         DisunityHost.LoadWorld();

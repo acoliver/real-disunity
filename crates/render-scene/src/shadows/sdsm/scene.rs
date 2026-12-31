@@ -17,6 +17,7 @@ use worldrunner_render_post::AttachmentView;
 pub(crate) struct SceneDepthFitting {
     settings: SdsmSettings,
     metadata: Option<crate::scene_metadata::SceneMetadata>,
+    /// Keeps the reducer's bound inputs counted after `metadata` is replaced, until a rebind.
     bound_charge: Option<worldrunner_render_gpu::census::CensusEntry>,
     fitting: Option<DepthFitting>,
     pending: Vec<PendingReduction>,
@@ -655,7 +656,7 @@ impl SceneDepthFitting {
                 },
             )?);
         }
-        self.bound_charge = metadata.census_entry();
+        self.bound_charge.clone_from(&metadata.counted);
         Ok(metadata)
     }
 }

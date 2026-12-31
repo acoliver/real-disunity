@@ -239,7 +239,11 @@ public sealed partial class Texture2D : Texture
         return View<T>((int)_offsets[level], (int)(_offsets[level + 1] - _offsets[level]));
     }
 
-    internal override void OnAssetDestroyed() => _retired = null;
+    internal override void OnAssetDestroyed()
+    {
+        base.OnAssetDestroyed();
+        _retired = null;
+    }
 
     private unsafe NativeArray<T> View<T>(int offset, int bytes) where T : struct
     {

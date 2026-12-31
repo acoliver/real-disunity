@@ -255,6 +255,7 @@ public partial class RenderTexture : Texture
 
     internal override void OnAssetDestroyed()
     {
+        base.OnAssetDestroyed();
         Release();
         if (!_world.IsCurrent) return;
         WorldGraphics.DestroyRenderTexture(_world);

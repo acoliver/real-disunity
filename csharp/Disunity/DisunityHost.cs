@@ -301,6 +301,7 @@ public static partial class DisunityHost
                 WorldHandle = 0;
                 AnimatorWorld.ClearRegistrations();
                 Shader.ForgetWorldTextures();
+                NativeTextureHoldings.Clear();
                 _listenerDiagnostic = null;
                 UndrawnCalls.Reset();
                 UnityEngine.Rendering.ShadowCasterCache.Reset();

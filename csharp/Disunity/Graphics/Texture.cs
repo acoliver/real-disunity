@@ -36,7 +36,11 @@ public abstract class Texture : Object
     /// texture's lifetime. Taking it stores the texture's bytes with the host.</summary>
     private protected ulong TakeRendererIdentity()
     {
-        if (_identity != 0) return _identity;
+        if (_identity != 0)
+        {
+            if (!_stored.IsCurrent) StoreForRenderer();
+            return _identity;
+        }
         _identity = DisunityHost.AllocatePlayerTextureIdentity(this);
         StoreForRenderer();
         return _identity;
@@ -55,9 +59,14 @@ public abstract class Texture : Object
         info.length = (uint)bytes.Length;
         fixed (byte* pointer = bytes)
             DisunityHost.ThrowIfError(NativeBindings.disunity_texture_store(DisunityHost.WorldHandle, _identity, &info, pointer, info.length));
+        NativeTextureHoldings.Store(_identity, this, bytes.Length);
         _stored = new WorldGraphics.Link(DisunityHost.WorldHandle, _identity);
         WriteSampler();
     }
+
+    internal void MarkUnreadable() => NativeTextureHoldings.BecameUnreadable(_identity);
+
+    internal override void OnAssetDestroyed() => NativeTextureHoldings.Destroy(_identity);
 
     private unsafe void WriteSampler()
     {

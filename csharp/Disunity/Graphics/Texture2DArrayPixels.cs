@@ -69,7 +69,11 @@ public sealed partial class Texture2DArray
                     TexelFormats.Downsample(known, LevelBytes(element, level - 1), LevelWidth(level - 1), LevelHeight(level - 1),
                         LevelBytes(element, level), LevelWidth(level), LevelHeight(level));
         if (StoredIdentity != 0) StoreForRenderer();
-        if (makeNoLongerReadable) _readable = false;
+        if (makeNoLongerReadable)
+        {
+            _readable = false;
+            MarkUnreadable();
+        }
         IncrementUpdateCount();
     }
 }

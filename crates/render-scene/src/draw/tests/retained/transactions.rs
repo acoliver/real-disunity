@@ -4,6 +4,7 @@ use crate::test_support::upload_scene;
 use worldrunner_render_gpu::submission::{
     PrepareError, PreparedFrame, SubmitError, TransactionError,
 };
+use worldrunner_render_post::FrameError;
 
 fn prepare(
     context: &GpuContext,
@@ -110,7 +111,7 @@ fn assert_busy(context: &GpuContext, gpu: &mut SceneGpu, pipelines: &ScenePipeli
     ));
     assert!(matches!(
         gpu.flush_instances(context.device(), context.submission()),
-        Err(SubmitError::Busy(_))
+        Err(DrawError::Submission(SubmitError::Busy(_)))
     ));
     assert!(matches!(
         target_busy(context, gpu, pipelines),
@@ -265,7 +266,7 @@ fn resident_upload_rejects_standalone_and_foreign_encoders() {
     assert_eq!(
         gpu.flush_instances_encoded(context.device(), &mut foreign)
             .unwrap_err(),
-        TransactionError::Missing
+        FrameError::Transaction(TransactionError::Missing)
     );
     let rejected = context.submission().prepare(context.device(), |_, _| {
         gpu.flush_instances_encoded(context.device(), &mut foreign)
@@ -273,7 +274,9 @@ fn resident_upload_rejects_standalone_and_foreign_encoders() {
     });
     assert!(matches!(
         rejected,
-        Err(PrepareError::Preparation(TransactionError::ForeignEncoder))
+        Err(PrepareError::Preparation(FrameError::Transaction(
+            TransactionError::ForeignEncoder
+        )))
     ));
     assert!(!pending_ranges(&gpu).is_empty());
     gpu.flush_instances(context.device(), context.submission())

@@ -4,6 +4,7 @@ use super::{
     AttachmentView, FrameError, PassDeclaration, PassEntry, PreparedCommands, ResourceRef,
 };
 use crate::plan_hash::{PlanMap, map_with_capacity};
+use std::any::Any;
 
 /// One operation staged by a preparation, encoded in staging order.
 pub(super) struct BufferRegion {
@@ -81,6 +82,7 @@ pub struct PrepareContext<'a> {
     pub(super) compute: super::ComputeStaging,
     /// What each pass samples, at the pass's index in `passes`, from the frame's checked compile.
     pub(super) sampled: Vec<Vec<super::SampledRead>>,
+    resources: Vec<(u64, Box<dyn Any + Send + Sync>)>,
 }
 impl<'a> PrepareContext<'a> {
     pub fn new(
@@ -103,6 +105,7 @@ impl<'a> PrepareContext<'a> {
             prepared_written: Vec::new(),
             compute: super::ComputeStaging::default(),
             sampled: Vec::new(),
+            resources: Vec::new(),
         })
     }
     /// Whether a validated geometry prefix already encoded this entry in the same frame.
@@ -121,6 +124,33 @@ impl<'a> PrepareContext<'a> {
     /// under another.
     pub fn frame_id(&self) -> u64 {
         self.publications.transaction_id()
+    }
+    /// Retains a typed frame-local resource until commit takes it or preparation ends.
+    ///
+    /// # Panics
+    /// Panics if a resource of the same type and key is already held.
+    pub fn hold_resource<T: Any + Send + Sync>(&mut self, key: u64, resource: T) {
+        assert!(
+            !self
+                .resources
+                .iter()
+                .any(|(identity, stored)| *identity == key && stored.is::<T>()),
+            "duplicate prepared resource"
+        );
+        self.resources.push((key, Box::new(resource)));
+    }
+    /// Takes a typed frame-local resource retained under `key`.
+    pub fn take_resource<T: Any + Send + Sync>(&mut self, key: u64) -> Option<T> {
+        let index = self
+            .resources
+            .iter()
+            .position(|(identity, resource)| *identity == key && resource.is::<T>())?;
+        self.resources
+            .swap_remove(index)
+            .1
+            .downcast::<T>()
+            .ok()
+            .map(|value| *value)
     }
     /// Stages an infallible resident edit in the active prepared frame.
     pub fn publish(&mut self, publish: impl FnOnce() + Send + 'static) {

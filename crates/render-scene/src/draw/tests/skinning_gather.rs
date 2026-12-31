@@ -20,7 +20,7 @@ use worldrunner_render_plan::{SceneAffineMatrix, SceneSkinPose, SkinPoseHandle};
 use worldrunner_render_post::BufferReadback;
 
 /// Skinned placements in the scene; the test adds as many again to grow the batch.
-const SKINNED: i64 = 30;
+pub(super) const SKINNED: i64 = 30;
 const POSES: u32 = 3;
 
 /// The ribbon of [`ribbon`] without influences, as a rigid mesh.
@@ -34,7 +34,7 @@ fn rigid_ribbon() -> SceneMesh {
 }
 
 /// Skinned placement `index`: six columns of rows further back, every seventh far to the side.
-fn skinned(index: i64, pose: u32) -> SceneObject {
+pub(super) fn skinned(index: i64, pose: u32) -> SceneObject {
     let column = index % 6;
     let row = (index / 6) % 5;
     let x = if index % 7 == 3 {
@@ -64,7 +64,7 @@ fn rigid(index: i64) -> SceneObject {
     )
 }
 
-fn scene() -> RenderScene {
+pub(super) fn scene() -> RenderScene {
     let poses = (0..POSES)
         .map(|pose| {
             let palette = vec![
@@ -97,7 +97,7 @@ fn scene() -> RenderScene {
     .expect("the fixture scene validates")
 }
 
-fn pose_of(index: i64) -> u32 {
+pub(super) fn pose_of(index: i64) -> u32 {
     u32::try_from(index).unwrap() % POSES
 }
 

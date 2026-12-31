@@ -42,7 +42,7 @@ impl PreparedFeature for FailingFeature {
     }
 }
 
-pub(super) fn buffer_bytes(context: &GpuContext, buffer: &wgpu::Buffer, bytes: u64) -> Vec<u8> {
+pub(crate) fn buffer_bytes(context: &GpuContext, buffer: &wgpu::Buffer, bytes: u64) -> Vec<u8> {
     let mut encoder = context.submission().begin(context.device()).unwrap();
     let mut readback = BufferReadback::new(context.device(), bytes, 4096).unwrap();
     readback.encode(&mut encoder, buffer).unwrap();
@@ -119,6 +119,78 @@ fn stock_growth_survives_later_preparation_failure_without_encoder_commands() {
         old_bytes
     );
     discard_failed_frame(&context, &mut gpu, &pipelines, &mut renderer, &target);
+    fail.store(false);
+    assert_retry(&context, &mut gpu, &pipelines, &mut renderer, &target);
+}
+
+fn assert_failed_edit_untouched(
+    context: &GpuContext,
+    gpu: &SceneGpu,
+    sentinel: &wgpu::Buffer,
+    buffer: &wgpu::Buffer,
+    old_bytes: &[u8],
+) {
+    let batch = gpu.instances.batches.values().next().unwrap();
+    assert_eq!(batch.buffer.as_deref().unwrap(), buffer);
+    assert_eq!(batch.pending_ranges(), vec![0..1]);
+    assert_eq!(gpu.frame.load(), None);
+    assert_eq!(buffer_bytes(context, sentinel, 4), [0; 4]);
+    assert_eq!(buffer_bytes(context, buffer, buffer.size()), old_bytes);
+}
+
+#[test]
+fn a_failed_later_feature_does_not_publish_an_edit_when_its_encoder_is_submitted() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let source = scene(SceneAlphaMode::Opaque, false, 2);
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let mut gpu =
+        upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
+    let target = OffscreenTarget::new(
+        context.device(),
+        crate::Viewport {
+            width: 64,
+            height: 64,
+        },
+    )
+    .unwrap();
+    let mut renderer = crate::compositor::FrameRenderer::new(context.device());
+    let fail = Arc::new(crossbeam_utils::atomic::AtomicCell::new(true));
+    let sentinel = register_failure(&context, &mut renderer, &fail);
+    let handle = gpu.instance_handles().next().unwrap();
+    let batch = gpu.instances.batches.values().next().unwrap();
+    let buffer = batch.buffer.as_deref().unwrap().clone();
+    let old_bytes = buffer_bytes(&context, &buffer, buffer.size());
+    gpu.set_instance_transform(handle, moved(1234)).unwrap();
+    assert_eq!(
+        gpu.instances
+            .batches
+            .values()
+            .next()
+            .unwrap()
+            .pending_ranges(),
+        vec![0..1]
+    );
+    let mut encoder = context.submission().begin(context.device()).unwrap();
+    assert_eq!(
+        renderer.encoding().encode_scene(
+            context.device(),
+            &mut encoder,
+            PrefixScene {
+                gpu: &mut gpu,
+                pipelines: &pipelines
+            },
+            crate::compositor::ColorDepth {
+                color: &target.color_attachment(),
+                depth: &target.depth_attachment(),
+            },
+            frame_from(pose()),
+        ),
+        Err(FrameError::UnsupportedEffect("injected"))
+    );
+    encoder.finish().submit().unwrap().index().unwrap();
+    assert_failed_edit_untouched(&context, &gpu, &sentinel, &buffer, &old_bytes);
     fail.store(false);
     assert_retry(&context, &mut gpu, &pipelines, &mut renderer, &target);
 }
@@ -266,7 +338,7 @@ fn assert_retry(
     );
 }
 
-fn register_failure(
+pub(crate) fn register_failure(
     context: &GpuContext,
     renderer: &mut crate::compositor::FrameRenderer,
     fail: &Arc<crossbeam_utils::atomic::AtomicCell<bool>>,

@@ -605,11 +605,11 @@ retried, even if it or a later startup step fails.
 
 Before startup, a supplier host has no scene: object queries are empty, `view()`
 returns `Ok(None)`, and all scene edits return `InitialSceneUnavailable`.
-Generation-zero capture requests queue within the configured admission bound;
-recipe features, page dependencies and pool reservations are checked against the
-selected content and settings before presentation allocation, and before device
-creation on owned paths. Input and exit controls remain available. Concrete-scene
-construction keeps its synchronous validation and pre-start editing behavior.
+Generation-zero captures queue within the request limit. Startup checks recipe features and page
+requirements against the selected content. Both host types check queued recipe limits and reserve
+pool bytes at the physical surface size before presentation allocation and owned device creation.
+A minimized surface uses the configured size until drawing resumes. Input and exit remain available.
+Concrete scenes still support synchronous validation and pre-start editing.
 
 Desktop and windowless retained startup apply the decision before presentation
 target allocation, scene preparation or residency. They use the existing option,

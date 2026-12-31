@@ -317,15 +317,15 @@ impl Captures {
     pub(crate) fn resolve_frame(
         &mut self,
         options: &crate::ViewerOptions,
+        size: [u32; 2],
         pool: u64,
     ) -> Result<(), CaptureRequestError> {
         let mut reserved = 0;
         for (id, recipe) in &mut self.recipes {
             recipe.frame_samples = options.frame_profile.target().1;
-            let bytes =
-                options
-                    .capture_pool
-                    .reservation_bytes(recipe, options.size, pool, reserved)?;
+            let bytes = options
+                .capture_pool
+                .reservation_bytes(recipe, size, pool, reserved)?;
             reserved += bytes;
             self.reservations.insert(*id, bytes);
         }
@@ -639,10 +639,22 @@ impl RetainedHost {
             }
         }
         self.lent().captures.recipes = recipes;
-        let options = self.options.clone();
-        let render = self.lent();
-        let pool = render.capture_pool;
-        render.captures.resolve_frame(&options, pool)?;
+        Ok(())
+    }
+
+    pub(super) fn reserve_initial_captures(
+        &mut self,
+        surface: [u32; 2],
+    ) -> Result<(), super::ViewerError> {
+        // While minimized there is no drawable extent. Execution checks again on resume.
+        let size = if surface.contains(&0) {
+            self.options.size
+        } else {
+            surface
+        };
+        self.render
+            .captures
+            .resolve_frame(&self.options, size, self.capture_pool)?;
         Ok(())
     }
 

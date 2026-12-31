@@ -493,9 +493,9 @@ Set `retained_effect_history` to false at startup and `ConfiguredFrameRenderer::
 for replacements. History persists after disabling post-processing or restoring ordinary presentation
 after a native-RCAS recipe. Like the host, recipe planning checks auxiliary outputs before recipe
 storage. Missing effects give `FeatureUnavailable`; unsupported accumulation gives `UnsupportedRecipe`.
-Plans include the supersampled raster footprint and native RCAS override. Call `validate(limits)`
-to obtain descriptor bytes. For a replacement peak, extend one inventory with each live generation
-before validating so shared entries count once.
+Plans include supersampling and native RCAS. Each recipe readback must fit the device buffer limit
+and 256 MiB after row padding and sample packing. Call `validate(limits)` for descriptor bytes.
+For replacement peaks, combine live inventories before validating so shared entries count once.
 A derived plan describes startup sizing with the supplied effects. When planning
 replacement effects for an existing host, pass `CapturePoolPolicy::Fixed` with
 that host's `capture_pool_bytes` statistic to preserve its lifetime capacity.

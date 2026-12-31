@@ -1,6 +1,7 @@
 //! How the frame names the textures a material, a global or a blit reads.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use worldrunner_render_program::ids::TextureId;
 use worldrunner_render_program::sampler::{Filter, SamplerState, Wrap};
 use worldrunner_render_program::unity::offscreen::frame::{Record, UndeclaredTextures};
@@ -110,7 +111,7 @@ fn an_unset_texture_the_shader_does_not_declare_reads_grey() {
     let snapshot = snapshot(&mut world);
     let mut available = available(&snapshot, 1, &[]);
     for info in available.shaders.values_mut() {
-        info.fill.declared_textures = vec!["_Declared".to_owned()];
+        Arc::make_mut(info).fill.declared_textures = vec!["_Declared".to_owned()];
     }
     let adapted = adapt(&snapshot, &available, &settings());
     let textures = &adapted.frame.materials[&ids::material(material)]

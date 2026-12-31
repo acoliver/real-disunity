@@ -658,7 +658,8 @@ fn selected_display_refuses_before_saving_and_preserves_receipt_error_precedence
 
 #[test]
 fn window_text_and_ime_reach_the_host_alongside_pointer_and_focus() {
-    use worldrunner_world_simulation::TextInput;
+    use worldrunner_scene_viewer::{KeyCode as Key, LogicalKey, PhysicalKey};
+    use worldrunner_world_simulation::{InputPhase, KeyCode, TextInput};
     let commit = RetainedInput::Text(TextInput::Commit("Roma 2".into()));
     assert_eq!(
         forwarded(&commit),
@@ -677,4 +678,73 @@ fn window_text_and_ime_reach_the_host_alongside_pointer_and_focus() {
         forwarded(&RetainedInput::Focused(false)),
         Some(InputAction::Focus(false))
     );
+
+    let _turn = crate::retained_driver::ui_tests::fixture_turn();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut host = crate::retained_driver::ui_tests::booted_fixture_host();
+    host.run_slice(&root.join("csharp/PortableFixture/triangle.fixture"))
+        .unwrap();
+    let open = window(32, &[], &[]);
+    let mut script = WindowScript::new(&open);
+    let scene = crate::scene_tables::SceneTables::initial_scene(None).unwrap();
+    let options = crate::retained_driver::viewer_options(&open);
+    let mut viewer = RetainedHost::new(scene, options).unwrap();
+    let mut viewer = RetainedEventHost::new(&mut viewer);
+    // Play receives the same lowercase name on both sides. Only the physical code differs.
+    let key = |name: &str, code, pressed, repeat| RetainedInput::Key {
+        key: name.into(),
+        logical: LogicalKey::Character(name.into()),
+        physical: PhysicalKey::Code(code),
+        pressed,
+        repeat,
+    };
+    let mut advance = |script: &mut WindowScript, events: &[RetainedInput]| {
+        for event in events {
+            let input = RetainedEvent::Input(event.clone());
+            script.event(&mut host, &mut viewer, &input).unwrap();
+        }
+        host.advance(16_000_000, 1_000_000_000).unwrap();
+        worldrunner_disunity_ffi::with_native_world(host.world_handle().unwrap(), |world| {
+            let input = world.input(InputPhase::Dynamic);
+            (input.held.clone(), input.down.clone(), input.up.clone())
+        })
+        .unwrap()
+    };
+    let one = |code| BTreeSet::from([KeyCode(code)]);
+    let none = BTreeSet::<KeyCode>::new;
+    for (name, left, right, left_code, right_code) in [
+        ("control", Key::ControlLeft, Key::ControlRight, 306, 305),
+        ("shift", Key::ShiftLeft, Key::ShiftRight, 304, 303),
+        ("alt", Key::AltLeft, Key::AltRight, 308, 307),
+    ] {
+        let down = advance(&mut script, &[key(name, left, true, false)]);
+        assert_eq!(down, (one(left_code), one(left_code), none()), "{name}");
+        let tap = [true, false].map(|pressed| key(name, right, pressed, false));
+        let expected = (one(left_code), one(right_code), one(right_code));
+        assert_eq!(advance(&mut script, &tap), expected, "{name}");
+        let repeats = [left, right].map(|code| key(name, code, true, true));
+        assert_eq!(advance(&mut script, &repeats), (one(left_code), none(), none()));
+        let both = advance(&mut script, &[key(name, right, true, false)]);
+        let pair = BTreeSet::from([KeyCode(left_code), KeyCode(right_code)]);
+        assert_eq!(both, (pair, one(right_code), none()));
+        let release = advance(&mut script, &[key(name, left, false, false)]);
+        assert_eq!(release, (one(right_code), none(), one(left_code)));
+        let released = advance(&mut script, &[key(name, right, false, false)]);
+        assert_eq!(released, (none(), none(), one(right_code)));
+    }
+    let scheduled = ScheduledKey {
+        frame: 1,
+        code: KEY,
+        pressed: true,
+    };
+    let mut scripted = WindowScript::new(&window(2, &[], &[scheduled]));
+    let desktop = key("control", Key::ControlRight, true, false);
+    let ignored = advance(&mut scripted, &[desktop]);
+    assert_eq!(ignored, (none(), none(), none()));
+    let layout = key("a", Key::KeyQ, true, false);
+    let alt_graph = key("altgraph", Key::AltRight, true, false);
+    let typed = advance(&mut script, &[layout, alt_graph]);
+    assert_eq!(typed, (one(97), one(97), none()));
+    let blur = advance(&mut script, &[RetainedInput::Focused(false)]);
+    assert_eq!(blur, (none(), none(), one(97)));
 }

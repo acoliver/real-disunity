@@ -97,6 +97,19 @@ mod tests {
         for (host, member, _) in NAMED {
             expect_member(host, member, &members);
         }
+        for (host, member) in [
+            ("leftcontrol", "LeftControl"),
+            ("rightcontrol", "RightControl"),
+            ("leftshift", "LeftShift"),
+            ("rightshift", "RightShift"),
+            ("leftalt", "LeftAlt"),
+            ("rightalt", "RightAlt"),
+            ("control", "LeftControl"),
+            ("shift", "LeftShift"),
+            ("alt", "LeftAlt"),
+        ] {
+            expect_member(host, member, &members);
+        }
     }
 
     #[test]

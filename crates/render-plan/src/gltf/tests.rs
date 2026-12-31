@@ -2,22 +2,33 @@ use num_traits::ToPrimitive;
 
 use super::*;
 
+mod cameras;
+mod combined;
 mod emissive_strength;
 mod file_contracts;
 mod hardening;
 mod image_budgets;
+mod instancing;
 mod jpeg_contracts;
 mod json_limits;
+mod lights;
 mod material_factors;
+mod morph;
 mod node_and_geometry;
 mod png_chunks;
+mod quantization;
+mod sparse;
 mod stock_and_tangents;
 mod stock_losses;
 mod stock_material_contracts;
 mod tangent_grouping;
 mod tangent_handedness;
 mod tangent_weighting;
+mod triangle_modes;
 mod undecoded_images;
+mod variants;
+mod volume;
+mod volume_textures;
 
 fn assert_unsupported(result: Result<GltfAsset, GltfError>, feature: &str) {
     let err = result.unwrap_err();

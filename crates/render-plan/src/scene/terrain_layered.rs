@@ -1,6 +1,67 @@
 //! Pathless height-aware terrain inputs. Coordinates advance east and north.
 
-use super::{SceneTerrain, SceneTexture, SceneValidationError, TextureColorSpace, TextureHandle};
+use super::{
+    SceneTerrain, SceneTerrainSurface, SceneTexture, SceneValidationError, TextureColorSpace,
+    TextureHandle,
+};
+
+/// Checked byte layout for one packed layered-terrain allocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TerrainLayeredLayout {
+    total_bytes: u64,
+    grid_bytes: u64,
+}
+
+impl TerrainLayeredLayout {
+    /// Builds a layout from surface, sample, descriptor, and payload counts.
+    #[must_use]
+    pub fn new(surfaces: u64, samples: u64, textures: u64, payload_bytes: u64) -> Option<Self> {
+        Self::from_encoded(
+            surfaces.checked_add(1)?.checked_mul(64)?,
+            samples,
+            textures.checked_mul(16)?,
+            payload_bytes,
+        )
+    }
+
+    /// Counts the encoder's complete parameter records, raw grid, image descriptors
+    /// and prepared mip slices. Only the byte grid can end in a partial word.
+    #[must_use]
+    pub fn from_encoded(
+        parameters_bytes: u64,
+        raw_grid_bytes: u64,
+        image_descriptor_bytes: u64,
+        payload_bytes: u64,
+    ) -> Option<Self> {
+        let grid_bytes = Self::buffer_bytes(raw_grid_bytes)?;
+        let total_bytes = parameters_bytes
+            .checked_add(grid_bytes)?
+            .checked_add(image_descriptor_bytes)?
+            .checked_add(payload_bytes)?;
+        Some(Self {
+            total_bytes,
+            grid_bytes,
+        })
+    }
+
+    /// Rounds a raw grid size up to a four-byte boundary.
+    #[must_use]
+    pub const fn buffer_bytes(raw: u64) -> Option<u64> {
+        raw.checked_next_multiple_of(4)
+    }
+
+    /// Returns the complete allocation size.
+    #[must_use]
+    pub const fn total_bytes(self) -> u64 {
+        self.total_bytes
+    }
+
+    /// Returns the aligned type-grid allocation size.
+    #[must_use]
+    pub const fn grid_bytes(self) -> u64 {
+        self.grid_bytes
+    }
+}
 
 /// Texture products and mapping for one ordered terrain surface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,6 +209,76 @@ impl TerrainLayeredSource {
 }
 
 impl TerrainLayeredSource {
+    /// Returns distinct texture handles referenced by the supplied surfaces.
+    ///
+    /// # Errors
+    /// Returns an error when a surface does not declare a layer.
+    pub fn texture_handles(
+        &self,
+        surfaces: &[SceneTerrainSurface],
+    ) -> Result<std::collections::BTreeSet<u32>, SceneValidationError> {
+        let mut handles = std::collections::BTreeSet::new();
+        for surface in surfaces {
+            let layer =
+                surface
+                    .appearance()
+                    .layered
+                    .ok_or(SceneValidationError::UnsupportedInput {
+                        part: "layered terrain requires a layer on every surface",
+                    })?;
+            handles.extend([
+                layer.albedo_metallic.raw(),
+                layer.normal_roughness.raw(),
+                layer.height.raw(),
+            ]);
+        }
+        if let Some(colorization) = self.colorization {
+            handles.insert(colorization.texture.raw());
+        }
+        Ok(handles)
+    }
+
+    /// Sizes a prepared palette against the full texture table, including unrelated handles.
+    /// This does not replace channel mapping and device validation at scene submission.
+    ///
+    /// # Errors
+    /// Rejects missing layers or handles, invalid payloads and allocation overflow.
+    pub fn packed_layout<'a>(
+        &self,
+        surfaces: &[SceneTerrainSurface],
+        textures: impl Iterator<Item = &'a SceneTexture>,
+    ) -> Result<TerrainLayeredLayout, SceneValidationError> {
+        let mut needed = self.texture_handles(surfaces)?;
+        let overflow = || SceneValidationError::ArithmeticOverflow {
+            part: "terrain layered allocation",
+        };
+        let mut payload = 0_u64;
+        let mut descriptors = 0_u64;
+        for texture in textures {
+            let handle = u32::try_from(descriptors).map_err(|_| overflow())?;
+            descriptors += 1;
+            if needed.remove(&handle) {
+                let bytes = super::terrain_channels::terrain_payload_bytes(texture)?;
+                payload = payload.checked_add(bytes).ok_or_else(overflow)?;
+            }
+        }
+        if let Some(handle) = needed.pop_first() {
+            return Err(SceneValidationError::HandleOutOfRange {
+                part: "terrain layered source",
+                resource: "texture",
+                handle,
+                limit: descriptors,
+            });
+        }
+        TerrainLayeredLayout::new(
+            surfaces.len() as u64,
+            self.type_grid.indices().len() as u64,
+            descriptors,
+            payload,
+        )
+        .ok_or_else(overflow)
+    }
+
     /// Resolves the source map, or the original packing for this layer.
     pub fn channels(
         &self,

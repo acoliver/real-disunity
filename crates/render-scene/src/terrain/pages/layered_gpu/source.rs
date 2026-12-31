@@ -31,18 +31,9 @@ pub(super) fn encode(
         ],
     };
     // Preserve resource handle indexing, including textures unused by this source.
-    let mut used = std::collections::BTreeSet::new();
-    for surface in terrain.surfaces() {
-        let layer = surface.appearance().layered.ok_or(LayeredError::Source)?;
-        used.extend([
-            layer.albedo_metallic.raw(),
-            layer.normal_roughness.raw(),
-            layer.height.raw(),
-        ]);
-    }
-    if let Some(map) = source.colorization {
-        used.insert(map.texture.raw());
-    }
+    let used = source
+        .texture_handles(terrain.surfaces())
+        .map_err(|_| LayeredError::Source)?;
     for (index, texture) in resources.textures().iter().enumerate() {
         if used.contains(&u32::try_from(index).map_err(|_| LayeredError::Texture)?) {
             super::textures::image(&mut result, texture)?;

@@ -304,6 +304,7 @@ public static partial class DisunityHost
                 _listenerDiagnostic = null;
                 UndrawnCalls.Reset();
                 UnityEngine.Rendering.ShadowCasterCache.Reset();
+                UnityEngine.Rendering.AsyncReadback.Reset();
                 RenderSettings.Reset();
                 RenderingLayerMask.ClearNames();
                 global::UnityEngine.LowLevel.PlayerLoop.Reset();

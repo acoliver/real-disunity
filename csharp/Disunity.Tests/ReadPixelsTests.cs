@@ -34,6 +34,7 @@ internal static unsafe partial class ReadPixelsTests
             Console.WriteLine("PASS: Texture2D.ReadPixels from the screen throws NotSupportedException naming the member");
             BadRectsAndTexturesThrow();
             Console.WriteLine("PASS: Texture2D.ReadPixels throws for a rectangle outside the render texture, a negative size and an unreadable texture, and records nothing");
+            AsyncReadbacks();
             MipsFollowWhenAsked();
             BurstReadbackCosts();
             BulkCodecParity();

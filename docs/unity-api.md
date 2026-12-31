@@ -303,8 +303,10 @@ A coroutine that yields `WaitForEndOfFrame` resumes once, after every `LateUpdat
   `AddComponent` throws `NotSupportedException`; an instance made with `new` is enabled and has no other members.
 - `LightProbesQuery`: A struct whose constructor takes an `Allocator` and whose `Dispose` does nothing.
   `CalculateInterpolatedLightAndOcclusionProbe` and `CalculateInterpolatedLightAndOcclusionProbes` throw `NotSupportedException` naming themselves: the engine bakes and stores no light probes.
-- `UnityEngine.Rendering.AsyncGPUReadbackRequest`: A struct that holds no state.
-  `done`, `hasError`, `layerCount`, `layerDataSize`, `width`, `height`, `depth`, `Update`, `WaitForCompletion` and `GetData<T>` throw `NotSupportedException` naming the member: the engine reads nothing back from the GPU.
+- `UnityEngine.Rendering.AsyncGPUReadback`: `Request` reads mip 0 of a 2D render texture or a readable `Texture2D`, optionally in another uncompressed format, or a byte range of a `ComputeBuffer` or `GraphicsBuffer`, as the contents are at the call.
+  The render texture reads of a frame share one GPU flush at its end, which waits for the GPU. The requests complete in the next frame, after its scripts and before its render pipeline runs, and each callback runs once.
+  `WaitForCompletion` and `WaitAllRequests` complete requests at once. A read the host does not answer sets `hasError`, and so does a render texture read recorded between frames, whose work the next advance drops.
+  Other mips, dimensions and formats throw `NotSupportedException` naming the reason. `GetData<T>` is a view that is valid while the request is held.
 - `GPUDrivenMeshLodInfo`, `GPUDrivenPackedMaterialData`, `GPUDrivenLODGroupData`, `GPUDrivenRendererGroupData`, `GPUDrivenRendererMeshLodData`: Plain structs in `UnityEngine.Rendering` that hold the fields the engine chose (`lodCount` and `lodSlicingEnabled`; `isTransparent`, `isMotionVectorsPassEnabled` and `isIndirectSupported`; `NativeArray` fields such as `lodGroupID`, `rendererGroupID`, `localToWorldMatrix` and `meshLodInfo`).
   The engine does not drive renderers from the GPU, so nothing reads them.
 - `Application`: `dataPath`, `streamingAssetsPath`, `persistentDataPath`, `companyName`, `productName`, `version`, `unityVersion` and `platform` come from the host (`DisunityHost.GameEnvironment`).

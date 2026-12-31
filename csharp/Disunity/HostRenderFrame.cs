@@ -29,12 +29,22 @@ public static partial class DisunityHost
     /// <see cref="RenderFailureLimit"/> consecutive steps failing with the same exception the host stops calling this
     /// pipeline and says so, so a log does not fill with one exception per frame. A native error fails the step.
     /// <see cref="Step"/> calls it after its advance; a host that advances the world itself calls it after each advance.
+    /// It also completes the <see cref="AsyncGPUReadback"/> requests of the frame before, and collects this frame's after the
+    /// pipeline ran, because the world forgets unanswered reads when it advances.
     /// </summary>
     public static void RenderFrame()
     {
         using var timing = UpdateTiming.Measure("trailing_render_frame");
         UiObjectTrace.Frame();
-        if (_faulted || RenderPipelineManager.currentPipeline is not { } pipeline || _renderFailures.Stopped) return;
+        if (_faulted) return;
+        AsyncReadback.Deliver();
+        RenderCurrentPipeline();
+        AsyncReadback.Collect();
+    }
+
+    private static void RenderCurrentPipeline()
+    {
+        if (RenderPipelineManager.currentPipeline is not { } pipeline || _renderFailures.Stopped) return;
         try
         {
             RunRender(pipeline, Camera.RenderOrder());

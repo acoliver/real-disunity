@@ -113,7 +113,7 @@ that pass. An explicit material keeps its own shader and pass selection.
 
 A built Unity player ships its game code compiled, together with Unity packages and third-party libraries, in `<Game>_Data/Managed`. Those assemblies reference engine types through Unity's module assemblies, for example `[UnityEngine.CoreModule]UnityEngine.Vector3`. Engine module names are resolved through generated facades forwarding supported types to `Disunity.Engine`; listed package assemblies can still be loaded and executed, as described below.
 
-Follow the [source-use policy](../CONTRIBUTING.md#permitted-references-and-inspection) before selecting player material. Runtime loading and metadata processing do not authorize agent inspection of Unity engine, library or package implementation. Only inspect game-specific material within its permissions, and stop uncertain manual inspection for Andrew's guidance.
+Follow the [source-use policy](../CONTRIBUTING.md#permitted-references-and-inspection) before selecting player material. You may reverse engineer the game's own assemblies, but keep the details in that game's private repository. Loading Unity's assemblies or reading their metadata does not permit reading their implementation.
 
 `PlayerManifest.Read` reads what the player lists about its managed code from `<Game>_Data`: the game and package assemblies in `ScriptingAssemblies.json`, in load order, and the startup hooks in `RuntimeInitializeOnLoads.json`. `PlayerAssemblies` then resolves the player's assembly names in an `AssemblyLoadContext`:
 

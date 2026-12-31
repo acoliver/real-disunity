@@ -2,9 +2,8 @@
 
 Contributors must follow [CONTRIBUTING.md](../CONTRIBUTING.md) and agents must
 follow [AGENTS.md](../AGENTS.md). Player assembly loading can execute listed Unity
-packages, and tools read assembly metadata. These capabilities do not authorize
-inspection of Unity implementation. Inspect only permitted game-specific material;
-stop uncertain manual inspection for Andrew's guidance.
+packages, and tools read assembly metadata. These capabilities do not permit reading
+Unity's implementation. Keep details about a game in that game's private repository.
 
 The generated imports `Disunity/NativeBindings.g.cs`, `Disunity/NativeBindings.2.g.cs`
 and so on, and the records in `Disunity/NativeRecords.g.cs`, are checked in.

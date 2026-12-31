@@ -14,8 +14,15 @@ DETAILS = ("gap", "advance", "sync_drain", "sync_drain_exclusive", "build", "sna
            "ui_update", "adapt", "adapter_mapping", "managed_render", "viewer_render",
            "viewer_acquire", "viewer_offscreen_admit", "viewer_scene_encode",
            "viewer_submit", "viewer_finish", "viewer_poll", "gpu_submit",
-           "surface_acquire", "present", "read_resolve")
-ADDITIVE_DETAILS = ("offscreen_offer_plan", "offscreen_offer_pack_constants")
+           "surface_acquire", "present", "read_resolve", "offscreen_offer", "offscreen_poll",
+           "play_scene", "viewer_scene", "game_loop", "host_advance", "driver_step",
+           "presentation_snapshot", "sync_snapshot", "material_uploads", "admission", "encode",
+           "apply_cpu_results", "reclaim_poll", "compute_read_resolve", "read_cpu_convert",
+           "settle", "presentation_export", "presentation_read", "lights_camera",
+           "sync_render_drain")
+ADDITIVE_DETAILS = ("offscreen_offer_targets", "offscreen_offer_plan",
+                    "offscreen_offer_pack_constants", "offscreen_offer_upload",
+                    "offscreen_offer_finish")
 DETAILS += ADDITIVE_DETAILS
 LIST_TIMINGS_NS = {
     "renderer_list_ns": "renderer_list", "mesh_list_ns": "mesh_list",
@@ -44,24 +51,42 @@ REPLAY_FIELDS = tuple(f"replay_{name}" for name in (
     "effects_imports", "effects_tracker", "effects_constants", "stamp_list", "stamp_list_shape",
     "stamp_list_draws", "stamp_list_values", "stamp_globals", "stamp_globals_reads",
     "stamp_globals_rest", "stamp_globals_no_plan", "stamp_globals_repack", "stamp_globals_effects",
-    "global_diffs", "stamp_state_names", "stamp_record", "stamp_draws", "stamp_world"))
+    "global_diffs", "stamp_state_names", "stamp_record", "stamp_draws", "stamp_world", "repacked"))
 BUILD_FIELDS = BUILD_COUNTS + REPLAY_FIELDS
 BUILD_KEYS = BUILD_FIELDS + ("replay_sync",)
 BUILD_START = "offscreen_offer_targets"
 BUILD_KINDS = {"0": "ordinary", "1": "synchronous", None: "unclassified"}
 HOST_STAGES = ("scheduler", "dispatch", "check", "resume", "render_frame")
 HOST_FIELDS = HOST_STAGES + ("total_inclusive", "remainder")
-UPDATE = re.compile(r"\[upd\] F(\d+) (.*)")
-ADVANCE = re.compile(r"\[advance-phase\] f(\d+)\b(.*)")
+TIMER_HEADER = re.compile(r"\[upd\] F(?P<update>\d+) |\[advance-phase\] f(?P<host>\d+)\b|"
+                          r"\[drain-phase\] f(?P<drain>\d+)\b|"
+                          r"\[list-runs\] F(?P<runs>\d+)\b")
 ADVANCE_STAGE = re.compile(r"(\w+) calls=\d+ ns=(\d+)")
 ADVANCE_FOOTER = re.compile(r"total ns=(\d+) remainder_ns=(\d+)")
+INTEGER_TOKEN = re.compile(r"[+-]?[0-9]+\Z")
+FLOAT_TOKEN = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\Z")
 
 
-def stats(values):
+def integer_value(key, value):
+    if not INTEGER_TOKEN.fullmatch(value):
+        raise ValueError(f"invalid {key}")
+    return int(value)
+
+
+def float_value(key, value):
+    if not FLOAT_TOKEN.fullmatch(value):
+        raise ValueError(f"invalid {key}")
+    return float(value)
+
+
+def stats(values, include_p95=False):
     ordered = sorted(values)
-    return {"samples": len(ordered), "sum": math.fsum(ordered),
-            "median": median(ordered) if ordered else None,
-            "p90": ordered[-1 - len(ordered) // 10] if ordered else None}
+    result = {"samples": len(ordered), "sum": math.fsum(ordered),
+              "median": median(ordered) if ordered else None,
+              "p90": ordered[-1 - len(ordered) // 10] if ordered else None}
+    if include_p95:
+        result["p95"] = ordered[-1 - len(ordered) // 20] if ordered else None
+    return result
 
 
 def build_value(key, value):
@@ -69,7 +94,7 @@ def build_value(key, value):
         if value not in ("0", "1"):
             raise ValueError(f"invalid {key}")
         return value
-    count = int(value)
+    count = integer_value(key, value)
     if count < 0:
         raise ValueError(f"negative {key}")
     return count
@@ -79,9 +104,17 @@ def build_groups(line):
     """Split one update row into the build detail groups Play writes, one per offer."""
     groups = []
     current = None
+    explicit = False
     for token in line.split():
         key, _, value = token.partition("=")
-        if key == BUILD_START or (key in BUILD_KEYS and (current is None or key in current)):
+        if key == BUILD_START:
+            groups.append(current := {})
+            explicit = True
+        elif key in BUILD_KEYS and current is None:
+            groups.append(current := {})
+        elif key in BUILD_KEYS and key in current:
+            if explicit:
+                raise ValueError(f"repeated {key} within marked build")
             groups.append(current := {})
         if key in BUILD_KEYS:
             current[key] = build_value(key, value)
@@ -93,28 +126,36 @@ def fields(line, frame=None):
     offers = []
     prefix = []
     timers = prefix
+    target_groups = []
     for token in line.split():
         key, _, value = token.partition("=")
         if key in COUNTERS or key in ENCODE_COUNTERS or key in LIST_TIMINGS_NS:
-            count = int(value)
+            count = integer_value(key, value)
             if count < 0:
                 raise ValueError(f"negative {key}")
             values[key] = values.get(key, 0) + count
             if key in ("renderer_list_plan_ns", "mesh_list_plan_ns"):
                 timers.append((key, count))
         elif key in ADDITIVE_DETAILS:
-            number = float(value) * 1000
+            number = float_value(key, value) * 1000
             if not math.isfinite(number) or number < 0:
                 raise ValueError(f"invalid {key}")
             total = values.get(key, 0) + number
             if not math.isfinite(total):
                 raise ValueError(f"invalid {key}")
             values[key] = total
-            if key == "offscreen_offer_plan":
+            if key == BUILD_START:
                 timers = []
-                offers.append((number, timers))
+                target_groups.append(([], timers))
+            elif key == "offscreen_offer_plan":
+                if target_groups:
+                    target_groups[-1][0].append(number)
+                else:
+                    timers = []
+                    offers.append((number, timers))
         elif key in PHASES + DETAILS + ("total", "dropped"):
-            number = int(value) if key == "dropped" else float(value) * 1000
+            number = (integer_value(key, value) if key == "dropped"
+                      else float_value(key, value) * 1000)
             if key in values or not math.isfinite(number) or number < 0:
                 raise ValueError(f"invalid or repeated {key}")
             values[key] = number
@@ -125,9 +166,20 @@ def fields(line, frame=None):
         if key not in values:
             raise ValueError(f"missing {key}")
     values["build_groups"] = build_groups(line)
-    if offers and not values["dropped"]:
-        add_unattributed_list_plan(values, frame, offers, prefix)
+    validate_repacked(values["build_groups"])
+    if (offers or target_groups) and not values["dropped"]:
+        add_unattributed_list_plan(values, frame, offers, prefix, target_groups)
     return values
+
+
+def validate_repacked(groups):
+    for group in groups:
+        repacked = group.get("replay_repacked")
+        if repacked is None:
+            continue
+        for bound in ("lists_replayed", "replay_eligible"):
+            if bound in group and repacked > group[bound]:
+                raise ValueError(f"replay_repacked exceeds {bound}")
 
 
 def record_host(row, frame, line):
@@ -144,49 +196,76 @@ def record_host(row, frame, line):
         row[stage] = int(match[2]) / 1_000_000
 
 
+def timer_headers(line):
+    """Search between adapter records without treating JSON string data as timers."""
+    start = 0
+    while (marker := line.find(MARKER, start)) >= 0:
+        yield from TIMER_HEADER.finditer(line, start, marker)
+        try:
+            _, start = json.JSONDecoder().raw_decode(line, marker + len(MARKER))
+        except (ValueError, RecursionError):
+            # A malformed record has no reliable end. Leave its status to parse_adapter.
+            return
+    yield from TIMER_HEADER.finditer(line, start)
+
+
 def read_window(lines, first, last, adapter_lines=None):
     updates, host = {}, {}
     marker = MARKER.encode("ascii")
     for line in lines:
-        if isinstance(line, bytes):
-            if line.startswith(marker):
-                if adapter_lines is not None and len(adapter_lines) < 2:
-                    adapter_lines.append(line)
-                continue
+        binary = isinstance(line, bytes)
+        adapter = line.startswith(marker if binary else MARKER)
+        if adapter and adapter_lines is not None and len(adapter_lines) < 2:
+            adapter_lines.append(line)
+        if binary:
             if b"[upd]" not in line and b"[advance-phase]" not in line:
                 continue
-            line = line.decode("utf-8")
-        elif line.startswith(MARKER):
-            if adapter_lines is not None and len(adapter_lines) < 2:
-                adapter_lines.append(line)
-            continue
-        match = UPDATE.search(line) or ADVANCE.search(line)
-        if not match:
-            continue
-        frame = int(match[1])
-        if not first <= frame <= last:
-            continue
-        if match.re is ADVANCE:
-            record_host(host.setdefault(frame, {}), frame, match[2])
-        else:
-            if frame in updates:
+            try:
+                line = line.decode("utf-8")
+            except UnicodeDecodeError:
+                if adapter:
+                    continue
+                raise
+        headers = list(timer_headers(line))
+        for header in headers:
+            if header.lastgroup not in ("update", "host"):
+                continue
+            frame = int(header[header.lastgroup])
+            if not first <= frame <= last:
+                continue
+            if len(headers) != 1 or MARKER in line:
+                raise ValueError(f"multiple timer headers on one line at F{frame}")
+            body = line[header.end():]
+            if header.lastgroup == "host":
+                record_host(host.setdefault(frame, {}), frame, body)
+            elif frame in updates:
                 raise ValueError(f"duplicate update F{frame}")
-            updates[frame] = fields(match[2], frame)
+            else:
+                updates[frame] = fields(body, frame)
     return updates, host
 
 
-def add_unattributed_list_plan(row, frame, offers, prefix):
-    # Play emits the plan before its timers. Only a single offer can own a prefix unambiguously.
+def add_unattributed_list_plan(row, frame, offers, prefix, target_groups):
+    # Only a single unmarked plan can own leading timers. Validate it even
+    # when later builds have explicit markers and coverage is mixed.
     if len(offers) == 1:
         offers[0][1].extend(prefix)
     complete = not prefix or len(offers) == 1
+    if target_groups:
+        complete = not offers and not prefix
+        # Preserve the ordinal of each build, including those missing a plan.
+        offers.extend((plans[0] if len(plans) == 1 else None, timers)
+                      for plans, timers in target_groups)
     residual_ns = 0
     for index, (plan_ms, timers) in enumerate(offers):
-        if len(timers) != 2 or timers[0][0] == timers[1][0]:
+        if plan_ms is None or len(timers) != 2 or timers[0][0] == timers[1][0]:
             complete = False
             continue
         # The six-place seconds field rounds each offer independently to a microsecond.
-        remaining = round(plan_ms * 1_000_000) - sum(ns for _, ns in timers)
+        scaled_plan = plan_ms * 1_000_000
+        if not math.isfinite(scaled_plan):
+            raise ValueError(f"invalid list plan at F{frame} offer0={index}")
+        remaining = round(scaled_plan) - sum(ns for _, ns in timers)
         if remaining < -500:
             raise ValueError(f"list planning exceeds offer time at F{frame} offer0={index}")
         residual_ns += max(0, remaining)
@@ -236,7 +315,7 @@ def summarize(lines, first, last):
         "first": first, "last": last, "included": len(kept), "dropped_frames": dropped,
         "selected_adapter": selected_adapter,
         "elapsed_ms": math.fsum(row["total"] for row in updates.values()),
-        "update_ms": stats(row["total"] for row in kept.values()),
+        "update_ms": stats((row["total"] for row in kept.values()), include_p95=True),
         "phases_ms": group(kept.values(), PHASES),
         "details_ms": group(kept.values(), DETAILS + tuple(LIST_TIMINGS_NS.values()) +
                              ("unattributed_list_plan",)),

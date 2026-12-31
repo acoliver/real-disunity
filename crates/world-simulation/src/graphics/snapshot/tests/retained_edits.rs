@@ -588,6 +588,8 @@ fn a_skin_losing_its_root_merges_the_table() {
 
 #[cfg(feature = "ui")]
 mod canvas {
+    mod transforms;
+
     use super::*;
     use crate::ui::{CanvasRenderer, UiExtraUv, UiGeometry, UiVertex};
 

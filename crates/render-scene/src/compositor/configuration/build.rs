@@ -2,21 +2,32 @@
 use super::{RendererConfiguration, install_jitter};
 use crate::compositor::FrameRenderer;
 use crate::compositor::game::SceneInstance;
-use crate::compositor::game::TargetStore;
+use crate::compositor::game::TargetPlan;
 use crate::device::GpuContext;
 use worldrunner_render_post::{PostChain, PostError, Resources, ToneMapOutput};
 
 /// What a generation takes over from the one it replaces: the effect history, the timing state
-/// and the store of the game's targets. None of it is changed by building the replacement.
-#[derive(Default)]
+/// and the planned game targets. None of it is changed by building the replacement.
 pub(super) struct Carried<'a> {
     pub history: Option<&'a ToneMapOutput>,
     pub timing: Option<worldrunner_render_post::TimingState>,
-    pub game: Option<&'a TargetStore>,
+    pub game: TargetPlan,
     /// The route handle for the scene this generation serves, registered before the game
     /// inventory installs. `None` when the scene has no deferred route.
     pub route: Option<crate::compositor::RouteHandle>,
     pub scene: Option<SceneInstance>,
+}
+
+impl Carried<'_> {
+    pub(super) fn initial(game: TargetPlan) -> Self {
+        Self {
+            history: None,
+            timing: None,
+            game,
+            route: None,
+            scene: None,
+        }
+    }
 }
 
 pub(super) fn allocate(
@@ -146,7 +157,7 @@ fn finish_renderer(
     // registers.
     settings
         .game_passes
-        .install(renderer, context, carried.game)?;
+        .install_plan(renderer, context, carried.game)?;
     renderer.install_water_bodies(device, context.submission(), settings.water.clone())?;
     ensure_snapshots(renderer, device, settings);
     restore_timing(renderer, context, settings.timing, carried.timing)?;

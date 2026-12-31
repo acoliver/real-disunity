@@ -81,6 +81,53 @@ impl TerrainPageSettings {
         self.page_bytes
     }
 
+    /// Checked resident layout for page storage, upload buffers and draw tables.
+    /// Use two products for composed pages or three for layered pages.
+    /// Pass the resident slot count, independent of the selected leaf limit.
+    /// Returns `None` for empty or unrepresentable layouts. Device limits
+    /// and the caller's allocation budget are checked separately.
+    pub fn layout(self, slots: u32, products: u32) -> Option<TerrainPageLayout> {
+        if slots == 0 || !matches!(products, 2 | 3) {
+            return None;
+        }
+        slots.checked_mul(products)?;
+        let [w, h] = self.extent;
+        let page_bytes = (self.page_bytes / 2).checked_mul(u64::from(products))?;
+        let buffer_count = u32::try_from(
+            self.parts
+                .upload_bytes_per_frame
+                .checked_div(page_bytes)?
+                .checked_mul(2)?,
+        )
+        .ok()?;
+        if buffer_count == 0 {
+            return None;
+        }
+        let area = u64::from(w).checked_mul(u64::from(h))?;
+        let input_buffer_bytes = area.checked_mul(if products == 3 { 16 } else { 8 })?;
+        let position_buffer_bytes = if products == 3 {
+            area.checked_mul(8)?.checked_add(8)?
+        } else {
+            0
+        };
+        let table_bytes_per_copy = 48_u64.checked_add(
+            u64::from(self.parts.maximum_selected_pages)
+                .checked_add(u64::from(slots))?
+                .checked_mul(16)?,
+        )?;
+        // Three frame slots each hold a draw table and its staging copy.
+        let table_reservation_bytes = table_bytes_per_copy.checked_mul(6)?;
+        Some(TerrainPageLayout {
+            page_bytes,
+            buffer_count,
+            input_buffer_bytes,
+            position_buffer_bytes,
+            table_bytes_per_copy,
+            table_reservation_bytes,
+            slots,
+        })
+    }
+
     /// Full hardware-compatible chain. Area bins include every odd-edge texel.
     pub fn mip_extents(self) -> Vec<[u32; 2]> {
         mip_extents(self.extent)
@@ -152,4 +199,55 @@ fn mip_extents(mut extent: [u32; 2]) -> Vec<[u32; 2]> {
         result.push(extent);
     }
     result
+}
+
+/// Checked CPU quantities shared by terrain allocation and preparation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TerrainPageLayout {
+    page_bytes: u64,
+    buffer_count: u32,
+    input_buffer_bytes: u64,
+    position_buffer_bytes: u64,
+    table_bytes_per_copy: u64,
+    table_reservation_bytes: u64,
+    slots: u32,
+}
+impl TerrainPageLayout {
+    pub const fn page_bytes(self) -> u64 {
+        self.page_bytes
+    }
+    pub const fn buffer_count(self) -> u32 {
+        self.buffer_count
+    }
+    pub const fn input_buffer_bytes(self) -> u64 {
+        self.input_buffer_bytes
+    }
+    pub const fn position_buffer_bytes(self) -> u64 {
+        self.position_buffer_bytes
+    }
+    pub const fn table_bytes_per_copy(self) -> u64 {
+        self.table_bytes_per_copy
+    }
+    pub const fn table_reservation_bytes(self) -> u64 {
+        self.table_reservation_bytes
+    }
+    /// Total for one resident pool, including all draw tables and a single
+    /// shared layered source. Composed pages have no resident source.
+    pub fn total_bytes(self, source: u64) -> Option<u64> {
+        if self.position_buffer_bytes == 0 && source != 0 {
+            return None;
+        }
+        self.page_bytes
+            .checked_mul(u64::from(self.slots))?
+            .checked_add(
+                self.input_buffer_bytes
+                    .checked_mul(u64::from(self.buffer_count))?,
+            )?
+            .checked_add(
+                self.position_buffer_bytes
+                    .checked_mul(u64::from(self.buffer_count))?,
+            )?
+            .checked_add(self.table_reservation_bytes)?
+            .checked_add(source)
+    }
 }

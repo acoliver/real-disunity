@@ -3,6 +3,7 @@
 //! and copies the snapshot back for comparison. The pattern is distinct HDR RGB with varying
 //! alpha, so the CPU rule and the shader must agree channel by channel.
 use super::common;
+use super::common::FixedPassSourceExt;
 use super::fixture::Rig;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{
@@ -224,7 +225,7 @@ impl GameFeatureFactory for CopyGame {
             BOX_ENTRY
         };
         let box_feature = context
-            .draw_feature(vec![box_spec], move |context: &mut PrepareContext<'_>| {
+            .fixed_game_pass_source(vec![box_spec], move |context: &mut PrepareContext<'_>| {
                 Ok(vec![copy.prepare(context, entry)?])
             });
         Ok(Box::new(Game {

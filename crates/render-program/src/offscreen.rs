@@ -227,6 +227,14 @@ impl Drop for AdmittedOffscreen {
 }
 
 impl AdmittedOffscreen {
+    /// Whether this packet exports `texture` itself as `resource`.
+    #[must_use]
+    pub fn exports_texture(&self, resource: ResourceRef, texture: &wgpu::Texture) -> bool {
+        self.exports
+            .iter()
+            .any(|export| export.resource == resource && export.texture == *texture)
+    }
+
     /// The final admitted writer named by this exact resource and texture export.
     #[must_use]
     pub fn export_writer(

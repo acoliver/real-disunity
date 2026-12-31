@@ -5,6 +5,7 @@ mod route_budget_tests;
 mod texture_tiers;
 
 use crate::retained::offscreen_slot::Settlement;
+use crate::retained::queued_offscreen::QueuedOffscreen;
 use std::sync::{Arc, mpsc};
 use worldrunner_render_scene::compositor::PrefixScene;
 use worldrunner_render_scene::shadows::ShadowedTarget;
@@ -388,10 +389,10 @@ impl Renderer {
         let drawable_generation = host
             .as_deref_mut()
             .and_then(|host| self.prepare_first_drawable(host, !frame.presents, shape));
-        let (offscreen, settlement) = host
+        let (offscreen, mut settlement) = host
             .as_deref_mut()
             .map_or((None, None), |host| host.offscreen.take());
-        let had_offscreen = offscreen.is_some();
+        let mut offscreen = offscreen;
         self.arm_light_capture_for_frame(host.as_deref());
         let prepared = self.encode_prepared(
             view,
@@ -401,7 +402,7 @@ impl Renderer {
                 presents: frame.presents,
             },
             game_screen::ScreenWork {
-                operations: offscreen,
+                operations: &mut offscreen,
                 misses,
             },
             retained_capture.as_mut().map(|(_, image)| image),
@@ -410,13 +411,12 @@ impl Renderer {
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
             &mut evidence,
         );
-        if !had_offscreen
-            && host.is_some()
-            && let Err(error) = &prepared
-            && self.record_capacity_refusal(error)
+        if let Err(error) = &prepared
+            && self.record_capacity_refusal_and_restore(
+                error,
+                (host.as_deref_mut(), &mut offscreen, &mut settlement),
+            )
         {
-            self.first_drawable_capture = None;
-            self.light_capture.take_spent(false);
             return Ok(None);
         }
         if self.light_capture.take_spent(prepared.is_ok())
@@ -519,7 +519,7 @@ impl Renderer {
     fn encode_frame(
         &mut self,
         view: &SceneView,
-        offscreen: Option<PendingOffscreen>,
+        offscreen: &mut Option<QueuedOffscreen>,
         target: target::FrameTarget<'_>,
         retained: Option<&mut capture::Products>,
         misses: game_screen::ViewMisses,

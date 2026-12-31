@@ -1,3 +1,7 @@
+use crate::retained::offscreen_slot::Settlement;
+use crate::retained::queued_offscreen::QueuedOffscreen;
+use worldrunner_render_gpu::flight::CompletionTicket;
+
 use super::{Renderer, capture};
 use crate::{RenderHost, ViewerError};
 
@@ -55,5 +59,38 @@ impl Renderer {
         };
         self.frame_refusal = Some(refusal);
         true
+    }
+
+    pub(super) fn record_capacity_refusal_and_restore(
+        &mut self,
+        error: &ViewerError,
+        returned: (
+            Option<&mut RenderHost>,
+            &mut Option<QueuedOffscreen>,
+            &mut Option<Settlement<CompletionTicket>>,
+        ),
+    ) -> bool {
+        let (Some(host), packet, settlement) = returned else {
+            return false;
+        };
+        if !self.record_capacity_refusal(error) {
+            return false;
+        }
+        self.first_drawable_capture = None;
+        self.light_capture.take_spent(false);
+        self.put_back_capacity_refused(host, packet.take(), settlement.take());
+        true
+    }
+
+    pub(super) fn put_back_capacity_refused(
+        &mut self,
+        host: &mut RenderHost,
+        packet: Option<QueuedOffscreen>,
+        settlement: Option<Settlement<CompletionTicket>>,
+    ) {
+        self.resident.scene_mut().clear_offscreen_operations();
+        if let (Some(packet), Some(settlement)) = (packet, settlement) {
+            host.offscreen.put_back(packet, settlement);
+        }
     }
 }

@@ -95,6 +95,15 @@ impl<P, T> Default for OffscreenSlot<P, T> {
 }
 
 impl<P, T> OffscreenSlot<P, T> {
+    pub(crate) fn map_packet<Q>(self, convert: impl FnOnce(P) -> Q) -> OffscreenSlot<Q, T> {
+        OffscreenSlot {
+            pending: self
+                .pending
+                .map(|(packet, settlement)| (convert(packet), settlement)),
+            closed: self.closed,
+        }
+    }
+
     pub(super) fn offer(&mut self, packet: P) -> Receipt<T> {
         let outcome = Arc::new(OnceLock::new());
         let settlement = Settlement {

@@ -684,8 +684,9 @@ The offscreen module is Unity's: it resolves the player's passes and variants fr
 It lives in the adapter as `unity::offscreen` (with `unity::shader` for `ProgramShader`), behind the `unity` feature.
 `OffscreenOperations::into_pending` hands the operations and their exports to the viewer as a format-neutral `offscreen::PendingOffscreen`.
 The viewer admits them on its frame's recording and `render-scene` encodes the resulting `offscreen::AdmittedOffscreen`.
-When the original packet is consumed or discarded, its operation list releases its payload and returns empty backing storage for reuse by the producer.
-This does not change how the admitted frame retains resources through submission completion.
+The admitted packet can be retained and encoded by a later frame after a cancelled recording. Mesh-write holds remain attached until a submitted publication releases them.
+When the packet is discarded, its operation list releases its payload and returns empty backing storage for reuse by the producer.
+This does not change how an admitted frame retains resources through submission completion.
 Neither consumer needs the adapter feature in production.
 `AdmittedOffscreen::texture_writer` resolves the final checked writer of a texture mip and layer, including the admitted operation index.
 `export_writer` additionally requires the exact resource/texture export.

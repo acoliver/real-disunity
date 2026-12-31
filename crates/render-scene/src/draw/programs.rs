@@ -59,4 +59,9 @@ impl SceneGpu {
     pub(crate) fn take_offscreen(&mut self) -> Option<Arc<AdmittedOffscreen>> {
         self.player.offscreen.take()
     }
+
+    /// Clears offered work when its frame is refused before scene encoding consumes it.
+    pub fn clear_offscreen_operations(&mut self) {
+        self.player.offscreen = None;
+    }
 }

@@ -905,16 +905,16 @@ domain transfer, reciprocal and quantization behavior.
 
 `RetainedHost::offer_program_entries(operations)` offers a format-neutral
 `render_program::offscreen::PendingOffscreen` built on the shared device. The
-viewer admits and encodes it on its own recording before the scene passes. An
-ordinary frame, accumulated capture sample, or capture warmup can take the
-packet. Each offer is taken at most once.
-
+viewer admits it once and encodes the admitted packet on the frame recording
+before the scene passes. An ordinary frame, accumulated capture sample, or
+capture warmup can take the packet. A cancelled recording leaves the packet available for the next frame to retain and encode.
 Call `OffscreenReceipt::outcome()` to check the offer without waiting. It stays
 `Pending` across preflight deferrals and refusals, becomes `Replaced` if a newer
 offer supersedes untaken work, or becomes `Cancelled` if the work is abandoned.
 A settings budget refusal abandons the pending packet and leaves the slot open for another offer.
-A failure after the viewer takes the packet settles it as `Refused(reason)` and
-still returns the original viewer error through the render path. A successful
+A capacity refusal after the viewer takes the packet puts it back in the slot,
+leaves the receipt pending, and clears any scene-side copy. A non-capacity failure
+settles it as `Refused(reason)` and returns the original viewer error. A successful
 submit settles the receipt as `Enqueued(ticket)` with the exact
 `CompletionTicket` for the submission containing that packet. A later capture
 or presentation error cannot revoke it. Keep the receipt paired with the same

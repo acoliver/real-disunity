@@ -278,12 +278,11 @@ impl Renderer {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         self.offer_host_screens(Some(&*host))?;
-        let (offscreen, settlement) = host.offscreen.take();
-        let ticket = Settlement::finish(
-            settlement,
-            self.encode_frame(
+        let (mut offscreen, mut settlement) = host.offscreen.take();
+        let encoded = self
+            .encode_frame(
                 view,
-                offscreen,
+                &mut offscreen,
                 crate::renderer::target::FrameTarget {
                     view: &output,
                     lease: Some(&ready.frame.lease),
@@ -293,8 +292,14 @@ impl Renderer {
                 misses,
             )
             .inspect(|_| ready.frame.detach_owner())
-            .and_then(|prepared| self.execution.submit_capture(ready, prepared)),
-        )?;
+            .and_then(|prepared| self.execution.submit_capture(ready, prepared));
+        if let Err(error) = &encoded
+            && self.record_capacity_refusal(error)
+        {
+            self.put_back_capacity_refused(host, offscreen.take(), settlement.take());
+            return Err(encoded.unwrap_err());
+        }
+        let ticket = Settlement::finish(settlement, encoded)?;
         self.game_screen.submitted(ticket.submitted().serial());
         self.submitted_camera_history(host);
         Ok((
@@ -358,12 +363,11 @@ impl Renderer {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         self.offer_host_screens(Some(&*host))?;
-        let (offscreen, settlement) = host.offscreen.take();
-        let ticket = Settlement::finish(
-            settlement,
-            self.encode_frame(
+        let (mut offscreen, mut settlement) = host.offscreen.take();
+        let encoded = self
+            .encode_frame(
                 view,
-                offscreen,
+                &mut offscreen,
                 crate::renderer::target::FrameTarget {
                     view: &output,
                     lease: Some(&ready.frame.lease),
@@ -373,8 +377,14 @@ impl Renderer {
                 misses,
             )
             .inspect(|_| ready.frame.detach_owner())
-            .and_then(|prepared| self.execution.submit_capture(ready, prepared)),
-        )?;
+            .and_then(|prepared| self.execution.submit_capture(ready, prepared));
+        if let Err(error) = &encoded
+            && self.record_capacity_refusal(error)
+        {
+            self.put_back_capacity_refused(host, offscreen.take(), settlement.take());
+            return Err(encoded.unwrap_err());
+        }
+        let ticket = Settlement::finish(settlement, encoded)?;
         self.game_screen.submitted(ticket.submitted().serial());
         let frame = self.streaming.captures.next_frame();
         let returns = self.presentation.scheduler.game_submitted(

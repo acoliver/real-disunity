@@ -28,6 +28,7 @@ use super::{
     readback::CAPTURE_READBACK_REQUEST_BYTES,
 };
 use crate::ViewerError;
+use crate::retained::queued_offscreen::QueuedOffscreen;
 
 const PRE_COPY_BYTE_CAP: u64 = 64 * 1024 * 1024;
 const COMMAND_CHRONOLOGY_CAP: usize = 256;
@@ -82,10 +83,11 @@ impl OriginalGuard {
 
     fn check_packet(
         &self,
-        packet: Option<&PendingOffscreen>,
+        packet: Option<&QueuedOffscreen>,
         device: &wgpu::Device,
         authority: &SubmissionAuthority,
     ) -> Result<Option<&PendingOffscreenIdentity>, ViewerError> {
+        let packet = packet.and_then(QueuedOffscreen::pending);
         match (&self.packet, packet) {
             (OriginalPacket::Baseline, None) => Ok(None),
             (OriginalPacket::Producer { identity, arena }, Some(packet))

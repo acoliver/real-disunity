@@ -12,8 +12,10 @@
 
 use super::Resident;
 use crate::game_screen::{GAME_SCREEN, GameScreen, Ledger};
+use crate::retained::queued_offscreen::QueuedOffscreen;
 use crate::{RenderHost, ViewerError, presentation::Targets};
-use worldrunner_render_program::offscreen::{ExportWriter, PendingOffscreen};
+use std::sync::Arc;
+use worldrunner_render_program::offscreen::ExportWriter;
 use worldrunner_render_scene::{
     SceneView,
     compositor::{FrameEncoding, GameScreenFrame, GameScreenPass},
@@ -118,8 +120,8 @@ impl portable_route::ScreenRoute<wgpu::Texture> {
 }
 
 /// Offscreen work and terrain dependencies for this encoder.
-pub(super) struct ScreenWork {
-    pub(super) operations: Option<PendingOffscreen>,
+pub(super) struct ScreenWork<'a> {
+    pub(super) operations: &'a mut Option<QueuedOffscreen>,
     pub(super) misses: ViewMisses,
 }
 
@@ -204,11 +206,9 @@ impl ScreenScene<'_> {
     }
 }
 
-impl ScreenWork {
-    /// Keep the packet local through preparation. Admission checks the planned export
-    /// before the scene takes ownership of the operations.
+impl ScreenWork<'_> {
     fn admit(
-        self,
+        &mut self,
         resident: &mut Resident,
         encoder: &mut wgpu::CommandEncoder,
         screen: Option<&wgpu::Texture>,
@@ -217,17 +217,28 @@ impl ScreenWork {
             '_,
         >,
     ) -> Result<Option<ExportWriter>, ViewerError> {
-        let Some(operations) = self.operations else {
+        let Some(queued) = self.operations.take() else {
             return Ok(None);
         };
-        let _admit = crate::cpu_profile::CpuProfile::span("viewer_offscreen_admit");
-        let admitted = operations
-            .admit(encoder)
-            .map_err(|error| ViewerError::Offscreen(error.to_string()))?;
+        let (admitted, newly_admitted) = match queued {
+            QueuedOffscreen::Pending(packet) => {
+                let _admit = crate::cpu_profile::CpuProfile::span("viewer_offscreen_admit");
+                let admitted = Arc::new(packet.admit(encoder)?);
+                (admitted, true)
+            }
+            QueuedOffscreen::Admitted(admitted) => {
+                admitted
+                    .retain(encoder)
+                    .map_err(|error| ViewerError::Offscreen(error.to_string()))?;
+                (admitted, false)
+            }
+        };
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-        if let Some(admission) = paired.admission {
+        if newly_admitted && let Some(admission) = paired.admission {
             admission.observe(&admitted)?;
         }
+        #[cfg(not(all(test, feature = "test-support", target_os = "linux")))]
+        let _ = newly_admitted;
         let writer = screen
             .map(|texture| {
                 admitted.export_writer(GAME_SCREEN, texture).ok_or_else(|| {
@@ -235,6 +246,7 @@ impl ScreenWork {
                 })
             })
             .transpose()?;
+        *self.operations = Some(QueuedOffscreen::Admitted(Arc::clone(&admitted)));
         resident.scene_mut().offer_program_entries(admitted);
         Ok(writer)
     }
@@ -257,7 +269,7 @@ impl Frames {
 
     /// Whether `operations` write the offered texture itself under [`GAME_SCREEN`]. An export of
     /// another texture under that name is not a write of the offered screen.
-    fn writes_offered(&self, operations: Option<&PendingOffscreen>) -> bool {
+    fn writes_offered(&self, operations: Option<&QueuedOffscreen>) -> bool {
         self.ledger
             .offered()
             .zip(operations)
@@ -282,7 +294,7 @@ impl Frames {
         mut scene: ScreenScene<'_>,
         encoder: &mut wgpu::CommandEncoder,
         mut scheduler: FrameEncoding<'_>,
-        work: ScreenWork,
+        mut work: ScreenWork<'_>,
         #[cfg(all(test, feature = "test-support", target_os = "linux"))] paired: PairedChecks<
             '_,
             '_,

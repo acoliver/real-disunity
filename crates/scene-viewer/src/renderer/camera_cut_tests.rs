@@ -111,7 +111,7 @@ fn retained_cut_resets_warm_history_and_jitter_before_first_submission() {
     let prepared = renderer
         .encode_frame(
             &view,
-            None,
+            &mut None,
             super::target::FrameTarget {
                 view: &output,
                 lease: None,
@@ -203,7 +203,7 @@ fn retained_cut_survives_abandoned_and_cancelled_frames() {
     renderer
         .encode_frame(
             &view,
-            None,
+            &mut None,
             super::target::FrameTarget {
                 view: &output,
                 lease: None,

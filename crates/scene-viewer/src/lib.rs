@@ -295,6 +295,8 @@ pub enum ViewerError {
     Device(#[from] worldrunner_render_scene::device::DeviceError),
     #[error("the player's offscreen work could not join the frame: {0}")]
     Offscreen(String),
+    #[error(transparent)]
+    OffscreenAdmission(#[from] worldrunner_render_program::offscreen::AdmissionError),
     #[error("the shared GPU adapter {adapter} cannot present to the window's surface")]
     SharedSurface { adapter: String },
     #[error("surface does not support requested present mode {0:?}")]
@@ -331,6 +333,11 @@ impl ViewerError {
                 .then_some((refusal.bytes, refusal.free))
         }
         match self {
+            Self::OffscreenAdmission(
+                worldrunner_render_program::offscreen::AdmissionError::Program(
+                    worldrunner_render_program::error::ProgramError::Memory(refusal),
+                ),
+            ) => memory(refusal),
             Self::Configuration(ConfigurationError::Budget { required, budget }) => {
                 Some((*required, *budget))
             }

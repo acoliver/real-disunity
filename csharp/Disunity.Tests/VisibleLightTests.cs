@@ -25,6 +25,14 @@ internal static class VisibleLightTests
         Console.WriteLine("PASS: finalColor is color times intensity, linear when the project is linear and lights use linear intensity");
         InFreshWorld(ResultsKeepTheirOwnLights);
         Console.WriteLine("PASS: each culling result keeps the lights found when Cull ran");
+        InFreshWorld(CollectingAllocatesLittleBeyondItsResult);
+        Console.WriteLine("PASS: collecting the visible lights allocates less than twice the arrays it returns");
+#if DEBUG
+        InFreshWorld(EachLightIsReadOnce);
+        Console.WriteLine("PASS: collecting the visible lights reads each light's native record once");
+        InFreshWorld(NestedCollectionsKeepTheirOwnLights);
+        Console.WriteLine("PASS: a collection nested in another keeps its lights apart");
+#endif
         InFreshWorld(IndexMaps);
         Console.WriteLine("PASS: the light and reflection probe index maps are identity maps that SetLightIndexMap validates");
         InFreshWorld(ShadowQueries);
@@ -221,6 +229,59 @@ internal static class VisibleLightTests
             "a later change does not alter a result that was already made");
         Expect.Equal(1, Cull(camera, 1u).visibleLights.Length, "a new cull sees the change");
     }
+
+    private static void CollectingAllocatesLittleBeyondItsResult()
+    {
+        const int Count = 64;
+        var camera = NewCamera();
+        for (var i = 0; i < Count; i++) NewLight(i % 2 == 0 ? LightType.Directional : LightType.Point, new Vector3(0f, 0f, 10f));
+        Expect.That(camera.TryGetCullingParameters(out var parameters), "the camera can be culled");
+        for (var i = 0; i < 8; i++) VisibleLightSet.Collect(parameters);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var set = VisibleLightSet.Collect(parameters);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Expect.Equal(Count, set.Count, "every light is visible");
+        var result = Count * (System.Runtime.CompilerServices.Unsafe.SizeOf<VisibleLight>() + IntPtr.Size);
+        Expect.That(allocated < 2 * result, $"collecting {Count} lights allocated {allocated} bytes for a result of {result}");
+    }
+
+#if DEBUG
+    private static void EachLightIsReadOnce()
+    {
+        var camera = NewCamera();
+        NewLight(LightType.Directional, Vector3.zero);
+        NewLight(LightType.Point, new Vector3(0f, 0f, 10f));
+        NewLight(LightType.Spot, new Vector3(0f, 0f, 12f));
+        NewLight(LightType.Point, new Vector3(500f, 0f, 10f));
+        NewLight(LightType.Point, new Vector3(0f, 0f, 14f)).enabled = false;
+        Expect.That(camera.TryGetCullingParameters(out var parameters), "the camera can be culled");
+        var reads = 0;
+        Light.OnNativeRead = () => reads++;
+        try { Expect.Equal(3, VisibleLightSet.Collect(parameters).Count, "the three enabled lights in the frustum"); }
+        finally { Light.OnNativeRead = null; }
+        Expect.Equal(5, reads, "one native read for each of the five lights");
+    }
+
+    private static void NestedCollectionsKeepTheirOwnLights()
+    {
+        var camera = NewCamera();
+        NewLight(LightType.Directional, Vector3.zero);
+        NewLight(LightType.Point, new Vector3(0f, 0f, 10f));
+        Expect.That(camera.TryGetCullingParameters(out var parameters), "the camera can be culled");
+        var reads = 0;
+        VisibleLightSet? nested = null;
+        Light.OnNativeRead = () =>
+        {
+            // The second read comes after the outer collection has added the directional light.
+            if (++reads == 2) nested = VisibleLightSet.Collect(parameters);
+        };
+        VisibleLightSet outer;
+        try { outer = VisibleLightSet.Collect(parameters); }
+        finally { Light.OnNativeRead = null; }
+        Expect.Equal(2, nested!.Count, "a nested collection finds only its own lights");
+        Expect.Equal(2, outer.Count, "the outer collection keeps the lights it had found");
+    }
+#endif
 
     private static void IndexMaps()
     {

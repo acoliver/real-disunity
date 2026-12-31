@@ -34,7 +34,7 @@ fn scene_of(renderers: u8, copies: usize) -> GraphicsSnapshot {
                 sphere: [0.0, 0.0, 0.0, 1000.0],
                 objects_filter: 0,
                 projection: 2,
-                use_rendering_layer_mask_test: false,
+                light_rendering_layers: None,
             },
         );
     }

@@ -350,7 +350,7 @@ pub struct DisunityShadowRendererList {
     pub objects_filter: u32,
     pub projection: u32,
     pub rendering_layer_test: u32,
-    pub padding: u32,
+    pub light_rendering_layers: u32,
     pub cull: u64,
 }
 #[repr(C)]

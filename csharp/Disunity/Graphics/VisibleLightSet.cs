@@ -18,10 +18,11 @@ internal sealed class VisibleLightSet
 
     private int[]? _indexMap;
 
-    private VisibleLightSet(VisibleLight[] lights, Light[] owners)
+    private VisibleLightSet(VisibleLight[] lights, Light[] owners, uint[] renderingLayerMasks)
     {
         Lights = lights;
         Owners = owners;
+        RenderingLayerMasks = renderingLayerMasks;
     }
 
     /// <summary>The visible lights, in the order described on the class.</summary>
@@ -30,6 +31,11 @@ internal sealed class VisibleLightSet
     /// <summary>The light objects of <see cref="Lights"/>. Each <see cref="VisibleLight"/> holds its light by instance ID
     /// only, which keeps the struct plain data; this array keeps the objects alive so the ID still finds them.</summary>
     public Light[] Owners { get; }
+
+    /// <summary>The rendering layer masks captured with <see cref="Lights"/> at culling time.</summary>
+    public uint[] RenderingLayerMasks { get; }
+
+    public uint RenderingLayerMask(int index) => RenderingLayerMasks[index];
 
     public int Count => Lights.Length;
 
@@ -55,19 +61,20 @@ internal sealed class VisibleLightSet
     public static VisibleLightSet Collect(in ScriptableCullingParameters parameters)
     {
         var planes = GeometryUtility.CalculateFrustumPlanes(parameters.cullingMatrix);
-        var directional = new List<(Light Light, VisibleLight Data)>();
-        var others = new List<(Light Light, VisibleLight Data)>();
+        var directional = new List<(Light Light, VisibleLight Data, uint RenderingLayerMask)>();
+        var others = new List<(Light Light, VisibleLight Data, uint RenderingLayerMask)>();
         foreach (var light in DisunityHost.NativeComponentsOf<Light>())
         {
             if (!light || !light.isActiveAndEnabled || !LightsAnyLayerOf(light, parameters.cullingMask)) continue;
             var type = light.type;
-            if (type == LightType.Directional) directional.Add((light, Describe(light, type, VisibleLightFlags.None)));
-            else if (TrySphere(planes, light, out var flags)) others.Add((light, Describe(light, type, flags)));
+            if (type == LightType.Directional) directional.Add((light, Describe(light, type, VisibleLightFlags.None), unchecked((uint)light.renderingLayerMask)));
+            else if (TrySphere(planes, light, out var flags)) others.Add((light, Describe(light, type, flags), unchecked((uint)light.renderingLayerMask)));
         }
         var ordered = directional.Concat(others).ToArray();
         var lights = GC.AllocateUninitializedArray<VisibleLight>(ordered.Length, pinned: true);
         for (var index = 0; index < ordered.Length; index++) lights[index] = ordered[index].Data;
-        return new VisibleLightSet(lights, ordered.Select(entry => entry.Light).ToArray());
+        return new VisibleLightSet(lights, ordered.Select(entry => entry.Light).ToArray(),
+            ordered.Select(entry => entry.RenderingLayerMask).ToArray());
     }
 
     private static bool LightsAnyLayerOf(Light light, uint cameraMask) => (unchecked((uint)light.cullingMask) & cameraMask) != 0;

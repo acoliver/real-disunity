@@ -743,7 +743,7 @@ internal static class NativeLayouts
         if (Marshal.OffsetOf<DisunityShadowRendererList>("objects_filter").ToInt32() != 24) throw new InvalidOperationException("DisunityShadowRendererList.objects_filter offset");
         if (Marshal.OffsetOf<DisunityShadowRendererList>("projection").ToInt32() != 28) throw new InvalidOperationException("DisunityShadowRendererList.projection offset");
         if (Marshal.OffsetOf<DisunityShadowRendererList>("rendering_layer_test").ToInt32() != 32) throw new InvalidOperationException("DisunityShadowRendererList.rendering_layer_test offset");
-        if (Marshal.OffsetOf<DisunityShadowRendererList>("padding").ToInt32() != 36) throw new InvalidOperationException("DisunityShadowRendererList.padding offset");
+        if (Marshal.OffsetOf<DisunityShadowRendererList>("light_rendering_layers").ToInt32() != 36) throw new InvalidOperationException("DisunityShadowRendererList.light_rendering_layers offset");
         if (Marshal.OffsetOf<DisunityShadowRendererList>("cull").ToInt32() != 40) throw new InvalidOperationException("DisunityShadowRendererList.cull offset");
         if (Marshal.SizeOf<DisunityShadowRendererList>() != 48 || typeof(DisunityShadowRendererList).GetFields().Length != 11) throw new InvalidOperationException("DisunityShadowRendererList layout");
         if (Marshal.OffsetOf<DisunityShadowRequest>("query").ToInt32() != 0) throw new InvalidOperationException("DisunityShadowRequest.query offset");

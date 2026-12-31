@@ -28,8 +28,8 @@ pub struct DisunityDrawRendererList {
 /// is the centre in `sphere_x`, `sphere_y` and `sphere_z` and the radius in `sphere_radius`.
 /// `objects_filter` is 0 for all objects, 1 for dynamic ones and 2 for static ones; `projection`
 /// is 0 for unknown, 1 for perspective and 2 for orthographic. `rendering_layer_test` is 1 when a
-/// caster draws only if its rendering layer mask shares a bit with the light's, else 0; `padding`
-/// keeps `cull` 8-byte aligned and is ignored.
+/// caster draws only if its rendering layer mask shares a bit with the light's, else 0;
+/// `light_rendering_layers` is the light's mask when the test is enabled and is ignored otherwise.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DisunityShadowRendererList {
@@ -42,7 +42,7 @@ pub struct DisunityShadowRendererList {
     pub objects_filter: u32,
     pub projection: u32,
     pub rendering_layer_test: u32,
-    pub padding: u32,
+    pub light_rendering_layers: u32,
     pub cull: u64,
 }
 
@@ -157,7 +157,8 @@ pub unsafe extern "C" fn disunity_renderer_list_create_shadow(
             ],
             objects_filter: desc.objects_filter,
             projection: desc.projection,
-            use_rendering_layer_mask_test: desc.rendering_layer_test == 1,
+            light_rendering_layers: (desc.rendering_layer_test == 1)
+                .then_some(desc.light_rendering_layers),
         })?;
         // SAFETY: `list` is writable for one value, as checked above.
         unsafe { *list = id };

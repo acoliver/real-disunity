@@ -11,7 +11,7 @@ public abstract class Behaviour : Component
     private protected abstract bool EnabledState { get; set; }
 
     // Some engine components derive from MonoBehaviour but keep native state and never register as scripts.
-    public bool isActiveAndEnabled => this is MonoBehaviour script && !Disunity.Hosting.NativeBehaviourState.IsNative(this)
+    public bool isActiveAndEnabled => this is MonoBehaviour script && !NativeBehaviourState.IsNative(this)
         ? script.IsActiveAndEnabled
         : enabled && gameObject.activeInHierarchy;
 }

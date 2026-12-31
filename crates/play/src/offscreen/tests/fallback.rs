@@ -3,6 +3,7 @@
 //! declares for numbers and vectors. Every expected value is one the test wrote.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_render_program::unity::synthetic::shaders::camera_passes;
@@ -13,7 +14,7 @@ use worldrunner_world_simulation::graphics::{
 };
 
 use super::super::defaults::{ShaderFill, declared_fill};
-use super::super::frame::{Settings, ShaderInfo, adapt};
+use super::super::frame::{Settings, adapt};
 use super::super::properties::{
     RULE_DEFAULT_FLOAT, RULE_DEFAULT_INT, RULE_DEFAULT_SCALE_OFFSET, RULE_DEFAULT_VECTOR,
     RULE_SLOT_SCALE_OFFSET, Textures, fallback_layer,
@@ -320,17 +321,14 @@ fn frame_with_fallback_defaults() -> super::super::frame::Adapted {
     let snapshot = snapshot(&mut world);
     let mut available = available(&snapshot, 1, &[5]);
     for info in available.shaders.values_mut() {
-        *info = ShaderInfo {
-            fill: ShaderFill {
-                textures: vec!["_Heightmap".to_owned(), "_Alphamap".to_owned()],
-                declared_textures: vec!["_Heightmap".to_owned(), "_Alphamap".to_owned()],
-                colours: Vec::new(),
-                values: vec![
-                    ("_Intensity".to_owned(), PropertyValue::Float(1.5)),
-                    ("_Cutoff".to_owned(), PropertyValue::Float(0.5)),
-                ],
-            },
-            ..info.clone()
+        Arc::make_mut(info).fill = ShaderFill {
+            textures: vec!["_Heightmap".to_owned(), "_Alphamap".to_owned()],
+            declared_textures: vec!["_Heightmap".to_owned(), "_Alphamap".to_owned()],
+            colours: Vec::new(),
+            values: vec![
+                ("_Intensity".to_owned(), PropertyValue::Float(1.5)),
+                ("_Cutoff".to_owned(), PropertyValue::Float(0.5)),
+            ],
         };
     }
     let settings = Settings::default();

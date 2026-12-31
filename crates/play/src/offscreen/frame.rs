@@ -187,7 +187,7 @@ pub struct ShaderInfo {
 /// meshes and stored textures it uploaded.
 #[derive(Clone, Debug, Default)]
 pub struct Available {
-    pub shaders: BTreeMap<WorldShaderId, ShaderInfo>,
+    pub shaders: BTreeMap<WorldShaderId, Arc<ShaderInfo>>,
     pub(super) shader_revisions: BTreeMap<WorldShaderId, u64>,
     pub meshes: BTreeSet<u64>,
     pub(super) generated_meshes: BTreeMap<ComponentHandle, u64>,

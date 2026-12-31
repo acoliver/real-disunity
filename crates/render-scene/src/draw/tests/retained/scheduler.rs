@@ -388,8 +388,13 @@ fn discard_failed_frame(
 mod stock_growth_registered_recorder_refusal {
     use super::*;
     use worldrunner_render_post::{
-        PreparedAccess, PreparedCommands, PreparedRefusal, PreparedWrite,
+        AttachmentView, FeaturePass, PassDeclaration, PlanningViews, PreparedAccess,
+        PreparedCommands, PreparedCompute, PreparedRefusal, PreparedWrite, ResourceRef,
+        StorageWrite,
     };
+    /// The compute pass a feature with a storage target plans for itself.
+    const OWN_PASS: PassEntry = PassEntry::nth(PassSlot::ScreenSpaceAfterTransparent, 1);
+    const OWN_WRITE: ResourceRef = ResourceRef::new("refusing recorder target");
     type Flag = Arc<crossbeam_utils::atomic::AtomicCell<bool>>;
     type Count = Arc<crossbeam_utils::atomic::AtomicCell<usize>>;
     type Fixture = (
@@ -410,15 +415,11 @@ mod stock_growth_registered_recorder_refusal {
     struct RefusingRecorder {
         fail: Flag,
         calls: Count,
+        /// What the commands write in the feature's own compute pass, if it plans one.
+        target: Option<wgpu::Texture>,
     }
-    impl PreparedCommands for RefusingRecorder {
-        fn writes(&self) -> Vec<PreparedWrite> {
-            Vec::new()
-        }
-        fn retain(&self, _: &wgpu::CommandEncoder) -> Result<(), PreparedRefusal> {
-            Ok(())
-        }
-        fn record(&self, _: &mut wgpu::CommandEncoder, _: &str) -> Result<(), PreparedRefusal> {
+    impl RefusingRecorder {
+        fn refuse_or_count(&self) -> Result<(), PreparedRefusal> {
             self.calls.store(self.calls.load() + 1);
             if self.fail.load() {
                 Err(PreparedRefusal::new(RecorderRefusal))
@@ -427,15 +428,62 @@ mod stock_growth_registered_recorder_refusal {
             }
         }
     }
+    impl PreparedCompute for RefusingRecorder {
+        fn record_in_pass(
+            &self,
+            _: &mut wgpu::ComputePass<'_>,
+            _: &str,
+        ) -> Result<(), PreparedRefusal> {
+            self.refuse_or_count()
+        }
+    }
+    impl PreparedCommands for RefusingRecorder {
+        fn writes(&self) -> Vec<PreparedWrite> {
+            self.target
+                .iter()
+                .map(|target| PreparedWrite::layer(target, 0, 0))
+                .collect()
+        }
+        fn compute(&self) -> Option<&dyn PreparedCompute> {
+            self.target.is_some().then_some(self as _)
+        }
+        fn retain(&self, _: &wgpu::CommandEncoder) -> Result<(), PreparedRefusal> {
+            Ok(())
+        }
+        fn record(&self, _: &mut wgpu::CommandEncoder, _: &str) -> Result<(), PreparedRefusal> {
+            self.refuse_or_count()
+        }
+    }
 
     struct RecorderFeature {
         fail: Flag,
         commits: Count,
         calls: Count,
+        target: Option<wgpu::Texture>,
     }
     impl FrameFeature for RecorderFeature {
         fn declare(&self) -> FeatureDeclaration {
             FeatureDeclaration::new(PassSlot::Opaque)
+        }
+        fn plan(
+            &self,
+            passes: &mut Vec<PassDeclaration>,
+            views: &mut PlanningViews<'_>,
+        ) -> Result<FeatureDeclaration, FrameError> {
+            let Some(target) = &self.target else {
+                return Ok(self.declare());
+            };
+            let view = AttachmentView::new(OWN_WRITE, target)?;
+            passes.push(PassDeclaration::compute_pass(
+                OWN_PASS.slot(),
+                OWN_PASS.occurrence(),
+                vec![StorageWrite::new(OWN_WRITE, view.format(), view.size())],
+            ));
+            views.push(view);
+            Ok(FeatureDeclaration {
+                passes: vec![FeaturePass::nth(OWN_PASS.slot(), OWN_PASS.occurrence())],
+                effects: Vec::new(),
+            })
         }
         fn build(
             &self,
@@ -445,19 +493,26 @@ mod stock_growth_registered_recorder_refusal {
                 fail: self.fail.clone(),
                 commits: self.commits.clone(),
                 calls: self.calls.clone(),
+                target: self.target.clone(),
             }))
         }
     }
     impl PreparedFeature for RecorderFeature {
         fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
-            context.record_prepared(
-                "refusing recorder",
-                PreparedAccess::default(),
-                Box::new(RefusingRecorder {
-                    fail: self.fail.clone(),
-                    calls: self.calls.clone(),
-                }),
-            )
+            let label = "refusing recorder";
+            let commands = Box::new(RefusingRecorder {
+                fail: self.fail.clone(),
+                calls: self.calls.clone(),
+                target: self.target.clone(),
+            });
+            if self.target.is_none() {
+                return context.record_prepared(label, PreparedAccess::default(), commands);
+            }
+            let access = PreparedAccess {
+                reads: &[],
+                writes: &[OWN_WRITE],
+            };
+            context.record_in_compute_pass(OWN_PASS, label, access, commands)
         }
         fn commit(&mut self, _: &mut PrepareContext<'_>) {
             self.commits.store(self.commits.load() + 1);
@@ -471,7 +526,24 @@ mod stock_growth_registered_recorder_refusal {
         }
     }
 
-    fn fixture() -> Fixture {
+    fn storage_target(device: &wgpu::Device) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("refusing recorder target"),
+            size: wgpu::Extent3d {
+                width: 4,
+                height: 4,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING,
+            view_formats: &[],
+        })
+    }
+
+    fn fixture(own_pass: bool) -> Fixture {
         let context = context();
         let source = scene(SceneAlphaMode::Opaque, false, 2);
         let pipelines =
@@ -491,6 +563,7 @@ mod stock_growth_registered_recorder_refusal {
                     fail: fail.clone(),
                     commits: commits.clone(),
                     calls: calls.clone(),
+                    target: own_pass.then(|| storage_target(context.device())),
                 }),
             )
             .unwrap();
@@ -566,8 +639,18 @@ mod stock_growth_registered_recorder_refusal {
 
     #[test]
     fn stock_growth_with_registered_recorder_refusal_preserves_cancelled_work_for_retry() {
+        refuse_cancel_and_retry(false);
+    }
+
+    #[test]
+    fn stock_growth_with_own_compute_pass_refusal_preserves_cancelled_work_for_retry() {
+        refuse_cancel_and_retry(true);
+    }
+
+    fn refuse_cancel_and_retry(own_pass: bool) {
         let _session = crate::test_support::SceneTestSession::acquire();
-        let (context, mut gpu, pipelines, target, mut renderer, fail, commits, calls) = fixture();
+        let (context, mut gpu, pipelines, target, mut renderer, fail, commits, calls) =
+            fixture(own_pass);
         let growth = grow(&context, &mut gpu);
         assert_preserved(&context, &gpu, &growth);
         let mut encoder = context.submission().begin(context.device()).unwrap();

@@ -2,13 +2,10 @@
 //! with the render passes around them, and that the executor records the compute work staged for
 //! one at its place among the passes, refusing by name what does not fit the plan.
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use worldrunner_render_gpu::submission::SubmissionAuthority;
-use worldrunner_render_gpu::submission::capture::{
-    CaptureError, CaptureWrites, PreparedSuffix, WriteError, WriteKey,
-};
 
-use crate::contracts::ContractError;
 use crate::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, BorrowedFeature, CopyOutput,
     DrawContext, FeatureDeclaration, FeaturePass, FrameConfig, FrameError, FramePlan, GamePlace,
@@ -274,6 +271,7 @@ struct Item {
     compute: bool,
     /// The levels the commands report writing, when not `writes`.
     reported: Option<Vec<ResourceRef>>,
+    fail: bool,
 }
 
 impl Item {
@@ -285,9 +283,14 @@ impl Item {
             writes: writes.to_vec(),
             compute: true,
             reported: None,
+            fail: false,
         }
     }
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("logged compute refusal")]
+struct LoggedRefusal;
 
 /// Commands that log their recording and report the chain mips they were staged as writing.
 struct Logged {
@@ -295,6 +298,7 @@ struct Logged {
     log: Log,
     compute: bool,
     writes: Vec<PreparedWrite>,
+    fail: bool,
 }
 
 impl PreparedCommands for Logged {
@@ -327,6 +331,9 @@ impl PreparedCompute for Logged {
         label: &str,
     ) -> Result<(), PreparedRefusal> {
         assert_eq!(label, self.label);
+        if self.fail {
+            return Err(PreparedRefusal::new(LoggedRefusal));
+        }
         self.log.write().push(format!("compute: {label}"));
         Ok(())
     }
@@ -336,6 +343,7 @@ impl PreparedCompute for Logged {
 struct Feature {
     name: &'static str,
     log: Log,
+    commits: Arc<AtomicUsize>,
     items: Vec<Item>,
     chain: wgpu::Texture,
 }
@@ -347,6 +355,7 @@ impl PreparedFeature for Feature {
                 label: item.label,
                 log: self.log.clone(),
                 compute: item.compute,
+                fail: item.fail,
                 writes: item
                     .reported
                     .as_ref()
@@ -368,14 +377,18 @@ impl PreparedFeature for Feature {
         self.log.write().push(format!("draw: {}", self.name));
         crate::DrawRecord::none()
     }
+
+    fn commit(&mut self, _context: &mut PrepareContext<'_>) {
+        self.commits.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
-/// Encodes `frame()` with the compute feature staging `items`, returning what the executor said
-/// and the log of what was recorded, in order.
-fn run(items: Vec<Item>) -> (Result<(), FrameError>, Vec<String>) {
-    let rig = Rig::new();
+/// What the executor said, the log of what was recorded, in order, and how many features committed.
+type Ran = (Result<(), FrameError>, Vec<String>, usize);
+
+fn post_chain(rig: &Rig) -> PostChain<CopyOutput> {
     let output = wgpu::TextureFormat::Rgba8Unorm;
-    let mut chain = PostChain::new(
+    PostChain::new(
         &rig.device,
         &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(SIZE, output, 1),
@@ -383,45 +396,75 @@ fn run(items: Vec<Item>) -> (Result<(), FrameError>, Vec<String>) {
         CopyOutput::new(&rig.device, output),
         crate::SceneDepth::Independent,
     )
-    .unwrap();
-    let (passes, features) = frame();
-    let views = rig.views();
-    let log = Log::default();
+    .unwrap()
+}
+
+/// The features of `frame()`: the writer, the one that stages `items`, and the reader.
+fn prepared_features(
+    rig: &Rig,
+    log: &Log,
+    commits: &Arc<AtomicUsize>,
+    items: Vec<Item>,
+) -> [Feature; 3] {
     let feature = |name, items| Feature {
         name,
         log: log.clone(),
+        commits: commits.clone(),
         items,
         chain: rig.chain.clone(),
     };
-    let (mut writer, mut stager, mut reader) = (
+    [
         feature("writer", Vec::new()),
         feature("stager", items),
         feature("reader", Vec::new()),
-    );
-    let mut borrowed: Vec<_> = features
+    ]
+}
+
+fn borrow(
+    declarations: Vec<FeatureDeclaration>,
+    prepared: &mut [Feature; 3],
+) -> Vec<BorrowedFeature<'_>> {
+    declarations
         .into_iter()
-        .zip([&mut writer, &mut stager, &mut reader])
+        .zip(prepared)
         .map(|(declaration, prepared)| BorrowedFeature {
             declaration,
-            prepared: prepared as &mut dyn PreparedFeature,
+            prepared,
         })
-        .collect();
-    let mut encoder = worldrunner_render_gpu::submission::SubmissionAuthority::new(rig.queue)
-        .begin(&rig.device)
-        .unwrap();
-    let result = chain.encode_geometry(
-        &rig.device,
-        &mut encoder,
-        &FramePlan {
-            entries: crate::FrameEntries::Declared(&passes),
-            views: &views,
-            requested: &[],
-        },
-        &mut borrowed,
-    );
-    drop(borrowed);
-    let logged = log.read().clone();
-    (result, logged)
+        .collect()
+}
+
+/// Encodes `frame()` with the compute feature staging `items`.
+fn run(items: Vec<Item>) -> Ran {
+    let [ran] = run_frames([items]);
+    ran
+}
+
+/// Encodes `frame()` once for each of `frames` with one chain, the compute feature staging that
+/// frame's items. Each frame's encoder is dropped before the next begins.
+fn run_frames<const N: usize>(frames: [Vec<Item>; N]) -> [Ran; N] {
+    let rig = Rig::new();
+    let mut chain = post_chain(&rig);
+    let authority = SubmissionAuthority::new(rig.queue.clone());
+    let views = rig.views();
+    frames.map(|items| {
+        let (passes, declarations) = frame();
+        let (log, commits) = (Log::default(), Arc::new(AtomicUsize::new(0)));
+        let mut prepared = prepared_features(&rig, &log, &commits, items);
+        let mut encoder = authority.begin(&rig.device).unwrap();
+        let result = chain.encode_geometry(
+            &rig.device,
+            &mut encoder,
+            &FramePlan {
+                entries: crate::FrameEntries::Declared(&passes),
+                views: &views,
+                requested: &[],
+            },
+            &mut borrow(declarations, &mut prepared),
+        );
+        let logged = log.read().clone();
+        (result, logged, commits.load(Ordering::SeqCst))
+    })
 }
 
 /// The three dispatches of the chain: mip 0 from the seed, then each mip from the one before.
@@ -433,27 +476,63 @@ fn dispatches() -> Vec<Item> {
     ]
 }
 
+const RECORDED: [&str; 5] = [
+    "draw: writer",
+    "compute: mip 0",
+    "compute: mip 1",
+    "compute: mip 2",
+    "draw: reader",
+];
+
 #[test]
 fn the_work_staged_for_a_compute_pass_is_recorded_between_the_passes_around_it() {
-    let (result, log) = run(dispatches());
+    let (result, log, commits) = run(dispatches());
     assert_eq!(result, Ok(()));
-    assert_eq!(
-        log,
-        [
-            "draw: writer",
-            "compute: mip 0",
-            "compute: mip 1",
-            "compute: mip 2",
-            "draw: reader"
-        ]
+    assert_eq!(commits, 3);
+    assert_eq!(log, RECORDED);
+}
+
+#[test]
+fn an_own_compute_pass_refusal_names_its_owner() {
+    let mut items = dispatches();
+    items[1].fail = true;
+    let (result, log, commits) = run(items);
+    let Err(FrameError::PreparedRefused { label, refusal }) = result else {
+        panic!("compute item did not refuse: {result:?}");
+    };
+    assert_eq!(label, "mip 1");
+    assert!(refusal.downcast_ref::<LoggedRefusal>().is_some());
+    assert_eq!(commits, 0, "no feature committed after refusal");
+    assert!(
+        !log.iter().any(|entry| entry.starts_with("draw:")),
+        "no render pass was recorded: {log:?}"
     );
+}
+
+#[test]
+fn the_frame_after_a_compute_pass_refusal_commits_once_and_records_in_order() {
+    let mut refusing = dispatches();
+    refusing[1].fail = true;
+    let [(refused, _, commits), (retried, log, retry_commits)] =
+        run_frames([refusing, dispatches()]);
+    assert!(
+        matches!(
+            refused,
+            Err(FrameError::PreparedRefused { label: "mip 1", .. })
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(commits, 0, "no feature of the refused frame committed");
+    assert_eq!(retried, Ok(()));
+    assert_eq!(retry_commits, 3, "each feature committed once");
+    assert_eq!(log, RECORDED);
 }
 
 #[test]
 fn work_staged_for_a_render_pass_or_an_entry_the_plan_lacks_is_refused_by_name() {
     let mut item = dispatches().remove(0);
     item.entry = WRITER;
-    let (result, log) = run(vec![item.clone()]);
+    let (result, log, _) = run(vec![item.clone()]);
     assert_eq!(
         result,
         Err(FrameError::NotComputePass {
@@ -512,8 +591,9 @@ fn an_item_that_reads_the_level_it_writes_is_refused() {
 fn several_items_may_write_one_level_of_the_pass() {
     let mut items = dispatches();
     items.push(Item::new("mip 1 again", &[chain(0)], &[chain(1)]));
-    let (result, log) = run(items);
+    let (result, log, commits) = run(items);
     assert_eq!(result, Ok(()));
+    assert_eq!(commits, 3);
     assert_eq!(log[4], "compute: mip 1 again");
 }
 
@@ -531,141 +611,5 @@ fn an_item_whose_commands_write_another_level_than_it_declares_is_refused() {
     );
 }
 
-fn capture_chain(rig: &Rig, output: wgpu::TextureFormat) -> PostChain<CopyOutput> {
-    PostChain::new(
-        &rig.device,
-        &worldrunner_render_gpu::census::MemoryCensus::new(),
-        FrameConfig::new(SIZE, output, 1),
-        Resources::default(),
-        CopyOutput::new(&rig.device, output),
-        crate::SceneDepth::Independent,
-    )
-    .unwrap()
-}
-
-/// Declares capture writes to the seed and output, and to the chain only when `own_chain`.
-/// Returns the contract, the key of the chain's allocation and the publication key.
-fn capture_contract(
-    chain: &mut PostChain<CopyOutput>,
-    rig: &Rig,
-    own_chain: bool,
-) -> (CaptureWrites, WriteKey, WriteKey) {
-    let mut key = |texture: &wgpu::Texture| chain.capture_write_keys(&[texture]).unwrap()[0];
-    let (seed_key, out_key, chain_key) = (key(&rig.seed), key(&rig.out), key(&rig.chain));
-    let mut owned = vec![seed_key, out_key];
-    if own_chain {
-        owned.push(chain_key);
-    }
-    let publication = WriteKey::Resident(1);
-    let suffix: Vec<_> = owned.iter().copied().chain([publication]).collect();
-    let contract = CaptureWrites::new([], suffix, owned).unwrap();
-    (contract, chain_key, publication)
-}
-
-/// Encodes `frame()` with `dispatches()` staged as the suffix of a capture whose contract
-/// declares the writes to the seed and the output, and to the chain only when `own_chain`.
-/// Returns what the capture said, the key of the chain's allocation and the log of what the
-/// frame recorded.
-fn captured(own_chain: bool) -> (Result<(), CaptureError<FrameError>>, WriteKey, Vec<String>) {
-    let rig = Rig::new();
-    let output = wgpu::TextureFormat::Rgba8Unorm;
-    let mut chain = capture_chain(&rig, output);
-    let (contract, chain_key, publication) = capture_contract(&mut chain, &rig, own_chain);
-
-    let (passes, features) = frame();
-    let views = rig.views();
-    let log = Log::default();
-    let feature = |name, items| Feature {
-        name,
-        log: log.clone(),
-        items,
-        chain: rig.chain.clone(),
-    };
-    let (mut writer, mut stager, mut reader) = (
-        feature("writer", Vec::new()),
-        feature("stager", dispatches()),
-        feature("reader", Vec::new()),
-    );
-    let mut borrowed: Vec<_> = features
-        .into_iter()
-        .zip([&mut writer, &mut stager, &mut reader])
-        .map(|(declaration, prepared)| BorrowedFeature {
-            declaration,
-            prepared: prepared as &mut dyn PreparedFeature,
-        })
-        .collect();
-    let authority = SubmissionAuthority::new(rig.queue.clone());
-    let continuation = authority
-        .begin_capture(
-            &rig.device,
-            contract,
-            (),
-            |_, _, ()| Ok::<_, FrameError>(()),
-        )
-        .unwrap()
-        .submit()
-        .unwrap();
-    let result = continuation.resume(
-        &rig.device,
-        |_, _| Ok::<_, FrameError>(()),
-        |encoder, edits, (), ()| {
-            edits.stage_write(publication, || {}).unwrap();
-            chain.encode_geometry(
-                &rig.device,
-                encoder,
-                &FramePlan {
-                    entries: crate::FrameEntries::Declared(&passes),
-                    views: &views,
-                    requested: &[],
-                },
-                &mut borrowed,
-            )
-        },
-    );
-    let outcome = finish_recorded_capture(result, &authority, &rig.device);
-    drop(borrowed);
-    let logged = log.read().clone();
-    (outcome, chain_key, logged)
-}
-
-fn finish_recorded_capture(
-    result: Result<PreparedSuffix<()>, CaptureError<FrameError>>,
-    authority: &SubmissionAuthority,
-    device: &wgpu::Device,
-) -> Result<(), CaptureError<FrameError>> {
-    match result {
-        Ok(suffix) => suffix
-            .submit()
-            .unwrap()
-            .finish(device, |_, _| Ok::<_, ()>(()))
-            .map_err(|_| unreachable!("the capture finishes")),
-        Err(error) => {
-            authority.drain_captures(device).unwrap();
-            Err(error)
-        }
-    }
-}
-
-#[test]
-fn a_compute_pass_writes_in_a_capture_only_the_allocations_the_capture_declares() {
-    let (owned, _, log) = captured(true);
-    assert!(owned.is_ok(), "the capture declares every write: {owned:?}");
-    assert!(
-        log.contains(&"compute: mip 2".to_owned()),
-        "the compute pass recorded: {log:?}"
-    );
-
-    let (refused, chain_key, log) = captured(false);
-    // The frame's encoding refuses the undeclared write, so the capture's suffix never runs.
-    let Err(CaptureError::Preparation(FrameError::ResourceContract(ContractError::CaptureWrite(
-        WriteError::Undeclared(undeclared),
-    )))) = refused
-    else {
-        panic!("the compute pass's write of the chain is not declared: {refused:?}");
-    };
-    assert_eq!(undeclared, chain_key);
-    assert!(
-        !log.iter().any(|entry| entry.starts_with("compute:")),
-        "nothing was recorded in the compute pass: {log:?}"
-    );
-}
+#[path = "compute_capture_tests.rs"]
+mod capture;

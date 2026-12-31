@@ -33,9 +33,10 @@ pub(crate) struct SceneReadiness {
 impl SceneReadiness {
     pub(super) fn new(scene: Option<&RenderScene>, options: &ViewerOptions) -> Self {
         let effects = scene.and_then(RenderScene::effects);
+        let replaced = options.game.passes.stock_replacement();
         Self {
-            pages_enabled: stock_pages_enabled(scene.and_then(RenderScene::terrain), options),
-            capture_features: super::capture::features(effects),
+            pages_enabled: stock_pages_enabled(scene.and_then(RenderScene::terrain), replaced),
+            capture_features: super::capture::features(effects, replaced),
             capture_ao_format: super::capture::ao_format(effects),
         }
     }
@@ -578,7 +579,7 @@ impl Dependencies {
         terrain: Option<&worldrunner_render_plan::SceneTerrain>,
         options: &ViewerOptions,
     ) -> Result<(), ViewerError> {
-        if self.pages && !stock_pages_enabled(terrain, options) {
+        if self.pages && !stock_pages_enabled(terrain, options.game.passes.stock_replacement()) {
             return Err(ViewerError::InvalidOptions(
                 "page dependency requires paging",
             ));
@@ -593,11 +594,11 @@ fn prepare(scene: &RenderScene) -> Result<PreparedScene, ViewerError> {
 
 /// Whether stock material paging applies to this terrain: the renderer draws the stock terrain
 /// itself only when no game pass replaces it, and the terrain declares a page policy.
-pub(super) fn stock_pages_enabled(
+fn stock_pages_enabled(
     terrain: Option<&worldrunner_render_plan::SceneTerrain>,
-    options: &crate::ViewerOptions,
+    replaced: worldrunner_render_scene::compositor::StockReplacement,
 ) -> bool {
-    !options.game.passes.replaces_stock_terrain()
+    !replaced.terrain_surface
         && terrain
             .and_then(worldrunner_render_plan::SceneTerrain::page_policy)
             .is_some()

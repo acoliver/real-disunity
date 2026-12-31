@@ -1,5 +1,21 @@
 use crate::{CaptureRequestError, RetainedCaptureRecipe, ViewerError};
 
+/// Display and scene products may come from different textures on an upscaled frame.
+#[derive(Clone, Copy)]
+pub(crate) struct CaptureExtents {
+    pub output: [u32; 2],
+    pub scene: [u32; 2],
+}
+
+impl From<[u32; 2]> for CaptureExtents {
+    fn from(size: [u32; 2]) -> Self {
+        Self {
+            output: size,
+            scene: size,
+        }
+    }
+}
+
 /// Retained recipe storage policy, fixed for the host. Derived capacity is based on
 /// the declared recipes and initial settings, then follows the published scene's
 /// effective sample count and ambient occlusion format. Actual requests still obey
@@ -53,11 +69,11 @@ impl CapturePoolPolicy {
     pub(crate) fn reservation_bytes(
         &self,
         recipe: &RetainedCaptureRecipe,
-        size: [u32; 2],
+        extents: CaptureExtents,
         limit: u64,
         reserved: u64,
     ) -> Result<u64, CaptureRequestError> {
-        let current = recipe.storage_bytes(size)?;
+        let current = recipe.storage_bytes(extents)?;
         let reservation = match self {
             Self::Fixed(_) => current,
             Self::Derived { max_extent, .. } => {

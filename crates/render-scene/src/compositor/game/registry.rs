@@ -333,7 +333,7 @@ impl GamePasses {
     }
 
     /// The stock surfaces any factory of the inventory draws itself.
-    pub(crate) fn stock_replacement(&self) -> StockReplacement {
+    pub fn stock_replacement(&self) -> StockReplacement {
         self.factories
             .iter()
             .fold(StockReplacement::NONE, |replaced, factory| {

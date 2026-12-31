@@ -412,7 +412,7 @@ impl Extents {
 /// Uniformly downscale attachments, not the native surface. Round each side to
 /// the nearest pixel; projection uses the physical aspect, so rounding cannot
 /// change scene geometry's apparent aspect after the full-surface blit.
-fn bounded_viewport(size: [u32; 2], device_limit: u32) -> Option<Viewport> {
+pub(super) fn bounded_viewport(size: [u32; 2], device_limit: u32) -> Option<Viewport> {
     let longest = *size.iter().max()?;
     let limit = device_limit.min(4096);
     if size.contains(&0) || limit == 0 {

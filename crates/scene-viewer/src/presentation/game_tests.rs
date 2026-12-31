@@ -7,12 +7,35 @@ use worldrunner_render_post::{
     PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_scene::compositor::{
-    GameBuild, GameFeatureFactory, GamePasses, TargetDeclaration, TargetExtent,
+    GameBuild, GameFeatureFactory, GamePasses, StockReplacement, TargetDeclaration, TargetExtent,
 };
 
 /// A game that owns one 64 KiB target and draws nothing, counting how often it is built.
 struct Counting {
     builds: Arc<Mutex<u32>>,
+}
+
+struct Replacement(StockReplacement);
+
+impl GameFeatureFactory for Replacement {
+    fn name(&self) -> &'static str {
+        "synthetic stock replacement"
+    }
+
+    fn replaces_stock(&self) -> StockReplacement {
+        self.0
+    }
+
+    fn build(&self, _context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
+        Ok(Box::new(Nothing))
+    }
+}
+
+pub(crate) fn replacing(stock: StockReplacement) -> crate::GameRendering {
+    crate::GameRendering {
+        passes: GamePasses::new().with(Arc::new(Replacement(stock))),
+        declared: None,
+    }
 }
 
 pub(crate) struct Nothing;

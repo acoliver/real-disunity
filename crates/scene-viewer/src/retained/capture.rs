@@ -2,6 +2,7 @@
 #[path = "capture/term_tests.rs"]
 mod term_tests;
 use super::{RetainedEvent, RetainedHost};
+use crate::capture_pool::CaptureExtents;
 mod recipe;
 pub use recipe::{CaptureJitter, CaptureOutput, RetainedCaptureProducts, RetainedCaptureRecipe};
 use std::collections::{BTreeMap, VecDeque};
@@ -317,7 +318,7 @@ impl Captures {
     pub(crate) fn resolve_frame(
         &mut self,
         options: &crate::ViewerOptions,
-        size: [u32; 2],
+        extents: CaptureExtents,
         pool: u64,
     ) -> Result<(), CaptureRequestError> {
         let mut reserved = 0;
@@ -325,7 +326,7 @@ impl Captures {
             recipe.frame_samples = options.frame_profile.target().1;
             let bytes = options
                 .capture_pool
-                .reservation_bytes(recipe, size, pool, reserved)?;
+                .reservation_bytes(recipe, extents, pool, reserved)?;
             reserved += bytes;
             self.reservations.insert(*id, bytes);
         }
@@ -382,7 +383,7 @@ impl Captures {
     pub(crate) fn resize_reservation(
         &mut self,
         id: u64,
-        size: [u32; 2],
+        size: impl Into<CaptureExtents>,
         limit: u64,
     ) -> Result<(), CaptureRequestError> {
         let Some(recipe) = self.recipes.get(&id) else {
@@ -490,18 +491,25 @@ impl Captures {
     }
 }
 
-pub(super) fn features(effects: Option<&worldrunner_render_plan::SceneEffects>) -> [bool; 6] {
-    let ao = effects.is_some_and(|e| e.ssao().is_some());
-    let ssr = effects.and_then(|e| e.ssr()).is_some_and(|s| s.enabled);
-    let water_bank = effects.is_some_and(|effects| {
-        !effects.water_bodies().is_empty()
-            && effects.ssr().is_some_and(|ssr| {
-                ssr.enabled
-                    && ssr.hit_facing
-                        == worldrunner_render_plan::SceneSsrHitFacing::AnyForWaterReceivers
-            })
-    });
-    [ao || ssr, ao || ssr, ao || ssr, ssr, water_bank, ssr]
+pub(super) fn features(
+    effects: Option<&worldrunner_render_plan::SceneEffects>,
+    replaced: worldrunner_render_scene::compositor::StockReplacement,
+) -> [bool; 6] {
+    let Some(effects) = effects else {
+        return [false; 6];
+    };
+    let reflections = effects
+        .ssr()
+        .filter(|ssr| ssr.enabled && !replaced.reflections);
+    let ssr = reflections.is_some();
+    let water_bank = !replaced.water
+        && !effects.water_bodies().is_empty()
+        && reflections.is_some_and(|ssr| {
+            ssr.hit_facing == worldrunner_render_plan::SceneSsrHitFacing::AnyForWaterReceivers
+        });
+    let occlusion = effects.ssao().is_some() || ssr;
+    let prepass = occlusion || effects.depth_fitting().is_some();
+    [prepass, prepass, occlusion, ssr, water_bank, ssr]
 }
 
 pub(crate) fn ao_format(
@@ -529,20 +537,32 @@ impl RetainedCaptureRecipe {
     pub(crate) fn validate_effects(
         &self,
         effects: Option<&worldrunner_render_plan::SceneEffects>,
+        replaced: worldrunner_render_scene::compositor::StockReplacement,
     ) -> Result<(), CaptureRequestError> {
-        RetainedHost::validate_capture_features(features(effects), self)
-    }
-}
-
-fn provisional_capture_extent(surface: [u32; 2], configured: [u32; 2]) -> [u32; 2] {
-    if surface.contains(&0) {
-        configured
-    } else {
-        surface
+        RetainedHost::validate_capture_features(features(effects, replaced), self)
     }
 }
 
 impl RetainedHost {
+    fn capture_extents(&self, surface: [u32; 2]) -> Result<CaptureExtents, CaptureRequestError> {
+        // While minimized there is no drawable extent. Execution checks again on resume.
+        let output = if surface.contains(&0) {
+            self.options.size
+        } else {
+            surface
+        };
+        let scene = crate::presentation::bounded_viewport(output, u32::MAX)
+            .ok_or(CaptureRequestError::InvalidRecipe)?;
+        let scene = [scene.width, scene.height];
+        let scene = match self.options.frame_profile {
+            crate::FrameProfile::HdrUpscaled { scale, .. } => scale
+                .extent(scene)
+                .map_err(|_| CaptureRequestError::InvalidRecipe)?,
+            _ => scene,
+        };
+        Ok(CaptureExtents { output, scene })
+    }
+
     fn validate_capture_features(
         available: [bool; 6],
         recipe: &RetainedCaptureRecipe,
@@ -591,7 +611,7 @@ impl RetainedHost {
         // Queued recipes can begin at any extent within the declared maximum.
         let required = self.options.capture_pool.reservation_bytes(
             &recipe,
-            provisional_capture_extent(self.size, self.options.size),
+            self.capture_extents(self.size)?,
             limit,
             reserved,
         )?;
@@ -665,11 +685,10 @@ impl RetainedHost {
         &mut self,
         surface: [u32; 2],
     ) -> Result<(), super::ViewerError> {
-        // While minimized there is no drawable extent. Execution checks again on resume.
-        let size = provisional_capture_extent(surface, self.options.size);
+        let extents = self.capture_extents(surface)?;
         self.render
             .captures
-            .resolve_frame(&self.options, size, self.capture_pool)?;
+            .resolve_frame(&self.options, extents, self.capture_pool)?;
         Ok(())
     }
 

@@ -11,8 +11,8 @@ use crate::compositor::{
 };
 use std::sync::Arc;
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PlanningViews, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PlanningViews, PrepareContext, PreparedFeature,
 };
 
 const LINEAR: &str = "AfterWaterDepth#0 post-water depth:C / ";
@@ -62,9 +62,14 @@ impl FrameFeature for ReaderFeature {
         passes: &mut Vec<PassDeclaration>,
         views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
-        let spec = GamePassSpec::new(GamePlace::AfterTransparent, 0)
-            .writing([ColorOutput::Frame])
-            .reading_snapshots(self.0);
+        let spec = GamePassSpec::new(GamePassId {
+            feature: GameFeatureId::new("post-water-depth"),
+            pass: "transparent_overlay",
+            index: 0,
+        })
+        .at(FrameState::OverTransparency)
+        .writing([ColorOutput::Frame])
+        .reading_snapshots(self.0);
         Ok(FeatureDeclaration {
             passes: vec![self.1.plan_pass(&spec, passes, views)?],
             effects: Vec::new(),

@@ -617,7 +617,10 @@ impl ScreenFeature<'_> {
         let anchor = forward_position(PassSlot::DepthNormalPrepass);
         let insertion = passes
             .iter()
-            .position(|pass| forward_position(pass.slot) >= anchor)
+            .position(|pass| {
+                forward_position(pass.slot)
+                    .is_some_and(|position| anchor.is_some_and(|anchor| position >= anchor))
+            })
             .unwrap_or(passes.len());
         passes.splice(insertion..insertion, screen_passes);
 

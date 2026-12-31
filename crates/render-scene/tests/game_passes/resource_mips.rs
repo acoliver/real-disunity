@@ -5,9 +5,9 @@ use super::common::{self, array_binding, texture_binding};
 use super::fixture::{Rig, SIZE, quad_scene};
 use std::sync::Arc;
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
-    ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext,
+    PreparedFeature, ResourceRef,
 };
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -26,6 +26,16 @@ use worldrunner_render_scene::{
     },
     wgpu,
 };
+
+const FEATURE: GameFeatureId = GameFeatureId::new("resource-mips");
+
+const fn game_id(pass: &'static str, index: u32) -> GamePassId {
+    GamePassId {
+        feature: FEATURE,
+        pass,
+        index,
+    }
+}
 
 /// Every 4 columns of the target sample one level: the BC1 chain's four mips, the array's two
 /// layers of three mips, the volume's texel and the shared texture's; the rest stay clear.
@@ -261,9 +271,11 @@ impl GameFeatureFactory for MipGame {
         let resources = context.resources.clone();
         let handles = declare(&resources)?;
         KEPT.with_borrow_mut(|all| all.push((self.out, resources.clone(), handles.shared)));
+        let id = game_id("resource-mips-scene-input", self.occurrence);
         Ok(Box::new(Game(Arc::new(Parts {
             out: self.out,
-            entry: PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), self.occurrence),
+            id,
+            entry: PassEntry::new(PassSlot::Game(id)),
             targets: context.targets.clone(),
             program: program(&resources),
             resources,
@@ -275,6 +287,7 @@ impl GameFeatureFactory for MipGame {
 
 struct Parts {
     out: &'static str,
+    id: GamePassId,
     entry: PassEntry,
     targets: GameTargets,
     resources: GameResources,
@@ -299,7 +312,8 @@ impl FrameFeature for Game {
         passes: &mut Vec<PassDeclaration>,
         views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
-        let spec = GamePassSpec::new(GamePlace::BeforeOpaque, self.0.entry.occurrence())
+        let spec = GamePassSpec::new(self.0.id)
+            .at(FrameState::UnderOpaque)
             .writing([ColorOutput::Target(ResourceRef::new(self.0.out))]);
         Ok(FeatureDeclaration {
             passes: vec![self.0.targets.plan_pass(&spec, passes, views)?],

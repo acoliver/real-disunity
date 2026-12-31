@@ -4,7 +4,7 @@ use super::shadowed::{capture_fit, fitted, lit_scene};
 use super::source_chunk_draws::{self as draws, ENTRY, NAME};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::submission::{Publications, TransactionStatus};
-use worldrunner_render_post::{FrameConfig, FrameError, FrameFeature, GamePlace, PrepareContext};
+use worldrunner_render_post::{FrameConfig, FrameError, FrameFeature, PrepareContext};
 use worldrunner_render_program::binding::EngineSemantic;
 use worldrunner_render_program::state::RasterState;
 use worldrunner_render_scene::compositor::{
@@ -15,9 +15,12 @@ use worldrunner_render_scene::compositor::{
 use worldrunner_render_scene::draw::TerrainChunkBuffers;
 use worldrunner_render_scene::test_support::SceneTestSession;
 
-const PREFIX_ENTRY: worldrunner_render_post::PassEntry = worldrunner_render_post::PassEntry::nth(
-    worldrunner_render_post::PassSlot::Game(GamePlace::AfterDepthPrepass),
-    0,
+const PREFIX_ENTRY: worldrunner_render_post::PassEntry = worldrunner_render_post::PassEntry::new(
+    worldrunner_render_post::PassSlot::Game(worldrunner_render_post::GamePassId {
+        feature: worldrunner_render_post::GameFeatureId::new("source-chunk-segment"),
+        pass: "prefix",
+        index: 0,
+    }),
 );
 
 type Shared = Arc<Mutex<Observed>>;
@@ -115,16 +118,24 @@ impl GamePassSource for Source {
         let passes = match (self.prefix, self.mode) {
             (true, Mode::Ordinary) | (false, Mode::WrongContext | Mode::Matching) => Vec::new(),
             (true, _) => vec![GamePlannedPass::Draw {
-                spec: GamePassSpec::new(GamePlace::AfterDepthPrepass, 0).writing([
-                    ColorOutput::Prepass(
-                        worldrunner_render_scene::frame::metadata::FrameProduct::normals()
-                            .resource(),
-                    ),
-                ]),
+                spec: GamePassSpec::new(worldrunner_render_post::GamePassId {
+                    feature: worldrunner_render_post::GameFeatureId::new("source-chunk-segment"),
+                    pass: "prefix",
+                    index: 0,
+                })
+                .writing([ColorOutput::Prepass(
+                    worldrunner_render_scene::frame::metadata::FrameProduct::normals().resource(),
+                )]),
                 allow_empty: true,
             }],
             (false, Mode::Ordinary) => vec![GamePlannedPass::Draw {
-                spec: GamePassSpec::new(GamePlace::BeforeOpaque, 0).writing([ColorOutput::Frame]),
+                spec: GamePassSpec::new(worldrunner_render_post::GamePassId {
+                    feature: worldrunner_render_post::GameFeatureId::new("source-chunk-segment"),
+                    pass: "frame",
+                    index: 0,
+                })
+                .at(worldrunner_render_post::FrameState::UnderOpaque)
+                .writing([ColorOutput::Frame]),
                 allow_empty: true,
             }],
         };

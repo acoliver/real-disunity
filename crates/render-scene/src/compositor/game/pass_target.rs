@@ -131,7 +131,7 @@ impl PassTarget {
     /// under the pass's depth and stencil rules, with `raster` as its raster state. `colors` has
     /// one entry for each colour attachment, in location order; a draw that blends sets its
     /// entries. Particles blended over the frame's colour at
-    /// [`GamePlace::BeforePost`](worldrunner_render_post::GamePlace::BeforePost), for example,
+    /// [`FrameState::Final`](worldrunner_render_post::FrameState::Final), for example,
     /// set `wgpu::BlendState::ALPHA_BLENDING` with `wgpu::ColorWrites::COLOR`, which keeps the
     /// colour's alpha.
     pub fn render_state(&self, raster: RasterState) -> RenderState {

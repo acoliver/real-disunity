@@ -1,6 +1,6 @@
-//! The scene colour finished by a `BeforePost` pass may still be read back.
+//! The scene colour finished by a `FrameState::Final` pass may still be read back.
 use super::{AllocationKey, FrameError, PassDeclaration, PassEntry, ResourceRef, TextureRange};
-use crate::{GamePlace, PassSlot};
+use crate::{FrameState, PassSlot};
 
 struct FinishedColor {
     key: AllocationKey,
@@ -22,29 +22,32 @@ impl NativeBeforePost {
             .find(|pass| pass.entry() == PassEntry::new(PassSlot::Opaque));
         let targets = crate::frame::scene_colors(passes, stock);
         for (index, pass) in passes.iter().enumerate() {
-            if pass.slot != PassSlot::Game(GamePlace::BeforePost) {
+            if pass.game.as_ref().and_then(|game| game.state) != Some(FrameState::Final) {
                 continue;
             }
             for (resource, _) in pass.written() {
                 let key = allocation(resource)?;
+                let mut scene = false;
                 for target in targets.clone() {
-                    if target.mip == resource.mip
+                    scene |= target.mip == resource.mip
                         && target.layer == resource.layer
-                        && allocation(target)? == key
-                    {
-                        finished.push(FinishedColor {
-                            key,
-                            range: TextureRange::single(
-                                resource.mip,
-                                resource.layer,
-                                wgpu::TextureAspect::All,
-                            ),
-                            index,
-                            pass: pass.entry(),
-                        });
-                        break;
-                    }
+                        && allocation(target)? == key;
                 }
+                if !scene {
+                    continue;
+                }
+                let range =
+                    TextureRange::single(resource.mip, resource.layer, wgpu::TextureAspect::All);
+                // The last such pass finishes the colour, so it replaces an earlier one.
+                finished.retain(|color: &FinishedColor| {
+                    color.key != key || !color.range.overlaps(&range)
+                });
+                finished.push(FinishedColor {
+                    key,
+                    range,
+                    index,
+                    pass: pass.entry(),
+                });
             }
         }
         Ok(Self(finished))

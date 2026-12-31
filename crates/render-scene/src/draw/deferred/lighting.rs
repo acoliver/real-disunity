@@ -107,7 +107,7 @@ fn lighting_targets(
 ) -> Result<parking_lot::RwLockReadGuard<'_, Option<Targets>>, ProgramError> {
     let targets = deferred.targets.read();
     if targets.is_none() {
-        return Err(ProgramError::AuthoredFrame(
+        return Err(ProgramError::from(
             worldrunner_render_post::FrameError::FeaturePreparation {
                 feature: "deferred lighting",
                 reason: format!(
@@ -159,7 +159,7 @@ impl super::super::SceneGpu {
             depth,
             samples,
         };
-        let (source, alias) = lighting_source(context).map_err(ProgramError::AuthoredFrame)?;
+        let (source, alias) = lighting_source(context).map_err(ProgramError::from)?;
         let target_guard = lighting_targets(deferred)?;
         let targets = target_guard.as_ref().expect("validated lighting targets");
         let mut cache = deferred.lighting.write();

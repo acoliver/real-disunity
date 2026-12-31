@@ -13,9 +13,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
-    ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext,
+    PreparedFeature, ResourceRef,
 };
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::StageDeclarations;
@@ -30,6 +30,16 @@ use worldrunner_render_scene::{
     },
     wgpu,
 };
+
+const FEATURE: GameFeatureId = GameFeatureId::new("render-mips");
+
+const fn game_id(pass: &'static str, index: u32) -> GamePassId {
+    GamePassId {
+        feature: FEATURE,
+        pass,
+        index,
+    }
+}
 
 const DIGEST_OCCURRENCE: u32 = 10;
 
@@ -141,7 +151,7 @@ fn digest_declaration() -> TargetDeclaration {
 }
 
 fn pass_entry(occurrence: u32) -> PassEntry {
-    PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), occurrence)
+    PassEntry::new(PassSlot::Game(game_id("draw", occurrence)))
 }
 
 pub struct PyramidGame {
@@ -272,7 +282,8 @@ impl FrameFeature for Pyramid {
             } else {
                 *mip
             };
-            let mut spec = GamePassSpec::new(GamePlace::BeforeOpaque, *mip)
+            let mut spec = GamePassSpec::new(game_id("draw", *mip))
+                .at(FrameState::UnderOpaque)
                 .writing([ColorOutput::Target(target.mip(LAYER, written))]);
             if *mip > 0 {
                 spec = spec.reading_mips([target.mip(LAYER, mip - 1)]);
@@ -289,7 +300,8 @@ impl FrameFeature for Pyramid {
             declared.push(self.targets.plan_pass(&spec, passes, views)?);
         }
         if knobs.digest {
-            let spec = GamePassSpec::new(GamePlace::BeforeOpaque, DIGEST_OCCURRENCE)
+            let spec = GamePassSpec::new(game_id("draw", DIGEST_OCCURRENCE))
+                .at(FrameState::UnderOpaque)
                 .writing([ColorOutput::Target(digest_declaration().layer(0))])
                 .reading([target.layer(LAYER)]);
             declared.push(self.targets.plan_pass(&spec, passes, views)?);
@@ -431,7 +443,10 @@ impl PreparedFeature for PyramidFrame {
         worldrunner_render_program::record::ProgramPass::new(pass).record(
             parts
                 .draws
-                .get(&context.entry.occurrence())
+                .get(&match context.slot {
+                    PassSlot::Game(id) => id.index,
+                    _ => unreachable!(),
+                })
                 .expect("prepared"),
             &worldrunner_render_program::record::DrawOffsets::NONE,
         );

@@ -1,9 +1,9 @@
-//! Prepared draws follow declaration order while the graph schedules by occurrence.
+//! Prepared draws and finish counts follow declaration order; independent states can schedule passes differently.
 use super::draw_admission as shared;
 use super::fixture::{self, Rig};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{
-    FrameConfig, FrameError, FrameFeature, GamePlace, PassEntry, PassSlot, PrepareContext,
+    FrameConfig, FrameError, FrameFeature, PassEntry, PassSlot, PrepareContext,
 };
 use worldrunner_render_scene::compositor::{
     ColorOutput, GameBuild, GameDraw, GameFeatureFactory, GameFramePlan, GamePassSource,
@@ -14,7 +14,11 @@ use worldrunner_render_scene::test_support::SceneTestSession;
 
 const OCCURRENCES: [u32; 4] = [14, 7, 17, 518];
 fn entry(occurrence: u32) -> PassEntry {
-    PassEntry::nth(PassSlot::Game(GamePlace::BeforePost), occurrence)
+    PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+        feature: worldrunner_render_post::GameFeatureId::new("source-dispatch"),
+        pass: "draw",
+        index: occurrence,
+    }))
 }
 
 #[derive(Default)]
@@ -26,6 +30,8 @@ struct Observation {
 
 struct Factory {
     actual: [u32; 4],
+    states: [worldrunner_render_post::FrameState; 4],
+    independent: bool,
     observation: Arc<Mutex<Observation>>,
 }
 
@@ -35,7 +41,16 @@ impl GameFeatureFactory for Factory {
     }
 
     fn targets(&self, _: &FrameConfig) -> Vec<TargetDeclaration> {
-        Vec::new()
+        TARGETS
+            .into_iter()
+            .map(|name| {
+                TargetDeclaration::new(
+                    name,
+                    worldrunner_render_scene::wgpu::TextureFormat::Rgba8Unorm,
+                    worldrunner_render_scene::compositor::TargetExtent::Frame,
+                )
+            })
+            .collect()
     }
 
     fn build(&self, build: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
@@ -45,6 +60,8 @@ impl GameFeatureFactory for Factory {
             shared::fullscreen_draw(build, shared::float_binding(), shared::WGSL, vec![import])?;
         Ok(build.game_pass_source(Source {
             actual: self.actual,
+            states: self.states,
+            independent: self.independent,
             draw,
             observation: self.observation.clone(),
         }))
@@ -53,6 +70,8 @@ impl GameFeatureFactory for Factory {
 
 struct Source {
     actual: [u32; 4],
+    states: [worldrunner_render_post::FrameState; 4],
+    independent: bool,
     draw: GameDraw,
     observation: Arc<Mutex<Observation>>,
 }
@@ -62,10 +81,25 @@ impl GamePassSource for Source {
         Ok(GameFramePlan {
             passes: OCCURRENCES
                 .into_iter()
-                .map(|occurrence| GamePlannedPass::Draw {
-                    spec: GamePassSpec::new(GamePlace::BeforePost, occurrence)
-                        .writing([ColorOutput::Frame]),
-                    allow_empty: occurrence == 518,
+                .enumerate()
+                .map(|(index, occurrence)| {
+                    let output = if self.independent {
+                        ColorOutput::Target(worldrunner_render_post::ResourceRef::new(
+                            TARGETS[index],
+                        ))
+                    } else {
+                        ColorOutput::Frame
+                    };
+                    GamePlannedPass::Draw {
+                        spec: GamePassSpec::new(worldrunner_render_post::GamePassId {
+                            feature: worldrunner_render_post::GameFeatureId::new("source-dispatch"),
+                            pass: "draw",
+                            index: occurrence,
+                        })
+                        .at(self.states[index])
+                        .writing([output]),
+                        allow_empty: occurrence == 518,
+                    }
                 })
                 .collect(),
             ..GameFramePlan::default()
@@ -93,10 +127,19 @@ impl GamePassSource for Source {
     }
 }
 
-fn rig(actual: [u32; 4], observation: Arc<Mutex<Observation>>) -> Rig {
+const TARGETS: [&str; 4] = ["dispatch.a", "dispatch.b", "dispatch.c", "dispatch.d"];
+
+fn rig(
+    actual: [u32; 4],
+    observation: Arc<Mutex<Observation>>,
+    states: [worldrunner_render_post::FrameState; 4],
+    independent: bool,
+) -> Rig {
     Rig::new(&fixture::quad_scene(), fixture::SIZE, |settings| {
         settings.game_passes = GamePasses::new().with(Arc::new(Factory {
             actual,
+            states,
+            independent,
             observation,
         }));
     })
@@ -108,7 +151,7 @@ fn scheduled(frame: &worldrunner_render_post::entry_observation::Observation) ->
         .recordings
         .iter()
         .filter_map(|record| match &record.recording {
-            Recording::Entry(pass) if pass.slot() == PassSlot::Game(GamePlace::BeforePost) => {
+            Recording::Entry(pass) if matches!(pass.slot(), PassSlot::Game(id) if id.feature == worldrunner_render_post::GameFeatureId::new("source-dispatch")) => {
                 Some(*pass)
             }
             _ => None,
@@ -120,11 +163,16 @@ fn scheduled(frame: &worldrunner_render_post::entry_observation::Observation) ->
 fn nonmonotonic_occurrences_keep_prepared_and_finish_counts_in_declaration_order() {
     let _session = SceneTestSession::acquire();
     let observation = Arc::new(Mutex::new(Observation::default()));
-    let mut rig = rig(OCCURRENCES, observation.clone());
+    let mut rig = rig(
+        OCCURRENCES,
+        observation.clone(),
+        [worldrunner_render_post::FrameState::Final; 4],
+        false,
+    );
     let frame = worldrunner_render_post::entry_observation::observe(|| {
         rig.render().unwrap();
     });
-    assert_eq!(scheduled(&frame), [7, 14, 17, 518].map(entry));
+    assert_eq!(scheduled(&frame), OCCURRENCES.map(entry));
     let observed = observation.lock().unwrap();
     assert_eq!(observed.actual, OCCURRENCES);
     assert_eq!(observed.attempts, [14, 7, 17].map(entry));
@@ -139,7 +187,12 @@ fn nonmonotonic_occurrences_keep_prepared_and_finish_counts_in_declaration_order
 fn same_place_stale_occurrence_is_refused_before_record_and_finish() {
     let _session = SceneTestSession::acquire();
     let observation = Arc::new(Mutex::new(Observation::default()));
-    let mut rig = rig([14, 15, 17, 518], observation.clone());
+    let mut rig = rig(
+        [14, 15, 17, 518],
+        observation.clone(),
+        [worldrunner_render_post::FrameState::Final; 4],
+        false,
+    );
     let submitted = rig.context.submission().submitted_serial();
     let frame = worldrunner_render_post::entry_observation::observe(|| {
         assert_eq!(
@@ -147,7 +200,7 @@ fn same_place_stale_occurrence_is_refused_before_record_and_finish() {
             FrameError::FeaturePreparation {
                 feature: "game pass source",
                 reason:
-                    "draw entry ordinal 1: expected Game(BeforePost)#7, actual Game(BeforePost)#15"
+                    "draw entry ordinal 1: expected Game(source-dispatch/draw#7), actual Game(source-dispatch/draw#15)"
                         .into(),
             }
         );
@@ -158,4 +211,31 @@ fn same_place_stale_occurrence_is_refused_before_record_and_finish() {
     assert_eq!(observed.actual, [14, 15, 17, 518]);
     assert!(observed.attempts.is_empty());
     assert!(observed.finishes.is_empty());
+}
+
+#[test]
+fn independent_passes_follow_their_states_instead_of_their_indices() {
+    let _session = SceneTestSession::acquire();
+    let observation = Arc::new(Mutex::new(Observation::default()));
+    let states = [
+        worldrunner_render_post::FrameState::Final,
+        worldrunner_render_post::FrameState::UnderOpaque,
+        worldrunner_render_post::FrameState::OverTransparency,
+        worldrunner_render_post::FrameState::OverSnapshots,
+    ];
+    let mut rig = rig(OCCURRENCES, observation.clone(), states, true);
+    let frame = worldrunner_render_post::entry_observation::observe(|| {
+        rig.render().unwrap();
+    });
+    assert_eq!(scheduled(&frame), [7, 518, 17, 14].map(entry));
+    let observed = observation.lock().unwrap();
+    assert_eq!(observed.actual, OCCURRENCES);
+    assert_eq!(observed.attempts, [14, 7, 17].map(entry));
+    assert_eq!(
+        observed.finishes[0]
+            .iter()
+            .map(|pass| pass.entry)
+            .collect::<Vec<_>>(),
+        OCCURRENCES.map(entry)
+    );
 }

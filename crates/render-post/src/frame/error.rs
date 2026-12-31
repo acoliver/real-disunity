@@ -1,5 +1,5 @@
 //! The ways a frame's declarations, preparation or recording are refused.
-use super::{PassEntry, PreparedRefusal, ResourceRef};
+use super::{GraphError, PassEntry, PreparedRefusal, ResourceRef};
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum FrameError {
@@ -43,6 +43,8 @@ pub enum FrameError {
     AttachmentHazard(ResourceRef),
     #[error("attachment or pipeline contract is incompatible in slot {0}")]
     AttachmentContract(PassEntry),
+    #[error("pass ordering graph refused: {0}")]
+    Graph(#[from] Box<GraphError>),
     #[error("frame does not support requested effect {0}")]
     UnsupportedEffect(&'static str),
     #[error("attachment view does not match its declared subresource: {0:?}")]
@@ -97,6 +99,12 @@ pub enum FrameError {
         label: &'static str,
         entry: PassEntry,
     },
+}
+
+impl From<GraphError> for FrameError {
+    fn from(error: GraphError) -> Self {
+        Self::Graph(Box::new(error))
+    }
 }
 
 impl FrameError {

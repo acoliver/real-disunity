@@ -1,7 +1,9 @@
 //! Real-frame lifecycle, refusal and changing-plan coverage for a game pass source.
 use super::fixture::{Rig, SIZE, quad_scene};
 use std::sync::{Arc, Mutex};
-use worldrunner_render_post::{FrameConfig, FrameError, FrameFeature, GamePlace, PrepareContext};
+use worldrunner_render_post::{
+    FrameConfig, FrameError, FrameFeature, FrameState, GameFeatureId, GamePassId, PrepareContext,
+};
 use worldrunner_render_scene::compositor::{
     ColorOutput, GameBuild, GameFeatureFactory, GameFramePlan, GamePassSource, GamePassSpec,
     GamePasses, GamePlanView, GamePlannedPass, ReadyDraw, RecordedPass, TargetDeclaration,
@@ -9,6 +11,16 @@ use worldrunner_render_scene::compositor::{
 };
 use worldrunner_render_scene::test_support::SceneTestSession;
 use worldrunner_render_scene::wgpu;
+
+const FEATURE: GameFeatureId = GameFeatureId::new("source-lifecycle");
+
+const fn game_id(pass: &'static str, index: u32) -> GamePassId {
+    GamePassId {
+        feature: FEATURE,
+        pass,
+        index,
+    }
+}
 
 const NAME: &str = "source.lifecycle";
 const TARGET: &str = "source.lifecycle.target";
@@ -75,15 +87,17 @@ impl GamePassSource for Source {
     }
 }
 
-fn spec(place: GamePlace, occurrence: u32) -> GamePassSpec {
-    GamePassSpec::new(place, occurrence).writing([ColorOutput::Target(
-        TargetDeclaration::new(
-            TARGET,
-            wgpu::TextureFormat::Rgba8Unorm,
-            TargetExtent::Fixed(SIZE),
-        )
-        .layer(0),
-    )])
+fn spec(index: u32) -> GamePassSpec {
+    GamePassSpec::new(game_id("source-lifecycle-target-write", index))
+        .at(FrameState::Final)
+        .writing([ColorOutput::Target(
+            TargetDeclaration::new(
+                TARGET,
+                wgpu::TextureFormat::Rgba8Unorm,
+                TargetExtent::Fixed(SIZE),
+            )
+            .layer(0),
+        )])
 }
 
 fn planned(spec: GamePassSpec, allow_empty: bool) -> GamePlannedPass {
@@ -104,14 +118,11 @@ fn changing_plans_are_used_each_frame_and_finish_counts_follow_the_current_plan(
     let _session = SceneTestSession::acquire();
     let (mut rig, state) = rig();
     rig.render().unwrap();
-    state.lock().unwrap().plan.passes = vec![planned(spec(GamePlace::BeforePost, 0), true)];
+    state.lock().unwrap().plan.passes = vec![planned(spec(0), true)];
     rig.render().unwrap();
     state.lock().unwrap().plan.passes.clear();
     rig.render().unwrap();
-    state.lock().unwrap().plan.passes = vec![
-        planned(spec(GamePlace::BeforePost, 1), true),
-        planned(spec(GamePlace::BeforePost, 0), true),
-    ];
+    state.lock().unwrap().plan.passes = vec![planned(spec(1), true), planned(spec(0), true)];
     rig.render().unwrap();
     let state = state.lock().unwrap();
     assert_eq!(state.prepares, 4);
@@ -124,10 +135,7 @@ fn changing_plans_are_used_each_frame_and_finish_counts_follow_the_current_plan(
             .iter()
             .map(|pass| pass.entry)
             .collect::<Vec<_>>(),
-        vec![
-            spec(GamePlace::BeforePost, 1).entry(),
-            spec(GamePlace::BeforePost, 0).entry()
-        ]
+        vec![spec(1).entry(), spec(0).entry()]
     );
 }
 
@@ -135,24 +143,24 @@ fn changing_plans_are_used_each_frame_and_finish_counts_follow_the_current_plan(
 fn empty_pass_refuses_by_default_and_allowed_empty_pass_records_zero() {
     let _session = SceneTestSession::acquire();
     let (mut rig, state) = rig();
-    state.lock().unwrap().plan.passes = vec![planned(spec(GamePlace::BeforePost, 0), false)];
+    state.lock().unwrap().plan.passes = vec![planned(spec(0), false)];
     assert_eq!(
         rig.render().unwrap_err(),
         FrameError::FeaturePreparation {
             feature: "game pass source",
             reason: format!(
                 "pass {}: a planned draw pass returned no draws",
-                spec(GamePlace::BeforePost, 0).entry()
+                spec(0).entry()
             ),
         }
     );
-    state.lock().unwrap().plan.passes[0] = planned(spec(GamePlace::BeforePost, 0), true);
+    state.lock().unwrap().plan.passes[0] = planned(spec(0), true);
     rig.render().unwrap();
     let state = state.lock().unwrap();
     assert_eq!(
         state.finishes,
         [vec![RecordedPass {
-            entry: spec(GamePlace::BeforePost, 0).entry(),
+            entry: spec(0).entry(),
             draws: 0
         }]]
     );

@@ -145,6 +145,7 @@ fn pass(id: GamePassId) -> GameNode {
     GameNode {
         id,
         prefix: false,
+        over_stock_gbuffer: false,
         state: None,
         reads: Vec::new(),
         writes: Vec::new(),
@@ -172,6 +173,11 @@ impl GameNode {
 
     fn writing(mut self, resources: &[ResourceRef]) -> Self {
         self.writes.extend_from_slice(resources);
+        self
+    }
+
+    fn over_stock_gbuffer(mut self) -> Self {
+        self.over_stock_gbuffer = true;
         self
     }
 
@@ -347,8 +353,8 @@ fn plans(
         let input = GraphInput {
             stock,
             game: &game,
-            color: COLOR,
-            depth: DEPTH,
+            color: Some(COLOR),
+            depth: Some(DEPTH),
             kept,
         };
         (registered, order(&input))

@@ -34,6 +34,60 @@ fn a_named_state_places_a_colour_writer_among_the_stock_passes() {
     }
 }
 
+/// The prepass and Opaque only, so no stock pass separates the states after Opaque.
+fn sparse_stock() -> Vec<StockNode> {
+    let mut stock = stock();
+    stock.retain(|node| {
+        matches!(
+            node.entry.slot(),
+            PassSlot::DepthNormalPrepass | PassSlot::Opaque
+        )
+    });
+    stock
+}
+
+#[test]
+fn states_keep_their_order_when_no_stock_pass_lies_between_them() {
+    let writer = |feature, state| vec![pass(id(feature, "write")).at(state).writing(&[COLOR])];
+    let features = [
+        vec![prefix_pass(id(TERRAIN, "write")).writing(&[DEPTH])],
+        writer(MESH, FrameState::UnderOpaque),
+        writer(A, FrameState::OverOpaque),
+        writer(B, FrameState::OverSnapshots),
+        writer(WATER, FrameState::OverTransparency),
+        writer(EXTRA, FrameState::Final),
+    ];
+    let chain = [
+        PREPASS,
+        game(TERRAIN, "write"),
+        game(MESH, "write"),
+        OPAQUE,
+        game(A, "write"),
+        game(B, "write"),
+        game(WATER, "write"),
+        game(EXTRA, "write"),
+    ];
+    assert_order(&sparse_stock(), &features, &chain);
+}
+
+#[test]
+fn a_read_from_a_later_state_is_refused_when_no_stock_pass_lies_between_them() {
+    let features = [
+        vec![
+            pass(id(A, "read"))
+                .at(FrameState::OverOpaque)
+                .reading(&[X])
+                .writing(&[OWN]),
+        ],
+        vec![pass(id(B, "write")).at(FrameState::Final).writing(&[X])],
+    ];
+    let error = GraphError::ReadBeforeWriter {
+        reader: game(A, "read"),
+        writer: game(B, "write"),
+    };
+    assert_refused(&sparse_stock(), &features, &error);
+}
+
 #[test]
 fn a_writer_of_the_frames_colour_or_depth_must_name_a_state() {
     for target in [COLOR, DEPTH] {

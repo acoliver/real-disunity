@@ -5,6 +5,12 @@ use std::fmt;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct GameFeatureId(pub &'static str);
 
+impl GameFeatureId {
+    pub const fn new(name: &'static str) -> Self {
+        Self(name)
+    }
+}
+
 /// Stable identity of one pass supplied by a game feature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct GamePassId {
@@ -24,7 +30,7 @@ impl fmt::Display for GamePassId {
 }
 
 /// Named frame window above which a pass draws.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FrameState {
     UnderOpaque,
     OverOpaque,
@@ -63,6 +69,9 @@ pub struct StockNode {
 pub struct GameNode {
     pub id: GamePassId,
     pub prefix: bool,
+    /// Draws over what the stock G-buffer pass drew. A prefix pass that neither declares this nor
+    /// follows that pass through a read runs before it, and that pass loads what it wrote.
+    pub over_stock_gbuffer: bool,
     pub state: Option<FrameState>,
     pub reads: Vec<ResourceRef>,
     pub writes: Vec<ResourceRef>,
@@ -74,8 +83,10 @@ pub struct GameNode {
 pub struct GraphInput<'a> {
     pub stock: &'a [StockNode],
     pub game: &'a [GameNode],
-    pub color: ResourceRef,
-    pub depth: ResourceRef,
+    /// The frame colour attachment, if the frame has one.
+    pub color: Option<ResourceRef>,
+    /// The frame depth attachment, if the frame has one.
+    pub depth: Option<ResourceRef>,
     pub kept: &'a [ResourceRef],
 }
 
@@ -107,17 +118,49 @@ pub enum GraphError {
     },
 }
 
+impl fmt::Display for GraphError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoOrder { first, second } => {
+                write!(formatter, "unordered writers {first} and {second}")
+            }
+            Self::OpenRead { reader, writer } => write!(
+                formatter,
+                "read by {reader} is unordered with writer {writer}"
+            ),
+            Self::ReadBeforeWriter { reader, writer } => {
+                write!(formatter, "{reader} reads before writer {writer}")
+            }
+            Self::NoContents { reader, resource } => {
+                write!(formatter, "{reader} reads unavailable {resource:?}")
+            }
+            Self::Cycle(passes) => write!(formatter, "cycle among {passes:?}"),
+            Self::MissingState(pass) => write!(formatter, "{pass} has no required state"),
+            Self::StateInPrefix(pass) => write!(formatter, "prefix pass {pass} declares a state"),
+            Self::OrderNotMet { pass, feature } => {
+                write!(formatter, "{pass} does not follow feature {}", feature.0)
+            }
+        }
+    }
+}
+
+impl std::error::Error for GraphError {}
+
 /// Plans stock and game passes from their placement constraints and resource dependencies.
-pub(crate) fn order(input: &GraphInput<'_>) -> Result<Vec<GraphPass>, GraphError> {
+///
+/// # Errors
+/// Returns the first graph refusal, naming the affected passes.
+pub fn order(input: &GraphInput<'_>) -> Result<Vec<GraphPass>, GraphError> {
     let count = input.stock.len() + input.game.len();
     let mut edges = vec![vec![false; count]; count];
     add_stock_order(&mut edges, input.stock.len());
     validate_states(input)?;
     add_state_edges(&mut edges, input);
+    add_window_edges(&mut edges, input);
     add_feature_edges(&mut edges, input);
     add_declared_edges(&mut edges, input);
     add_prefix_window_edges(&mut edges, input);
-    add_gbuffer_touch_edges(&mut edges, input);
+    add_declared_gbuffer_edges(&mut edges, input);
     let (reads, writers) = collect_reads(input);
     let initial_reach = reachability(&edges);
     let rejected_single = rejected_single_writer_reads(input, &reads, &writers, &initial_reach);
@@ -151,7 +194,12 @@ fn validate_states(input: &GraphInput<'_>) -> Result<(), GraphError> {
             !node.prefix
                 && node.state.is_none()
                 && node.writes.iter().any(|write| {
-                    same_resource(*write, input.color) || same_resource(*write, input.depth)
+                    input
+                        .color
+                        .is_some_and(|color| same_resource(*write, color))
+                        || input
+                            .depth
+                            .is_some_and(|depth| same_resource(*write, depth))
                 })
         })
         .map(|node| node.id)
@@ -174,7 +222,10 @@ fn add_stock_order(edges: &mut [Vec<bool>], stock_count: usize) {
 }
 
 fn slot_key(node: &StockNode) -> (u8, u32, u32) {
-    node.entry.slot().forward_order(node.pre_alpha_reflections)
+    node.entry
+        .slot()
+        .forward_order(node.pre_alpha_reflections)
+        .expect("stock nodes have a stock position")
 }
 
 fn state_key(state: FrameState) -> (u8, u32) {
@@ -203,6 +254,30 @@ fn add_state_edges(edges: &mut [Vec<bool>], input: &GraphInput<'_>) {
     }
 }
 
+/// Orders game passes of different windows directly. A frame may list no stock pass between two
+/// windows, and then the edges to the stock passes leave them unordered.
+fn add_window_edges(edges: &mut [Vec<bool>], input: &GraphInput<'_>) {
+    let windows: Vec<_> = input.game.iter().map(window_key).collect();
+    for (first, earlier) in windows.iter().enumerate() {
+        for (second, later) in windows.iter().enumerate() {
+            if let (Some(earlier), Some(later)) = (earlier, later)
+                && earlier < later
+            {
+                edges[input.stock.len() + first][input.stock.len() + second] = true;
+            }
+        }
+    }
+}
+
+/// Where the window of a game pass starts. A pass with neither a prefix role nor a state has none.
+fn window_key(node: &GameNode) -> Option<(u8, u32)> {
+    if node.prefix {
+        PassSlot::DepthNormalPrepass.forward_position()
+    } else {
+        node.state.map(state_key)
+    }
+}
+
 /// The prefix passes with their positions in the graph.
 fn prefix_passes<'a>(input: &'a GraphInput<'_>) -> impl Iterator<Item = (usize, &'a GameNode)> {
     input
@@ -214,8 +289,12 @@ fn prefix_passes<'a>(input: &'a GraphInput<'_>) -> impl Iterator<Item = (usize, 
 }
 
 fn add_prefix_window_edges(edges: &mut [Vec<bool>], input: &GraphInput<'_>) {
-    let prepass_key = PassSlot::DepthNormalPrepass.forward_order(false);
-    let gbuffer_key = PassSlot::DeferredGbuffer.forward_order(false);
+    let prepass_key = PassSlot::DepthNormalPrepass
+        .forward_order(false)
+        .expect("stock pass has forward order");
+    let gbuffer_key = PassSlot::DeferredGbuffer
+        .forward_order(false)
+        .expect("stock pass has forward order");
     for (index, _) in prefix_passes(input) {
         for (stock_index, stock) in input.stock.iter().enumerate() {
             let key = slot_key(stock);
@@ -235,22 +314,14 @@ fn gbuffer_index(input: &GraphInput<'_>) -> Option<usize> {
         .position(|node| node.entry.slot() == PassSlot::DeferredGbuffer)
 }
 
-/// Puts the prefix passes that touch a colour target of the stock G-buffer pass after it: that
-/// pass clears them, so an earlier write would be lost. The depth does not decide, because the
-/// prepass writes it too and the G-buffer pass loads it.
-fn add_gbuffer_touch_edges(edges: &mut [Vec<bool>], input: &GraphInput<'_>) {
+/// Puts the passes declared over the stock G-buffer pass after it.
+fn add_declared_gbuffer_edges(edges: &mut [Vec<bool>], input: &GraphInput<'_>) {
     let Some(gbuffer) = gbuffer_index(input) else {
         return;
     };
-    let targets: Vec<_> = input.stock[gbuffer]
-        .writes
-        .iter()
-        .copied()
-        .filter(|resource| !same_resource(*resource, input.depth))
-        .collect();
-    for (index, node) in prefix_passes(input) {
-        if touches(&node.reads, &node.writes, &[], &targets) {
-            edges[gbuffer][index] = true;
+    for (index, node) in input.game.iter().enumerate() {
+        if node.over_stock_gbuffer {
+            edges[gbuffer][input.stock.len() + index] = true;
         }
     }
 }
@@ -528,9 +599,10 @@ fn check_writer_order(input: &GraphInput<'_>, reach: &[Vec<bool>]) -> Result<(),
 }
 
 fn writes_frame(node: &GameNode, input: &GraphInput<'_>) -> bool {
-    node.writes
-        .iter()
-        .any(|r| same_resource(*r, input.color) || same_resource(*r, input.depth))
+    node.writes.iter().any(|r| {
+        input.color.is_some_and(|color| same_resource(*r, color))
+            || input.depth.is_some_and(|depth| same_resource(*r, depth))
+    })
 }
 
 fn add_single_writer_edges(

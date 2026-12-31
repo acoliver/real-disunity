@@ -134,7 +134,7 @@ fn a_prefix_feature_declared_over_an_absent_mesh_has_no_order_with_terrain() {
 }
 
 #[test]
-fn only_a_prefix_pass_that_touches_the_stock_gbuffer_colours_runs_after_that_pass() {
+fn a_prefix_pass_that_reads_what_only_the_stock_gbuffer_writes_runs_after_that_pass() {
     let features = [
         vec![prefix_pass(id(A, "depth")).writing(&[DEPTH])],
         vec![
@@ -154,16 +154,77 @@ fn only_a_prefix_pass_that_touches_the_stock_gbuffer_colours_runs_after_that_pas
 }
 
 #[test]
-fn a_prefix_pass_that_only_writes_a_stock_gbuffer_colour_runs_after_that_pass() {
-    let features = [vec![prefix_pass(id(A, "albedo")).writing(&[ALBEDO])]];
-    let chain = [GBUFFER, game(A, "albedo"), PYRAMID];
-    assert_order(&stock_with_deferred_gbuffer(), &features, &chain);
+fn a_prefix_pass_that_writes_a_stock_gbuffer_colour_declares_when_it_follows_that_pass() {
+    let writer = prefix_pass(id(A, "albedo")).writing(&[ALBEDO]);
+    let before = [PREPASS, game(A, "albedo"), GBUFFER, PYRAMID];
+    let after = [GBUFFER, game(A, "albedo"), PYRAMID];
+    let stock = stock_with_deferred_gbuffer();
+    assert_order(&stock, &[vec![writer.clone()]], &before);
+    assert_order(&stock, &[vec![writer.over_stock_gbuffer()]], &after);
+}
+
+/// Terrain and decals fill the targets the stock pass then loads and draws its meshes into;
+/// the cards draw over those meshes.
+#[test]
+fn game_passes_share_the_stock_gbuffer_targets_on_both_sides_of_that_pass() {
+    let shared = [G[0], G[1], G[2], G[3], DEPTH];
+    let mut stock = stock();
+    stock.push(stock_pass(PassSlot::DeferredGbuffer, &[], &shared));
+    let features = [
+        vec![prefix_pass(id(TERRAIN, "draw")).writing(&shared)],
+        vec![
+            prefix_pass(id(DECALS, "decals"))
+                .reading(&[G[3], DEPTH])
+                .writing(&G[..3])
+                .drawn_over(&[TERRAIN]),
+        ],
+        vec![
+            prefix_pass(id(MESH, "cards"))
+                .writing(&shared)
+                .over_stock_gbuffer(),
+            prefix_pass(id(MESH, "products"))
+                .reading(&G)
+                .writing(&[NORMALS]),
+        ],
+        vec![
+            pass(id(EXTRA, "light"))
+                .reading(&G)
+                .writing(&[X])
+                .at(FrameState::UnderOpaque),
+        ],
+    ];
+    let chain = [
+        PREPASS,
+        game(TERRAIN, "draw"),
+        game(DECALS, "decals"),
+        GBUFFER,
+        game(MESH, "cards"),
+        game(MESH, "products"),
+        PYRAMID,
+        game(EXTRA, "light"),
+        OPAQUE,
+    ];
+    assert_order(&in_stock_order(stock), &features, &chain);
+}
+
+#[test]
+fn a_declaration_over_an_absent_stock_gbuffer_changes_nothing() {
+    let features = [vec![
+        prefix_pass(id(A, "cards"))
+            .writing(&[G[0], DEPTH])
+            .over_stock_gbuffer(),
+    ]];
+    assert_order(&stock(), &features, &[PREPASS, game(A, "cards"), PYRAMID]);
 }
 
 #[test]
 fn a_prefix_pass_that_reads_from_one_after_the_stock_gbuffer_runs_after_it_too() {
     let features = [
-        vec![prefix_pass(id(A, "albedo")).writing(&[ALBEDO, OWN])],
+        vec![
+            prefix_pass(id(A, "albedo"))
+                .writing(&[ALBEDO, OWN])
+                .over_stock_gbuffer(),
+        ],
         vec![prefix_pass(id(B, "read")).reading(&[OWN]).writing(&[X])],
     ];
     let chain = [GBUFFER, game(A, "albedo"), game(B, "read"), PYRAMID];

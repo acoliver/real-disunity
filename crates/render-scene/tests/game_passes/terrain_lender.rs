@@ -6,8 +6,9 @@ use super::fixture::{Rig, SIZE, quad_scene, streamed_terrain_scene, terrain_scen
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext,
+    PreparedFeature,
 };
 use worldrunner_render_program::module::StageDeclarations;
 use worldrunner_render_program::runtime::{
@@ -26,7 +27,17 @@ use worldrunner_render_scene::{
     wgpu::{self, util::DeviceExt},
 };
 
-const TERRAIN: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0);
+const FEATURE: GameFeatureId = GameFeatureId::new("terrain-lender");
+
+const fn game_id(pass: &'static str, index: u32) -> GamePassId {
+    GamePassId {
+        feature: FEATURE,
+        pass,
+        index,
+    }
+}
+
+const TERRAIN: PassEntry = PassEntry::new(PassSlot::Game(game_id("terrain-lender-scene-input", 0)));
 const GREEN: [u8; 4] = [0, 255, 0, 255];
 
 /// Positions in scene metres from the lent chunk buffers; the clip transform is one instance.
@@ -132,7 +143,8 @@ impl FrameFeature for Game {
         passes: &mut Vec<PassDeclaration>,
         views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
-        let spec = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
+        let spec = GamePassSpec::new(game_id("terrain-lender-scene-input", 0))
+            .at(FrameState::UnderOpaque)
             .writing([ColorOutput::Frame])
             .with_depth(DepthAccess::ReadWrite);
         Ok(FeatureDeclaration {

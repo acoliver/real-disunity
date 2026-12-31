@@ -7,8 +7,8 @@ use wgpu::TextureFormat;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::BuildContext;
 use worldrunner_render_post::{
-    DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace, PassDeclaration,
-    PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature, ResourceRef,
+    DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration, PassEntry,
+    PassSlot, PlanningViews, PrepareContext, PreparedFeature, ResourceRef,
 };
 use worldrunner_render_program::binding::EngineSemantic;
 use worldrunner_render_program::binding::ResourceLayout;
@@ -74,10 +74,23 @@ pub const FORMATS: [TextureFormat; 4] = [
     TextureFormat::R16Uint,
 ];
 pub const NAMES: [&str; 4] = ["strip0", "strip1", "strip2", "strip3"];
-pub const STRIP: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0);
-pub const LIGHT: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 1);
+pub const STRIP: PassEntry = PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+    feature: worldrunner_render_post::GameFeatureId::new("strip"),
+    pass: "gbuffer",
+    index: 0,
+}));
+pub const LIGHT: PassEntry = PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+    feature: worldrunner_render_post::GameFeatureId::new("strip"),
+    pass: "lighting",
+    index: 0,
+}));
 /// The light pass when the game places it after Opaque instead.
-pub const LIGHT_AFTER: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaque), 0);
+pub const LIGHT_AFTER: PassEntry =
+    PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+        feature: worldrunner_render_post::GameFeatureId::new("strip"),
+        pass: "lighting-after-opaque",
+        index: 0,
+    }));
 
 /// What the test chooses and what the feature reports back.
 #[derive(Default)]
@@ -321,21 +334,39 @@ impl FrameFeature for Strip {
         let set: Vec<ResourceRef> = NAMES.map(ResourceRef::new).to_vec();
         let mut declared = Vec::new();
         if !knobs.skip_strip {
-            let mut spec = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
-                .writing(set.iter().copied().map(ColorOutput::Target));
+            let mut spec = GamePassSpec::new(worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("strip"),
+                pass: "gbuffer",
+                index: 0,
+            })
+            .at(worldrunner_render_post::FrameState::UnderOpaque)
+            .writing(set.iter().copied().map(ColorOutput::Target));
             if !knobs.without_depth {
                 spec = spec.with_depth(DepthAccess::ReadWrite);
             }
             declared.push(self.targets.plan_pass(&spec, passes, views)?);
         }
-        let (place, occurrence) = if knobs.light_after_opaque {
-            (GamePlace::AfterOpaque, 0)
+        let state = if knobs.light_after_opaque {
+            worldrunner_render_post::FrameState::OverOpaque
         } else {
-            (GamePlace::BeforeOpaque, 1)
+            worldrunner_render_post::FrameState::UnderOpaque
         };
-        let light = GamePassSpec::new(place, occurrence)
-            .writing([ColorOutput::Frame])
-            .reading(set);
+        let light = GamePassSpec::new(if knobs.light_after_opaque {
+            worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("strip"),
+                pass: "lighting-after-opaque",
+                index: 0,
+            }
+        } else {
+            worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("strip"),
+                pass: "lighting",
+                index: 0,
+            }
+        })
+        .at(state)
+        .writing([ColorOutput::Frame])
+        .reading(set);
         declared.push(self.targets.plan_pass(&light, passes, views)?);
         Ok(FeatureDeclaration {
             passes: declared,

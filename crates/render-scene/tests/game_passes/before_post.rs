@@ -1,4 +1,4 @@
-//! A game's passes at `GamePlace::BeforePost` in an HDR frame: a blended quad over the lit scene
+//! A game's passes at `Final` in an HDR frame: a blended quad over the lit scene
 //! colour, a soft fade that tests the frame's depth read-only and samples it in the same pass,
 //! and a frame whose game plans nothing there.
 use super::common::{self, texture_binding};
@@ -7,8 +7,9 @@ use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, BuildContext, DrawContext,
-    FeatureDeclaration, FeaturePass, FrameError, FrameFeature, GamePlace, PassDeclaration,
-    PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature, ResourceRef,
+    FeatureDeclaration, FeaturePass, FrameError, FrameFeature, FrameState, GameFeatureId,
+    GamePassId, PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext,
+    PreparedFeature, ResourceRef,
 };
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::StageDeclarations;
@@ -23,6 +24,16 @@ use worldrunner_render_scene::{
     },
     wgpu,
 };
+
+const FEATURE: GameFeatureId = GameFeatureId::new("before-post");
+
+const fn game_id(pass: &'static str, index: u32) -> GamePassId {
+    GamePassId {
+        feature: FEATURE,
+        pass,
+        index,
+    }
+}
 
 /// Six vertices of a clip-space rectangle `[x0, y0, x1, y1]` at depth `z`.
 fn rectangle(name: &str, rect: [f32; 4], z: f32) -> String {
@@ -105,8 +116,12 @@ enum Mode {
     Soft,
 }
 
-const FILL: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterTransparent), 0);
-const BEFORE_POST: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforePost), 0);
+const FILL: PassEntry = PassEntry::new(PassSlot::Game(game_id(
+    "before-post-transparency-overlay",
+    0,
+)));
+const BEFORE_POST: PassEntry =
+    PassEntry::new(PassSlot::Game(game_id("before-post-final-composite", 0)));
 
 const ALPHA_OVER_RGB: ColorState = ColorState {
     blend: Some(wgpu::BlendState::ALPHA_BLENDING),
@@ -200,11 +215,15 @@ struct ParticleFeature {
 
 impl ParticleFeature {
     fn specs(&self) -> Vec<GamePassSpec> {
-        let before_post = GamePassSpec::new(GamePlace::BeforePost, 0).writing([ColorOutput::Frame]);
+        let before_post = GamePassSpec::new(game_id("before-post-final-composite", 0))
+            .at(FrameState::Final)
+            .writing([ColorOutput::Frame]);
         match self.mode {
             Mode::Nothing => Vec::new(),
             Mode::Blend => vec![
-                GamePassSpec::new(GamePlace::AfterTransparent, 0).writing([ColorOutput::Frame]),
+                GamePassSpec::new(game_id("before-post-transparency-overlay", 0))
+                    .at(FrameState::OverTransparency)
+                    .writing([ColorOutput::Frame]),
                 before_post,
             ],
             Mode::Invisible => vec![before_post],

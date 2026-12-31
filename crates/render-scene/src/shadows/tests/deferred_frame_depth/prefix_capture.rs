@@ -54,7 +54,7 @@ fn frame_depth_capture_borrowed_suffix() {
         let suffix: Vec<_> = plan
             .passes
             .iter()
-            .filter(|pass| pass.starts_with("Game(AfterOpaque)#0 "))
+            .filter(|pass| pass.starts_with("Game(normals/suffix-albedo)#0 "))
             .collect();
         assert_eq!(
             suffix.len(),

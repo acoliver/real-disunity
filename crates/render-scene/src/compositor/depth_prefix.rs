@@ -7,7 +7,6 @@ use worldrunner_render_post::FeatureDeclaration;
 use worldrunner_render_post::FrameEntries;
 use worldrunner_render_post::FrameError;
 use worldrunner_render_post::FramePlan;
-use worldrunner_render_post::GamePlace;
 use worldrunner_render_post::PassDeclaration;
 use worldrunner_render_post::PassEntry;
 use worldrunner_render_post::PassSlot;
@@ -175,7 +174,7 @@ impl StockDepthPrefix {
                 &mut self.views,
                 &mut self.geometry,
             )?;
-            super::forward_order::forward_order(&mut self.schedule.passes);
+            super::forward_order::forward_order(&mut self.schedule.passes, &[], &self.views, None)?;
         }
         Ok(self)
     }
@@ -534,7 +533,7 @@ impl FrameRenderer {
             .set(&super::FrameCamera::of(frame, self.frame_slot));
         let stock = passes.len();
         self.chain.plan_prefix_features(passes, views)?;
-        super::game::place_after_prepass(passes, stock)
+        super::game::place_after_prepass(passes, stock, views)
             .inspect_err(|_| self.chain.discard_prefix_plan())
     }
 
@@ -564,11 +563,9 @@ impl FrameRenderer {
             return Ok(None);
         };
         let declarations = prefix.entries.declared();
-        if !lists(&declarations, PassSlot::Game(GamePlace::AfterDepthPrepass))
-            && !lists(
-                &declarations,
-                PassSlot::Game(GamePlace::AfterDeferredGbuffer),
-            )
+        if !declarations
+            .iter()
+            .any(|pass| pass.game.as_ref().is_some_and(|game| game.prefix))
             && !lists(&declarations, PassSlot::DeferredGbuffer)
         {
             return Ok(None);

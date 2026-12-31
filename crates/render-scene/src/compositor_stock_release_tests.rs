@@ -12,6 +12,9 @@ use worldrunner_render_post::{
     PassDeclaration, PlanningViews, PrepareContext, PreparedFeature, ToneMap,
 };
 
+#[path = "compositor_water_release_tests.rs"]
+mod water_release;
+
 const NO_READS: SnapshotReads = SnapshotReads::NONE;
 
 fn water_body() -> SceneWaterBody {
@@ -181,7 +184,7 @@ fn render_target_bytes(context: &GpuContext, configuration: RendererConfiguratio
 }
 
 #[test]
-fn a_replaced_water_counts_no_receivers_and_no_depth_snapshot_nobody_reads() {
+fn a_replaced_water_counts_no_stock_water_resources_or_unread_snapshots() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
     let stock = render_target_bytes(
@@ -192,11 +195,15 @@ fn a_replaced_water_counts_no_receivers_and_no_depth_snapshot_nobody_reads() {
         &context,
         configuration(StockReplacement::WATER, NO_READS, true, false),
     );
-    // Nine Rgba16Float receivers and the linear and post-water depth snapshots, three slots
-    // each, at 5 x 3 texels.
     let receivers = 9 * 15 * 8;
     let depths = 6 * 15 * 4;
-    assert_eq!(stock - replaced, receivers + depths);
+    let body_vertices = 6 * 12;
+    let body_uniforms = 3 * crate::water::UNIFORM_BYTES;
+    let body_staging = 3 * crate::water::STAGING_BYTES;
+    assert_eq!(
+        stock - replaced,
+        receivers + depths + body_vertices + body_uniforms + body_staging
+    );
 }
 
 #[test]

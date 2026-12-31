@@ -459,6 +459,32 @@ fn pointer_scripts_reject_bad_coordinates_frames_and_headless_modes() {
             "{args:?}"
         );
     }
+
+    let check = |args: &[&str]| super::check_pointer_scripts(&parsed(args).unwrap());
+    check(&["--player", "Game_Data", "--move", "0", "1919", "1079"]).unwrap();
+    assert_eq!(
+        check(&["--player", "Game_Data", "--move", "0", "1920", "0"]).unwrap_err(),
+        "pointer position (1920,0) is outside the 1920x1080 client"
+    );
+    for mode in [&["pong"][..], &["--player", "Game_Data"]] {
+        check(&[mode, &["--size", "64x32", "--move", "0", "63", "31"]].concat()).unwrap();
+        let outside = [mode, &["--size", "64x32", "--move", "0", "64", "0"]].concat();
+        assert_eq!(
+            check(&outside).unwrap_err(),
+            "pointer position (64,0) is outside the 64x32 client"
+        );
+    }
+
+    check(&["pong", "--move", "0", "959", "539"]).unwrap();
+    let right = check(&["pong", "--move", "0", "960", "0"]);
+    let bottom = check(&["pong", "--click", "0", "0", "540"]);
+    assert_eq!(
+        [right, bottom],
+        [
+            Err("pointer position (960,0) is outside the 960x540 client".to_owned()),
+            Err("pointer position (0,540) is outside the 960x540 client".to_owned()),
+        ]
+    );
 }
 #[test]
 fn a_screen_belongs_to_a_windowless_player_run() {

@@ -1,3 +1,7 @@
+mod attributes;
+mod indices;
+mod morph;
+mod poses;
 pub(super) mod position_predicate;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,28 +19,58 @@ use super::{
     select_uv, tangents,
 };
 
-pub(super) fn load(
-    mesh: &gltf::Mesh<'_>,
+pub(super) struct MaterialTable<'a> {
+    pub(super) materials: &'a [GltfMaterial],
+    pub(super) fallback: Option<&'a GltfMaterial>,
+    pub(super) variant_count: usize,
+}
+
+pub(super) fn load_meshes(
+    document: &gltf::Document,
     blob: &[u8],
+    table: &MaterialTable<'_>,
+    options: GltfOptions,
+    nodes: &mut [super::GltfNode],
+) -> Result<Vec<GltfMesh>, GltfError> {
+    let quantization = document
+        .as_json()
+        .extensions_required
+        .iter()
+        .any(|name| name == super::extensions::QUANTIZATION);
+    let input = attributes::Input { blob, quantization };
+    let mut budget = GeometryBudget::new(options.limits);
+    let poses = poses::resolve(document, nodes, options.limits)?;
+    Budget::new("meshes", options.limits.max_meshes).try_collect(
+        poses.len(),
+        poses
+            .iter()
+            .enumerate()
+            .map(|(index, pose)| load(index, pose, input, &mut budget, table, options)),
+    )
+}
+
+fn load(
+    index: usize,
+    pose: &poses::Pose<'_>,
+    input: attributes::Input<'_>,
     budget: &mut GeometryBudget,
-    materials: &[GltfMaterial],
-    default_material: Option<&GltfMaterial>,
+    table: &MaterialTable<'_>,
     options: GltfOptions,
 ) -> Result<GltfMesh, GltfError> {
+    let mesh = &pose.mesh;
+    budget.primitives.charge(mesh.primitives().len())?;
     let allocation = budget.primitives;
     let primitives = allocation.try_collect(
         mesh.primitives().len(),
-        mesh.primitives().map(|primitive| {
-            let material = primitive
-                .material()
-                .index()
-                .map_or(default_material, |index| materials.get(index))
-                .ok_or_else(|| GltfError::invalid("missing primitive material"))?;
-            load_primitive(&primitive, blob, budget, material, options, mesh.index())
-        }),
+        mesh.primitives()
+            .map(|primitive| load_primitive(&primitive, input, budget, table, options, pose)),
     )?;
     Ok(GltfMesh {
-        name: mesh.name().map(str::to_owned),
+        // Keep names on source slots only. A large name must not be cloned per pose.
+        name: mesh
+            .name()
+            .filter(|_| index == mesh.index())
+            .map(str::to_owned),
         primitives,
     })
 }
@@ -76,14 +110,31 @@ struct Streams {
 
 fn load_primitive(
     primitive: &Primitive<'_>,
-    blob: &[u8],
+    input: attributes::Input<'_>,
     budget: &mut GeometryBudget,
-    material: &GltfMaterial,
+    table: &MaterialTable<'_>,
     options: GltfOptions,
-    mesh: usize,
+    pose: &poses::Pose<'_>,
 ) -> Result<GltfPrimitive, GltfError> {
-    let extra_uvs = validate_material_uvs(primitive, material)?;
-    let mut data = read_streams(primitive, blob, budget, extra_uvs, options.space)?;
+    let mesh = pose.mesh.index();
+    let material = primitive
+        .material()
+        .index()
+        .map_or(table.fallback, |index| table.materials.get(index))
+        .ok_or_else(|| GltfError::invalid("missing primitive material"))?;
+    let mappings = super::variants::mappings(
+        primitive.extension_value(super::variants::EXT),
+        table.variant_count,
+        table.materials.len(),
+        &mut budget.variant_bindings,
+    )?;
+    let extra_uvs = material_uvs(primitive, material, table.materials, &mappings)?;
+    let mut data = read_streams(primitive, input, budget, extra_uvs)?;
+    if primitive.morph_targets().len() > 0 {
+        data.validate_authored_frames(options.space, mesh, primitive.index())?;
+        morph::apply(&mut data, primitive, input, pose.weights, budget)?;
+    }
+    data.pack_positions(options.space, &budget.vertices)?;
     data.validate_authored_frames(options.space, mesh, primitive.index())?;
     let rounding = rounding_losses(options.space, &data);
     data.generate_flat_normals(budget, mesh, primitive.index())?;
@@ -113,6 +164,7 @@ fn load_primitive(
             scope,
         },
         &budget.vertices,
+        mappings,
     )
 }
 
@@ -143,11 +195,33 @@ fn packed_position(space: GltfSpace, position: Vec3) -> Result<[i64; 3], GltfErr
     }
 }
 
+fn material_uvs(
+    primitive: &Primitive<'_>,
+    base: &GltfMaterial,
+    materials: &[GltfMaterial],
+    mappings: &[(usize, usize)],
+) -> Result<BTreeSet<u32>, GltfError> {
+    let mut extra_uvs = BTreeSet::new();
+    validate_material_uvs(primitive, base, &mut extra_uvs)?;
+    // Every retained set expands with flat normals and tangent splits. Bound
+    // the multiplier even if many attributes alias a single accessor.
+    let base_sets = extra_uvs.len();
+    for &(_, index) in mappings {
+        validate_material_uvs(primitive, &materials[index], &mut extra_uvs)?;
+        super::limits::check_limit(
+            "additional variant UV sets",
+            extra_uvs.len() - base_sets,
+            16,
+        )?;
+    }
+    Ok(extra_uvs)
+}
+
 fn validate_material_uvs(
     primitive: &Primitive<'_>,
     material: &GltfMaterial,
-) -> Result<BTreeSet<u32>, GltfError> {
-    let mut extra_uvs = BTreeSet::new();
+    extra_uvs: &mut BTreeSet<u32>,
+) -> Result<(), GltfError> {
     for (slot, binding) in material.bindings() {
         let set = binding.effective_tex_coord();
         if primitive.get(&Semantic::TexCoords(set)).is_none() {
@@ -160,35 +234,29 @@ fn validate_material_uvs(
             extra_uvs.insert(set);
         }
     }
-    Ok(extra_uvs)
+    Ok(())
 }
 
 fn read_streams(
     primitive: &Primitive<'_>,
-    blob: &[u8],
+    input: attributes::Input<'_>,
     budget: &mut GeometryBudget,
     extra_uvs: BTreeSet<u32>,
-    space: GltfSpace,
 ) -> Result<Streams, GltfError> {
-    let count = validate_streams(primitive)?;
+    let position = validate_streams(primitive, input.quantization)?;
+    let count = position.count();
     budget.vertices.charge(count)?;
-    budget
-        .indices
-        .charge(primitive.indices().map_or(count, |a| a.count()))?;
-    let reader = primitive.reader(|_| Some(blob));
-    let positions = reader
-        .read_positions()
-        .ok_or(GltfError::Missing("POSITION"))?;
+    let index_count = indices::charge(primitive, count, &mut budget.indices)?;
     let vertices = &budget.vertices;
-    let positions = vertices.collect(count, positions.map(Vec3::from_array))?;
+    let positions = attributes::vectors(position, input.blob, vertices)?;
     if positions.iter().any(|v| !v.is_finite()) {
         return Err(GltfError::invalid("nonfinite vertex data"));
     }
-    let indices = read_indices(primitive, blob, count, &budget.indices)?;
+    let indices = indices::read(primitive, input.blob, count, index_count, &budget.indices)?;
     let read_uv = |set| {
-        reader
-            .read_tex_coords(set)
-            .map(|uv| vertices.collect(count, uv.into_f32()))
+        primitive
+            .get(&Semantic::TexCoords(set))
+            .map(|accessor| attributes::uvs(accessor, input.blob, vertices))
             .transpose()
     };
     let mut extra = BTreeMap::new();
@@ -196,29 +264,25 @@ fn read_streams(
         let coords = read_uv(set)?.ok_or(GltfError::Missing("material UVs"))?;
         extra.insert(set, coords);
     }
-    let normals = reader
-        .read_normals()
-        .map(|n| vertices.collect(count, n.map(Vec3::from_array)))
+    let normals = primitive
+        .get(&Semantic::Normals)
+        .map(|accessor| attributes::vectors(accessor, input.blob, vertices))
         .transpose()?;
-    let tangents = if normals.is_some() {
-        reader
-            .read_tangents()
-            .map(|t| vertices.collect(count, t))
-            .transpose()?
-    } else {
-        None
-    };
-    let packed_positions =
-        vertices.try_collect(count, positions.iter().map(|&v| packed_position(space, v)))?;
+    let tangents = normals
+        .as_ref()
+        .and_then(|_| primitive.get(&Semantic::Tangents))
+        .map(|accessor| attributes::tangents(accessor, input.blob, vertices))
+        .transpose()?;
     let data = Streams {
         positions,
-        packed_positions,
+        packed_positions: Vec::new(),
         indices,
         normals,
         uv0: read_uv(0)?,
         uv1: read_uv(1)?,
         extra_uvs: extra,
-        colors: reader
+        colors: primitive
+            .reader(|_| Some(input.blob))
             .read_colors(0)
             .map(|color| vertices.collect(count, color.into_rgba_f32()))
             .transpose()?,
@@ -229,97 +293,32 @@ fn read_streams(
     Ok(data)
 }
 
-fn validate_streams(primitive: &Primitive<'_>) -> Result<usize, GltfError> {
-    use gltf::accessor::{DataType, Dimensions};
+fn validate_streams<'a>(
+    primitive: &Primitive<'a>,
+    quantization: bool,
+) -> Result<gltf::Accessor<'a>, GltfError> {
     let position = primitive
         .get(&Semantic::Positions)
         .ok_or(GltfError::Missing("POSITION"))?;
+    let count = position.count();
     for (semantic, accessor) in primitive.attributes() {
-        let stride = accessor
-            .view()
-            .and_then(|v| v.stride())
-            .unwrap_or(accessor.size());
-        if !accessor.offset().is_multiple_of(4) || !stride.is_multiple_of(4) {
-            return Err(GltfError::invalid("invalid vertex alignment or stride"));
-        }
-        let ty = accessor.data_type();
-        let dims = accessor.dimensions();
-        let float = ty == DataType::F32 && !accessor.normalized();
-        let normalized = matches!(ty, DataType::U8 | DataType::U16) && accessor.normalized();
-        let valid = match semantic {
-            Semantic::Positions | Semantic::Normals => dims == Dimensions::Vec3 && float,
-            Semantic::Tangents => dims == Dimensions::Vec4 && float,
-            Semantic::TexCoords(_) => dims == Dimensions::Vec2 && (float || normalized),
-            Semantic::Colors(_) => {
-                matches!(dims, Dimensions::Vec3 | Dimensions::Vec4) && (float || normalized)
-            }
-            _ => unreachable!("unsupported semantics passed document validation"),
-        };
-        if !valid || accessor.count() != position.count() {
+        attributes::validate_layout(&accessor)?;
+        if accessor.count() != count || !attributes::valid(&semantic, &accessor, quantization) {
             return Err(GltfError::Invalid(format!("invalid {semantic:?} accessor")));
         }
     }
-    Ok(position.count())
-}
-
-fn read_indices(
-    primitive: &Primitive<'_>,
-    blob: &[u8],
-    vertex_count: usize,
-    budget: &Budget,
-) -> Result<Vec<u32>, GltfError> {
-    use gltf::accessor::{DataType, Dimensions};
-    let reader = primitive.reader(|_| Some(blob));
-    let indices = match primitive.indices() {
-        Some(accessor) => {
-            if accessor.dimensions() != Dimensions::Scalar
-                || accessor.normalized()
-                || !matches!(
-                    accessor.data_type(),
-                    DataType::U8 | DataType::U16 | DataType::U32
-                )
-            {
-                return Err(GltfError::invalid("invalid index accessor"));
-            }
-            if accessor.view().and_then(|v| v.stride()).is_some() {
-                return Err(GltfError::invalid("index view must be tightly packed"));
-            }
-            let reserved = match accessor.data_type() {
-                DataType::U8 => u32::from(u8::MAX),
-                DataType::U16 => u32::from(u16::MAX),
-                _ => u32::MAX,
-            };
-            let indices = reader
-                .read_indices()
-                .ok_or(GltfError::Missing("indices"))?
-                .into_u32();
-            let mut result = budget.capacity(accessor.count())?;
-            for index in indices {
-                assert!(
-                    result.len() < accessor.count(),
-                    "the validated index iterator is bounded by its accessor count"
-                );
-                if index == reserved {
-                    return Err(GltfError::invalid("reserved index value"));
-                }
-                result.push(index);
-            }
-            result
-        }
-        None => generated_indices(vertex_count, budget)?,
-    };
-    if indices.is_empty()
-        || !indices.len().is_multiple_of(3)
-        || indices.iter().any(|&index| index as usize >= vertex_count)
-    {
-        return Err(GltfError::invalid(
-            "indices do not describe a valid triangle list",
-        ));
-    }
-    Ok(indices)
+    Ok(position)
 }
 
 impl Streams {
+    fn pack_positions(&mut self, space: GltfSpace, vertices: &Budget) -> Result<(), GltfError> {
+        self.packed_positions = vertices.try_collect(
+            self.positions.len(),
+            self.positions.iter().map(|&v| packed_position(space, v)),
+        )?;
+        Ok(())
+    }
+
     fn validate_floats(&self) -> Result<(), GltfError> {
         if self
             .uv0
@@ -420,7 +419,7 @@ impl Streams {
         for uv in self.extra_uvs.values_mut() {
             *uv = reindex(uv, &self.indices, vertices)?;
         }
-        self.indices = generated_indices(corners, &budget.indices)?;
+        self.indices = indices::generated(corners, &budget.indices)?;
         self.normals = Some(normals);
         Ok(())
     }
@@ -475,6 +474,7 @@ impl Streams {
         self,
         info: &PrimitiveInfo,
         budget: &Budget,
+        variant_mappings: Vec<(usize, usize)>,
     ) -> Result<GltfPrimitive, GltfError> {
         let space = info.options.space;
         let normals = self.normals.ok_or(GltfError::Missing("normals"))?;
@@ -517,6 +517,7 @@ impl Streams {
             authored_positions: (space == GltfSpace::EngineScene)
                 .then(|| self.positions.into_boxed_slice()),
             material: info.material,
+            variant_mappings,
             uv0: self.uv0.map(Vec::into_boxed_slice),
             uv1: self.uv1.map(Vec::into_boxed_slice),
             extra_uvs: self
@@ -546,10 +547,6 @@ fn quantized_tangent(space: GltfSpace, [x, y, z, w]: [f32; 4]) -> Result<[i64; 4
         space.direction(Vec3::new(x, y, z)).extend(w).to_array(),
         1_000_000.0,
     )
-}
-
-fn generated_indices(count: usize, budget: &Budget) -> Result<Vec<u32>, GltfError> {
-    budget.collect(count, 0..u32::try_from(count).map_err(|_| budget.error())?)
 }
 
 fn stream_element<T>(values: &[T], index: usize) -> Result<&T, GltfError> {

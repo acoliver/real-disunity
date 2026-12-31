@@ -76,9 +76,13 @@ impl HashSink {
 }
 impl AudioSink for HashSink {
     fn accept(&mut self, frames: &[[f32; 2]]) {
-        for frame in frames {
-            self.hasher.update(&frame[0].to_bits().to_le_bytes());
-            self.hasher.update(&frame[1].to_bits().to_le_bytes());
+        let mut bytes = [0; RENDER_BLOCK * 8];
+        for block in frames.chunks(RENDER_BLOCK) {
+            for (frame, encoded) in block.iter().zip(bytes.chunks_exact_mut(8)) {
+                encoded[..4].copy_from_slice(&frame[0].to_bits().to_le_bytes());
+                encoded[4..].copy_from_slice(&frame[1].to_bits().to_le_bytes());
+            }
+            self.hasher.update(&bytes[..block.len() * 8]);
         }
         self.frames += frames.len() as u64;
     }

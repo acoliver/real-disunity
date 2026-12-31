@@ -180,15 +180,12 @@ impl Captures {
         };
         let scene = scheduler.targets().texture();
         let pool = host.capture_pool_bytes();
+        let extents = crate::capture_pool::CaptureExtents {
+            output: output.size,
+            scene: [scene.width(), scene.height()],
+        };
         host.captures
-            .resize_reservation(
-                id,
-                [
-                    output.size[0].max(scene.width()),
-                    output.size[1].max(scene.height()),
-                ],
-                pool,
-            )
+            .resize_reservation(id, extents, pool)
             .map_err(|error| ViewerError::Driver(error.to_string()))?;
         let outputs = host
             .captures

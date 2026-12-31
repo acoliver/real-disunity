@@ -76,8 +76,11 @@ impl Session<'_> {
             .pop_front()
             .or_else(|| {
                 self.host.capture_events.pop_front().map(|mut capture| {
-                    self.host.capture_record =
-                        capture.record.take().map(|record| (capture.id, record));
+                    self.host.capture_record = capture
+                        .event
+                        .record
+                        .take()
+                        .map(|record| (capture.event.id, record));
                     capture.into_event()
                 })
             })

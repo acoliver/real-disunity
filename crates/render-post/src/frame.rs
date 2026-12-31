@@ -19,6 +19,7 @@ mod prefix_participant_tests;
 mod prepare;
 mod prepared;
 mod registered;
+mod retained_copy;
 pub use compute::ComputeDeclaration;
 pub(crate) use compute::ComputeStaging;
 pub use compute::StorageWrite;

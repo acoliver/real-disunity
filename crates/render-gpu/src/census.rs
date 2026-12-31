@@ -64,15 +64,52 @@ impl ResourceClass {
     }
 }
 
-type Counters = [AtomicU64; ResourceClass::ALL.len()];
+/// Exact live totals protected together so class and owner reports share one accounting state.
+#[derive(Default)]
+struct LiveTotals {
+    classes: [u128; ResourceClass::ALL.len()],
+    owners: Vec<(String, u128)>,
+}
+
+impl LiveTotals {
+    fn total(&self) -> u128 {
+        self.classes.iter().sum()
+    }
+
+    fn add(&mut self, class: ResourceClass, owner: &str, bytes: u64) {
+        let bytes = u128::from(bytes);
+        self.classes[class.index()] += bytes;
+        if owner.is_empty() || bytes == 0 {
+            return;
+        }
+        if let Some(entry) = self.owners.iter_mut().find(|(name, _)| name == owner) {
+            entry.1 += bytes;
+        } else {
+            self.owners.push((owner.to_owned(), bytes));
+        }
+    }
+
+    fn remove(&mut self, class: ResourceClass, owner: &str, bytes: u64) {
+        let bytes = u128::from(bytes);
+        self.classes[class.index()] -= bytes;
+        if owner.is_empty() || bytes == 0 {
+            return;
+        }
+        if let Some(at) = self.owners.iter().position(|(name, _)| name == owner) {
+            self.owners[at].1 -= bytes;
+            if self.owners[at].1 == 0 {
+                self.owners.swap_remove(at);
+            }
+        }
+    }
+}
 
 /// A shared tally of live tracked resources. Clones share one tally and one device-local
 /// capacity.
 #[derive(Clone, Default)]
 pub struct MemoryCensus {
-    counters: Arc<Counters>,
-    /// Bytes counted per owner, alongside the per-class counters.
-    owners: Arc<std::sync::Mutex<Vec<(String, u64)>>>,
+    /// Exact live bytes by class and owner, guarded as one coherent snapshot.
+    live: Arc<std::sync::Mutex<LiveTotals>>,
     /// The adapter's device-local bytes, or zero while they are unknown.
     device_local: Arc<AtomicU64>,
     /// What the host states the device can hold, or zero to derive it from `device_local`.
@@ -110,12 +147,16 @@ impl MemoryCensus {
         self.count_named(class, owner, bytes)
     }
 
+    fn live_totals(&self) -> std::sync::MutexGuard<'_, LiveTotals> {
+        self.live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     pub(super) fn count_named(&self, class: ResourceClass, owner: &str, bytes: u64) -> CensusEntry {
-        self.counters[class.index()].fetch_add(bytes, Ordering::Relaxed);
-        self.add_owner(owner, bytes);
+        self.live_totals().add(class, owner, bytes);
         CensusEntry {
-            counters: Arc::clone(&self.counters),
-            owners: Arc::clone(&self.owners),
+            live: Arc::clone(&self.live),
             holds: Arc::new(AtomicU64::new(1)),
             class,
             owner: Arc::from(owner),
@@ -123,32 +164,24 @@ impl MemoryCensus {
         }
     }
 
-    fn add_owner(&self, owner: &str, bytes: u64) {
-        if owner.is_empty() || bytes == 0 {
-            return;
-        }
-        let mut owners = self
-            .owners
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // Owner totals report who holds what; a total past u64 saturates.
-        if let Some(entry) = owners.iter_mut().find(|(name, _)| name == owner) {
-            entry.1 = entry.1.saturating_add(bytes);
-        } else {
-            owners.push((owner.to_owned(), bytes));
-        }
-    }
-
     /// The bytes currently counted in each class, with the top owners.
     pub fn snapshot(&self) -> CensusSnapshot {
-        let classes = std::array::from_fn(|index| self.counters[index].load(Ordering::Relaxed));
-        let mut owners = self
+        let live = self.live_totals();
+        let total = live.total();
+        let classes =
+            std::array::from_fn(|index| u64::try_from(live.classes[index]).unwrap_or(u64::MAX));
+        let mut owners: Vec<_> = live
             .owners
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+            .iter()
+            .map(|(name, bytes)| (name.clone(), u64::try_from(*bytes).unwrap_or(u64::MAX)))
+            .collect();
+        drop(live);
         owners.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        CensusSnapshot { classes, owners }
+        CensusSnapshot {
+            classes,
+            total,
+            owners,
+        }
     }
 
     /// Creates a buffer for `owner` while its full size remains admitted through publication.
@@ -425,10 +458,12 @@ pub fn texture_bytes(texture: &wgpu::Texture) -> u64 {
     })
 }
 
-/// Bytes per class at one moment, and the bytes counted per owner.
+/// Live bytes at one moment. Class and owner reports saturate at `u64::MAX`;
+/// [`Self::total`] includes the full storage even when one class exceeds that limit.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CensusSnapshot {
     classes: [u64; ResourceClass::ALL.len()],
+    total: u128,
     /// Owners by bytes, largest first; entries at zero bytes are absent.
     owners: Vec<(String, u64)>,
 }
@@ -438,9 +473,9 @@ impl CensusSnapshot {
         self.classes[class.index()]
     }
 
-    /// The sum over every class, widened before addition so cross-class totals cannot overflow.
+    /// The exact sum over every class, before class values are saturated for reporting.
     pub fn total(&self) -> u128 {
-        self.classes.iter().map(|&bytes| u128::from(bytes)).sum()
+        self.total
     }
 
     /// Each class with its bytes, in report order.
@@ -479,8 +514,7 @@ impl fmt::Display for CensusSnapshot {
 /// Keeps `bytes` counted under `class` and `owner` while it lives. Clones share one count: the
 /// bytes release when the last clone drops.
 pub struct CensusEntry {
-    counters: Arc<Counters>,
-    owners: Arc<std::sync::Mutex<Vec<(String, u64)>>>,
+    live: Arc<std::sync::Mutex<LiveTotals>>,
     /// Live clones of this entry, including itself.
     holds: Arc<AtomicU64>,
     class: ResourceClass,
@@ -492,8 +526,7 @@ impl Clone for CensusEntry {
     fn clone(&self) -> Self {
         self.holds.fetch_add(1, Ordering::AcqRel);
         Self {
-            counters: Arc::clone(&self.counters),
-            owners: Arc::clone(&self.owners),
+            live: Arc::clone(&self.live),
             holds: Arc::clone(&self.holds),
             class: self.class,
             owner: Arc::clone(&self.owner),
@@ -528,24 +561,10 @@ impl Drop for CensusEntry {
         if self.holds.fetch_sub(1, Ordering::AcqRel) != 1 {
             return;
         }
-        self.counters[self.class.index()].fetch_sub(self.bytes, Ordering::Relaxed);
-        if !self.owner.is_empty() && self.bytes != 0 {
-            let mut owners = self
-                .owners
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(at) = owners
-                .iter()
-                .position(|(name, _)| name.as_str() == self.owner.as_ref())
-            {
-                let held = owners[at].1.saturating_sub(self.bytes);
-                if held == 0 {
-                    owners.remove(at);
-                } else {
-                    owners[at].1 = held;
-                }
-            }
-        }
+        self.live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(self.class, &self.owner, self.bytes);
     }
 }
 

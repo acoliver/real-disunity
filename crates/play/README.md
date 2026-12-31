@@ -105,9 +105,14 @@ Direct input commands acknowledge the input when Play accepts it. Use `step` or 
 {"command":"text","text":"café"}
 {"command":"pointer","x":24,"y":16}
 {"command":"click","x":24,"y":16,"button":"left"}
+{"command":"button","button":"left","action":"down"}
+{"command":"button","button":"left","action":"up"}
+{"command":"wheel","dx":0,"dy":-2}
 ```
 
-Key actions are `down`, `up` and `tap`. Buttons are `left`, `middle` and `right`. An unknown key or button returns one error and leaves the connection open.
+Key actions are `down`, `up` and `tap`. `shift`, `control` and `alt` press the left key; `rightshift`, `rightcontrol` and `rightalt` press the right one.
+`button` presses or releases a button where the pointer is, so a drag is a press, some `pointer` moves with steps between them, and a release. `wheel` scrolls by lines.
+Buttons are `left`, `middle` and `right`. An unknown key or button returns one error and leaves the connection open.
 
 `--key`, `--move`, `--button`, `--click`, `--wheel` and `--capture` run at their scheduled game frames and produce no socket replies.
 A failed scheduled write stops Play and closes the socket without replying to the unfinished command. Play reports the frame and path.

@@ -723,7 +723,10 @@ fn window_text_and_ime_reach_the_host_alongside_pointer_and_focus() {
         let expected = (one(left_code), one(right_code), one(right_code));
         assert_eq!(advance(&mut script, &tap), expected, "{name}");
         let repeats = [left, right].map(|code| key(name, code, true, true));
-        assert_eq!(advance(&mut script, &repeats), (one(left_code), none(), none()));
+        assert_eq!(
+            advance(&mut script, &repeats),
+            (one(left_code), none(), none())
+        );
         let both = advance(&mut script, &[key(name, right, true, false)]);
         let pair = BTreeSet::from([KeyCode(left_code), KeyCode(right_code)]);
         assert_eq!(both, (pair, one(right_code), none()));

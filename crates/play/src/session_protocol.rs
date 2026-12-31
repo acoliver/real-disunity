@@ -35,6 +35,16 @@ pub enum SessionCommand {
         y: f64,
         button: String,
     },
+    /// Presses or releases a pointer button where the pointer is, so a drag can span steps.
+    Button {
+        button: String,
+        action: ButtonAction,
+    },
+    /// Scrolls by lines, right and up for positive values.
+    Wheel {
+        dx: f64,
+        dy: f64,
+    },
     UiTree,
     Find {
         label: String,
@@ -73,6 +83,13 @@ pub enum KeyAction {
     Down,
     Up,
     Tap,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ButtonAction {
+    Down,
+    Up,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

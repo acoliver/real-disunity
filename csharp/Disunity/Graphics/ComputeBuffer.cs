@@ -22,6 +22,7 @@ public sealed class ComputeBuffer : IDisposable
     private readonly ComputeBufferType _type;
     private WorldGraphics.Link _world;
     private bool _released;
+    private bool _boundToKernel;
 
     public ComputeBuffer(int count, int stride) : this(count, stride, ComputeBufferType.Default) { }
 
@@ -34,12 +35,12 @@ public sealed class ComputeBuffer : IDisposable
         (this.count, this.stride, _type) = (count, stride, type);
     }
 
-    /// <summary>Whether the buffer was ever bound to a compute kernel. A kernel may write a buffer it is bound to, and nothing here
+    /// <summary>Whether the buffer was bound to a compute kernel in the loaded world. A kernel may write a buffer it is bound to, and nothing here
     /// tells whether it did, so the contents the CPU wrote may not be current once this is true.</summary>
-    internal bool BoundToKernel { get; private set; }
+    internal bool BoundToKernel => _boundToKernel && _world.IsCurrent;
 
     /// <summary>Notes that a compute kernel has the buffer bound.</summary>
-    internal void NoteKernelBinding() => BoundToKernel = true;
+    internal void NoteKernelBinding() => _boundToKernel = true;
 
     /// <summary>Reads bytes at <paramref name="byteOffset"/> from the contents the world holds for the CPU, without the GPU flush
     /// that <see cref="GetData(Array)"/> runs first, so a recorded command can read them while the buffer that holds it runs.</summary>
@@ -62,6 +63,8 @@ public sealed class ComputeBuffer : IDisposable
             try
             {
                 _world = WorldCompute.CreateBuffer(count, stride, (int)_type);
+                // The new resource has no bindings, whatever the replaced world's one had.
+                _boundToKernel = false;
             }
             catch (DisunityException error)
             {

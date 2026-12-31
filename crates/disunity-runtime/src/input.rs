@@ -5,7 +5,7 @@ use crate::{DisunityHost, HostError, native};
 use worldrunner_world_simulation::{PointerButton, PointerEvent, PointerWheel, TextInput};
 
 impl DisunityHost {
-    /// Queues a key transition at `timestamp` of simulated time. `key` is the managed
+    /// Queues a key transition at `timestamp` of unscaled time. `key` is the managed
     /// `KeyCode` value. Timestamps must not decrease and must follow the last advanced frame.
     pub fn push_key(
         &mut self,
@@ -177,7 +177,8 @@ impl DisunityHost {
         }
     }
 
-    pub fn input_time(&self) -> Result<Duration, HostError> {
+    /// The simulated time of the last advanced frame, which `Time.timeScale` slows and stops.
+    pub fn game_time(&self) -> Result<Duration, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
         type Clock =
             unsafe extern "C" fn(u64, *mut native::DisunityClock) -> native::DisunityResult;
@@ -188,11 +189,27 @@ impl DisunityHost {
         if result.code != 0 {
             return Err(self.native_error(result));
         }
-        if !value.time.is_finite() || value.time < 0.0 {
-            return Err(HostError::Abi(2));
-        }
-        Ok(Duration::from_secs_f64(value.time))
+        seconds(value.time)
     }
+
+    /// The unscaled time of the last advanced frame. Input is ordered by it, so events still
+    /// arrive while the game is paused; an event's timestamp must follow it.
+    pub fn input_time(&self) -> Result<Duration, HostError> {
+        let world = self.world.ok_or(HostError::NoWorld)?;
+        type Read = unsafe extern "C" fn(u64, *mut native::DisunityTime) -> native::DisunityResult;
+        let read: Read = crate::ffi::scheduling::disunity_world_time_read;
+        let mut value = native::DisunityTime::default();
+        // SAFETY: value is writable for one time record and lives through the call.
+        let result = unsafe { read(world, &mut value) };
+        if result.code != 0 {
+            return Err(self.native_error(result));
+        }
+        seconds(value.unscaled_time)
+    }
+}
+
+fn seconds(value: f64) -> Result<Duration, HostError> {
+    Duration::try_from_secs_f64(value).map_err(|_| HostError::Abi(2))
 }
 
 #[cfg(test)]

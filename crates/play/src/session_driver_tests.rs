@@ -186,9 +186,15 @@ fn cancelling_a_claimed_capture_replies_once_and_releases_the_next_command() {
         assert_eq!(value["real_time"], reply.real_time);
         assert_eq!(value["unscaled_time"], reply.unscaled_time);
         [
-            seconds(reply.game_time) - seconds(clock.game_time),
-            seconds(reply.real_time) - seconds(clock.real_time),
-            seconds(reply.unscaled_time) - seconds(clock.unscaled_time),
+            seconds(reply.game_time)
+                .checked_sub(seconds(clock.game_time))
+                .unwrap(),
+            seconds(reply.real_time)
+                .checked_sub(seconds(clock.real_time))
+                .unwrap(),
+            seconds(reply.unscaled_time)
+                .checked_sub(seconds(clock.unscaled_time))
+                .unwrap(),
         ]
     });
     let ms = Duration::from_millis;

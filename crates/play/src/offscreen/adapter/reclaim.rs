@@ -324,16 +324,16 @@ impl OffscreenAdapter {
         // deciding whether to evict any live holdings.
         self.collect_ready(runtime);
         // Admission takes the viewer's bytes on the same device off the budget, so room is
-        // counted the same way.
-        let free = runtime
-            .budget()
-            .0
-            .saturating_sub(runtime.viewer_bytes())
-            .saturating_sub(runtime.live_bytes());
-        if needed <= free {
+        // counted the same way. The viewer can have grown past what was free, and that excess
+        // has to be given back as well.
+        let shortfall = needed
+            .saturating_add(runtime.viewer_bytes())
+            .saturating_add(runtime.live_bytes())
+            .saturating_sub(runtime.budget().0);
+        if shortfall == 0 {
             return Reclaimed::default();
         }
-        self.reclaim(state, runtime, needed - free, settling)
+        self.reclaim(state, runtime, shortfall, settling)
     }
 
     /// Releases stored meshes and textures and render textures that the current snapshot does not

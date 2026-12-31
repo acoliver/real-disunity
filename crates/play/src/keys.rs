@@ -1,9 +1,11 @@
 //! Desktop key names to the managed `KeyCode` values the native input queue carries.
 
+use worldrunner_scene_viewer::{KeyCode, PhysicalKey};
+
 /// Keys the desktop host names outside the letter, digit and function-key runs: the host's
-/// logical name, the managed `KeyCode` member and its standard value. The host reports the
-/// logical key without its side, so a modifier maps to the left key (the engine's choice).
-const NAMED: [(&str, &str, u16); 33] = [
+/// logical name, the managed `KeyCode` member and its standard value. A modifier named without
+/// its side is the left key (the engine's choice).
+const NAMED: [(&str, &str, u16); 39] = [
     ("space", "Space", 32),
     ("enter", "Return", 13),
     ("escape", "Escape", 27),
@@ -22,6 +24,12 @@ const NAMED: [(&str, &str, u16); 33] = [
     ("shift", "LeftShift", 304),
     ("control", "LeftControl", 306),
     ("alt", "LeftAlt", 308),
+    ("leftshift", "LeftShift", 304),
+    ("rightshift", "RightShift", 303),
+    ("leftcontrol", "LeftControl", 306),
+    ("rightcontrol", "RightControl", 305),
+    ("leftalt", "LeftAlt", 308),
+    ("rightalt", "RightAlt", 307),
     ("capslock", "CapsLock", 301),
     ("numlock", "Numlock", 300),
     ("scrolllock", "ScrollLock", 302),
@@ -38,6 +46,18 @@ const NAMED: [(&str, &str, u16); 33] = [
     ("/", "Slash", 47),
     ("`", "BackQuote", 96),
 ];
+
+/// The managed `KeyCode` for a desktop key event. The host names a modifier without its side, so
+/// the side comes from the physical key; every other key follows the keyboard layout.
+pub(crate) fn window_key_code(name: &str, physical: PhysicalKey) -> Option<u16> {
+    let sided = match (name, physical) {
+        ("shift", PhysicalKey::Code(KeyCode::ShiftRight)) => "rightshift",
+        ("control", PhysicalKey::Code(KeyCode::ControlRight)) => "rightcontrol",
+        ("alt", PhysicalKey::Code(KeyCode::AltRight)) => "rightalt",
+        _ => name,
+    };
+    key_code(sided)
+}
 
 /// The managed `KeyCode` for a desktop key name, if the engine delivers that key.
 #[must_use]

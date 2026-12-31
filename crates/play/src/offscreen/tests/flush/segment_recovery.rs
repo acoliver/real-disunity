@@ -192,7 +192,8 @@ fn run_next_camera(
         (draws[0].camera, draws[0].target, draws[0].drawn),
         (camera, source, 1)
     );
-    host.submit(Some(operations), None, None, None).unwrap();
+    host.submit(Some(operations), None, None, None, false)
+        .unwrap();
     assert_eq!(table_addresses(frame, camera), original);
     assert_eq!(frame.records, records);
 }
@@ -222,7 +223,8 @@ fn camera_after_isolated_copy_mismatch_uses_borrowed_tables() {
     assert_copy_isolated(&report);
     assert_eq!(kept, 1);
     assert_eq!(operations.camera_draws()[0].drawn, 1);
-    host.submit(Some(operations), None, None, None).unwrap();
+    host.submit(Some(operations), None, None, None, false)
+        .unwrap();
     assert_eq!(table_addresses(&frame, camera), original);
     assert_eq!(frame.records, records);
 
@@ -462,7 +464,8 @@ fn refuse_then_recover(
         .iter()
         .map(|item| item.drawn)
         .sum();
-    host.submit(Some(operations), None, None, None).unwrap();
+    host.submit(Some(operations), None, None, None, false)
+        .unwrap();
     let refusal = RecoveryOffer {
         after: host.test_runtime_stats(),
         report: refusal_report,
@@ -478,7 +481,8 @@ fn refuse_then_recover(
         .iter()
         .map(|item| item.drawn)
         .sum();
-    host.submit(Some(operations), None, None, None).unwrap();
+    host.submit(Some(operations), None, None, None, false)
+        .unwrap();
     let clean = RecoveryOffer {
         after: host.test_runtime_stats(),
         report: clean_report,
@@ -509,7 +513,8 @@ fn submit_recovery_segment(
             .sum::<usize>(),
         expected_draws
     );
-    host.submit(Some(operations), None, None, None).unwrap();
+    host.submit(Some(operations), None, None, None, false)
+        .unwrap();
     host.test_runtime_stats()
 }
 

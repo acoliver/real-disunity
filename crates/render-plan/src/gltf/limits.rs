@@ -50,14 +50,24 @@ pub struct GltfLimits {
     pub max_json_items: usize,
     /// Top-level node records (80,000), subject to the JSON budgets.
     pub max_nodes: usize,
-    /// Top-level mesh records (50,000).
+    /// Total `EXT_mesh_gpu_instancing` placements across nodes, including orphans (100,000).
+    pub max_mesh_instances: usize,
+    /// Mesh defaults plus distinct node overrides (50,000).
     pub max_meshes: usize,
     /// Primitives summed across all meshes (100,000).
     pub max_primitives: usize,
+    /// Logical XYZ delta rows across all target streams and distinct poses (12 million).
+    pub max_morph_deltas: usize,
     /// Top-level accessor records (75,000), subject to the JSON budgets.
     pub max_accessors: usize,
+    /// Total sparse replacements across all accessors, including unused ones (12 million).
+    pub max_sparse_entries: usize,
     /// Top-level material records (25,000).
     pub max_materials: usize,
+    /// Authored material variant names (8,192).
+    pub max_variants: usize,
+    /// Variant-to-material references summed over all primitives (100,000).
+    pub max_variant_bindings: usize,
     /// Top-level image records (8,192).
     pub max_images: usize,
     /// Top-level texture records (16,384).
@@ -73,6 +83,8 @@ pub struct GltfLimits {
     pub max_scenes: usize,
     /// Top-level camera records (8,192).
     pub max_cameras: usize,
+    /// Punctual light definitions, including unreferenced lights (8,192).
+    pub max_lights: usize,
     /// Top-level skin records (8,192); skinning is unsupported.
     pub max_skins: usize,
     /// Top-level animation records (8,192); animation is unsupported.
@@ -91,10 +103,15 @@ impl Default for GltfLimits {
             max_json_depth: 64,
             max_json_items: MAX_JSON_ITEMS,
             max_nodes: 80_000,
+            max_mesh_instances: 100_000,
             max_meshes: 50_000,
             max_primitives: 100_000,
+            max_morph_deltas: 12_000_000,
             max_accessors: 75_000,
+            max_sparse_entries: 12_000_000,
             max_materials: 25_000,
+            max_variants: 8_192,
+            max_variant_bindings: 100_000,
             max_images: 8_192,
             max_textures: 16_384,
             max_buffers: 1,
@@ -102,6 +119,7 @@ impl Default for GltfLimits {
             max_samplers: 16_384,
             max_scenes: 8_192,
             max_cameras: 8_192,
+            max_lights: 8_192,
             max_skins: 8_192,
             max_animations: 8_192,
             max_vertices: DEFAULT_MAX_VERTICES,
@@ -174,16 +192,20 @@ impl Budget {
 
 pub(super) struct GeometryBudget {
     pub(super) vertices: Budget,
+    pub(super) morph_deltas: Budget,
     pub(super) indices: Budget,
     pub(super) primitives: Budget,
+    pub(super) variant_bindings: Budget,
 }
 
 impl GeometryBudget {
     pub(super) fn new(limits: GltfLimits) -> Self {
         Self {
+            morph_deltas: Budget::new("morph deltas", limits.max_morph_deltas),
             vertices: Budget::new("vertices", limits.max_vertices),
             indices: Budget::new("indices", limits.max_indices),
             primitives: Budget::new("primitives", limits.max_primitives),
+            variant_bindings: Budget::new("variant bindings", limits.max_variant_bindings),
         }
     }
 }

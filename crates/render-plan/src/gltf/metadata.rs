@@ -118,21 +118,36 @@ impl References<'_> {
             }
         }
         for target in records(&primitive["targets"]) {
-            self.fields(
-                target,
-                &[
-                    ("POSITION", "accessors"),
-                    ("NORMAL", "accessors"),
-                    ("TANGENT", "accessors"),
-                ],
-            )?;
-            if let Some(attributes) = target.as_object() {
-                for (semantic, accessor) in
-                    attributes.iter().filter(|(name, _)| name.starts_with('_'))
-                {
-                    self.index(accessor, "accessors", semantic)?;
+            self.target(&primitive["attributes"], target)?;
+        }
+        Ok(())
+    }
+
+    // Check custom references before stripping them, and unknown semantics
+    // before gltf-json silently drops fields outside its typed target record.
+    fn target(&self, base: &Value, target: &Value) -> Result<(), GltfError> {
+        let attributes = target
+            .as_object()
+            .ok_or_else(|| GltfError::invalid("invalid morph target"))?;
+        let mut supported = false;
+        for (semantic, accessor) in attributes {
+            if !semantic.starts_with('_') {
+                if !matches!(semantic.as_str(), "POSITION" | "NORMAL" | "TANGENT") {
+                    return Err(GltfError::unsupported(
+                        "morph targets with unsupported semantics",
+                    ));
                 }
+                if base.get(semantic.as_str()).is_none() {
+                    return Err(GltfError::invalid(
+                        "morph target has no matching base attribute",
+                    ));
+                }
+                supported = true;
             }
+            self.index(accessor, "accessors", semantic)?;
+        }
+        if !supported {
+            return Err(GltfError::invalid("empty morph target"));
         }
         Ok(())
     }

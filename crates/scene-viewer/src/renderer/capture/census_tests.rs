@@ -82,9 +82,8 @@ fn refused_capture(output: CaptureOutput) -> ViewerError {
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::COPY_SRC,
     };
-    let error = match renderer.prepare_host_capture(Some(&mut host.render), &view, shape) {
-        Err(error) => error,
-        Ok(_) => panic!("{output:?} capture without room was prepared"),
+    let Err(error) = renderer.prepare_host_capture(Some(&mut host.render), &view, shape) else {
+        panic!("{output:?} capture without room was prepared")
     };
     assert!(matches!(renderer.render_retained(&mut host), Ok(None)));
     assert_eq!(renderer.frame_refusal, error.capacity_refusal());

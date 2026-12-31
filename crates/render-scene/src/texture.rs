@@ -197,6 +197,13 @@ impl PreparedTexture<'_> {
     }
 }
 impl OwnedPreparedTexture {
+    /// Count only the mip slices copied into the resident texture, without rebuilding views.
+    pub(crate) fn mip_bytes(&self) -> Option<u64> {
+        self.mips.iter().try_fold(0_u64, |total, mip| {
+            total.checked_add(mip.bytes.len() as u64)
+        })
+    }
+
     /// Borrows the prepared bytes without parsing or validating the source container.
     pub fn as_prepared(&self) -> PreparedTexture<'_> {
         PreparedTexture {
@@ -412,43 +419,22 @@ fn canonical_mips(
     )
 }
 
-const fn dxgi_format(code: u32) -> Option<(TextureFormat, SceneDdsFormat, TextureColorSpace)> {
+fn dxgi_format(code: u32) -> Option<(TextureFormat, SceneDdsFormat, TextureColorSpace)> {
     use SceneDdsFormat::{Bc1Rgba, Bc3Rgba, Bc4R, Bc5Rg, Bc7Rgba};
-    match code {
-        71 => Some((
-            TextureFormat::Bc1RgbaUnorm,
-            Bc1Rgba,
-            TextureColorSpace::Linear,
-        )),
-        72 => Some((
-            TextureFormat::Bc1RgbaUnormSrgb,
-            Bc1Rgba,
-            TextureColorSpace::Srgb,
-        )),
-        77 => Some((
-            TextureFormat::Bc3RgbaUnorm,
-            Bc3Rgba,
-            TextureColorSpace::Linear,
-        )),
-        78 => Some((
-            TextureFormat::Bc3RgbaUnormSrgb,
-            Bc3Rgba,
-            TextureColorSpace::Srgb,
-        )),
-        80 => Some((TextureFormat::Bc4RUnorm, Bc4R, TextureColorSpace::Linear)),
-        83 => Some((TextureFormat::Bc5RgUnorm, Bc5Rg, TextureColorSpace::Linear)),
-        98 => Some((
-            TextureFormat::Bc7RgbaUnorm,
-            Bc7Rgba,
-            TextureColorSpace::Linear,
-        )),
-        99 => Some((
-            TextureFormat::Bc7RgbaUnormSrgb,
-            Bc7Rgba,
-            TextureColorSpace::Srgb,
-        )),
-        _ => None,
-    }
+    use TextureColorSpace::{Linear, Srgb};
+    let (format, space) = SceneDdsFormat::from_dxgi(code)?;
+    let gpu = match (format, space) {
+        (Bc1Rgba, Linear) => TextureFormat::Bc1RgbaUnorm,
+        (Bc1Rgba, Srgb) => TextureFormat::Bc1RgbaUnormSrgb,
+        (Bc3Rgba, Linear) => TextureFormat::Bc3RgbaUnorm,
+        (Bc3Rgba, Srgb) => TextureFormat::Bc3RgbaUnormSrgb,
+        (Bc4R, Linear) => TextureFormat::Bc4RUnorm,
+        (Bc5Rg, Linear) => TextureFormat::Bc5RgUnorm,
+        (Bc7Rgba, Linear) => TextureFormat::Bc7RgbaUnorm,
+        (Bc7Rgba, Srgb) => TextureFormat::Bc7RgbaUnormSrgb,
+        _ => return None,
+    };
+    Some((gpu, format, space))
 }
 
 /// Reads a little-endian `u32` from a checked offset.

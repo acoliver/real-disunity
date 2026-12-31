@@ -157,7 +157,7 @@ fn an_empty_source_cannot_return_another_sources_draw() {
     let mut rig = Rig::new(&quad_scene(), SIZE, |settings| {
         settings.game_passes = factories
             .into_iter()
-            .fold(GamePasses::new(), |passes, factory| passes.with(factory));
+            .fold(GamePasses::new(), GamePasses::with);
     });
     let entry = worldrunner_render_post::PassEntry::nth(
         worldrunner_render_post::PassSlot::Game(GamePlace::BeforePost),

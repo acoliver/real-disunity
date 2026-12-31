@@ -102,19 +102,16 @@ fn validate_format(format: wgpu::TextureFormat) -> Result<(), LayeredError> {
     Ok(())
 }
 
-pub(super) fn payload_bytes(arrays: &[Vec<OwnedPreparedTexture>]) -> u64 {
+pub(super) fn checked_payload_bytes(arrays: &[Vec<OwnedPreparedTexture>]) -> Option<u64> {
     arrays
         .iter()
         .flatten()
-        .map(|image| {
-            image
-                .as_prepared()
-                .mips()
-                .iter()
-                .map(|mip| mip.bytes.len() as u64)
-                .sum::<u64>()
-        })
-        .sum()
+        .try_fold(0_u64, |total, image| total.checked_add(image.mip_bytes()?))
+}
+
+#[cfg(test)]
+pub(super) fn payload_bytes(arrays: &[Vec<OwnedPreparedTexture>]) -> u64 {
+    checked_payload_bytes(arrays).expect("fixture mip sizes fit")
 }
 
 fn sampler(repeat: bool) -> wgpu::SamplerDescriptor<'static> {
@@ -139,15 +136,10 @@ fn sampler(repeat: bool) -> wgpu::SamplerDescriptor<'static> {
 impl LayeredGpuSource {
     pub(crate) fn allocations(&self) -> worldrunner_render_gpu::configuration::AllocationSet {
         let mut set = worldrunner_render_gpu::configuration::AllocationSet::default();
-        let mut grid = self.grid.clone();
-        grid.resize(grid.len().next_multiple_of(4), 0);
-        for (name, bytes) in [
-            ("layered parameters", &self.parameters),
-            ("layered grid", &grid),
-            ("layered image map", &self.images),
-        ] {
-            set.shared_buffer(name, bytes.len() as u64, 1);
-        }
+        let layout = self.layout();
+        set.shared_buffer("layered parameters", self.parameters.len() as u64, 1);
+        set.shared_buffer("layered grid", layout.grid_bytes(), 1);
+        set.shared_buffer("layered image map", self.images.len() as u64, 1);
         let names = [
             "layer array 0",
             "layer array 1",
@@ -192,15 +184,26 @@ impl LayeredGpuSource {
         Ok(resident)
     }
 
+    fn upload_grid(&self) -> Result<std::borrow::Cow<'_, [u8]>, LayeredGpuError> {
+        let size = usize::try_from(self.layout().grid_bytes())
+            .map_err(|_| LayeredGpuError::Unsupported)?;
+        if size == self.grid.len() {
+            return Ok(self.grid.as_slice().into());
+        }
+        let mut padded = Vec::with_capacity(size);
+        padded.extend_from_slice(&self.grid);
+        padded.resize(size, 0);
+        Ok(padded.into())
+    }
+
     fn upload_source(
         &self,
         device: &wgpu::Device,
         authority: &SubmissionAuthority,
     ) -> Result<ResidentSource, LayeredGpuError> {
         let census = authority.census();
-        let mut grid = self.grid.clone();
-        grid.resize(grid.len().next_multiple_of(4), 0);
-        let buffers = [&self.parameters[..], &grid, &self.images]
+        let grid = self.upload_grid()?;
+        let buffers = [&self.parameters[..], grid.as_ref(), &self.images]
             .into_iter()
             .map(|bytes| {
                 census

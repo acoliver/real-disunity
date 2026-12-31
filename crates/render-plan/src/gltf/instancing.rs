@@ -1,5 +1,5 @@
 use glam::{Mat4, Quat, Vec3};
-use gltf::accessor::{DataType, Dimensions};
+use gltf::accessor::{DataType, Dimensions, Iter};
 use serde_json::Value;
 
 use super::{GltfError, GltfOptions, GltfSpace, limits::Budget, nodes};
@@ -28,11 +28,11 @@ pub(super) fn load(
             accessors = Budget::new("accessors", options.limits.max_accessors)
                 .collect(document.accessors().len(), document.accessors())?;
         }
-        let streams = Streams::read(extension, &accessors, blob)?;
+        let mut streams = Streams::read(extension, &accessors, blob)?;
         budget.charge(streams.count)?;
         let placements = budget.try_collect(
             streams.count,
-            (0..streams.count).map(|item| streams.placement(item, world, options.space)),
+            (0..streams.count).map(|_| streams.placement(world, options.space)),
         )?;
         result.push(placements);
     }
@@ -42,9 +42,9 @@ pub(super) fn load(
 #[derive(Default)]
 struct Streams<'a> {
     count: usize,
-    translation: Option<Stream<'a>>,
-    rotation: Option<Stream<'a>>,
-    scale: Option<Stream<'a>>,
+    translation: Option<Vector<'a>>,
+    rotation: Option<Rotation<'a>>,
+    scale: Option<Vector<'a>>,
 }
 
 impl<'a> Streams<'a> {
@@ -68,33 +68,32 @@ impl<'a> Streams<'a> {
             if streams.count != 0 && streams.count != accessor.count() {
                 return Err(GltfError::invalid("instance attribute counts differ"));
             }
-            // validate_buffers already checked every accessor's nonzero count and range.
+            // buffers::validate already checked every accessor's nonzero count and range.
             streams.count = accessor.count();
-            let slot = match semantic.as_str() {
-                "TRANSLATION" => &mut streams.translation,
-                "SCALE" => &mut streams.scale,
-                "ROTATION" => &mut streams.rotation,
+            match semantic.as_str() {
+                "TRANSLATION" => streams.translation = Some(Vector::read(accessor, blob)?),
+                "SCALE" => streams.scale = Some(Vector::read(accessor, blob)?),
+                "ROTATION" => streams.rotation = Some(Rotation::read(accessor, blob)?),
                 name if name.starts_with('_') => continue,
                 _ => return Err(GltfError::invalid("unknown instance attribute")),
-            };
-            *slot = Some(Stream::read(accessor, blob, semantic == "ROTATION")?);
+            }
         }
         Ok(streams)
     }
 
-    fn placement(&self, item: usize, world: Mat4, space: GltfSpace) -> Result<Mat4, GltfError> {
+    fn placement(&mut self, world: Mat4, space: GltfSpace) -> Result<Mat4, GltfError> {
         let translation = self
             .translation
-            .as_ref()
-            .map_or(Ok(Vec3::ZERO), |s| s.vector(item))?;
+            .as_mut()
+            .map_or(Ok(Vec3::ZERO), Vector::read_next)?;
         let scale = self
             .scale
-            .as_ref()
-            .map_or(Ok(Vec3::ONE), |s| s.vector(item))?;
+            .as_mut()
+            .map_or(Ok(Vec3::ONE), Vector::read_next)?;
         let rotation = self
             .rotation
-            .as_ref()
-            .map_or(Ok(Quat::IDENTITY), |s| s.quaternion(item))?;
+            .as_mut()
+            .map_or(Ok(Quat::IDENTITY), Rotation::read_next)?;
         let local = Mat4::from_scale_rotation_translation(scale, rotation, translation);
         let placement = world * nodes::transform(local, space);
         if !placement.is_finite() {
@@ -104,81 +103,70 @@ impl<'a> Streams<'a> {
     }
 }
 
-struct Stream<'a> {
-    bytes: &'a [u8],
-    stride: usize,
-    component: DataType,
-}
+// Use the same sparse-aware accessors as mesh geometry, advancing once per placement.
+struct Vector<'a>(Iter<'a, [f32; 3]>);
 
-impl<'a> Stream<'a> {
-    fn read(
-        accessor: &gltf::Accessor<'_>,
-        blob: &'a [u8],
-        rotation: bool,
-    ) -> Result<Self, GltfError> {
-        let component = accessor.data_type();
-        let float = component == DataType::F32 && !accessor.normalized();
-        if rotation {
-            let integer =
-                matches!(component, DataType::I8 | DataType::I16) && accessor.normalized();
-            if accessor.dimensions() != Dimensions::Vec4 || !(float || integer) {
-                return Err(GltfError::invalid(
-                    "rotation must be float or normalized signed VEC4",
-                ));
-            }
-        } else if accessor.dimensions() != Dimensions::Vec3 || !float {
+impl<'a> Vector<'a> {
+    fn read(accessor: &gltf::Accessor<'_>, blob: &'a [u8]) -> Result<Self, GltfError> {
+        if accessor.dimensions() != Dimensions::Vec3
+            || accessor.data_type() != DataType::F32
+            || accessor.normalized()
+        {
             return Err(GltfError::invalid(
                 "translation and scale must be float VEC3",
             ));
         }
-        let view = accessor
-            .view()
-            .ok_or_else(|| GltfError::invalid("instance accessor needs a view"))?;
-        let bytes = blob
-            .get(view.offset()..)
-            .and_then(|data| data.get(..view.length()))
-            .and_then(|data| data.get(accessor.offset()..))
-            .ok_or_else(short_stream)?;
-        Ok(Self {
-            bytes,
-            stride: view.stride().unwrap_or(accessor.size()),
-            component,
-        })
+        Iter::new(accessor.clone(), |_| Some(blob))
+            .map(Self)
+            .ok_or_else(short_stream)
     }
 
-    fn lanes<const N: usize, const WIDTH: usize>(
-        &self,
-        item: usize,
-    ) -> Result<[[u8; WIDTH]; N], GltfError> {
-        let offset = item.checked_mul(self.stride).ok_or_else(short_stream)?;
-        let bytes = self.bytes.get(offset..).ok_or_else(short_stream)?;
-        let (lanes, _) = bytes.as_chunks::<WIDTH>();
-        lanes.first_chunk::<N>().copied().ok_or_else(short_stream)
-    }
-
-    fn vector(&self, item: usize) -> Result<Vec3, GltfError> {
-        let value = Vec3::from_array(self.lanes(item)?.map(f32::from_le_bytes));
+    fn read_next(&mut self) -> Result<Vec3, GltfError> {
+        let value = Vec3::from_array(self.0.next().ok_or_else(short_stream)?);
         if !value.is_finite() {
             return Err(GltfError::invalid("instance vector is nonfinite"));
         }
         Ok(value)
     }
+}
 
-    fn quaternion(&self, item: usize) -> Result<Quat, GltfError> {
+enum Rotation<'a> {
+    Float(Iter<'a, [f32; 4]>),
+    I8(Iter<'a, [i8; 4]>),
+    I16(Iter<'a, [i16; 4]>),
+}
+
+impl<'a> Rotation<'a> {
+    fn read(accessor: &gltf::Accessor<'_>, blob: &'a [u8]) -> Result<Self, GltfError> {
+        let invalid = || GltfError::invalid("rotation must be float or normalized signed VEC4");
+        if accessor.dimensions() != Dimensions::Vec4 {
+            return Err(invalid());
+        }
+        match (accessor.data_type(), accessor.normalized()) {
+            (DataType::F32, false) => Iter::new(accessor.clone(), |_| Some(blob)).map(Self::Float),
+            (DataType::I8, true) => Iter::new(accessor.clone(), |_| Some(blob)).map(Self::I8),
+            (DataType::I16, true) => Iter::new(accessor.clone(), |_| Some(blob)).map(Self::I16),
+            _ => return Err(invalid()),
+        }
+        .ok_or_else(short_stream)
+    }
+
+    fn read_next(&mut self) -> Result<Quat, GltfError> {
         // Rounding four signed lanes to nearest can change length by one quantization step.
-        let (lanes, tolerance): ([f32; 4], f32) = match self.component {
-            DataType::F32 => (self.lanes(item)?.map(f32::from_le_bytes), 1e-4),
-            DataType::I8 => (
-                self.lanes(item)?
-                    .map(|v| f32::from(i8::from_le_bytes(v).max(-127)) / 127.0),
+        let (lanes, tolerance): ([f32; 4], f32) = match self {
+            Self::Float(iter) => (iter.next().ok_or_else(short_stream)?, 1e-4),
+            Self::I8(iter) => (
+                iter.next()
+                    .ok_or_else(short_stream)?
+                    .map(|v| f32::from(v.max(-127)) / 127.0),
                 1.0 / 127.0,
             ),
-            DataType::I16 => (
-                self.lanes(item)?
-                    .map(|v| f32::from(i16::from_le_bytes(v).max(-32_767)) / 32_767.0),
+            Self::I16(iter) => (
+                iter.next()
+                    .ok_or_else(short_stream)?
+                    .map(|v| f32::from(v.max(-32_767)) / 32_767.0),
                 1.0 / 32_767.0,
             ),
-            _ => return Err(GltfError::invalid("invalid instance rotation format")),
         };
         let value = Quat::from_array(lanes);
         if !value.is_finite() || (value.length() - 1.0).abs() > tolerance {

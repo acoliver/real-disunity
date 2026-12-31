@@ -342,7 +342,7 @@ The panic hook still runs and the default hook prints the panic; that is how `ca
 Programs that depend on this crate with `gltf` enabled inherit the exact `gltf`, `png` and `jpeg-decoder` version pins. Source validation and scratch estimates depend on those implementations.
 Enabling `gltf` also enables `serde_json/float_roundtrip` for the whole build, so stock conversion receives the parsed factors at their `f64` precision.
 `jpeg-decoder` can accept an early JPEG end marker in a truncated scan and fill missing blocks while returning the full image dimensions. This affects pixel fidelity and stays within the same dimension and allocation checks.
-Vertex attributes and primitive indices support sparse accessors. Packed replacements override a packed or interleaved attribute stream or a packed index stream. Omit the base `bufferView` and `byteOffset` to start from zeros.
+Vertex attributes, instance transforms and primitive indices support sparse accessors. Packed replacements override a packed or interleaved attribute stream or a packed index stream. Omit the base `bufferView` and `byteOffset` to start from zeros.
 Replacement slots must be strictly increasing unsigned 8-, 16- or 32-bit indices within the accessor. Both replacement views must be tightly packed and omit `target`.
 Before decoding images the loader checks sparse ranges and slot order, even for unused accessors. `GltfLimits::max_sparse_entries` defaults to 12,000,000 replacements per file, counting shared data once per accessor. The vertex and index limits still charge the full logical streams.
 Application-specific vertex attributes beginning with `_` are ignored after checking their accessor indices.

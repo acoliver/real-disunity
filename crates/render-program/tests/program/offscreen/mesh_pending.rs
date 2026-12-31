@@ -463,9 +463,15 @@ fn cancelled_and_refused_frames_keep_mesh_writes_pending() {
 
     let good = rig.build(&frame).unwrap();
     submit_packet(&mut rig, good);
+    assert_eq!(
+        mesh_uploads(&mut rig, &frame).len(),
+        1,
+        "a cancelled packet can be staged again, so it still holds its write"
+    );
+    drop(admitted);
     assert!(
         mesh_uploads(&mut rig, &frame).is_empty(),
-        "cancelled and refused builds no longer hold a write"
+        "dropped and refused builds no longer hold a write"
     );
 }
 

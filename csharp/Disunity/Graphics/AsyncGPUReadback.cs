@@ -49,7 +49,7 @@ public static class AsyncGPUReadback
     public static AsyncGPUReadbackRequest Request(GraphicsBuffer src, int size, int offset, Action<AsyncGPUReadbackRequest>? callback = null)
     {
         ArgumentNullException.ThrowIfNull(src);
-        return new(AsyncReadback.OfBuffer(size, offset, data => src.GetData(data, 0, offset, size), callback));
+        return new(AsyncReadback.OfBuffer(size, offset, data => src.ReadBytes(offset, data), callback));
     }
 
     /// <summary>Completes every open request now and runs the callbacks.</summary>

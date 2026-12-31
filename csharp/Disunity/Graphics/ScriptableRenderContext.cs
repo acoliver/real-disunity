@@ -211,7 +211,7 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
         return new RendererList
         {
             Id = WorldGraphics.CreateShadowList(cull, settings, split, planes, lightRenderingLayers),
-            Batches = BatchListDraws.ForShadows(batches),
+            Batches = BatchListDraws.ForShadows(batches, lightRenderingLayers),
         };
     }
 

@@ -421,7 +421,10 @@ fn direct_game_target_install_refusal_preserves_live_backing_and_census() {
         .unwrap();
     assert!(!id.same_backing(&backing(&candidate.game_targets())));
     assert!(id.same_backing(&backing(&live.game_targets())));
-    assert_eq!(target_bytes(&context), before.get(ResourceClass::RenderTarget) + NEW);
+    assert_eq!(
+        target_bytes(&context),
+        before.get(ResourceClass::RenderTarget) + NEW
+    );
     assert_eq!(census.free(), Some(0));
 }
 
@@ -471,7 +474,10 @@ fn game_target_resize_refusal_preserves_generation_and_exact_fit_retries() {
     let id = backing(&renderer.game_targets());
     let before = census.snapshot();
     let next = inventory_settings(RESIZED, TARGET);
-    let bytes = next.allocations().gpu_bytes(&context.device().limits()).unwrap();
+    let bytes = next
+        .allocations()
+        .gpu_bytes(&context.device().limits())
+        .unwrap();
     assert_eq!(bytes, 10 * 6 * (8 + 4) + NEW);
     let capacity = u64::try_from(before.total()).unwrap() + bytes;
     census.set_capacity(capacity - 1);
@@ -518,12 +524,8 @@ fn retained_scene_budget(context: &GpuContext) {
     let census = context.submission().census();
     let baseline = census.snapshot();
     let settings = inventory_settings(SMALL, TARGET);
-    let mut renderer = ConfiguredFrameRenderer::new(
-        context,
-        settings.clone(),
-        AllocationBudget(1_792),
-    )
-    .unwrap();
+    let mut renderer =
+        ConfiguredFrameRenderer::new(context, settings.clone(), AllocationBudget(1_792)).unwrap();
     let id = backing(&renderer.game_targets());
     let before = census.snapshot();
     let mut next = settings;
@@ -547,8 +549,7 @@ fn fresh_scene_device_boundary(context: &GpuContext) {
     let budget = 1_000_000;
     let settings = inventory_settings(SMALL, TARGET);
     let mut renderer =
-        ConfiguredFrameRenderer::new(context, settings.clone(), AllocationBudget(budget))
-            .unwrap();
+        ConfiguredFrameRenderer::new(context, settings.clone(), AllocationBudget(budget)).unwrap();
     let id = backing(&renderer.game_targets());
     let before = census.snapshot();
     let held = u64::try_from(before.total()).unwrap();
@@ -585,7 +586,10 @@ fn fresh_scene_device_boundary(context: &GpuContext) {
     assert!(!id.same_backing(&backing(&renderer.game_targets())));
     assert_eq!(renderer.game_targets().created(), 1);
     assert_eq!(renderer_bytes(&renderer, context), bytes);
-    assert_eq!(target_bytes(context), before.get(ResourceClass::RenderTarget));
+    assert_eq!(
+        target_bytes(context),
+        before.get(ResourceClass::RenderTarget)
+    );
     assert_eq!(census.free(), Some(bytes));
     drop(renderer);
     assert_eq!(census.snapshot(), baseline);

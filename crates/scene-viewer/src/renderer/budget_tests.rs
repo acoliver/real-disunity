@@ -184,7 +184,10 @@ fn assert_resize_peak(renderer: &mut Renderer, host: &mut crate::RetainedHost) {
 
     let result = renderer.resize([16, 8]);
 
-    let refusal = result.as_ref().err().and_then(ViewerError::capacity_refusal);
+    let refusal = result
+        .as_ref()
+        .err()
+        .and_then(ViewerError::capacity_refusal);
     assert!(
         matches!(refusal, Some((required, free)) if required == free + 1),
         "the replacement and its output together are one byte short: {result:?}"

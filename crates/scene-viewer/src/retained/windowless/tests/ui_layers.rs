@@ -338,7 +338,12 @@ fn accumulated_captures_use_the_current_ui_layers_after_scene_replacement() {
     let observed = [&initial, &replaced, &refused, &cleared].map(|image| pixel(image, 21, 21));
     assert_eq!(
         observed,
-        [BLUE.as_slice(), YELLOW.as_slice(), YELLOW.as_slice(), RED.as_slice()],
+        [
+            BLUE.as_slice(),
+            YELLOW.as_slice(),
+            YELLOW.as_slice(),
+            RED.as_slice()
+        ],
         "first UI, replacement atlas, refused atlas, withdrawn atlas"
     );
 }

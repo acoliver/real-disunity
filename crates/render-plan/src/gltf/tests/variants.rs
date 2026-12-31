@@ -194,6 +194,56 @@ fn mapped_material_alone_keeps_its_higher_uv_set() {
 }
 
 #[test]
+fn mapped_normal_texture_bakes_sparse_quantized_uvs_without_changing_uv0() {
+    let bytes = edit_glb(&mapped_normal_glb(), |doc, bin| {
+        let names = [EXTENSION, "KHR_mesh_quantization"];
+        doc["extensionsUsed"] = json!(names);
+        doc["extensionsRequired"] = json!(names);
+        let start = bin.len();
+        // The first UV is patched from (0, 0) to (-2, 0), completing the rectangle.
+        bin.extend(
+            [0_i16, 0, 0, 0, 0, 1, -2, 1]
+                .into_iter()
+                .flat_map(i16::to_le_bytes),
+        );
+        bin.extend([0, 0, 0, 0]);
+        bin.extend([-2_i16, 0].into_iter().flat_map(i16::to_le_bytes));
+        doc["buffers"][0]["byteLength"] = json!(bin.len());
+        let views = doc["bufferViews"].as_array_mut().unwrap();
+        let base = views.len();
+        views.extend([
+            json!({"buffer":0,"byteOffset":start,"byteLength":16}),
+            json!({"buffer":0,"byteOffset":start+16,"byteLength":1}),
+            json!({"buffer":0,"byteOffset":start+20,"byteLength":4}),
+        ]);
+        let accessors = doc["accessors"].as_array_mut().unwrap();
+        let index = accessors.len();
+        accessors.push(json!({
+            "bufferView":base,"componentType":5122,"type":"VEC2","count":4,
+            "sparse":{"count":1,"indices":{"bufferView":base+1,"componentType":5121},
+                      "values":{"bufferView":base+2}}
+        }));
+        doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_2"] = json!(index);
+    });
+    let mut parts = load_glb(&bytes, GltfOptions::default())
+        .unwrap()
+        .into_parts();
+    let p = parts.meshes.pop().unwrap().primitives.pop().unwrap();
+    assert_eq!(p.uv_set(0).unwrap()[0].map(f32::to_bits), [0_u32; 2]);
+    assert_eq!(
+        p.uv_set(2).unwrap()[0].map(f32::to_bits),
+        [-2.0, 0.0].map(f32::to_bits)
+    );
+    let material = p.material_for_variant(Some(0)).unwrap();
+    let (mesh, _, _) = p
+        .into_stock_with_losses(&parts.materials[material], parts.white_texture)
+        .unwrap();
+    let first = &mesh.lods()[0].vertices()[0];
+    assert_eq!(first.texcoord_micro, [-2_000_000, 0]);
+    assert!(first.tangent_micro.is_some());
+}
+
+#[test]
 fn rejects_missing_higher_uv_set_used_only_by_a_mapped_material() {
     let bytes = mapped_normal_glb();
     let missing = edit_glb(&bytes, |doc, _| {

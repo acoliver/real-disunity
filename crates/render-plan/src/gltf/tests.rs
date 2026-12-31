@@ -15,6 +15,7 @@ mod lights;
 mod material_factors;
 mod node_and_geometry;
 mod png_chunks;
+mod quantization;
 mod sparse;
 mod stock_and_tangents;
 mod stock_losses;

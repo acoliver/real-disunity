@@ -328,6 +328,10 @@ mod emission;
 mod instancing;
 
 #[cfg(test)]
+#[path = "gltf-viewer/sharing.rs"]
+mod sharing;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::Value;

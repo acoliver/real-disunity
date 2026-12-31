@@ -491,6 +491,7 @@ impl Captures {
 }
 
 pub(super) fn features(effects: Option<&worldrunner_render_plan::SceneEffects>) -> [bool; 6] {
+    let depth_fitting = effects.is_some_and(|e| e.depth_fitting().is_some());
     let ao = effects.is_some_and(|e| e.ssao().is_some());
     let ssr = effects.and_then(|e| e.ssr()).is_some_and(|s| s.enabled);
     let water_bank = effects.is_some_and(|effects| {
@@ -501,7 +502,9 @@ pub(super) fn features(effects: Option<&worldrunner_render_plan::SceneEffects>) 
                         == worldrunner_render_plan::SceneSsrHitFacing::AnyForWaterReceivers
             })
     });
-    [ao || ssr, ao || ssr, ao || ssr, ssr, water_bank, ssr]
+    let occlusion = ao || ssr;
+    let prepass = occlusion || depth_fitting;
+    [prepass, prepass, occlusion, ssr, water_bank, ssr]
 }
 
 pub(crate) fn ao_format(

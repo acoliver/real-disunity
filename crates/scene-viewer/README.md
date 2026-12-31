@@ -491,11 +491,11 @@ physical extent, viewer settings, effective scene effects, device limits and fea
 `PresentationPlanning`. Choose `PresentationCapture::Ordinary`, `Retained`, or `Recipe(&recipe)`.
 Set `retained_effect_history` to false at startup and `ConfiguredFrameRenderer::has_effect_history()`
 for replacements. History persists after disabling post-processing or restoring ordinary presentation
-after a native-RCAS recipe. Like the host, recipe planning checks auxiliary outputs before recipe
-storage. Missing effects give `FeatureUnavailable`; unsupported accumulation gives `UnsupportedRecipe`.
-Plans include supersampling and native RCAS. Each recipe readback must fit the device buffer limit
-and 256 MiB after row padding and sample packing. Call `validate(limits)` for descriptor bytes.
-For replacement peaks, combine live inventories before validating so shared entries count once.
+after a native-RCAS recipe. Planning and admission check auxiliary outputs before storage.
+Depth fitting alone provides depth and normals. Ambient occlusion requires SSAO or enabled SSR.
+Missing effects give `FeatureUnavailable`; unsupported accumulation gives `UnsupportedRecipe`.
+Each padded, sample-packed readback must fit both the device buffer limit and 256 MiB.
+For peak bytes, combine live inventories before `validate(limits)` so shared entries count once.
 A derived plan describes startup sizing with the supplied effects. When planning
 replacement effects for an existing host, pass `CapturePoolPolicy::Fixed` with
 that host's `capture_pool_bytes` statistic to preserve its lifetime capacity.

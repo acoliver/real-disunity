@@ -473,8 +473,8 @@ Declarations size the pool. Any recipe can run if concurrent requests fit. The d
 whichever needs more storage: the current extent or `max_extent`. Admission checks `max_bytes` at the
 current extent. Execution resizes the reservation to the frozen extent and checks `max_bytes` again.
 Growth beyond the pool or the recipe limit can fail execution with `ViewerError::Driver`.
-Active recipes and undelivered products keep their charge until delivery. Cancellation frees the recipe
-bytes when the renderer hands the notification to the host. The request still counts against
+Each completed image keeps its frozen reservation in transit and in the host queue until delivery
+or drop. Cancellation frees its bytes at handoff to the host. Both notifications count against
 `with_capture_limit` until the driver callback returns, including when it returns an error.
 
 Requests exceeding the pool or their own `max_bytes` fail synchronously with

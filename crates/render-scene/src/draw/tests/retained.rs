@@ -320,6 +320,7 @@ fn gpu_encoder_growth_preserves_unchanged_instances_and_new_edits() {
 mod previous;
 mod raw_previous;
 mod scheduler;
+pub(crate) use scheduler::{buffer_bytes, register_failure};
 
 mod flight;
 

@@ -60,6 +60,9 @@ impl PreparedFeature for SceneFeature<'_> {
                     reason: error.to_string(),
                 })?;
         }
+        self.gpu
+            .prepare_borrowed_instances(context)
+            .map_err(worldrunner_render_post::FrameError::Memory)?;
         Ok(())
     }
     fn commit(&mut self, context: &mut worldrunner_render_post::PrepareContext<'_>) {
@@ -69,7 +72,7 @@ impl PreparedFeature for SceneFeature<'_> {
             self.screen.is_some(),
             self.gpu.ssao,
         );
-        self.gpu.prepare_instances(context);
+        self.gpu.commit_borrowed_instances(context);
         self.gpu.commit_frame(context, self.frame);
         self.gpu.prepare_view_compaction(context, None, &self.frame);
     }

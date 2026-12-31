@@ -49,7 +49,9 @@ use worldrunner_render_gpu::{
     census::{CensusEntry, MemoryCensus, ResourceClass},
     submission::SubmissionAuthority,
 };
-use worldrunner_render_plan::{SceneResources, SceneTerrain, TerrainPageSettings};
+use worldrunner_render_plan::{
+    SceneResources, SceneTerrain, TerrainLayeredLayout, TerrainPageSettings,
+};
 use worldrunner_render_post::{
     StageId,
     contracts::{
@@ -104,7 +106,9 @@ impl LayeredGpuSource {
             .ok_or(LayeredError::Source)?
             .validate_resources(terrain, resources.textures())
             .map_err(|_| LayeredError::Texture)?;
-        source::encode(terrain, resources)
+        let encoded = source::encode(terrain, resources)?;
+        encoded.checked_layout().ok_or(LayeredError::Source)?;
+        Ok(encoded)
     }
 
     /// Drops the GPU copies this source keeps for `device`. Holders of a copy keep it alive, so
@@ -116,9 +120,22 @@ impl LayeredGpuSource {
             .remove(device);
     }
 
+    fn checked_layout(&self) -> Option<TerrainLayeredLayout> {
+        TerrainLayeredLayout::from_encoded(
+            self.parameters.len() as u64,
+            self.grid.len() as u64,
+            self.images.len() as u64,
+            textures::checked_payload_bytes(&self.arrays)?,
+        )
+    }
+
+    fn layout(&self) -> TerrainLayeredLayout {
+        self.checked_layout()
+            .expect("validated immutable layered source")
+    }
+
     pub fn input_bytes(&self) -> u64 {
-        (self.parameters.len() + self.grid.len().next_multiple_of(4) + self.images.len()) as u64
-            + textures::payload_bytes(&self.arrays)
+        self.layout().total_bytes()
     }
 
     /// CPU metadata consists only of sample positions and their footprint; all filtering and material

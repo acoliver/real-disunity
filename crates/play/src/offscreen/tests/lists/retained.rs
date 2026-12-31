@@ -2,9 +2,13 @@
 //! ones the cameras map.
 
 use glam::{Mat4, Vec3};
-use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork, RendererListDesc};
+use worldrunner_world_simulation::graphics::{
+    GraphicsSnapshot, OffscreenWork, PropertyValue, RendererListDesc,
+};
 
-use super::super::super::frame::{Adapted, FrameStorage, Report, Settings, adapt_retained};
+use super::super::super::frame::{
+    Adapted, FrameStorage, MaterialCache, Report, Settings, adapt_retained,
+};
 use super::super::stable_ids::reordered;
 use super::{
     FORWARD, draw, drawing, lists, meshes, placed, placed_with_rendering_mask, scene, shaders,
@@ -39,13 +43,21 @@ fn listed() -> GraphicsSnapshot {
 }
 
 fn adapt_with(current: &GraphicsSnapshot, storage: &mut FrameStorage) -> Adapted {
+    adapt_cached(current, storage, None)
+}
+
+fn adapt_cached(
+    current: &GraphicsSnapshot,
+    storage: &mut FrameStorage,
+    materials: Option<&mut MaterialCache>,
+) -> Adapted {
     adapt_retained(
         current.into(),
         (&with_modes(current)).into(),
         &Settings::default(),
         (false, None),
         storage,
-        None,
+        materials,
     )
 }
 
@@ -170,8 +182,19 @@ fn a_changed_view_is_reported_as_the_reason_for_its_remap() {
 // Keep the cull indices and revisions identical. Changing queue order in the world changes the
 // sorted draws without reordering the snapshot table or rewriting its revisions.
 fn listed_pair(queues: [i32; 2]) -> GraphicsSnapshot {
+    listed_pair_with_amount(queues, None)
+}
+
+fn listed_pair_with_amount(queues: [i32; 2], amount: Option<f32>) -> GraphicsSnapshot {
     let mut world = world();
     let [lit, ..] = shaders(&mut world);
+    if let Some(amount) = amount {
+        super::super::support::set(
+            &mut world,
+            lit,
+            PropertyValue::Float("_Amount".into(), amount),
+        );
+    }
     for (number, queue) in [0, 1].into_iter().zip(queues) {
         placed(&mut world, (number, 0, Vec3::ZERO), &[lit], Some(queue));
     }
@@ -264,6 +287,88 @@ fn replacement_world_draws_in_its_own_queue_order() {
         recycled.report.lists.retained_hits
     );
     assert_eq!(recycled.report.lists.retained_hits, 0);
+}
+
+fn listed_amounts(mapped: &Adapted) -> Vec<f32> {
+    use worldrunner_render_program::properties::PropertyValue as MappedValue;
+
+    let lists = super::lists(mapped);
+    assert_eq!(lists.len(), 1);
+    lists[0]
+        .draws
+        .iter()
+        .map(|draw| {
+            let renderer = &mapped.frame.renderers[&draw.renderer];
+            // Queued variants get frame-local IDs. Resolve the material the draw actually uses.
+            let id = draw
+                .material
+                .or_else(|| renderer.materials.get(draw.slot).copied())
+                .expect("listed material");
+            let material = &mapped.frame.materials[&id];
+            match material.properties.values.get("_Amount") {
+                Some(MappedValue::Float(value)) => *value,
+                other => panic!("expected a float on the listed material, got {other:?}"),
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn replacement_world_draws_with_its_own_material_values() {
+    let first = listed_pair_with_amount([2000, 2100], Some(1.0));
+    let replacement = listed_pair_with_amount([2100, 2000], Some(2.0));
+    let id = first.renderers[0].materials[0].expect("lit material");
+    assert_ne!(
+        first.renderers[0].component.identity_parts().0,
+        replacement.renderers[0].component.identity_parts().0
+    );
+    for snapshot in [&first, &replacement] {
+        assert_eq!(snapshot.renderers.len(), 2);
+        for renderer in snapshot.renderers.iter() {
+            assert_eq!(renderer.materials, [Some(id)]);
+        }
+    }
+    let a = &first.materials[&id];
+    let b = &replacement.materials[&id];
+    assert_eq!(a.generation, b.generation);
+    assert_eq!(a.shader, b.shader);
+    assert_eq!(first.shaders[&a.shader], replacement.shaders[&b.shader]);
+    assert_eq!(
+        with_modes(&first).shader_revisions,
+        with_modes(&replacement).shader_revisions
+    );
+    assert_ne!(a.properties, b.properties);
+
+    let mut storage = FrameStorage::default();
+    let mut cache = MaterialCache::default();
+    let initial = adapt_cached(&first, &mut storage, Some(&mut cache));
+    let original = [Some((super::MESH, 0)), Some((super::MESH + 1, 0))];
+    assert_eq!(ordered_meshes(&initial), original);
+    assert_eq!(listed_amounts(&initial), [1.0, 1.0]);
+    storage.recycle(initial.frame, initial.placements);
+
+    let warm = adapt_cached(&first, &mut storage, Some(&mut cache));
+    assert_eq!(warm.report.lists.retained_hits, 1);
+    assert_eq!(warm.report.material_rebuilds, 0);
+    assert_eq!(ordered_meshes(&warm), original);
+    assert_eq!(listed_amounts(&warm), [1.0, 1.0]);
+    storage.recycle(warm.frame, warm.placements);
+
+    let cold = adapt_with(&replacement, &mut FrameStorage::default());
+    let order = ordered_meshes(&cold);
+    let amounts = listed_amounts(&cold);
+    assert_eq!(order, [original[1], original[0]]);
+    assert_eq!(amounts, [2.0, 2.0]);
+
+    let recycled = adapt_cached(&replacement, &mut storage, Some(&mut cache));
+    assert_eq!(recycled.report.lists.retained_hits, 0);
+    assert_eq!(ordered_meshes(&recycled), order);
+    assert_eq!(
+        listed_amounts(&recycled),
+        amounts,
+        "material rebuilds: {}",
+        recycled.report.material_rebuilds
+    );
 }
 
 fn shadow_listed(light_mask: u32, renderer_mask: u32) -> GraphicsSnapshot {

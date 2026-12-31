@@ -171,8 +171,7 @@ fn prepared_dispatches_in_one_pass_read_what_each_wrote() {
         for step in 0..STEPS {
             PreparedCommands::compute(&steps[step % 2])
                 .expect("a prepared dispatch has a compute form")
-                .record_in_pass(&mut pass, "step")
-                .unwrap();
+                .record_in_pass(&mut pass, "step");
         }
     }
     let pending = runtime.read_buffer(&mut frame, values).unwrap();

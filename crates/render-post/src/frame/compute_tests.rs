@@ -325,17 +325,16 @@ impl PreparedCommands for Logged {
 }
 
 impl PreparedCompute for Logged {
-    fn record_in_pass(
-        &self,
-        _pass: &mut wgpu::ComputePass<'_>,
-        label: &str,
-    ) -> Result<(), PreparedRefusal> {
-        assert_eq!(label, self.label);
+    fn check(&self) -> Result<(), PreparedRefusal> {
         if self.fail {
             return Err(PreparedRefusal::new(LoggedRefusal));
         }
-        self.log.write().push(format!("compute: {label}"));
         Ok(())
+    }
+
+    fn record_in_pass(&self, _pass: &mut wgpu::ComputePass<'_>, label: &str) {
+        assert_eq!(label, self.label);
+        self.log.write().push(format!("compute: {label}"));
     }
 }
 

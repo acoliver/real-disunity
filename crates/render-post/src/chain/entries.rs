@@ -311,7 +311,7 @@ impl<F: StageFactory> PostChain<F> {
                 let entry = declaration.entry();
                 if declaration.compute.is_some() {
                     raster.encode_stock_compute(index, entry, encoder, stamp, |pass| {
-                        compute.record(entry, pass)
+                        compute.record(entry, pass);
                     })
                 } else {
                     self.record_feature_raster(

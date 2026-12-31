@@ -62,19 +62,19 @@ pub trait PreparedCommands {
 /// dispatches before it, so a dispatch reads what the one before it wrote, while a pass of its
 /// own would cost two command buffers held until the frame submits.
 pub trait PreparedCompute {
+    /// Whether the commands can still be recorded. The frame asks before any feature commits:
+    /// just before recording commands of a shared run, and when preparation closes for commands
+    /// staged in a compute pass of the plan.
+    ///
+    /// # Errors
+    /// The owner's refusal to record them, such as a lost device; the frame then fails with it.
+    fn check(&self) -> Result<(), PreparedRefusal>;
+
     /// Records the commands into `pass`, a compute pass the frame shares among the compute work
     /// staged next to them. The commands name themselves with a debug group of `label` pushed and
     /// popped on `pass`, and set every bind group their pipelines use: a group an earlier command
-    /// of the pass set stays bound.
-    ///
-    /// # Errors
-    /// The owner's refusal to record them, as for [`PreparedCommands::record`]; the frame then
-    /// fails with it.
-    fn record_in_pass(
-        &self,
-        pass: &mut wgpu::ComputePass<'_>,
-        label: &str,
-    ) -> Result<(), PreparedRefusal>;
+    /// of the pass set stays bound. Recording cannot refuse: features may have committed by then.
+    fn record_in_pass(&self, pass: &mut wgpu::ComputePass<'_>, label: &str);
 }
 
 /// Mips and array layers of one texture that prepared commands write.
@@ -347,12 +347,14 @@ impl<'a> PrepareContext<'a> {
     }
 
     /// Closes the features' preparation: every write the plan declared prepared, and every write
-    /// of a compute pass the frame records, was staged, and the capture the frame belongs to, if
-    /// any, owns each allocation the preparation writes.
+    /// of a compute pass the frame records, was staged, the capture the frame belongs to, if any,
+    /// owns each allocation the preparation and those passes write, and the owners of the work
+    /// staged for those passes can still record it.
     ///
     /// # Errors
-    /// [`FrameError::UnstagedWrite`] for a planned write no preparation staged, and the capture's
-    /// refusal of a write it does not own.
+    /// [`FrameError::UnstagedWrite`] for a planned write no preparation staged;
+    /// [`FrameError::PreparedRefused`] when work staged for a compute pass refuses its check; and
+    /// the capture's refusal of a write it does not own.
     pub(crate) fn close_preparation(
         &mut self,
         raster: &crate::contracts::StockRaster,
@@ -366,7 +368,8 @@ impl<'a> PrepareContext<'a> {
         }
         self.close_compute_passes()?;
         raster.validate_prepared_writes(self.encoder)?;
-        Ok(())
+        raster.validate_compute_writes(self.encoder, self.passes, &self.completed)?;
+        self.compute.check()
     }
 }
 
@@ -381,14 +384,10 @@ pub(super) fn record(
         .map_err(|refusal| FrameError::PreparedRefused { label, refusal })
 }
 
-/// Records staged prepared compute work into the compute pass of its run, named `label`.
-pub(super) fn record_in_pass(
-    pass: &mut wgpu::ComputePass<'_>,
-    label: &'static str,
-    commands: &dyn PreparedCompute,
-) -> Result<(), FrameError> {
+/// Asks the owner of compute work staged as `label` whether it can still be recorded.
+pub(super) fn check(label: &'static str, commands: &dyn PreparedCompute) -> Result<(), FrameError> {
     commands
-        .record_in_pass(pass, label)
+        .check()
         .map_err(|refusal| FrameError::PreparedRefused { label, refusal })
 }
 

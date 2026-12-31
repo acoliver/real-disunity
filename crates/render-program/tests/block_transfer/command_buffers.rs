@@ -105,7 +105,7 @@ fn record_prepared(
             PreparedCommands::compute(&dispatch).expect("a prepared dispatch has a compute form");
         let mut pass = frame.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
         for _ in 0..units {
-            compute.record_in_pass(&mut pass, "dispatch").unwrap();
+            compute.record_in_pass(&mut pass, "dispatch");
         }
     } else {
         for _ in 0..units {

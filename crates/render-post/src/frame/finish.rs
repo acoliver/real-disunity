@@ -249,7 +249,11 @@ impl Compute<'_> {
                 pass.pop_debug_group();
                 Ok(())
             }
-            Self::Prepared { label, commands } => prepared::record_in_pass(pass, label, commands),
+            Self::Prepared { label, commands } => {
+                prepared::check(label, commands)?;
+                commands.record_in_pass(pass, label);
+                Ok(())
+            }
         }
     }
 }

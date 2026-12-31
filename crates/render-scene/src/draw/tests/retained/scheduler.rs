@@ -429,13 +429,10 @@ mod stock_growth_registered_recorder_refusal {
         }
     }
     impl PreparedCompute for RefusingRecorder {
-        fn record_in_pass(
-            &self,
-            _: &mut wgpu::ComputePass<'_>,
-            _: &str,
-        ) -> Result<(), PreparedRefusal> {
+        fn check(&self) -> Result<(), PreparedRefusal> {
             self.refuse_or_count()
         }
+        fn record_in_pass(&self, _: &mut wgpu::ComputePass<'_>, _: &str) {}
     }
     impl PreparedCommands for RefusingRecorder {
         fn writes(&self) -> Vec<PreparedWrite> {

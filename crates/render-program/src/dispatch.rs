@@ -34,14 +34,16 @@ pub struct ImportedDispatch<'a> {
 }
 
 /// A dispatch whose pipeline and bind groups are built and whose bindings and workgroup counts
-/// were checked. Recording it touches no runtime state, and is guarded like
-/// [`ProgramRuntime::dispatch`]'s: a GPU validation error it causes is `ProgramError::Gpu`.
+/// were checked. Recording it touches no runtime state. Recorded in a pass of its own it is
+/// guarded like [`ProgramRuntime::dispatch`]: a GPU validation error it causes is
+/// `ProgramError::Gpu`. wgpu reports an error in a pass it shares when the encoder finishes.
 ///
 /// It holds shares of the runtime's reservations of the resources it binds, and the owners of the
 /// resources it imports, for as long as it is held and then for every frame that
 /// [`retain`](Self::retain)ed it, until that frame is cancelled, dropped or completed on the GPU.
 pub struct PreparedDispatch {
     pins: Pins,
+    authority: worldrunner_render_gpu::submission::SubmissionAuthority,
     device: wgpu::Device,
     pipeline: wgpu::ComputePipeline,
     groups: Vec<(u32, wgpu::BindGroup)>,
@@ -58,6 +60,14 @@ impl std::fmt::Debug for PreparedDispatch {
 }
 
 impl PreparedDispatch {
+    /// Whether the dispatch can still be recorded.
+    ///
+    /// # Errors
+    /// Fails with `DeviceLost` once the device is lost.
+    pub(crate) fn check(&self) -> Result<(), ProgramError> {
+        self.authority.check_device().map_err(ProgramError::from)
+    }
+
     /// Makes the frame `encoder` records hold the dispatch's reservations and owners until the
     /// frame is cancelled, dropped or completed on the GPU. Call it for every frame the dispatch
     /// is recorded into.
@@ -96,16 +106,10 @@ impl PreparedDispatch {
     /// Records the dispatch into `pass`, which other work shares, inside a debug group of `label`.
     /// Every bind group of the program is set, so none an earlier dispatch of the pass left bound
     /// is used.
-    pub(crate) fn record_in_pass(
-        &self,
-        pass: &mut wgpu::ComputePass<'_>,
-        label: &str,
-    ) -> Result<(), ProgramError> {
-        guarded(&self.device, || {
-            pass.push_debug_group(label);
-            self.encode(pass);
-            pass.pop_debug_group();
-        })
+    pub(crate) fn record_in_pass(&self, pass: &mut wgpu::ComputePass<'_>, label: &str) {
+        pass.push_debug_group(label);
+        self.encode(pass);
+        pass.pop_debug_group();
     }
 
     fn encode(&self, pass: &mut wgpu::ComputePass<'_>) {
@@ -184,6 +188,7 @@ impl ProgramRuntime {
             self.storage_writes(&request.program.gpu, request.bindings, request.imports)?;
         Ok(PreparedDispatch {
             pins: Pins::borrowing(&self.authority, shares, request.owners.to_vec()),
+            authority: self.authority.clone(),
             device: self.device.clone(),
             pipeline,
             groups,

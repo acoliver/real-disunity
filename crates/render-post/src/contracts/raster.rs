@@ -456,6 +456,31 @@ impl StockRaster {
             .map(|usage| usage.view.version())
             .collect()
     }
+    /// Retains the leases of what the plan's compute passes use and offers their writes to the
+    /// capture the frame belongs to, before any feature commits. `passes` omits the program
+    /// operations scheduled between them, and a `completed` pass offered its writes when the
+    /// geometry prefix encoded it.
+    pub(crate) fn validate_compute_writes(
+        &self,
+        encoder: &wgpu::CommandEncoder,
+        passes: &[crate::PassDeclaration],
+        completed: &[crate::PassEntry],
+    ) -> Result<(), ContractError> {
+        let declared = self
+            .passes
+            .iter()
+            .filter(|stock| !matches!(stock, StockPass::Program(_)));
+        for (declaration, stock) in passes.iter().zip(declared) {
+            if declaration.compute.is_some()
+                && !completed.contains(&declaration.entry())
+                && let StockPass::Compute(compute) = stock
+            {
+                compute.validate_writes(encoder)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Retains the leases of what the frame's preparation writes and offers each write to the
     /// capture the frame belongs to, as a pass's writes are offered before it is encoded.
     pub(crate) fn validate_prepared_writes(
@@ -556,14 +581,14 @@ impl StockRaster {
     /// it.
     ///
     /// # Errors
-    /// The capture's refusal of a write it does not own, and `record`'s error.
+    /// The capture's refusal of a write it does not own.
     pub(crate) fn encode_stock_compute(
         &self,
         index: usize,
         entry: crate::PassEntry,
         encoder: &mut wgpu::CommandEncoder,
         stamp: Option<&crate::timing::Stamp>,
-        record: impl FnOnce(&mut wgpu::ComputePass<'_>) -> Result<(), crate::FrameError>,
+        record: impl FnOnce(&mut wgpu::ComputePass<'_>),
     ) -> Result<(), crate::FrameError> {
         let StockPass::Compute(compute) = &self.passes[index] else {
             unreachable!("{entry} is a render pass, which the executor encodes as one");
@@ -574,7 +599,8 @@ impl StockRaster {
             label: Some(label.as_ref()),
             timestamp_writes: stamp.map(crate::timing::Stamp::compute),
         });
-        record(&mut pass)
+        record(&mut pass);
+        Ok(())
     }
 }
 impl CompiledRaster {

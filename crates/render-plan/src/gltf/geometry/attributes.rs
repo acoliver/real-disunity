@@ -13,6 +13,17 @@ pub(super) struct Input<'a> {
     pub(super) quantization: bool,
 }
 
+pub(super) fn validate_layout(accessor: &Accessor<'_>) -> Result<(), GltfError> {
+    // A zero base has no vertex stride. Sparse replacements are packed separately.
+    if let Some(view) = accessor.view() {
+        let stride = view.stride().unwrap_or(accessor.size());
+        if !accessor.offset().is_multiple_of(4) || !stride.is_multiple_of(4) {
+            return Err(GltfError::invalid("invalid vertex alignment or stride"));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn valid(semantic: &Semantic, accessor: &Accessor<'_>, quantization: bool) -> bool {
     let ty = accessor.data_type();
     let dims = accessor.dimensions();

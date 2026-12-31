@@ -1,5 +1,7 @@
 mod attributes;
 mod indices;
+mod morph;
+mod poses;
 pub(super) mod position_predicate;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,6 +30,7 @@ pub(super) fn load_meshes(
     blob: &[u8],
     table: &MaterialTable<'_>,
     options: GltfOptions,
+    nodes: &mut [super::GltfNode],
 ) -> Result<Vec<GltfMesh>, GltfError> {
     let quantization = document
         .as_json()
@@ -36,30 +39,38 @@ pub(super) fn load_meshes(
         .any(|name| name == super::extensions::QUANTIZATION);
     let input = attributes::Input { blob, quantization };
     let mut budget = GeometryBudget::new(options.limits);
+    let poses = poses::resolve(document, nodes, options.limits)?;
     Budget::new("meshes", options.limits.max_meshes).try_collect(
-        document.meshes().len(),
-        document
-            .meshes()
-            .map(|mesh| load(&mesh, input, &mut budget, table, options)),
+        poses.len(),
+        poses
+            .iter()
+            .enumerate()
+            .map(|(index, pose)| load(index, pose, input, &mut budget, table, options)),
     )
 }
 
 fn load(
-    mesh: &gltf::Mesh<'_>,
+    index: usize,
+    pose: &poses::Pose<'_>,
     input: attributes::Input<'_>,
     budget: &mut GeometryBudget,
     table: &MaterialTable<'_>,
     options: GltfOptions,
 ) -> Result<GltfMesh, GltfError> {
+    let mesh = &pose.mesh;
+    budget.primitives.charge(mesh.primitives().len())?;
     let allocation = budget.primitives;
     let primitives = allocation.try_collect(
         mesh.primitives().len(),
-        mesh.primitives().map(|primitive| {
-            load_primitive(&primitive, input, budget, table, options, mesh.index())
-        }),
+        mesh.primitives()
+            .map(|primitive| load_primitive(&primitive, input, budget, table, options, pose)),
     )?;
     Ok(GltfMesh {
-        name: mesh.name().map(str::to_owned),
+        // Keep names on source slots only. A large name must not be cloned per pose.
+        name: mesh
+            .name()
+            .filter(|_| index == mesh.index())
+            .map(str::to_owned),
         primitives,
     })
 }
@@ -103,8 +114,9 @@ fn load_primitive(
     budget: &mut GeometryBudget,
     table: &MaterialTable<'_>,
     options: GltfOptions,
-    mesh: usize,
+    pose: &poses::Pose<'_>,
 ) -> Result<GltfPrimitive, GltfError> {
+    let mesh = pose.mesh.index();
     let material = primitive
         .material()
         .index()
@@ -117,7 +129,12 @@ fn load_primitive(
         &mut budget.variant_bindings,
     )?;
     let extra_uvs = material_uvs(primitive, material, table.materials, &mappings)?;
-    let mut data = read_streams(primitive, input, budget, extra_uvs, options.space)?;
+    let mut data = read_streams(primitive, input, budget, extra_uvs)?;
+    if primitive.morph_targets().len() > 0 {
+        data.validate_authored_frames(options.space, mesh, primitive.index())?;
+        morph::apply(&mut data, primitive, input, pose.weights, budget)?;
+    }
+    data.pack_positions(options.space, &budget.vertices)?;
     data.validate_authored_frames(options.space, mesh, primitive.index())?;
     let rounding = rounding_losses(options.space, &data);
     data.generate_flat_normals(budget, mesh, primitive.index())?;
@@ -225,7 +242,6 @@ fn read_streams(
     input: attributes::Input<'_>,
     budget: &mut GeometryBudget,
     extra_uvs: BTreeSet<u32>,
-    space: GltfSpace,
 ) -> Result<Streams, GltfError> {
     let position = validate_streams(primitive, input.quantization)?;
     let count = position.count();
@@ -257,11 +273,9 @@ fn read_streams(
         .and_then(|_| primitive.get(&Semantic::Tangents))
         .map(|accessor| attributes::tangents(accessor, input.blob, vertices))
         .transpose()?;
-    let packed_positions =
-        vertices.try_collect(count, positions.iter().map(|&v| packed_position(space, v)))?;
     let data = Streams {
         positions,
-        packed_positions,
+        packed_positions: Vec::new(),
         indices,
         normals,
         uv0: read_uv(0)?,
@@ -288,13 +302,7 @@ fn validate_streams<'a>(
         .ok_or(GltfError::Missing("POSITION"))?;
     let count = position.count();
     for (semantic, accessor) in primitive.attributes() {
-        // A zero base has no vertex stride. Sparse replacements are packed separately.
-        if let Some(view) = accessor.view() {
-            let stride = view.stride().unwrap_or(accessor.size());
-            if !accessor.offset().is_multiple_of(4) || !stride.is_multiple_of(4) {
-                return Err(GltfError::invalid("invalid vertex alignment or stride"));
-            }
-        }
+        attributes::validate_layout(&accessor)?;
         if accessor.count() != count || !attributes::valid(&semantic, &accessor, quantization) {
             return Err(GltfError::Invalid(format!("invalid {semantic:?} accessor")));
         }
@@ -303,6 +311,14 @@ fn validate_streams<'a>(
 }
 
 impl Streams {
+    fn pack_positions(&mut self, space: GltfSpace, vertices: &Budget) -> Result<(), GltfError> {
+        self.packed_positions = vertices.try_collect(
+            self.positions.len(),
+            self.positions.iter().map(|&v| packed_position(space, v)),
+        )?;
+        Ok(())
+    }
+
     fn validate_floats(&self) -> Result<(), GltfError> {
         if self
             .uv0

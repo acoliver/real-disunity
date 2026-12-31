@@ -351,6 +351,12 @@ Raw integers keep their numeric values. Normalized components divide by the larg
 Use node transforms for position scale and offset and `KHR_texture_transform` for UV scale and offset. The loader never infers a transform from accessor bounds. Material variants use the same decoded UV sets as the base material.
 Keep vertex accessor offsets and strides aligned to four bytes. For example, a byte `VEC3` needs a stride of at least four bytes in its base view. Sparse replacements still use three bytes each.
 
+The loader bakes a static morph pose for each mesh. Mesh weights default to zero. A node's weights replace the entire mesh weight list and may be negative or greater than one. Every primitive in a mesh must have the same number of targets. Supply one finite weight per target when specifying a list.
+Each target supplies `VEC3` deltas for existing `POSITION`, `NORMAL` or `TANGENT` attributes. Position targets require ordered, finite `min` and `max` triples. Deltas may be sparse. With `KHR_mesh_quantization`, signed bytes and shorts can encode deltas; direction deltas must be normalized. The loader sums weighted deltas in authored space before packing positions to millimetres, computing bounds or generating missing frames. It normalizes affected directions and preserves the tangent sign.
+
+`asset.meshes()` starts with one default pose per source mesh in file order. Distinct node overrides append unnamed meshes in first-use order. Equal weight lists on the same source share geometry. Use `node.mesh` or the placement iterators to find the posed mesh for stock conversion. Instances of a node share its pose and retain their independent transforms.
+`max_meshes`, `max_primitives`, `max_vertices`, `max_indices` and `max_variant_bindings` include every distinct pose. `max_morph_deltas` defaults to 12,000,000 logical XYZ rows across poses, counting each target attribute even when sparse or weighted by zero. A three-vertex target with position and normal deltas costs six rows per pose. Animation playback and skinning remain unsupported.
+
 Application-specific vertex attributes beginning with `_` are ignored after checking their accessor indices.
 Multiple buffers are unsupported; raising `max_buffers` above one has no effect.
 Animated PNG and lossless, arithmetic-coded, differential, hierarchical, 12-bit non-baseline JPEG, and JPEG with zero height or a component count other than one or three return `GltfError::Unsupported`.

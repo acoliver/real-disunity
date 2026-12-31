@@ -77,6 +77,7 @@ record_sizes!(
     Lights: 64 => super::GltfLight,
     Materials: 1472 => (json::Material, super::material_factors::StockPrecision<Option<f64>>),
     Meshes: 144 => json::Mesh,
+    MorphWeights: 4 => f32,
     Nodes: 288 => json::Node,
     Primitives: 144 => json::mesh::Primitive,
     Samplers: 104 => json::texture::Sampler,

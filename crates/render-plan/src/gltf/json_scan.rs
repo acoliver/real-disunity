@@ -271,6 +271,7 @@ impl<'a> Scan<'a> {
                 .find(|&&(name, _)| name.as_bytes() == key)
                 .map_or(Context::Other, |&(name, limit)| Context::Table(name, limit)),
             (Context::Mesh, b"primitives") => Context::Primitives,
+            (Context::Mesh | Context::Node, b"weights") => Context::Records(Record::MorphWeights),
             (Context::Primitive, b"targets") => Context::Records(Record::Targets),
             (Context::Animation, b"channels") => Context::Records(Record::Channels),
             (Context::Animation, b"samplers") => Context::Records(Record::AnimationSamplers),

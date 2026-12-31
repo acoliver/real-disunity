@@ -223,6 +223,7 @@ pub struct GltfNode {
     pub name: Option<String>,
     pub parent: Option<usize>,
     pub local_transform: Mat4,
+    /// Index into the loaded mesh table, including any static node pose.
     pub mesh: Option<usize>,
     /// Index into the camera table. The node supplies the pose.
     pub camera: Option<usize>,
@@ -322,7 +323,7 @@ fn load_asset(
 ) -> Result<GltfAsset, GltfError> {
     let limits = options.limits;
     let cameras = cameras::load(&document, options.space, limits)?;
-    let node_tables = nodes::load(&document, options.space, limits, metadata.lights.len())?;
+    let mut node_tables = nodes::load(&document, options.space, limits, metadata.lights.len())?;
     let scenes = nodes::scenes(&document, &node_tables.nodes, limits)?;
     let instance_worlds = instancing::load(&document, blob, &node_tables.worlds, options)?;
     let mut textures = images::Textures::new(&document, blob, options);
@@ -333,7 +334,7 @@ fn load_asset(
         fallback: default_material.as_ref(),
         variant_count: metadata.variants.len(),
     };
-    let meshes = geometry::load_meshes(&document, blob, &table, options)?;
+    let meshes = geometry::load_meshes(&document, blob, &table, options, &mut node_tables.nodes)?;
     textures.finish_unused()?;
     let white_texture = materials
         .iter()

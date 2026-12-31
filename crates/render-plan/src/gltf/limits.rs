@@ -52,10 +52,12 @@ pub struct GltfLimits {
     pub max_nodes: usize,
     /// Total `EXT_mesh_gpu_instancing` placements across nodes, including orphans (100,000).
     pub max_mesh_instances: usize,
-    /// Top-level mesh records (50,000).
+    /// Mesh defaults plus distinct node overrides (50,000).
     pub max_meshes: usize,
     /// Primitives summed across all meshes (100,000).
     pub max_primitives: usize,
+    /// Logical XYZ delta rows across all target streams and distinct poses (12 million).
+    pub max_morph_deltas: usize,
     /// Top-level accessor records (75,000), subject to the JSON budgets.
     pub max_accessors: usize,
     /// Total sparse replacements across all accessors, including unused ones (12 million).
@@ -104,6 +106,7 @@ impl Default for GltfLimits {
             max_mesh_instances: 100_000,
             max_meshes: 50_000,
             max_primitives: 100_000,
+            max_morph_deltas: 12_000_000,
             max_accessors: 75_000,
             max_sparse_entries: 12_000_000,
             max_materials: 25_000,
@@ -189,6 +192,7 @@ impl Budget {
 
 pub(super) struct GeometryBudget {
     pub(super) vertices: Budget,
+    pub(super) morph_deltas: Budget,
     pub(super) indices: Budget,
     pub(super) primitives: Budget,
     pub(super) variant_bindings: Budget,
@@ -197,6 +201,7 @@ pub(super) struct GeometryBudget {
 impl GeometryBudget {
     pub(super) fn new(limits: GltfLimits) -> Self {
         Self {
+            morph_deltas: Budget::new("morph deltas", limits.max_morph_deltas),
             vertices: Budget::new("vertices", limits.max_vertices),
             indices: Budget::new("indices", limits.max_indices),
             primitives: Budget::new("primitives", limits.max_primitives),

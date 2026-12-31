@@ -14,6 +14,16 @@ pub(super) fn validate(doc: &Value, limits: GltfLimits) -> Result<(), GltfError>
 }
 
 fn validate_entry(name: &str, index: usize, item: &Value) -> Result<(), GltfError> {
+    if matches!(name, "nodes" | "meshes")
+        && let Some(weights) = item.get("weights")
+    {
+        let valid = weights
+            .as_array()
+            .is_some_and(|values| values.iter().all(Value::is_number));
+        if !valid {
+            return Err(GltfError::invalid("morph weights must be a numeric array"));
+        }
+    }
     match name {
         "accessors" => {
             numeric(item, "componentType", &[5120, 5121, 5122, 5123, 5125, 5126])?;
@@ -76,7 +86,9 @@ fn primitives(mesh: &Value) -> Result<(), GltfError> {
     for p in table(mesh, "primitives")? {
         // Attribute semantics are arbitrary keys, not record field names.
         object(&p["attributes"], "attributes")?;
-        table(p, "targets")?;
+        if table(p, "targets")?.is_empty() && p.get("targets").is_some() {
+            return Err(GltfError::invalid("empty morph target list"));
+        }
         numeric(p, "mode", &[0, 1, 2, 3, 4, 5, 6])?;
     }
     Ok(())

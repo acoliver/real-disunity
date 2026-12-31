@@ -1,5 +1,5 @@
 use crate::{CaptureJitter, CaptureOutput, PresentationCapture, RetainedCaptureRecipe};
-use worldrunner_render_gpu::configuration::AllocationBudgetPolicy;
+use worldrunner_render_gpu::configuration::{AllocationBudgetPolicy, ConfigurationError};
 
 #[test]
 fn endpoint_seed_storage_reaches_presentation_plan_and_derived_budget() {
@@ -89,6 +89,80 @@ fn water_recipe_plans_match_host_descriptors_at_both_backing_scales() {
             }
         }
     }
+}
+
+fn assert_native_readback_limit(
+    options: &crate::ViewerOptions,
+    effects: Option<&worldrunner_render_plan::SceneEffects>,
+    recipe: &RetainedCaptureRecipe,
+    required: u64,
+) {
+    let plan = |capture, max_buffer_size| {
+        crate::plan_presentation(
+            [513, 256],
+            options,
+            effects,
+            &wgpu::Limits {
+                max_buffer_size,
+                ..wgpu::Limits::default()
+            },
+            wgpu::Features::empty(),
+            crate::PresentationPlanning {
+                capture,
+                retained_effect_history: false,
+            },
+        )
+    };
+    plan(PresentationCapture::Retained, required - 1).unwrap();
+    plan(PresentationCapture::Recipe(recipe), required).unwrap();
+    match plan(PresentationCapture::Recipe(recipe), required - 1) {
+        Err(crate::ViewerError::Configuration(ConfigurationError::Invalid(reason))) => {
+            assert_eq!(reason, "readback buffer limit");
+        }
+        Err(error) => panic!("unexpected recipe refusal: {error:?}"),
+        Ok(_) => panic!("admitted a {required}-byte readback one byte over the buffer limit"),
+    }
+}
+
+#[test]
+fn hdr_recipe_readback_respects_its_padded_buffer_limit() {
+    let options = crate::ViewerOptions {
+        frame_profile: crate::FrameProfile::Hdr {
+            samples: 1,
+            tone_map: crate::ToneMap::Reinhard,
+        },
+        ..crate::tests::options()
+    };
+    let recipe = RetainedCaptureRecipe::new(
+        1,
+        1,
+        CaptureJitter::None,
+        false,
+        vec![CaptureOutput::LinearHdr],
+        u64::MAX,
+    )
+    .unwrap();
+    // 513 RGBA16F pixels need 4,104 bytes before row alignment.
+    assert_native_readback_limit(&options, None, &recipe, 4_352 * 256);
+}
+
+#[test]
+fn confidence_readback_packs_sample_lanes_at_the_rounded_trace_extent() {
+    let (_, effects, options) = pending_ssr(true);
+    let effects = effects
+        .with_ssr(worldrunner_render_plan::SceneSsr {
+            enabled: true,
+            resolution_scale_micro: 500_000,
+            ..Default::default()
+        })
+        .unwrap();
+    // Half-resolution trace: four 257-pixel lanes per row, 128 rows.
+    assert_native_readback_limit(
+        &options,
+        Some(&effects),
+        &ssr_recipe(1, u64::MAX),
+        8_448 * 128,
+    );
 }
 
 fn verify_recipe_plan(

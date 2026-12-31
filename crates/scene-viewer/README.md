@@ -463,12 +463,12 @@ It counts staging, decoded products and accumulation storage even if the recipe'
 `max_bytes` would prevent a capture at that extent. It applies checked headroom,
 rounding and the optional cap to the largest storage requirement.
 
-Physical resize, effect reconfiguration and temporary supersampling keep the
-pool capacity unchanged. Publishing a replacement scene installs its derived
-capacity. Replacement inventories count identical shared CPU storage once and
-include targets from every unretired generation. The pool reserves descriptor
-bytes without eagerly allocating its capacity. `RetainedFrameStatistics::capture_pool_bytes`
-reports the current capacity.
+Ordinary upscaled captures charge `Srgb8` at display size and `LinearHdr` at scene raster size.
+Accumulation uses the full recipe raster for both. Resizing, changing effects or supersampling
+preserves pool capacity. Publishing a replacement scene installs its derived capacity. Replacement
+inventories count shared CPU storage once and include targets from every unretired generation.
+The pool reserves descriptor bytes without eagerly allocating its capacity.
+`RetainedFrameStatistics::capture_pool_bytes` reports the current capacity.
 
 Declarations size the pool. Any recipe can run if concurrent requests fit. The derived policy reserves
 whichever needs more storage: the current extent or `max_extent`. Admission checks `max_bytes` at the

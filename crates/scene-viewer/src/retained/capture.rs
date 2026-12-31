@@ -2,6 +2,7 @@
 #[path = "capture/term_tests.rs"]
 mod term_tests;
 use super::{RetainedEvent, RetainedHost};
+use crate::capture_pool::CaptureExtents;
 mod recipe;
 pub use recipe::{CaptureJitter, CaptureOutput, RetainedCaptureProducts, RetainedCaptureRecipe};
 use std::collections::{BTreeMap, VecDeque};
@@ -317,7 +318,7 @@ impl Captures {
     pub(crate) fn resolve_frame(
         &mut self,
         options: &crate::ViewerOptions,
-        size: [u32; 2],
+        extents: CaptureExtents,
         pool: u64,
     ) -> Result<(), CaptureRequestError> {
         let mut reserved = 0;
@@ -325,7 +326,7 @@ impl Captures {
             recipe.frame_samples = options.frame_profile.target().1;
             let bytes = options
                 .capture_pool
-                .reservation_bytes(recipe, size, pool, reserved)?;
+                .reservation_bytes(recipe, extents, pool, reserved)?;
             reserved += bytes;
             self.reservations.insert(*id, bytes);
         }
@@ -382,7 +383,7 @@ impl Captures {
     pub(crate) fn resize_reservation(
         &mut self,
         id: u64,
-        size: [u32; 2],
+        size: impl Into<CaptureExtents>,
         limit: u64,
     ) -> Result<(), CaptureRequestError> {
         let Some(recipe) = self.recipes.get(&id) else {
@@ -542,15 +543,23 @@ impl RetainedCaptureRecipe {
     }
 }
 
-fn provisional_capture_extent(surface: [u32; 2], configured: [u32; 2]) -> [u32; 2] {
-    if surface.contains(&0) {
-        configured
-    } else {
-        surface
-    }
-}
-
 impl RetainedHost {
+    fn capture_extents(&self, surface: [u32; 2]) -> Result<CaptureExtents, CaptureRequestError> {
+        // While minimized there is no drawable extent. Execution checks again on resume.
+        let output = if surface.contains(&0) {
+            self.options.size
+        } else {
+            surface
+        };
+        let scene = match self.options.frame_profile {
+            crate::FrameProfile::HdrUpscaled { scale, .. } => scale
+                .extent(output)
+                .map_err(|_| CaptureRequestError::InvalidRecipe)?,
+            _ => output,
+        };
+        Ok(CaptureExtents { output, scene })
+    }
+
     fn validate_capture_features(
         available: [bool; 6],
         recipe: &RetainedCaptureRecipe,
@@ -599,7 +608,7 @@ impl RetainedHost {
         // Queued recipes can begin at any extent within the declared maximum.
         let required = self.options.capture_pool.reservation_bytes(
             &recipe,
-            provisional_capture_extent(self.size, self.options.size),
+            self.capture_extents(self.size)?,
             limit,
             reserved,
         )?;
@@ -673,11 +682,10 @@ impl RetainedHost {
         &mut self,
         surface: [u32; 2],
     ) -> Result<(), super::ViewerError> {
-        // While minimized there is no drawable extent. Execution checks again on resume.
-        let size = provisional_capture_extent(surface, self.options.size);
+        let extents = self.capture_extents(surface)?;
         self.render
             .captures
-            .resolve_frame(&self.options, size, self.capture_pool)?;
+            .resolve_frame(&self.options, extents, self.capture_pool)?;
         Ok(())
     }
 

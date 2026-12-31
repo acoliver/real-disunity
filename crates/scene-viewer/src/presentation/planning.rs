@@ -170,7 +170,11 @@ fn recipe_settings(
     let mut recipe = recipe.clone();
     recipe.set_ssao(settings.ssao);
     recipe.frame_samples = settings.frame.samples;
-    pool_policy.reservation_bytes(&recipe, size, pool, 0)?;
+    let extents = crate::capture_pool::CaptureExtents {
+        output: size,
+        scene: settings.frame.size,
+    };
+    pool_policy.reservation_bytes(&recipe, extents, pool, 0)?;
     if !recipe.accumulated() {
         return Ok(None);
     }

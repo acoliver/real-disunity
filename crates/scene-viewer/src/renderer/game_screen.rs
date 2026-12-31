@@ -168,8 +168,12 @@ impl ScreenScene<'_> {
         let _encode = crate::cpu_profile::CpuProfile::span("viewer_scene_encode");
         let capture = self.light.begin(resident, self.context, encoder);
         let rendered = resident.render(self.context, self.view, self.targets, encoder, scheduler);
-        self.light
-            .finish(resident, self.context.device(), encoder, capture);
+        if rendered.is_ok() {
+            self.light
+                .finish(resident, self.context.device(), encoder, capture);
+        } else {
+            self.light.cancel(resident, encoder, capture);
+        }
         rendered
     }
 

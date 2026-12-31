@@ -101,7 +101,11 @@ impl Renderer {
                 None => return Ok(None),
             }
         }
-        self.submit_recipe_sample(host).map(Some)
+        match self.submit_recipe_sample(host) {
+            Ok(submitted) => Ok(Some(submitted)),
+            Err(error) if self.record_capacity_refusal(&error) => Ok(Some(false)),
+            Err(error) => Err(error),
+        }
     }
 
     fn start_queued_recipe(&mut self, host: &mut RenderHost) -> Result<Option<bool>, ViewerError> {

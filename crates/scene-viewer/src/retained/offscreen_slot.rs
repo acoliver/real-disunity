@@ -156,6 +156,20 @@ impl<P, T> OffscreenSlot<P, T> {
             None => (None, None),
         }
     }
+
+    /// Restores work after an unsubmitted capacity refusal without settling its receipt.
+    pub(crate) fn put_back(&mut self, packet: P, settlement: Settlement<T>) {
+        if self.closed {
+            drop((packet, settlement));
+            return;
+        }
+        if let Some((newer_packet, newer_settlement)) = self.pending.take() {
+            let _ = settlement.outcome.set(Outcome::Replaced);
+            self.pending = Some((newer_packet, newer_settlement));
+            return;
+        }
+        self.pending = Some((packet, settlement));
+    }
 }
 
 #[cfg(test)]
@@ -234,6 +248,48 @@ mod tests {
         assert_eq!(enqueued.0.get(), Some(&Outcome::Enqueued(9)));
         assert_eq!(queued.0.get(), Some(&Outcome::Cancelled));
         assert_eq!(late.0.get(), Some(&Outcome::Cancelled));
+        assert!(slot.is_none());
+    }
+
+    #[test]
+    fn put_back_keeps_the_receipt_pending_until_later_success() {
+        let mut slot = OffscreenSlot::<u8, u8>::default();
+        let receipt = slot.offer(5);
+        let (packet, settlement) = slot.take();
+        slot.put_back(packet.unwrap(), settlement.unwrap());
+        assert!(receipt.0.get().is_none());
+        let (packet, settlement) = slot.take();
+        assert_eq!(packet, Some(5));
+        Settlement::finish(settlement, Ok::<_, &str>(9)).unwrap();
+        assert!(matches!(
+            receipt.outcome(),
+            super::OffscreenOutcome::Enqueued(9)
+        ));
+    }
+
+    #[test]
+    fn put_back_replaces_old_work_when_a_newer_offer_is_queued() {
+        let mut slot = OffscreenSlot::<u8, u8>::default();
+        let older = slot.offer(4);
+        let (packet, settlement) = slot.take();
+        let newer = slot.offer(8);
+        slot.put_back(packet.unwrap(), settlement.unwrap());
+        assert!(matches!(older.outcome(), super::OffscreenOutcome::Replaced));
+        assert!(matches!(newer.outcome(), super::OffscreenOutcome::Pending));
+        assert_eq!(slot.as_ref(), Some(&8));
+    }
+
+    #[test]
+    fn put_back_into_closed_slot_cancels_the_returned_work() {
+        let mut slot = OffscreenSlot::<u8, u8>::default();
+        let receipt = slot.offer(3);
+        let (packet, settlement) = slot.take();
+        slot.close();
+        slot.put_back(packet.unwrap(), settlement.unwrap());
+        assert!(matches!(
+            receipt.outcome(),
+            super::OffscreenOutcome::Cancelled
+        ));
         assert!(slot.is_none());
     }
 

@@ -24,6 +24,7 @@ mod environment;
 #[cfg(test)]
 mod environment_admission_tests;
 mod execution;
+mod frame_refusal;
 mod game_screen;
 #[cfg(all(test, feature = "test-support"))]
 mod paired_finish;
@@ -338,9 +339,7 @@ impl Renderer {
         self.bind_ui_layers(render.and_then(|render| render.ui_layers.as_ref()))
     }
 
-    /// Records the admitted frame. A surface frame acquires its drawable while encoding, after
-    /// every pass that does not draw into it: only then does it wait for the lane to present the
-    /// previous drawable.
+    /// Records the admitted frame, acquiring the drawable after passes that do not draw into it.
     fn draw_admitted(
         &mut self,
         admitted: execution::AdmittedFrame,
@@ -353,24 +352,18 @@ impl Renderer {
             host.game_facts.current = false;
         }
         let _ = &dispatch;
-        if let Err(error) = self.prepare_admitted_scene(view, admission.slot(), host.as_deref()) {
-            if host.is_some()
-                && let Some(refusal) = error.capacity_refusal()
-            {
-                self.frame_refusal = Some(refusal);
-                return Ok(None);
-            }
-            return Err(error);
+        if !self.prepare_scene_for_admission(view, admission.slot(), host.as_deref())? {
+            return Ok(None);
         }
         let (shape, frame) = output.into_parts();
         let output = frame.view();
-        // The offer comes first: capture preparation refuses what a screen frame cannot supply,
-        // and it does so before the frame takes the host's queued operations.
-        self.offer_host_screens(host.as_deref())?;
+        let Some(capture) = self.prepare_admitted_capture(host.as_deref_mut(), view, shape)? else {
+            return Ok(None);
+        };
         let capture::HostCapture {
             request: mut retained_capture,
             misses,
-        } = self.prepare_host_capture(host.as_deref_mut(), view, shape)?;
+        } = capture;
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         let pre_take = match dispatch {
             HostDispatch::Guarded(guarded) => {
@@ -398,11 +391,8 @@ impl Renderer {
         let (offscreen, settlement) = host
             .as_deref_mut()
             .map_or((None, None), |host| host.offscreen.take());
-        self.light_capture.arm(
-            host.as_deref()
-                .is_some_and(|host| host.light_diagnostics.has_request()),
-            self.streaming.captures.next_frame(),
-        );
+        let had_offscreen = offscreen.is_some();
+        self.arm_light_capture_for_frame(host.as_deref());
         let prepared = self.encode_prepared(
             view,
             target::FrameTarget {
@@ -420,6 +410,15 @@ impl Renderer {
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
             &mut evidence,
         );
+        if !had_offscreen
+            && host.is_some()
+            && let Err(error) = &prepared
+            && self.record_capacity_refusal(error)
+        {
+            self.first_drawable_capture = None;
+            self.light_capture.take_spent(false);
+            return Ok(None);
+        }
         if self.light_capture.take_spent(prepared.is_ok())
             && let Some(host) = host.as_deref_mut()
         {

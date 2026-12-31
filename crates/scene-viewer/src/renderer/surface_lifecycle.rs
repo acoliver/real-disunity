@@ -51,6 +51,9 @@ impl Renderer {
 
     pub fn resize(&mut self, size: [u32; 2]) -> Result<(), ViewerError> {
         let extents = Extents::for_device(size, self.context.device())?;
+        if extents.map(|extents| extents.surface) == self.viewport {
+            return Ok(());
+        }
         if let Some(extents) = extents {
             let [width, height] = self
                 .presentation

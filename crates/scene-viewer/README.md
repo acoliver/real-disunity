@@ -409,12 +409,12 @@ Tests: `presentation::game_tests` in this crate and `tests/game_passes.rs` in `r
 
 ## Window dimensions
 
-`size` is the initial request, with each dimension in `1..=4096`.
-`window_size_unit: WindowSizeUnit::Logical` preserves logical-pixel creation.
-Select `WindowSizeUnit::Physical` to request exact physical backing dimensions,
-independent of the display scale. The window system may constrain either request.
-Resize events and retained host sizes always use physical pixels. Windowless hosts
-have no display scale, so both units use the supplied pixel dimensions directly.
+`size` requests dimensions in `1..=4096`. `WindowSizeUnit::Logical` uses logical pixels.
+Set `window_size_unit` to `WindowSizeUnit::Physical` to request physical pixels regardless
+of display scale. The window system may constrain either request. Windowless hosts use
+physical pixels for both units. Resize events and retained host sizes use physical pixels.
+After a display change, returning to the previous size updates capture admission and delivers
+`DisplayChanged` with the current scale followed by `Resized`. Duplicate resizes are ignored.
 
 `window_mode` selects the desktop placement. `WindowMode::Windowed` (the default)
 opens a decorated window at `size`. `WindowMode::Maximized` maximizes it, and

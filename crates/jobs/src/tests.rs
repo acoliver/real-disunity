@@ -833,3 +833,9 @@ fn every_cpu_worker_runs_at_user_interactive_qos() {
     names.sort();
     assert_eq!(names, ["render task 0", "render task 1", "render task 2"]);
 }
+
+#[test]
+fn background_work_leaves_one_of_several_workers_free() {
+    let limits = [1, 2, 5].map(|workers| JobSystem::new(workers).background_threads());
+    assert_eq!(limits, [1, 1, 4]);
+}

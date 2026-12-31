@@ -1,34 +1,29 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
+using Disunity.Hosting;
+using Disunity.Native;
 using Unity.Jobs.LowLevel.Unsafe;
 
 namespace Unity.Jobs;
 
 /// <summary>
-/// The pool of background threads that run job parts. Threads start when work first needs them. A worker whose index is
-/// above <see cref="Count"/> takes no work, except that worker 1 always may, so a job queued before the count dropped to
-/// zero still finishes.
+/// Runs job parts on the engine's shared job pool, which starts no thread for C# alone. Each part is one pool job that holds
+/// a worker index from 1 to <see cref="Count"/> while it runs. With a count of zero, parts that were already queued still
+/// finish on worker 1.
 /// </summary>
-internal static class JobWorkers
+internal static unsafe class JobWorkers
 {
     private readonly record struct Work(JobFence Fence, Action<int> Part, int Index);
 
-    internal static readonly int Maximum = Math.Min(Math.Max(1, Environment.ProcessorCount - 1), JobsUtility.MaxJobThreadCount);
+    internal static readonly int Maximum = PoolWorkers();
 
     private static readonly object Sync = new();
     private static readonly Queue<Work> Pending = new();
+    private static readonly bool[] Busy = new bool[Maximum + 1];
     private static int _count = Maximum;
-    private static int _started;
-    private static int _waiting;
-    private static long _wakeups;
-
-    /// <summary>Workers started so far; tests read it.</summary>
-    internal static int Started { get { lock (Sync) return _started; } }
-
-    /// <summary>Workers waiting for work; tests read it.</summary>
-    internal static int Waiting { get { lock (Sync) return _waiting; } }
-
-    /// <summary>How many waiting workers enqueues have woken in total; tests read it.</summary>
-    internal static long Wakeups { get { lock (Sync) return _wakeups; } }
+    // Pool jobs submitted that have not taken their part yet; never more than Pending holds.
+    private static int _starting;
 
     [ThreadStatic] private static int _threadIndex;
     [ThreadStatic] private static bool _executing;
@@ -45,7 +40,7 @@ internal static class JobWorkers
             lock (Sync)
             {
                 _count = Math.Clamp(value, 0, Maximum);
-                Monitor.PulseAll(Sync);
+                StartWorkers();
             }
         }
     }
@@ -55,60 +50,40 @@ internal static class JobWorkers
         lock (Sync)
         {
             for (var index = 0; index < parts; index++) Pending.Enqueue(new Work(fence, part, index));
-            StartThreads();
-            Wake(parts);
+            StartWorkers();
         }
     }
 
-    /// <summary>Wakes one waiting worker per new part. When some started workers are above the current count, a single
-    /// wake could reach one that may not take work, so every waiter is woken. Called with <see cref="Sync"/> held.</summary>
-    private static void Wake(int parts)
+    private static int PoolWorkers()
     {
-        if (_waiting == 0) return;
-        if (_started > Math.Max(_count, 1))
+        uint workers;
+        DisunityHost.ThrowIfError(NativeBindings.disunity_job_workers(&workers));
+        return (int)Math.Clamp(workers, 1u, (uint)JobsUtility.MaxJobThreadCount);
+    }
+
+    /// <summary>Submits a pool job for each waiting part that a free worker index allows. Called with <see cref="Sync"/> held.</summary>
+    private static void StartWorkers()
+    {
+        var limit = Math.Max(_count, 1);
+        for (var index = 1; index <= limit && _starting < Pending.Count; index++)
         {
-            _wakeups += _waiting;
-            Monitor.PulseAll(Sync);
-            return;
-        }
-        var woken = Math.Min(parts, _waiting);
-        _wakeups += woken;
-        for (var i = 0; i < woken; i++) Monitor.Pulse(Sync);
-    }
-
-    private static void StartThreads()
-    {
-        var wanted = Math.Max(_count, 1);
-        while (_started < wanted)
-        {
-            var index = ++_started;
-            new Thread(() => Loop(index)) { IsBackground = true, Name = $"Disunity job worker {index}" }.Start();
+            if (Busy[index]) continue;
+            DisunityHost.ThrowIfError(NativeBindings.disunity_job_submit(&RunPart, (uint)index));
+            Busy[index] = true;
+            _starting++;
         }
     }
 
-    private static void Loop(int index)
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void RunPart(uint worker)
     {
-        _threadIndex = index;
-        while (true) Run(Take(index));
-    }
-
-    private static Work Take(int index)
-    {
+        Work work;
         lock (Sync)
         {
-            while (Pending.Count == 0 || index > Math.Max(_count, 1))
-            {
-                _waiting++;
-                Monitor.Wait(Sync);
-                _waiting--;
-            }
-            return Pending.Dequeue();
+            _starting--;
+            work = Pending.Dequeue();
         }
-    }
-
-    private static void Run(Work work)
-    {
-        _executing = true;
+        (_threadIndex, _executing) = ((int)worker, true);
         try
         {
             work.Part(work.Index);
@@ -117,10 +92,12 @@ internal static class JobWorkers
         {
             work.Fence.Fail(ExceptionDispatchInfo.Capture(error));
         }
-        finally
+        (_threadIndex, _executing) = (0, false);
+        lock (Sync)
         {
-            _executing = false;
-            work.Fence.PartDone();
+            Busy[worker] = false;
+            StartWorkers();
         }
+        work.Fence.PartDone();
     }
 }

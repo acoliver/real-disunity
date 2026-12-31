@@ -800,10 +800,10 @@ Each batch draw carries its split visibility mask and flags along with its layer
 
 ## Jobs and native containers
 
-- `Unity.Jobs.IJob`, `IJobParallelFor`, `IJobFor`, `JobHandle`: `Run`, `Schedule`, `ScheduleParallel` and the by-reference forms run the job to completion on the calling thread, on a copy of the job data, in index order for the indexed jobs.
-  Scheduling returns a handle that is already complete, so dependencies and batch sizes have no effect.
-  `JobHandle.Complete`, `CompleteAll`, `ScheduleBatchedJobs` and `CombineDependencies` do no work.
-  There are no worker threads: `JobsUtility.JobWorkerCount` is 0 and `ThreadIndex` is 0.
+- `Unity.Jobs.IJob`, `IJobParallelFor`, `IJobFor`, `JobHandle`: `Schedule` and `ScheduleParallel` run a copy of the job on the engine's shared job pool after its dependencies, and `Run` runs it on the calling thread.
+  `JobHandle.Complete` and `CompleteAll` wait for the job and throw what it threw. A job whose dependency failed still runs.
+  `JobsUtility.JobWorkerMaximumCount` is the number of job parts the shared pool runs at once. With `JobWorkerCount` 0 a job runs on the scheduling thread before `Schedule` returns.
+  `ThreadIndex` is 0 on the main thread and 1 to `JobWorkerCount` in a job part.
   `JobsUtility` lets a custom job producer register an execute function and schedule through it; reflection data not made by `CreateJobReflectionData` throws `InvalidOperationException`.
 - `Unity.Burst.LowLevel.BurstCompilerService`: The engine loads no Burst library.
   `IsInitialized` is false, `LoadBurstLibrary` returns false, and Burst functions and jobs run as managed code.

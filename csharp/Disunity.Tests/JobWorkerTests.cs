@@ -27,7 +27,8 @@ internal static unsafe class JobWorkerTests
         ("UnloadWorld waits for pending jobs", UnloadWorldWaitsForPendingJobs),
         ("NativeArray.Dispose(handle) frees after the job", DisposeWaitsForTheJob),
         ("low-level scheduling modes", LowLevelSchedulingModes),
-        ("a one-part job wakes one idle worker", AOnePartJobWakesOneWorker),
+        ("parts that run together have different thread indexes", RunningPartsHaveTheirOwnIndex),
+        ("a null reference in a job reaches Complete", ANullReferenceReachesComplete),
     ];
 
     [ManagedTest("job-workers", Library = LibraryUse.Before, InFullRun = true, Order = 120)]
@@ -130,31 +131,48 @@ internal static unsafe class JobWorkerTests
 
     // Old World schedules many one-part jobs per update. Waking every idle worker for each one cost the scheduling thread
     // about 370 samples in the RomeTurn42 profile (gpujob 001548), in the wake call alone.
-    private static void AOnePartJobWakesOneWorker()
+    private struct ClaimIndexJob : IJobParallelFor
+    {
+        [NativeDisableUnsafePtrRestriction] public int* InUse;
+        [NativeDisableUnsafePtrRestriction] public int* Shared;
+
+        public void Execute(int index)
+        {
+            var mine = InUse + JobsUtility.ThreadIndex;
+            if (Interlocked.Increment(ref *mine) != 1) Interlocked.Increment(ref *Shared);
+            Thread.SpinWait(200);
+            Interlocked.Decrement(ref *mine);
+        }
+    }
+
+    private static void RunningPartsHaveTheirOwnIndex()
     {
         RequireWorkers();
-        if (JobsUtility.JobWorkerMaximumCount < 2)
-        {
-            Console.WriteLine("note: fewer than two job workers on this machine, wake targeting is not checked");
-            return;
-        }
-        var hits = new NativeArray<int>(JobsUtility.JobWorkerMaximumCount * 4, Allocator.TempJob);
-        new HitJob { Hits = hits }.Schedule(hits.Length, 1).Complete();
-        hits.Dispose();
-        var deadline = DateTime.UtcNow + Bound;
-        while (JobWorkers.Waiting != JobWorkers.Started)
-        {
-            if (DateTime.UtcNow > deadline) throw new TimeoutException($"workers idle within {Bound.TotalSeconds:0} s");
-            Thread.Sleep(1);
-        }
-        var idle = JobWorkers.Waiting;
-        var before = JobWorkers.Wakeups;
-        var counter = new NativeArray<int>(1, Allocator.TempJob);
-        new CountJob { Counter = counter }.Schedule().Complete();
-        var woken = JobWorkers.Wakeups - before;
-        Expect.Equal(1, counter[0], "the job ran");
-        counter.Dispose();
-        Expect.That(woken == 1, $"a one-part job woke {woken} of {idle} idle workers");
+        var inUse = new NativeArray<int>(JobsUtility.ThreadIndexCount, Allocator.TempJob);
+        var shared = new NativeArray<int>(1, Allocator.TempJob);
+        var job = new ClaimIndexJob { InUse = (int*)inUse.GetUnsafePtr(), Shared = (int*)shared.GetUnsafePtr() };
+        var first = job.Schedule(2000, 1);
+        var second = job.Schedule(2000, 1);
+        JobHandle.CompleteAll(ref first, ref second);
+        var clashes = shared[0];
+        inUse.Dispose();
+        shared.Dispose();
+        Expect.Equal(0, clashes, "parts that ran beside another part with the same thread index");
+    }
+
+    private struct NullReferenceJob : IJob
+    {
+        public void Execute() => ReadLength(null!);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static int ReadLength(string text) => text.Length;
+    }
+
+    private static void ANullReferenceReachesComplete()
+    {
+        RequireWorkers();
+        var handle = new NullReferenceJob().Schedule();
+        Expect.Throws<NullReferenceException>(handle.Complete, "a null reference on a pool thread");
     }
 
     private static void HandleReportsTheRealState()

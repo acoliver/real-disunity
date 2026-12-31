@@ -97,6 +97,10 @@ impl Lane {
         })
     }
 
+    pub(crate) fn cap(&self) -> usize {
+        self.cap
+    }
+
     pub(crate) fn submit<T: Send + 'static>(
         self: &Arc<Self>,
         job: Job<T>,

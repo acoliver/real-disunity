@@ -171,6 +171,11 @@ impl JobSystem {
     pub fn threads(&self) -> usize {
         self.inner.workers
     }
+    /// Number of background jobs that can run at once. A pool of several workers keeps one free
+    /// for frame work.
+    pub fn background_threads(&self) -> usize {
+        self.inner.cpu.cap()
+    }
     /// Creates a background submitter that permits at most `waiting` queued jobs.
     pub fn background_bounded(&self, waiting: usize) -> BackgroundHandle {
         BackgroundHandle {

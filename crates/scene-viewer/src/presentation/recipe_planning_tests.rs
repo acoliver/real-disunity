@@ -1,4 +1,6 @@
-use crate::{CaptureJitter, CaptureOutput, PresentationCapture, RetainedCaptureRecipe};
+use crate::{
+    CaptureJitter, CaptureOutput, PresentationCapture, RetainedCaptureRecipe, RetainedUpdate,
+};
 use worldrunner_render_gpu::configuration::{AllocationBudgetPolicy, ConfigurationError};
 
 #[test]
@@ -425,4 +427,54 @@ fn recipe_plan_accepts_available_single_sample_feature() {
     let recipe = ssr_recipe(1, u64::MAX);
     assert_eq!(host.request_capture_recipe(1, recipe.clone()), Ok(0));
     assert_eq!(planner_result(&options, &effects, &recipe), Ok(()));
+}
+
+fn check_fitted_output(output: CaptureOutput, available: bool) {
+    use crate::renderer::{retained_tests, sdsm_tests};
+    let fitted = sdsm_tests::fitted_scene();
+    let effects = fitted.effects().unwrap();
+    assert!(effects.ssao().is_none() && effects.ssr().is_none());
+    let options = crate::ViewerOptions {
+        shadows: Some(retained_tests::shadow_settings()),
+        frame_profile: crate::FrameProfile::Hdr {
+            samples: 1,
+            tone_map: crate::ToneMap::Reinhard,
+        },
+        ..crate::tests::options()
+    };
+    let mut host = crate::RetainedHost::new(retained_tests::source(), options.clone()).unwrap();
+    let recipe =
+        RetainedCaptureRecipe::new(1, 1, CaptureJitter::None, false, vec![output], u64::MAX)
+            .unwrap();
+    let unavailable = crate::CaptureRequestError::FeatureUnavailable { output };
+    assert_eq!(
+        host.request_capture_recipe(0, recipe.clone()),
+        Err(unavailable)
+    );
+    host.apply(RetainedUpdate::Settings(Box::new(effects.clone())))
+        .unwrap();
+    let planned = planner_result(&options, effects, &recipe);
+    let requested = host.request_capture_recipe(1, recipe);
+    if available {
+        assert_eq!((planned, requested), (Ok(()), Ok(0)));
+        assert_eq!(host.request_capture(1), Ok(1));
+    } else {
+        assert_eq!((planned, requested), (Err(unavailable), Err(unavailable)));
+        assert_eq!(host.request_capture(1), Ok(0));
+    }
+}
+
+#[test]
+fn fitted_prepass_exposes_depth_without_ssao_or_ssr() {
+    check_fitted_output(CaptureOutput::Depth, true);
+}
+
+#[test]
+fn fitted_prepass_exposes_normals_without_ssao_or_ssr() {
+    check_fitted_output(CaptureOutput::Normals, true);
+}
+
+#[test]
+fn fitted_prepass_keeps_neutral_occlusion_unavailable() {
+    check_fitted_output(CaptureOutput::AmbientOcclusion, false);
 }

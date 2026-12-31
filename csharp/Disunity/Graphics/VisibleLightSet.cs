@@ -17,7 +17,8 @@ internal sealed class VisibleLightSet
     private const int NearPlane = 4;
     private const int FarPlane = 5;
 
-    // Emptied after each collection, so they keep their capacity and hold no light.
+    // Emptied after each collection, so they keep their capacity and hold no light. A collection takes them out while it
+    // runs, so one nested inside it gets its own.
     [ThreadStatic] private static List<(Light Light, VisibleLight Data)>? _directional;
     [ThreadStatic] private static List<(Light Light, VisibleLight Data)>? _others;
 
@@ -60,8 +61,9 @@ internal sealed class VisibleLightSet
     public static VisibleLightSet Collect(in ScriptableCullingParameters parameters)
     {
         var planes = GeometryUtility.CalculateFrustumPlanes(parameters.cullingMatrix);
-        var directional = _directional ??= [];
-        var others = _others ??= [];
+        var directional = _directional ?? [];
+        var others = _others ?? [];
+        (_directional, _others) = (null, null);
         try
         {
             foreach (var light in DisunityHost.NativeComponentsOf<Light>())
@@ -82,6 +84,7 @@ internal sealed class VisibleLightSet
         {
             directional.Clear();
             others.Clear();
+            (_directional, _others) = (directional, others);
         }
     }
 

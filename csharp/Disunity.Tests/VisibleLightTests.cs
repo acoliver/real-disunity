@@ -30,6 +30,8 @@ internal static class VisibleLightTests
 #if DEBUG
         InFreshWorld(EachLightIsReadOnce);
         Console.WriteLine("PASS: collecting the visible lights reads each light's native record once");
+        InFreshWorld(NestedCollectionsKeepTheirOwnLights);
+        Console.WriteLine("PASS: a collection nested in another keeps its lights apart");
 #endif
         InFreshWorld(IndexMaps);
         Console.WriteLine("PASS: the light and reflection probe index maps are identity maps that SetLightIndexMap validates");
@@ -258,6 +260,26 @@ internal static class VisibleLightTests
         try { Expect.Equal(3, VisibleLightSet.Collect(parameters).Count, "the three enabled lights in the frustum"); }
         finally { Light.OnNativeRead = null; }
         Expect.Equal(5, reads, "one native read for each of the five lights");
+    }
+
+    private static void NestedCollectionsKeepTheirOwnLights()
+    {
+        var camera = NewCamera();
+        NewLight(LightType.Directional, Vector3.zero);
+        NewLight(LightType.Point, new Vector3(0f, 0f, 10f));
+        Expect.That(camera.TryGetCullingParameters(out var parameters), "the camera can be culled");
+        var reads = 0;
+        VisibleLightSet? nested = null;
+        Light.OnNativeRead = () =>
+        {
+            // The second read comes after the outer collection has added the directional light.
+            if (++reads == 2) nested = VisibleLightSet.Collect(parameters);
+        };
+        VisibleLightSet outer;
+        try { outer = VisibleLightSet.Collect(parameters); }
+        finally { Light.OnNativeRead = null; }
+        Expect.Equal(2, nested!.Count, "a nested collection finds only its own lights");
+        Expect.Equal(2, outer.Count, "the outer collection keeps the lights it had found");
     }
 #endif
 

@@ -2,6 +2,7 @@
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
     env,
+    ffi::OsString,
     fs::File,
     io::BufWriter,
     path::Path,
@@ -35,8 +36,9 @@ const SIZE: Viewport = Viewport {
 const FOV_MDEG: u32 = 38_000;
 const MAX_PLACEMENTS: usize = 100_000;
 
-fn main() -> Result<(), Error> {
-    let mut args = env::args_os().skip(1);
+fn parse_args(
+    mut args: impl Iterator<Item = OsString>,
+) -> Result<(OsString, OsString, Option<usize>), Error> {
     let input = args
         .next()
         .ok_or("usage: gltf-viewer <file.glb> <capture.png>")?;
@@ -46,6 +48,11 @@ fn main() -> Result<(), Error> {
     if args.next().is_some() {
         return Err("usage: gltf-viewer <file.glb> <capture.png>".into());
     }
+    Ok((input, output, None))
+}
+
+fn main() -> Result<(), Error> {
+    let (input, output, variant) = parse_args(env::args_os().skip(1))?;
     let asset = load_glb_path(
         input,
         GltfOptions {
@@ -53,7 +60,7 @@ fn main() -> Result<(), Error> {
             ..GltfOptions::default()
         },
     )?;
-    let (scene, view) = prepare(asset.into_parts())?;
+    let (scene, view) = prepare_variant(asset.into_parts(), variant)?;
     let context = pollster::block_on(GpuContext::request(&DeviceRequest::default()))?;
     eprintln!("Adapter: {:?}", context.adapter().get_info());
     let capture = capture_scene(&context, &scene, &view)?;
@@ -171,7 +178,15 @@ fn collect_placements(
     Ok(selected)
 }
 
-fn prepare(mut parts: GltfAssetParts) -> Result<(RenderScene, SceneView), Error> {
+#[cfg(test)]
+fn prepare(parts: GltfAssetParts) -> Result<(RenderScene, SceneView), Error> {
+    prepare_variant(parts, None)
+}
+
+fn prepare_variant(
+    mut parts: GltfAssetParts,
+    _variant: Option<usize>,
+) -> Result<(RenderScene, SceneView), Error> {
     let instances = scene_placements(&parts)?;
     let count = placement_count(
         instances
@@ -367,6 +382,10 @@ mod instancing;
 #[cfg(test)]
 #[path = "gltf-viewer/sharing.rs"]
 mod sharing;
+
+#[cfg(test)]
+#[path = "gltf-viewer/variants.rs"]
+mod variants;
 
 #[cfg(test)]
 mod tests {

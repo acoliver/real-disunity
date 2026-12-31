@@ -83,13 +83,16 @@ fn add_scenes(doc: &mut Value) {
     doc["scenes"] = json!([{"nodes":[0]},{"nodes":[1,2,3]}]);
 }
 
-fn parts(edit: impl FnOnce(&mut Value)) -> GltfAssetParts {
+pub(super) fn parts(edit: impl FnOnce(&mut Value)) -> GltfAssetParts {
     load_glb(&fixture(edit), engine_options())
         .unwrap()
         .into_parts()
 }
 
-fn texels(table: &[SceneTexture], handle: TextureHandle) -> (&Arc<[u8]>, TextureColorSpace) {
+pub(super) fn texels(
+    table: &[SceneTexture],
+    handle: TextureHandle,
+) -> (&Arc<[u8]>, TextureColorSpace) {
     let SceneTexture::Texels {
         bytes, color_space, ..
     } = &table[handle.raw() as usize]

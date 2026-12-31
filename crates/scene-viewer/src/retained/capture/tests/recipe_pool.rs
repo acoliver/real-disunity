@@ -237,10 +237,17 @@ fn returned_image_remains_charged_until_main_applies_and_delivers_it() {
     assert_eq!(host.render.captures.reservations[&b], 1032);
 }
 
-type CaptureDelivery = (u64, u64, Option<RgbaImage>, Option<RgbaImage>, bool);
+#[derive(Debug, PartialEq)]
+struct RecordedDelivery {
+    id: u64,
+    generation: u64,
+    image: Option<RgbaImage>,
+    record: Option<RgbaImage>,
+    record_taken_twice: bool,
+}
 
 struct FailingFirstDriver {
-    delivered: std::rc::Rc<std::cell::RefCell<Vec<CaptureDelivery>>>,
+    delivered: std::rc::Rc<std::cell::RefCell<Vec<RecordedDelivery>>>,
     shutdown: std::rc::Rc<std::cell::RefCell<Vec<u64>>>,
     fail_first: bool,
 }
@@ -282,13 +289,13 @@ impl crate::RetainedDriver for FailingFirstDriver {
             .map(|record| *record);
         let record_taken_twice = host.take_capture_record(*id).is_some();
         if let Ok(mut delivered) = self.delivered.try_borrow_mut() {
-            delivered.push((
-                *id,
-                *generation,
-                products.srgb8.clone(),
+            delivered.push(RecordedDelivery {
+                id: *id,
+                generation: *generation,
+                image: products.srgb8.clone(),
                 record,
                 record_taken_twice,
-            ));
+            });
         }
         if self.fail_first {
             self.fail_first = false;
@@ -298,8 +305,14 @@ impl crate::RetainedDriver for FailingFirstDriver {
     }
 }
 
-fn recorded_delivery(id: u64, image: &RgbaImage) -> CaptureDelivery {
-    (id, 0, Some(image.clone()), Some(image.clone()), false)
+fn recorded_delivery(id: u64, image: &RgbaImage) -> RecordedDelivery {
+    RecordedDelivery {
+        id,
+        generation: 0,
+        image: Some(image.clone()),
+        record: Some(image.clone()),
+        record_taken_twice: false,
+    }
 }
 
 fn request_one_recipe(host: &mut RetainedHost) -> u64 {

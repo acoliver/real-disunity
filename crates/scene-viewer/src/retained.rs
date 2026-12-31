@@ -832,7 +832,7 @@ impl RetainedHost {
     /// Repeated focus loss never repeats a release.
     pub fn input(&mut self, input: RetainedInput) -> Vec<RetainedInput> {
         if let RetainedInput::Resized(size) = &input {
-            if self.input_state.surface_extent == Some(*size) {
+            if self.input_state.surface_extent == Some(*size) && self.size == *size {
                 return Vec::new();
             }
             self.input_state.surface_extent = Some(*size);

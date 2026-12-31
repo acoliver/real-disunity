@@ -478,3 +478,114 @@ fn fitted_prepass_exposes_normals_without_ssao_or_ssr() {
 fn fitted_prepass_keeps_neutral_occlusion_unavailable() {
     check_fitted_output(CaptureOutput::AmbientOcclusion, false);
 }
+
+fn reflection_capture_inventory(
+    stock: worldrunner_render_scene::compositor::StockReplacement,
+    effects: &worldrunner_render_plan::SceneEffects,
+    expected: &[(CaptureOutput, bool)],
+) {
+    let options = crate::ViewerOptions {
+        game: super::game_tests::replacing(stock),
+        shadows: Some(crate::renderer::retained_tests::shadow_settings()),
+        ..crate::tests::options()
+    };
+    let mut host = crate::RetainedHost::new(crate::tests::scene(true), options.clone()).unwrap();
+    host.apply(RetainedUpdate::Settings(Box::new(effects.clone())))
+        .unwrap();
+    let mut next = 0;
+    for &(output, available) in expected {
+        let recipe =
+            RetainedCaptureRecipe::new(1, 1, CaptureJitter::None, false, vec![output], u64::MAX)
+                .unwrap();
+        let planned = planner_result(&options, effects, &recipe);
+        let requested = host.request_capture_recipe(1, recipe);
+        if available {
+            assert_eq!((planned, requested), (Ok(()), Ok(next)), "{output:?}");
+            next += 1;
+        } else {
+            let error = crate::CaptureRequestError::FeatureUnavailable { output };
+            assert_eq!((planned, requested), (Err(error), Err(error)), "{output:?}");
+        }
+    }
+    assert_eq!(host.request_capture(1), Ok(next));
+}
+
+fn water_reflections() -> worldrunner_render_plan::SceneEffects {
+    crate::tests::scene(true)
+        .effects()
+        .unwrap()
+        .clone()
+        .with_ssr(worldrunner_render_plan::SceneSsr {
+            enabled: true,
+            hit_facing: worldrunner_render_plan::SceneSsrHitFacing::AnyForWaterReceivers,
+            ..Default::default()
+        })
+        .unwrap()
+}
+
+#[test]
+fn replacing_reflections_removes_stock_products_and_their_sole_prepass() {
+    use CaptureOutput::{
+        AmbientOcclusion, Depth, Normals, Specular, SsrConfidence, SsrConfidenceWater,
+    };
+    reflection_capture_inventory(
+        worldrunner_render_scene::compositor::StockReplacement::REFLECTIONS,
+        &water_reflections(),
+        &[
+            (SsrConfidence, false),
+            (Specular, false),
+            (SsrConfidenceWater, false),
+            (Depth, false),
+            (Normals, false),
+            (AmbientOcclusion, false),
+        ],
+    );
+}
+
+#[test]
+fn replacing_water_removes_only_the_water_confidence_bank() {
+    reflection_capture_inventory(
+        worldrunner_render_scene::compositor::StockReplacement::WATER,
+        &water_reflections(),
+        &[
+            (CaptureOutput::SsrConfidence, true),
+            (CaptureOutput::Specular, true),
+            (CaptureOutput::SsrConfidenceWater, false),
+        ],
+    );
+}
+
+#[test]
+fn independent_prepasses_survive_reflection_replacement() {
+    use worldrunner_render_scene::compositor::StockReplacement;
+    let fitted = crate::renderer::sdsm_tests::fitted_scene();
+    reflection_capture_inventory(
+        StockReplacement::REFLECTIONS,
+        fitted.effects().unwrap(),
+        &[
+            (CaptureOutput::Depth, true),
+            (CaptureOutput::Normals, true),
+            (CaptureOutput::AmbientOcclusion, false),
+        ],
+    );
+    let mut parts = crate::tests::effects_parts(true);
+    parts.ssao = Some(super::capture_pool_tests::gather());
+    let effects = worldrunner_render_plan::SceneEffects::new(parts).unwrap();
+    reflection_capture_inventory(
+        StockReplacement::REFLECTIONS,
+        &effects,
+        &[(CaptureOutput::AmbientOcclusion, true)],
+    );
+}
+
+#[test]
+fn intact_reflections_supply_both_stock_confidence_banks() {
+    reflection_capture_inventory(
+        worldrunner_render_scene::compositor::StockReplacement::NONE,
+        &water_reflections(),
+        &[
+            (CaptureOutput::SsrConfidence, true),
+            (CaptureOutput::SsrConfidenceWater, true),
+        ],
+    );
+}

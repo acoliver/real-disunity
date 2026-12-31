@@ -28,6 +28,27 @@ internal static class BehaviourTypeTests
         finally { DisunityHost.UnloadWorld(); }
     }
 
+    /// <summary>Checks a behaviour on its own active object: it is active only while enabled on an active object, and
+    /// its object can gain and lose a child, which asks every script on the parent whether it is active.</summary>
+    internal static void ActiveState(Behaviour behaviour)
+    {
+        var name = behaviour.GetType().Name;
+        var owner = behaviour.gameObject;
+        Expect.That(behaviour.enabled && behaviour.isActiveAndEnabled, $"{name} starts active and enabled");
+        behaviour.enabled = false;
+        Expect.That(!behaviour.isActiveAndEnabled, $"a disabled {name} is not active and enabled");
+        behaviour.enabled = true;
+        owner.SetActive(false);
+        Expect.That(behaviour.enabled && !behaviour.isActiveAndEnabled, $"{name} on an inactive object stays enabled but is not active");
+        owner.SetActive(true);
+        Expect.That(behaviour.isActiveAndEnabled, $"{name} is active again with its object");
+        var child = DisunityHost.CreateGameObject();
+        child.transform.SetParent(owner.transform, false);
+        Expect.That(child.transform.parent == owner.transform, $"an object with {name} takes a child");
+        child.transform.SetParent(null, false);
+        Expect.That(child.transform.parent is null, $"an object with {name} gives a child up");
+    }
+
     private static void Toggles(Behaviour behaviour)
     {
         var name = behaviour.GetType().Name;

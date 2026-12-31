@@ -5,14 +5,18 @@
 //! orthonormal fallback direction and still uses the computed `dP/dV` to
 //! determine handedness.
 
+mod buffers;
+mod cameras;
 mod container;
 mod extensions;
 mod geometry;
 mod image_headers;
 mod images;
+mod instancing;
 mod jpeg_header;
 mod json_memory;
 mod json_scan;
+mod lights;
 mod limits;
 mod material_factors;
 mod materials;
@@ -21,6 +25,7 @@ mod nodes;
 mod png_inflate;
 mod png_stream;
 mod shapes;
+mod sparse;
 mod stock;
 mod stock_frames;
 mod stock_losses;
@@ -29,6 +34,7 @@ mod tangents;
 mod tests;
 mod undecoded;
 mod validation;
+mod variants;
 
 use std::collections::BTreeMap;
 
@@ -37,10 +43,12 @@ use thiserror::Error;
 
 use crate::{SceneMesh, SceneTexture, SceneValidationError, TextureHandle};
 
+pub use cameras::{GltfCamera, GltfProjection};
 pub use container::load_glb_path;
 pub use extensions::{
     GltfClearcoat, GltfMaterialExtensions, GltfSheen, GltfSpecular, GltfTransmission,
 };
+pub use lights::{GltfLight, GltfLightKind};
 pub use limits::{
     DEFAULT_MAX_INDICES, DEFAULT_MAX_INPUT_BYTES, DEFAULT_MAX_TEXTURE_BYTES, DEFAULT_MAX_VERTICES,
     GltfLimits, MAX_JSON_BYTES, MAX_JSON_DEPTH, MAX_JSON_ITEMS,
@@ -167,8 +175,11 @@ pub struct GltfAsset {
     json_item_count: usize,
     space: GltfSpace,
     required_extensions: Vec<String>,
+    variants: Vec<String>,
     white_texture: Option<TextureHandle>,
     nodes: Vec<GltfNode>,
+    cameras: Vec<GltfCamera>,
+    lights: Vec<GltfLight>,
     worlds: Vec<Mat4>,
     scenes: Vec<GltfScene>,
     default_scene: Option<usize>,
@@ -186,11 +197,14 @@ pub struct GltfAsset {
 pub struct GltfAssetParts {
     pub space: GltfSpace,
     nodes: Vec<GltfNode>,
+    cameras: Vec<GltfCamera>,
+    lights: Vec<GltfLight>,
     worlds: Vec<Mat4>,
     scenes: Vec<GltfScene>,
     default_scene: Option<usize>,
     traversal: SceneTraversal,
     required_extensions: Vec<String>,
+    variants: Vec<String>,
     pub meshes: Vec<GltfMesh>,
     pub materials: Vec<GltfMaterial>,
     pub default_material: Option<GltfMaterial>,
@@ -207,6 +221,10 @@ pub struct GltfNode {
     pub parent: Option<usize>,
     pub local_transform: Mat4,
     pub mesh: Option<usize>,
+    /// Index into the camera table. The node supplies the pose.
+    pub camera: Option<usize>,
+    /// Index into the punctual light table. The node supplies the pose.
+    pub light: Option<usize>,
 }
 
 /// A glTF scene's authored root nodes, in file order.
@@ -235,6 +253,7 @@ pub struct GltfPrimitive {
     extra_uvs: BTreeMap<u32, Box<[[f32; 2]]>>,
     colors: Option<Box<[[f32; 4]]>>,
     pub material: Option<usize>,
+    variant_mappings: Vec<(usize, usize)>,
     /// Minimum and maximum positions in the selected coordinate space.
     pub bounds: ([f32; 3], [f32; 3]),
     authored_tangents: bool,
@@ -262,6 +281,8 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     // Capture authored precision before rewriting cutoff boundaries and parsing factors as f32.
     let precision = material_factors::capture_precision(&json);
     metadata::preflight(&json)?;
+    let lights = lights::load(&json, options.space, options.limits)?;
+    let variants = variants::names(&json, options.limits.max_variants)?;
     metadata::strip_custom_attributes(&mut json);
     material_factors::preserve_cutoff_boundaries(&mut json);
     metadata::strip_extras(&mut json);
@@ -269,14 +290,42 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
         serde_json::from_value::<gltf::json::Root>(json).map_err(gltf::Error::Deserialize)?;
     extensions::validate_required(&root.extensions_required)?;
     let document = validate_document(root, options.limits)?;
-    validate_buffers(&document, blob)?;
-    let node_tables = nodes::load(&document, options.space, options.limits)?;
+    buffers::validate(&document, blob, options.limits.max_sparse_entries)?;
+    load_asset(
+        document,
+        blob,
+        options,
+        &precision,
+        Metadata {
+            json_item_count,
+            variants,
+            lights,
+        },
+    )
+}
+
+struct Metadata {
+    json_item_count: usize,
+    variants: Vec<String>,
+    lights: Vec<GltfLight>,
+}
+
+fn load_asset(
+    document: gltf::Document,
+    blob: &[u8],
+    options: GltfOptions,
+    precision: &[material_factors::StockPrecision<Option<f64>>],
+    metadata: Metadata,
+) -> Result<GltfAsset, GltfError> {
+    let Metadata {
+        json_item_count,
+        variants,
+        lights,
+    } = metadata;
+    let cameras = cameras::load(&document, options.space, options.limits)?;
+    let node_tables = nodes::load(&document, options.space, options.limits, lights.len())?;
     let scenes = nodes::scenes(&document, &node_tables.nodes, options.limits)?;
-    let default_scene = document
-        .as_json()
-        .scene
-        .as_ref()
-        .map(gltf::json::Index::value);
+    let instance_worlds = instancing::load(&document, blob, &node_tables.worlds, options)?;
     let mut textures = images::Textures::new(&document, blob, options);
     let materials = limits::Budget::new("materials", options.limits.max_materials).try_collect(
         document.materials().len(),
@@ -284,27 +333,15 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
             materials::load(&document, &material, precision.get(index), &mut textures)
         }),
     )?;
-    let default_material = document
-        .meshes()
-        .flat_map(|mesh| mesh.primitives())
-        .map(|primitive| primitive.material())
-        .find(|material| material.index().is_none())
+    let default_material = implicit_material(&document)
         .map(|material| materials::load(&document, &material, None, &mut textures))
         .transpose()?;
-    let mut budget = limits::GeometryBudget::new(options.limits);
-    let meshes = limits::Budget::new("meshes", options.limits.max_meshes).try_collect(
-        document.meshes().len(),
-        document.meshes().map(|mesh| {
-            geometry::load(
-                &mesh,
-                blob,
-                &mut budget,
-                &materials,
-                default_material.as_ref(),
-                options,
-            )
-        }),
-    )?;
+    let table = geometry::MaterialTable {
+        materials: &materials,
+        fallback: default_material.as_ref(),
+        variant_count: variants.len(),
+    };
+    let meshes = geometry::load_meshes(&document, blob, &table, options)?;
     textures.finish_unused()?;
     let white_texture = materials
         .iter()
@@ -313,14 +350,23 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
         .then(|| textures.white())
         .transpose()?;
     let (textures, undecoded_textures) = textures.into_tables();
+    let default_scene = document
+        .as_json()
+        .scene
+        .as_ref()
+        .map(gltf::json::Index::value);
     Ok(GltfAsset {
         json_item_count,
         space: options.space,
         required_extensions: document.into_json().extensions_required,
+        variants,
         white_texture,
         nodes: node_tables.nodes,
+        cameras,
+        lights,
         worlds: node_tables.worlds,
         traversal: SceneTraversal {
+            instance_worlds,
             order: node_tables.order,
             root_ranges: node_tables.root_ranges,
         },
@@ -332,6 +378,14 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
         textures,
         undecoded_textures,
     })
+}
+
+fn implicit_material(document: &gltf::Document) -> Option<gltf::Material<'_>> {
+    document
+        .meshes()
+        .flat_map(|mesh| mesh.primitives())
+        .map(|primitive| primitive.material())
+        .find(|material| material.index().is_none())
 }
 
 fn validate_document(
@@ -352,83 +406,8 @@ fn validate_document(
     if !root.animations.is_empty() {
         return Err(GltfError::unsupported("animations"));
     }
-    if root
-        .accessors
-        .iter()
-        .any(|accessor| accessor.sparse.is_some())
-    {
-        return Err(GltfError::unsupported("sparse accessors"));
-    }
     validation::validate(&root, limits)?;
     Ok(gltf::Document::from_json_without_validation(root))
-}
-
-fn validate_buffers(document: &gltf::Document, blob: &[u8]) -> Result<(), GltfError> {
-    for buffer in document.buffers() {
-        if let gltf::buffer::Source::Uri(_) = buffer.source() {
-            return Err(GltfError::unsupported("URI buffers"));
-        }
-        if buffer.length() > blob.len() || blob.len() - buffer.length() > 3 {
-            return Err(GltfError::invalid(
-                "BIN chunk does not match its buffer declaration",
-            ));
-        }
-    }
-    for view in document.views() {
-        if view
-            .offset()
-            .checked_add(view.length())
-            .is_none_or(|end| end > view.buffer().length())
-        {
-            return Err(GltfError::invalid("buffer view exceeds its buffer"));
-        }
-    }
-    for accessor in document.accessors() {
-        validate_accessor(&accessor)?;
-    }
-    Ok(())
-}
-
-fn validate_accessor(accessor: &gltf::Accessor<'_>) -> Result<(), GltfError> {
-    use gltf::accessor::Dimensions;
-    let view = accessor
-        .view()
-        .ok_or(GltfError::unsupported("accessor without a buffer view"))?;
-    let component = accessor.data_type().size();
-    let matrix_order: usize = match accessor.dimensions() {
-        Dimensions::Mat2 => 2,
-        Dimensions::Mat3 => 3,
-        Dimensions::Mat4 => 4,
-        _ => 0,
-    };
-    let element_size = if matrix_order == 0 {
-        accessor.size()
-    } else {
-        matrix_order * (matrix_order * component).next_multiple_of(4)
-    };
-    let absolute_offset = view.offset().checked_add(accessor.offset());
-    let alignment = if matrix_order == 0 { component } else { 4 };
-    if !accessor.offset().is_multiple_of(component)
-        || absolute_offset.is_none_or(|offset| !offset.is_multiple_of(alignment))
-    {
-        return Err(GltfError::invalid("invalid accessor alignment"));
-    }
-    let stride = view.stride().unwrap_or(element_size);
-    if stride < element_size || !stride.is_multiple_of(alignment) {
-        return Err(GltfError::invalid("invalid accessor stride"));
-    }
-    let end = accessor
-        .count()
-        .checked_sub(1)
-        .and_then(|n| n.checked_mul(stride))
-        .and_then(|n| n.checked_add(accessor.offset()))
-        .and_then(|n| n.checked_add(element_size));
-    if end.is_none_or(|end| end > view.length()) {
-        return Err(GltfError::invalid(
-            "accessor exceeds its buffer view or is empty",
-        ));
-    }
-    Ok(())
 }
 
 fn select_uv<'a, T: AsRef<[[f32; 2]]>>(
@@ -446,6 +425,21 @@ fn select_uv<'a, T: AsRef<[[f32; 2]]>>(
 }
 
 impl GltfPrimitive {
+    /// Sparse `(variant, material)` indices sorted by variant.
+    pub fn variant_mappings(&self) -> &[(usize, usize)] {
+        &self.variant_mappings
+    }
+
+    /// Resolve a selection without changing the primitive. An absent or unmapped
+    /// index keeps the base material, including `None` for the implicit default.
+    pub fn material_for_variant(&self, variant: Option<usize>) -> Option<usize> {
+        let mappings = self.variant_mappings();
+        variant
+            .and_then(|v| mappings.binary_search_by_key(&v, |pair| pair.0).ok())
+            .map(|i| mappings[i].1)
+            .or(self.material)
+    }
+
     /// Scene mesh with whole-millimetre positions in the selected axis basis.
     pub const fn mesh(&self) -> &SceneMesh {
         &self.mesh
@@ -522,11 +516,14 @@ impl GltfAsset {
         GltfAssetParts {
             space: self.space,
             nodes: self.nodes,
+            cameras: self.cameras,
+            lights: self.lights,
             worlds: self.worlds,
             scenes: self.scenes,
             default_scene: self.default_scene,
             traversal: self.traversal,
             required_extensions: self.required_extensions,
+            variants: self.variants,
             meshes: self.meshes,
             materials: self.materials,
             default_material: self.default_material,
@@ -541,8 +538,23 @@ impl GltfAsset {
         &self.required_extensions
     }
 
+    /// Authored material variant names in file order. Select by index, not name.
+    pub fn variants(&self) -> &[String] {
+        &self.variants
+    }
+
     pub fn nodes(&self) -> &[GltfNode] {
         &self.nodes
+    }
+
+    /// All camera definitions in file order, including unreferenced ones.
+    pub fn cameras(&self) -> &[GltfCamera] {
+        &self.cameras
+    }
+
+    /// Punctual lights in file order, including unreferenced definitions.
+    pub fn lights(&self) -> &[GltfLight] {
+        &self.lights
     }
 
     pub fn meshes(&self) -> &[GltfMesh] {
@@ -610,7 +622,8 @@ impl GltfAsset {
         Some(self.instances_at(self.scene_nodes(scene)?))
     }
 
-    /// Mesh instances from all nodes, including nodes outside every scene.
+    /// Primitives from all nodes in file order, including nodes outside every scene.
+    /// Each mesh placement yields its primitives in mesh order before the next placement.
     pub fn instances(&self) -> impl Iterator<Item = (Mat4, &GltfPrimitive, &GltfMaterial)> {
         self.instances_at(0..self.nodes.len())
     }
@@ -619,39 +632,46 @@ impl GltfAsset {
         &self,
         nodes: impl Iterator<Item = usize>,
     ) -> impl Iterator<Item = (Mat4, &GltfPrimitive, &GltfMaterial)> {
-        nodes.flat_map(move |index| {
-            let node = self.nodes.get(index).expect("validated node table");
-            let world = self
-                .worlds
-                .get(index)
-                .copied()
-                .expect("validated world table");
-            node.mesh.into_iter().flat_map(move |index| {
-                self.meshes
-                    .get(index)
-                    .expect("validated mesh reference")
-                    .primitives
-                    .iter()
-                    .map(move |primitive| {
-                        (
-                            world,
-                            primitive,
-                            self.material(primitive.material)
-                                .expect("validated material reference"),
-                        )
-                    })
+        self.traversal
+            .placements(&self.nodes, &self.worlds, nodes)
+            .flat_map(move |(mesh, world)| {
+                self.meshes[mesh].primitives.iter().map(move |primitive| {
+                    let material = self
+                        .material(primitive.material)
+                        .expect("validated material reference");
+                    (world, primitive, material)
+                })
             })
-        })
     }
 }
 
 #[derive(Clone, Debug)]
 struct SceneTraversal {
+    // Only mesh placements expand. Children always inherit the original node world.
+    instance_worlds: Vec<Vec<Mat4>>,
     order: Vec<usize>,
     root_ranges: Vec<std::ops::Range<usize>>,
 }
 
 impl SceneTraversal {
+    fn placements<'a>(
+        &'a self,
+        nodes: &'a [GltfNode],
+        worlds: &'a [Mat4],
+        indices: impl Iterator<Item = usize>,
+    ) -> impl Iterator<Item = (usize, Mat4)> {
+        indices
+            .filter_map(move |index| {
+                let mesh = nodes[index].mesh?;
+                let transforms = match self.instance_worlds[index].as_slice() {
+                    [] => std::slice::from_ref(&worlds[index]),
+                    instances => instances,
+                };
+                Some((mesh, transforms))
+            })
+            .flat_map(|(mesh, transforms)| transforms.iter().map(move |&world| (mesh, world)))
+    }
+
     fn nodes<'a>(&'a self, scene: &'a GltfScene) -> impl Iterator<Item = usize> + 'a {
         scene.roots.iter().flat_map(|&root| {
             let range = &self.root_ranges[root];
@@ -666,9 +686,24 @@ impl GltfAssetParts {
         &self.required_extensions
     }
 
+    /// Authored material variant names in file order. Select by index, not name.
+    pub fn variants(&self) -> &[String] {
+        &self.variants
+    }
+
     /// The node table in file order.
     pub fn nodes(&self) -> &[GltfNode] {
         &self.nodes
+    }
+
+    /// All camera definitions in file order, including unreferenced ones.
+    pub fn cameras(&self) -> &[GltfCamera] {
+        &self.cameras
+    }
+
+    /// Punctual lights in file order, including unreferenced definitions.
+    pub fn lights(&self) -> &[GltfLight] {
+        &self.lights
     }
 
     /// World transforms indexed by node.
@@ -684,6 +719,24 @@ impl GltfAssetParts {
     /// The authored default scene index, or `None` when it was omitted.
     pub fn default_scene(&self) -> Option<usize> {
         self.default_scene
+    }
+
+    /// Mesh index and placement world for every mesh-bearing node in file order.
+    /// An instanced node yields one placement per accessor element, sharing the mesh.
+    pub fn mesh_placements(&self) -> impl Iterator<Item = (usize, Mat4)> + '_ {
+        self.traversal
+            .placements(&self.nodes, &self.worlds, 0..self.nodes.len())
+    }
+
+    /// Like [`Self::mesh_placements`] in scene traversal order, or `None` for an unknown scene.
+    pub fn scene_mesh_placements(
+        &self,
+        scene: usize,
+    ) -> Option<impl Iterator<Item = (usize, Mat4)> + '_> {
+        Some(
+            self.traversal
+                .placements(&self.nodes, &self.worlds, self.scene_nodes(scene)?),
+        )
     }
 
     /// Node indices in the authored scene's root and depth-first child order, including nodes without a mesh.

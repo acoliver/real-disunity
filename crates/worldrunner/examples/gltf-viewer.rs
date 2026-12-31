@@ -143,22 +143,32 @@ impl Placement {
 }
 
 fn scene_placements(parts: &GltfAssetParts) -> Result<Vec<(usize, Mat4)>, Error> {
-    let mesh_at = |index: usize| {
-        parts.nodes()[index]
-            .mesh
-            .map(|mesh| (mesh, parts.worlds()[index]))
-    };
     let scene = parts
         .default_scene()
         .or_else(|| (!parts.scenes().is_empty()).then_some(0));
-    Ok(match scene {
-        Some(scene) => parts
-            .scene_nodes(scene)
-            .ok_or("the GLB's default scene does not exist")?
-            .filter_map(mesh_at)
-            .collect(),
-        None => (0..parts.nodes().len()).filter_map(mesh_at).collect(),
-    })
+    match scene {
+        Some(scene) => collect_placements(
+            parts
+                .scene_mesh_placements(scene)
+                .ok_or("the GLB's default scene does not exist")?,
+        ),
+        None => collect_placements(parts.mesh_placements()),
+    }
+}
+
+fn collect_placements(
+    placements: impl Iterator<Item = (usize, Mat4)>,
+) -> Result<Vec<(usize, Mat4)>, Error> {
+    // Each mesh has at least one primitive. Bound staging even before counting shared primitives.
+    let mut selected = Vec::new();
+    for placement in placements {
+        if selected.len() == MAX_PLACEMENTS {
+            return Err(placement_limit(MAX_PLACEMENTS));
+        }
+        selected.try_reserve(1)?;
+        selected.push(placement);
+    }
+    Ok(selected)
 }
 
 fn prepare(mut parts: GltfAssetParts) -> Result<(RenderScene, SceneView), Error> {
@@ -172,7 +182,8 @@ fn prepare(mut parts: GltfAssetParts) -> Result<(RenderScene, SceneView), Error>
     let view = frame_asset(&parts, &instances)?;
     let mut placement = Placement::default();
     let handles = placement.convert_meshes(&mut parts, &instances)?;
-    let mut objects = Vec::with_capacity(count);
+    let mut objects = Vec::new();
+    objects.try_reserve_exact(count)?;
     for (index, world) in instances {
         let transform = SceneTransform::from_matrix(world, 1.0)?;
         objects.extend(
@@ -195,10 +206,12 @@ fn placement_count(counts: impl IntoIterator<Item = usize>, limit: usize) -> Res
         total
             .checked_add(count)
             .filter(|&n| n <= limit)
-            .ok_or_else(|| {
-                format!("GLB exceeds viewer limit of {limit} primitive placements").into()
-            })
+            .ok_or_else(|| placement_limit(limit))
     })
+}
+
+fn placement_limit(limit: usize) -> Error {
+    format!("GLB exceeds viewer limit of {limit} primitive placements").into()
 }
 
 fn frame_asset(parts: &GltfAssetParts, placements: &[(usize, Mat4)]) -> Result<SceneView, Error> {
@@ -309,6 +322,10 @@ fn write_png(path: &Path, image: &RgbaImage) -> Result<(), Error> {
 #[cfg(test)]
 #[path = "gltf-viewer/emission.rs"]
 mod emission;
+
+#[cfg(test)]
+#[path = "gltf-viewer/instancing.rs"]
+mod instancing;
 
 #[cfg(test)]
 mod tests {

@@ -20,8 +20,7 @@ fn validate_entry(name: &str, index: usize, item: &Value) -> Result<(), GltfErro
             within_u32(item, "byteOffset", "accessor", index)?;
             within_u32(item, "count", "accessor", index)?;
             if let Some(sparse) = child(item, "sparse")? {
-                child(sparse, "indices")?;
-                child(sparse, "values")?;
+                sparse_fields(item, sparse, index)?;
             }
         }
         "buffers" => within_u32(item, "byteLength", "buffer", index)?,
@@ -51,6 +50,24 @@ fn validate_entry(name: &str, index: usize, item: &Value) -> Result<(), GltfErro
             }
         }
         _ => {}
+    }
+    Ok(())
+}
+
+fn sparse_fields(accessor: &Value, sparse: &Value, index: usize) -> Result<(), GltfError> {
+    if accessor["bufferView"].is_null() && !accessor["byteOffset"].is_null() {
+        return Err(GltfError::invalid(
+            "sparse accessor offset requires a base view",
+        ));
+    }
+    within_u32(sparse, "count", "sparse accessor", index)?;
+    if let Some(indices) = child(sparse, "indices")? {
+        within_u32(indices, "byteOffset", "sparse indices", index)?;
+        numeric(indices, "componentType", &[5121, 5123, 5125])
+            .map_err(|_| GltfError::invalid("invalid sparse index component type"))?;
+    }
+    if let Some(values) = child(sparse, "values")? {
+        within_u32(values, "byteOffset", "sparse values", index)?;
     }
     Ok(())
 }

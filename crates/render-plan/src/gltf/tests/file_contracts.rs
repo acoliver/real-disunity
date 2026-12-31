@@ -28,12 +28,6 @@ fn custom_vertex_attribute_is_ignored_after_checking_its_accessor() {
 #[test]
 fn unsupported_content_returns_typed_errors() {
     let cases = [
-        (
-            "/accessors/0",
-            "sparse",
-            json!({"count":1,"indices":{"bufferView":0,"componentType":5121},"values":{"bufferView":0}}),
-            "sparse",
-        ),
         ("", "skins", json!([{"joints":[0]}]), "skins"),
         (
             "",
@@ -338,6 +332,33 @@ fn unsupported_document_content_takes_precedence_over_damaged_png() {
         let bytes = edit_glb(&source, |doc, _| doc[field] = value.clone());
         assert_unsupported(load_glb(&bytes, GltfOptions::default()), feature);
     }
+}
+
+#[test]
+fn sparse_replacement_can_share_the_base_view() {
+    let bytes = edit_glb(&triangle_glb(), |doc, bin| {
+        // The first byte selects vertex zero. Its replacement follows the base positions.
+        bin.extend([2_f32, 0., 0.].into_iter().flat_map(f32::to_le_bytes));
+        doc["buffers"][0]["byteLength"] = json!(bin.len());
+        doc["bufferViews"][0]["byteLength"] = json!(bin.len());
+        doc["accessors"][0]["sparse"] = json!({
+            "count": 1,
+            "indices": {"bufferView": 0, "componentType": 5121},
+            "values": {"bufferView": 0, "byteOffset": 36}
+        });
+        doc["accessors"][0]["max"] = json!([2, 1, 0]);
+    });
+    let asset = load_glb(&bytes, GltfOptions::default()).unwrap();
+    let primitive = &asset.meshes()[0].primitives[0];
+    assert_eq!(
+        primitive.mesh().lods()[0].vertices()[0].position_millimeters,
+        [2000, 0, 0]
+    );
+}
+
+#[test]
+fn sparse_structure_is_checked_before_damaged_png() {
+    let source = textured_quad("image/png", b"damaged PNG");
     let sparse = edit_glb(&source, |doc, _| {
         doc["accessors"][0]["sparse"] = json!({
             "count": 1,
@@ -345,9 +366,18 @@ fn unsupported_document_content_takes_precedence_over_damaged_png() {
             "values": {"bufferView": 0}
         });
     });
-    assert_unsupported(
+    assert!(matches!(
         load_glb(&sparse, GltfOptions::default()),
-        "sparse accessors",
+        Err(GltfError::Image { index: 0, .. })
+    ));
+    let invalid = edit_glb(&sparse, |doc, _| {
+        doc["accessors"][0]["sparse"]["count"] = json!(2);
+    });
+    // The first two u16 entries are both zero, so the indices repeat.
+    let err = load_glb(&invalid, GltfOptions::default()).unwrap_err();
+    assert!(
+        matches!(&err, GltfError::Invalid(reason) if reason.contains("sparse")),
+        "{err}"
     );
 }
 

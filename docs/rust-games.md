@@ -376,6 +376,7 @@ fn inspect(path: &std::path::Path) -> Result<(), worldrunner::gltf::GltfError> {
 - Draco, KTX2, meshopt, sparse accessors, skins, animations, morph targets, non-triangle modes, multiple buffers and URI resources return `GltfError::Unsupported`. Optional Draco, meshopt and Basis Universal remain unsupported even with fallbacks. Differential JPEG is also unsupported. Missing or malformed mesh, buffer, or image data returns a typed load error.
 
 Use the [headless viewer example](../crates/worldrunner/examples/gltf-viewer.rs) to see how to submit meshes and material handles to the stock renderer: `cargo run -p worldrunner --no-default-features --features gltf,scene --example gltf-viewer -- asset.glb capture.png`. The viewer frames and renders the default scene, the first scene if no default is declared, or all nodes if the asset has no scenes.
+For `EXT_mesh_gpu_instancing`, the viewer places each copy on the CPU and frames their combined bounds. It converts each shared mesh once. A mesh with three primitives placed twice counts as six of the viewer's 100,000 primitive placements. The loader separately limits instanced copies across all nodes with `GltfLimits::max_mesh_instances` (100,000 by default).
 
 ## Next steps
 

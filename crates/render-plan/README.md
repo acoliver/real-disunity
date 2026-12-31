@@ -312,10 +312,12 @@ rejects GPU dependencies anywhere in this crate's transitive closure.
 ## Native glTF
 
 The `gltf` feature loads self-contained glTF 2.0 binary (`.glb`) assets on the CPU.
+The loader expands indexed and non-indexed triangle strips and fans into triangle lists before generating normals and tangents. It preserves winding by swapping the first two corners of each odd-numbered strip triangle (counting from zero) and keeps the first vertex as the fan pivot. Points and lines remain unsupported.
 `load_glb` borrows the input during parsing; `load_glb_path` reads a bounded file.
-The returned asset owns its scene, node, mesh, material and decoded texture tables. `into_parts` transfers those tables, the authored default scene index and required extension list to the caller.
+The returned asset owns its scene, node, camera, light, mesh, material, variant and decoded texture tables. `into_parts` transfers those tables, the authored default scene index and required extension list to the caller.
 `GltfOptions::images` set to `GltfImages::Undecoded` skips decoding and mipmaps, for a caller that holds its own compressed copies. The asset then returns `undecoded_textures` in place of `textures`: each entry has the embedded PNG or JPEG bytes, the image index and the colour space of its use, and an image used both as colour and as data has two entries. `GltfUndecodedTexture::decode` produces what a default load would have. Only image headers are checked at load, `max_texture_bytes` limits the stored bytes instead of decoded ones, and images that no material uses are left out.
 `GltfLimits` sets independent ceilings for encoded input, JSON bytes, nesting depth and total JSON items, top-level records, total primitives, decoded RGBA8 mip chains, vertices and indices.
+`max_indices` counts explicit and generated indices across all primitives after expansion (12,000,000 by default). A strip or fan with `n` source indices (or `n` vertices when unindexed) contributes `3 * (n - 2)` indices.
 The JSON preflight counts each value, array entry and object member, including extras and extensions.
 It rejects reserved `serde_json` object keys after unescaping.
 The loader discards `extras` of every JSON type before the typed parse.
@@ -340,12 +342,19 @@ The panic hook still runs and the default hook prints the panic; that is how `ca
 Programs that depend on this crate with `gltf` enabled inherit the exact `gltf`, `png` and `jpeg-decoder` version pins. Source validation and scratch estimates depend on those implementations.
 Enabling `gltf` also enables `serde_json/float_roundtrip` for the whole build, so stock conversion receives the parsed factors at their `f64` precision.
 `jpeg-decoder` can accept an early JPEG end marker in a truncated scan and fill missing blocks while returning the full image dimensions. This affects pixel fidelity and stays within the same dimension and allocation checks.
+Vertex attributes and primitive indices support sparse accessors. Packed replacements override a packed or interleaved attribute stream or a packed index stream. Omit the base `bufferView` and `byteOffset` to start from zeros.
+Replacement slots must be strictly increasing unsigned 8-, 16- or 32-bit indices within the accessor. Both replacement views must be tightly packed and omit `target`.
+Before decoding images the loader checks sparse ranges and slot order, even for unused accessors. `GltfLimits::max_sparse_entries` defaults to 12,000,000 replacements per file, counting shared data once per accessor. The vertex and index limits still charge the full logical streams.
 Application-specific vertex attributes beginning with `_` are ignored after checking their accessor indices.
 Multiple buffers are unsupported; raising `max_buffers` above one has no effect.
 Animated PNG and lossless, arithmetic-coded, differential, hierarchical, 12-bit non-baseline JPEG, and JPEG with zero height or a component count other than one or three return `GltfError::Unsupported`.
 A 12-bit baseline JPEG is malformed and returns `GltfError::Image`.
 Optional Draco, meshopt and Basis Universal are unsupported even with fallbacks.
 The loader accepts `asset.version` of `2.<minor>` when `asset.minVersion` is absent or `2.0`.
+The loader accepts required and optional `KHR_materials_variants`. `asset.variants()` and `parts.variants()` list names in file order. Select by index: `asset.material(primitive.material_for_variant(Some(index)))` resolves one primitive without changing other instances. An absent or unmapped selection uses the primitive's original material, including the implicit default. Ordinary scene traversal always uses that original material.
+`primitive.variant_mappings()` lists sparse `(variant, material)` pairs in variant order. A variant may select a different material on each primitive, but can occur only once per primitive. Both indices must be in range. `GltfLimits` defaults to 8,192 names (`max_variants`) and 100,000 references across all primitives (`max_variant_bindings`).
+The loader retains the effective UV sets of all choices. Each primitive may add up to 16 higher UV sets beyond those retained for its base material. Pass the selected material to `into_stock_with_losses` to bake its UV mapping and regenerate tangent frames when needed.
+
 Authored material factors must be finite as `f32` and in range for their fields, including supported material extensions and texture transforms.
 Both stock conversions also check the current values they use, including caller edits, and name invalid factors in `StockConversionError`. Each core `emissiveFactor` component is in `0..=1`. `KHR_materials_emissive_strength` supplies a separate nonnegative multiplier.
 
@@ -355,16 +364,25 @@ Both stock conversions also check the current values they use, including caller 
   `collapsed_after_rounding()` and `reversed_after_rounding()` count triangles that were non-degenerate before rounding. The counts do not drop triangles or reject a load.
   A node can specify a matrix or TRS fields. The authored rotation quaternion must have length one within an absolute tolerance of `1e-4`.
   Transforms are affine; input last-row roundoff within `1e-6` is snapped to `(0, 0, 0, 1)`.
+- `GltfAsset::cameras()` and `GltfAssetParts::cameras()` expose all camera definitions in file order.
+  `GltfNode::camera` indexes this table. Nodes can share a camera and each supplies its own world transform.
+  A node may also carry a mesh. Use `scene_nodes` to find camera nodes in the selected scene.
+  Clipping distances and orthographic magnifications use metres in `Authored` and millimetres in `EngineScene`.
+  Perspective `yfov` stays in radians. An omitted aspect ratio or far plane remains `None`.
+  The loader rejects invalid projection ranges and lengths that overflow in the selected space.
 - UVs and unit tangent frames are dimensionless. The raw UV streams use full precision; stock mesh UVs and tangent lanes use micro-units.
   Authored normals and tangents must form usable directions after quantization. A non-finite frame lane, invalid tangent sign, zero normal, zero tangent or parallel tangent is a typed load error with the mesh, primitive and vertex indices.
   If a primitive omits `NORMAL`, the loader checks the tangent accessor structure, ignores its payload and generates flat normals. Zero-area faces return an error with the mesh, primitive and triangle indices.
   Generated tangents assign handedness per corner before averaging, using derivatives computed in `f64` from the normal texture's mapped UV edges before stock UV quantization.
   The corner tangent `T_corner` is `+dP/dU` projected onto the normal plane and normalized. A nonzero computed handedness dot product sets W to the sign of `dot(cross(N, T_corner), -dP/dV)`.
   If the projected tangent cannot be normalized, the corner uses an orthonormal fallback direction and still uses the computed `dP/dV` to determine handedness.
-  A corner with zero computed derivatives, as with collapsed UVs or a singular UV mapping, contributes the orthonormal fallback direction with W = -1 and its triangle's area as weight. An unreferenced vertex emits that fallback with W = -1.
   A zero computed handedness dot product gives the corner W = -1 and keeps its direction, whether projected or fallback.
   A corner joins a group at its vertex if it has the same W as the group's first corner and its direction is within five degrees of that first corner's direction.
   Each group keeps its W and stores the normalized area-weighted sum of its tangent directions, or the first corner's direction if the sum cannot be normalized.
+  Triangles with collinear source UVs or a singular UV mapping contribute no area to those groups. The loader checks collinearity on the original UVs before rounding edge differences.
+  Each such triangle uses one W. Each corner votes once for each W present among its groups with UV derivatives. The more common W wins, with W = -1 on a tie.
+  A corner uses the matching group with the lexicographically smallest normalized tangent in source space. If none matches, it uses an orthonormal fallback with the triangle's W. The fallback can share a vertex with another fallback of the same W and never votes on later triangles.
+  An unreferenced vertex uses the orthonormal fallback with W = -1.
   The stored bitangent `cross(N, T) * W` need not point toward decreasing V for every triangle contributing to the average. This basis differs from MikkTSpace.
   Generated and regenerated frames must pass the scene frame check after quantization.
   `tangents_generated()` reports the loader's choice. Strict conversion rejects a generated basis for a normal map; lossy conversion reports `StockLoss::GeneratedTangents`.
@@ -389,7 +407,14 @@ Both stock conversions also check the current values they use, including caller 
   Lossy conversion still returns `StockConversionError` for blend, incompatible UV mappings across active stock slots and invalid geometry. A failure during tangent regeneration or application carries the typed loader error.
 - Decoded texture entries do not carry samplers. Each texture binding carries its sampler.
   Stock sampling uses repeat, linear magnification and trilinear minification.
-- `nodes()` and `worlds()` return read-only slices after `into_parts`. `scenes()` and `default_scene()` provide read-only access to the authored scene table and default index, including after `into_parts`. `scene_instances` walks that scene’s roots and descendants. `instances` still walks all nodes in file order.
+- `lights()` returns the `KHR_lights_punctual` table in file order on the asset and its owned parts, including unused lights. The JSON scan enforces `max_lights` (8,192 by default).
+  `GltfNode::light` indexes that table independently of the mesh. Use the node's world transform for the pose. Multiple nodes may share a definition.
+  Point and spot ranges use the selected distance unit. Linear RGB, intensity (lux for directional, candela for point and spot) and spot half-angles in radians remain unchanged. The loader does not submit lights for rendering.
+- `nodes()` and `worlds()` return read-only slices after `into_parts`. `scenes()` and `default_scene()` provide read-only access to the authored scene table and default index, including after `into_parts`. `scene_instances` walks that scene’s roots and descendants. `instances` walks all nodes in file order, including orphans.
+- For `EXT_mesh_gpu_instancing`, both iterators visit each placement in accessor order and each primitive in mesh order. They reuse the mesh and material. The placement matrix is `node_world * translation * rotation * scale` in the selected coordinate space. Children inherit the node world once. The loader adds no nodes or extra uninstanced copy.
+  After `into_parts`, use `mesh_placements()` or `scene_mesh_placements(scene)` for `(mesh_index, world)` pairs before moving the meshes.
+- An instanced node needs a mesh and at least one attribute. Translation and scale use float `VEC3` accessors. Rotation uses float or normalized signed byte or short `VEC4` quaternions. Missing components default to zero translation, identity rotation and unit scale. All streams, including custom `_` attributes, must reference valid accessors with the same count. Custom data does not affect the transforms.
+  `GltfLimits::max_mesh_instances` defaults to 100,000 placements across instanced nodes. Each node consumes its own count even if it shares accessors with another node or belongs to no scene.
 
 `gltf-check <directory>` reports load and stock conversion results and exits nonzero on load failure, including when no GLBs are found. Add `--require-strict` to also fail if any primitive fails strict conversion.
 

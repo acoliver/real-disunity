@@ -260,6 +260,9 @@ pub(super) fn validate_required(names: &[String]) -> Result<(), GltfError> {
                 "KHR_materials_specular" => 4,
                 "KHR_materials_ior" => 5,
                 "KHR_materials_transmission" => 6,
+                super::lights::EXT => 7,
+                super::variants::EXT => 8,
+                "EXT_mesh_gpu_instancing" => 9,
                 _ => return Err(GltfError::unsupported(name)),
             };
         if bits & bit != 0 {

@@ -159,7 +159,10 @@ fn validate_meshes(root: &Root, limit: usize) -> Result<(), GltfError> {
 }
 
 fn validate_primitive_features(primitive: &Primitive) -> Result<(), GltfError> {
-    if primitive.mode != Checked::Valid(Mode::Triangles) {
+    if !matches!(
+        primitive.mode,
+        Checked::Valid(Mode::Triangles | Mode::TriangleStrip | Mode::TriangleFan)
+    ) {
         return Err(GltfError::unsupported("non-triangle primitive mode"));
     }
     if primitive

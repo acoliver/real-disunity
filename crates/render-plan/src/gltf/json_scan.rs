@@ -48,6 +48,9 @@ pub(super) fn scan(bytes: &[u8], limits: GltfLimits) -> Result<Scanned, GltfErro
         primitives: Budget::new("primitives", limits.max_primitives),
         items: Budget::new("JSON items", limits.max_json_items),
         node_limit: limits.max_nodes,
+        light_limit: limits.max_lights,
+        variant_limit: limits.max_variants,
+        variant_bindings: Budget::new("variant bindings", limits.max_variant_bindings),
         nodes: 0,
         objects: 0,
         typed_bytes: Record::ROOT_BYTES,
@@ -86,6 +89,14 @@ pub(super) fn scan(bytes: &[u8], limits: GltfLimits) -> Result<Scanned, GltfErro
 #[derive(Clone, Copy)]
 enum Context {
     Root,
+    PunctualLights,
+    RootExtensions,
+    RootVariants,
+    PrimitiveExtensions,
+    PrimitiveVariants,
+    Mappings,
+    Mapping,
+    VariantBindings,
     Table(&'static str, usize),
     Mesh,
     Primitives,
@@ -106,6 +117,9 @@ struct Scan<'a> {
     primitives: Budget,
     items: Budget,
     node_limit: usize,
+    light_limit: usize,
+    variant_limit: usize,
+    variant_bindings: Budget,
     nodes: usize,
     objects: usize,
     typed_bytes: u64,
@@ -217,6 +231,12 @@ impl<'a> Scan<'a> {
         if !matches!(
             context,
             Context::Root
+                | Context::PunctualLights
+                | Context::RootExtensions
+                | Context::RootVariants
+                | Context::PrimitiveExtensions
+                | Context::PrimitiveVariants
+                | Context::Mapping
                 | Context::Mesh
                 | Context::Scene
                 | Context::Node
@@ -225,11 +245,26 @@ impl<'a> Scan<'a> {
         ) {
             return Context::Other;
         }
-        let mut ascii = [0; "bufferViews".len()];
+        let mut ascii = [0; super::variants::EXT.len()];
         let Some(key) = field_name(key, &mut ascii) else {
             return Context::Other;
         };
         match (context, key) {
+            (Context::RootExtensions, key) if key == super::lights::EXT.as_bytes() => {
+                Context::PunctualLights
+            }
+            (Context::PunctualLights, b"lights") => Context::Table("lights", self.light_limit),
+            (Context::Root, b"extensions") => Context::RootExtensions,
+            (Context::Primitive, b"extensions") => Context::PrimitiveExtensions,
+            (Context::RootExtensions, name) if name == super::variants::EXT.as_bytes() => {
+                Context::RootVariants
+            }
+            (Context::PrimitiveExtensions, name) if name == super::variants::EXT.as_bytes() => {
+                Context::PrimitiveVariants
+            }
+            (Context::RootVariants, b"variants") => Context::Table("variants", self.variant_limit),
+            (Context::PrimitiveVariants, b"mappings") => Context::Mappings,
+            (Context::Mapping, b"variants") => Context::VariantBindings,
             (Context::Root, key) => self
                 .tables
                 .iter()
@@ -304,6 +339,12 @@ impl<'a> Scan<'a> {
                 self.primitives.charge(1)?;
                 self.typed_bytes += Record::Primitives.bytes();
                 Context::Primitive
+            }
+            Context::Mappings => Context::Mapping,
+            Context::VariantBindings => {
+                self.variant_bindings.charge(1)?;
+                self.typed_bytes += Record::VariantBindings.bytes();
+                Context::Other
             }
             Context::Records(record) => {
                 self.typed_bytes += record.bytes();

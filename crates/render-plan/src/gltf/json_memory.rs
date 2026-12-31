@@ -74,6 +74,7 @@ record_sizes!(
     Cameras: 288 => json::Camera,
     Channels: 16 => json::animation::Channel,
     Images: 152 => json::Image,
+    Lights: 64 => super::GltfLight,
     Materials: 1472 => (json::Material, super::material_factors::StockPrecision<Option<f64>>),
     Meshes: 144 => json::Mesh,
     Nodes: 288 => json::Node,
@@ -83,6 +84,8 @@ record_sizes!(
     Skins: 136 => json::Skin,
     Targets: 24 => json::mesh::MorphTarget,
     Textures: 112 => json::Texture,
+    Variants: 24 => String,
+    VariantBindings: 16 => (usize, usize),
 );
 
 impl Record {
@@ -96,6 +99,7 @@ impl Record {
             "bufferViews" => Self::BufferViews,
             "cameras" => Self::Cameras,
             "images" => Self::Images,
+            "lights" => Self::Lights,
             "materials" => Self::Materials,
             "meshes" => Self::Meshes,
             "nodes" => Self::Nodes,
@@ -103,6 +107,7 @@ impl Record {
             "scenes" => Self::Scenes,
             "skins" => Self::Skins,
             "textures" => Self::Textures,
+            "variants" => Self::Variants,
             _ => unreachable!("scanner tables have a typed record size"),
         }
     }

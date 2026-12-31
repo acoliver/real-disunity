@@ -158,7 +158,13 @@ impl PendingOffscreen {
             pins: Pins::new(&self.authority, self.shares),
             #[cfg(feature = "unity")]
             operation_storage,
-            mesh_writes: Mutex::new(Some(self.mesh_writes)),
+            mesh_writes: Arc::new(Mutex::new(
+                self.mesh_writes
+                    .into_iter()
+                    .map(|(key, hold)| (key, Arc::new(Mutex::new(Some(hold)))))
+                    .collect(),
+            )),
+            mesh_write_transaction: Mutex::new(None),
             #[cfg(feature = "test-support")]
             paired_identity: self.paired_identity,
             #[cfg(feature = "test-support")]
@@ -191,7 +197,8 @@ pub struct AdmittedOffscreen {
     pins: Pins,
     #[cfg(feature = "unity")]
     operation_storage: Option<OperationStorage>,
-    mesh_writes: Mutex<Option<Vec<(AllocationKey, mesh_hold::Hold)>>>,
+    mesh_writes: Arc<Mutex<Vec<(AllocationKey, Arc<Mutex<Option<mesh_hold::Hold>>>)>>>,
+    mesh_write_transaction: Mutex<Option<Publications>>,
 
     #[cfg(feature = "test-support")]
     paired_identity: Option<paired_identity::IdentityToken>,
@@ -206,6 +213,9 @@ impl std::fmt::Debug for AdmittedOffscreen {
         f.debug_struct("AdmittedOffscreen").finish_non_exhaustive()
     }
 }
+
+const fn assert_send_sync<T: Send + Sync>() {}
+const _: () = assert_send_sync::<AdmittedOffscreen>();
 
 #[cfg(feature = "unity")]
 impl Drop for AdmittedOffscreen {
@@ -305,33 +315,52 @@ impl AdmittedOffscreen {
         &self,
         encoder: &wgpu::CommandEncoder,
     ) -> Result<(), worldrunner_render_post::FrameError> {
-        let mut writes = self
-            .mesh_writes
+        let mut staged = self
+            .mesh_write_transaction
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if writes.as_ref().is_some_and(Vec::is_empty) {
-            return Ok(());
-        }
-        let mut publications = Publications::for_encoder(encoder)
+        let publications = Publications::for_encoder(encoder)
             .map_err(worldrunner_render_post::FrameError::from)?;
-        let Some(mesh_writes) = writes.take() else {
+        if staged.as_ref().is_some_and(|previous| {
+            previous.status() != worldrunner_render_gpu::submission::TransactionStatus::Cancelled
+        }) {
             return Err(worldrunner_render_post::FrameError::FeaturePreparation {
                 feature: "offscreen mesh upload",
                 reason: "mesh writes were already staged from this packet".into(),
             });
-        };
-        drop(writes);
-        for (key, hold) in mesh_writes {
+        }
+        let writes = self
+            .mesh_writes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if writes.iter().all(|(_, hold)| {
+            hold.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_none()
+        }) {
+            return Ok(());
+        }
+        for (key, hold) in writes.iter() {
+            let hold = Arc::clone(hold);
             publications
                 .stage_write(
                     worldrunner_render_gpu::submission::capture::WriteKey::Resource {
                         id: key.id(),
                         generation: key.generation(),
                     },
-                    move || hold.submit(),
+                    move || {
+                        if let Some(hold) = hold
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .take()
+                        {
+                            hold.submit();
+                        }
+                    },
                 )
                 .map_err(ContractError::CaptureWrite)?;
         }
+        *staged = Some(publications);
         Ok(())
     }
 

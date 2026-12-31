@@ -470,7 +470,7 @@ fn cancelled_and_refused_frames_keep_mesh_writes_pending() {
 }
 
 #[test]
-fn a_packet_with_mesh_writes_is_refused_when_staged_again() {
+fn a_cancelled_mesh_write_packet_can_be_staged_and_submitted_again() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);
     image(&mut rig, &frame);
@@ -485,12 +485,55 @@ fn a_packet_with_mesh_writes_is_refused_when_staged_again() {
 
     let mut second = authority.begin(&rig.gpu.device).unwrap();
     admitted.retain(&second).unwrap();
-    let error = admitted
-        .encode_authored(&mut second)
-        .expect_err("the packet no longer holds its mesh writes");
-    assert!(error.to_string().contains("mesh writes"), "{error}");
-    second.finish().cancel();
-    assert_eq!(mesh_uploads(&mut rig, &frame).len(), 1);
+    admitted.encode_authored(&mut second).unwrap();
+    second.finish().submit().unwrap().index().unwrap();
+    assert!(mesh_uploads(&mut rig, &frame).is_empty());
+}
+
+#[test]
+fn mesh_writes_cannot_be_staged_twice_in_one_recording() {
+    let mut rig = Rig::new();
+    let mut frame = lists_frame(&mut rig);
+    image(&mut rig, &frame);
+    frame.records = cleared(frame.records.clone());
+    upload(&mut rig, 0.25);
+    let operations = rig.build(&frame).unwrap();
+    let authority = rig.gpu.authority.clone();
+    let mut recording = authority.begin(&rig.gpu.device).unwrap();
+    let admitted = operations.admit(&recording).unwrap();
+    admitted.encode_authored(&mut recording).unwrap();
+    let error = admitted.encode_authored(&mut recording).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("mesh writes were already staged")
+    );
+    recording.finish().cancel();
+}
+
+#[test]
+fn submitted_mesh_writes_cannot_be_staged_again() {
+    let mut rig = Rig::new();
+    let mut frame = lists_frame(&mut rig);
+    image(&mut rig, &frame);
+    frame.records = cleared(frame.records.clone());
+    upload(&mut rig, 0.25);
+    let operations = rig.build(&frame).unwrap();
+    let authority = rig.gpu.authority.clone();
+    let mut recording = authority.begin(&rig.gpu.device).unwrap();
+    let admitted = operations.admit(&recording).unwrap();
+    admitted.encode_authored(&mut recording).unwrap();
+    recording.finish().submit().unwrap().index().unwrap();
+
+    let mut later = authority.begin(&rig.gpu.device).unwrap();
+    admitted.retain(&later).unwrap();
+    let error = admitted.encode_authored(&mut later).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("mesh writes were already staged")
+    );
+    later.finish().cancel();
 }
 
 #[test]

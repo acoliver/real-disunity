@@ -319,8 +319,18 @@ impl Renderer {
             .map(Some)
     }
 
-    /// Shows the game's screen and UI layers the host offered, if any.
+    /// Shows the game's screen, UI textures and UI layers the host offered, if any. Every frame
+    /// that draws the overlay calls this, capture samples included.
     fn offer_host_screens(&mut self, host: Option<&crate::RenderHost>) -> Result<(), ViewerError> {
+        if let Some(host) = host {
+            self.streaming.ui.offer(
+                &self.context,
+                &mut self.resident,
+                &mut self.presentation,
+                &host.ui_targets,
+                host.readiness.overlay.as_ref(),
+            )?;
+        }
         let render = host;
         self.game_screen
             .offer(render.and_then(|render| render.game_screen.as_ref()));
@@ -347,15 +357,6 @@ impl Renderer {
         let output = frame.view();
         // The offer comes first: capture preparation refuses what a screen frame cannot supply,
         // and it does so before the frame takes the host's queued operations.
-        if let Some(host) = host.as_deref() {
-            self.streaming.ui.offer(
-                &self.context,
-                &mut self.resident,
-                &mut self.presentation,
-                &host.ui_targets,
-                host.readiness.overlay.as_ref(),
-            )?;
-        }
         self.offer_host_screens(host.as_deref())?;
         let capture::HostCapture {
             request: mut retained_capture,

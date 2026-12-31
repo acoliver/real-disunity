@@ -534,6 +534,14 @@ impl RetainedCaptureRecipe {
     }
 }
 
+fn provisional_capture_extent(surface: [u32; 2], configured: [u32; 2]) -> [u32; 2] {
+    if surface.contains(&0) {
+        configured
+    } else {
+        surface
+    }
+}
+
 impl RetainedHost {
     fn validate_capture_features(
         available: [bool; 6],
@@ -581,10 +589,12 @@ impl RetainedHost {
         let reserved: u64 = render.captures.reservations.values().sum();
         let limit = render.capture_pool;
         // Queued recipes can begin at any extent within the declared maximum.
-        let required = self
-            .options
-            .capture_pool
-            .reservation_bytes(&recipe, self.size, limit, reserved)?;
+        let required = self.options.capture_pool.reservation_bytes(
+            &recipe,
+            provisional_capture_extent(self.size, self.options.size),
+            limit,
+            reserved,
+        )?;
         if recipe.outputs.iter().any(|output| output.term().is_some()) && recipe.accumulated() {
             return Err(CaptureRequestError::UnsupportedRecipe);
         }
@@ -656,11 +666,7 @@ impl RetainedHost {
         surface: [u32; 2],
     ) -> Result<(), super::ViewerError> {
         // While minimized there is no drawable extent. Execution checks again on resume.
-        let size = if surface.contains(&0) {
-            self.options.size
-        } else {
-            surface
-        };
+        let size = provisional_capture_extent(surface, self.options.size);
         self.render
             .captures
             .resolve_frame(&self.options, size, self.capture_pool)?;

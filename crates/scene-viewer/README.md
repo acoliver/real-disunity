@@ -606,10 +606,10 @@ retried, even if it or a later startup step fails.
 Before startup, a supplier host has no scene: object queries are empty, `view()`
 returns `Ok(None)`, and all scene edits return `InitialSceneUnavailable`.
 Generation-zero captures queue within the request limit. Startup checks recipe features and page
-requirements against the selected content. Both host types check queued recipe limits and reserve
-pool bytes at the physical surface size before presentation allocation and owned device creation.
-A minimized surface uses the configured size until drawing resumes. Input and exit remain available.
-Concrete scenes still support synchronous validation and pre-start editing.
+requirements against the selected content. Both host types check recipe limits and reserve pool bytes
+at the physical size before presentation allocation and owned device creation. While minimized, startup
+and new requests budget at the configured size. Drawing stays suspended until resize, then execution
+rechecks the physical size. Input, exit and concrete scene validation and pre-start edits remain available.
 
 Desktop and windowless retained startup apply the decision before presentation
 target allocation, scene preparation or residency. They use the existing option,

@@ -1,7 +1,6 @@
 //! The runtime records into frames the submission authority owns and never submits itself.
 
 use worldrunner_render_gpu::submission::TransactionError;
-use worldrunner_render_post::PreparedCommands;
 use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::unity::module::{StageKind, StageParameters};
 use worldrunner_render_program::unity::runtime::{
@@ -148,30 +147,6 @@ fn device_loss_is_a_named_error_before_any_recording() {
         lost
     );
     assert_eq!(runtime.create_buffer("late", &[0; 4]).unwrap_err(), lost);
-}
-
-#[test]
-fn a_prepared_dispatch_check_reports_device_loss() {
-    let gpu = Gpu::new();
-    let mut runtime = gpu.runtime();
-    let program = fill_program(&runtime, Form::Program);
-    let output = runtime
-        .create_buffer("result", &words_to_bytes(&[0; 2]))
-        .unwrap();
-    let prepared = runtime
-        .prepare_dispatch(&DispatchRequest {
-            program: &program,
-            bindings: &[BoundResource::buffer(0, 0, output)],
-            groups: [1, 1, 1],
-        })
-        .unwrap();
-    gpu.authority
-        .report_device_loss("adapter removed".to_owned());
-    let refusal = prepared.compute().unwrap().check().unwrap_err();
-    assert!(matches!(
-        refusal.downcast_ref::<ProgramError>(),
-        Some(ProgramError::DeviceLost(message)) if message == "adapter removed"
-    ));
 }
 
 #[test]

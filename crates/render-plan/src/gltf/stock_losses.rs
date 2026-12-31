@@ -204,6 +204,15 @@ pub(super) fn extension_losses(raw: &GltfMaterial) -> impl Iterator<Item = Stock
                 differs_in_millionths(factors.transmission.current(t.factor), 0.0)
             }),
         ),
+        (
+            "KHR_materials_volume",
+            ext.volume.as_ref().is_some_and(|volume| {
+                differs_in_millionths(
+                    factors.volume_thickness.current(volume.thickness_factor),
+                    0.0,
+                )
+            }),
+        ),
     ]
     .into_iter()
     .filter_map(|(slot, active)| active.then_some(StockLoss::Extension { slot }))

@@ -459,7 +459,7 @@ fn encode_prefix_write(
     let observed = std::sync::Arc::new(AtomicUsize::new(0));
     let writes = std::sync::Arc::new(AtomicUsize::new(0));
     let draws = std::sync::Arc::new(AtomicUsize::new(0));
-    let mut writer = probe(
+    let mut feature = probe(
         fixture.resource,
         &fixture.texture,
         InheritedWrite::Once,
@@ -479,7 +479,7 @@ fn encode_prefix_write(
             },
             &mut [BorrowedFeature {
                 declaration: FeatureDeclaration::new(fixture.prefix.slot),
-                prepared: &mut writer,
+                prepared: &mut feature,
             }],
         )
         .unwrap();

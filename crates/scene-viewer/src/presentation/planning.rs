@@ -50,7 +50,7 @@ pub fn plan_presentation(
     )?;
     options.capture_pool.validate()?;
     if let PresentationCapture::Recipe(recipe) = capture {
-        recipe.validate_effects(effects)?;
+        recipe.validate_effects(effects, options.game.passes.stock_replacement())?;
     }
     let policy = super::PresentationPolicy {
         receiver_gradients: crate::presentation::receiver_reservation(options.shadows),

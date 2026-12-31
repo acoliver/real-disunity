@@ -393,7 +393,7 @@ have no surface.
 
 ## Game rendering
 
-`ViewerOptions::game` carries a `GameRendering` into every renderer the viewer builds: the `GamePasses` inventory from `worldrunner-render-scene`. The viewer registers the inventoried factories when it allocates the renderer and again after every reconfiguration, so a game's persistent targets survive replacement while their declarations are unchanged. The targets belong to the viewer's renderer: a replacement the factory refuses leaves them as they were. The default adds nothing and frames are the stock frames. A factory that draws the scene's terrain surface or water itself declares it with `GameFeatureFactory::replaces_stock`, and the renderers the viewer builds then skip the stock draws of it. The viewer does not know what the game draws.
+`ViewerOptions::game` carries a `GameRendering` into every renderer the viewer builds: the `GamePasses` inventory from `worldrunner-render-scene`. The viewer registers the inventoried factories when it allocates the renderer and again after every reconfiguration, so a game's persistent targets survive replacement while their declarations are unchanged. The targets belong to the viewer's renderer: a replacement the factory refuses leaves them as they were. The default adds nothing and frames are the stock frames. `GamePasses::stock_replacement` combines all `GameFeatureFactory::replaces_stock` declarations. Replacing terrain skips its stock surface. Replacing water removes its stock draw and water confidence bank. Replacing reflections removes stock SSR, both confidence banks and the specular capture plane.
 
 ```rust,ignore
 let mut options = ViewerOptions::default();
@@ -492,7 +492,7 @@ physical extent, viewer settings, effective scene effects, device limits and fea
 Set `retained_effect_history` to false at startup and `ConfiguredFrameRenderer::has_effect_history()`
 for replacements. History persists after disabling post-processing or restoring ordinary presentation
 after a native-RCAS recipe. Planning and admission check auxiliary outputs before storage.
-Depth fitting alone provides depth and normals. Ambient occlusion requires SSAO or enabled SSR.
+Depth fitting alone provides depth and normals. Ambient occlusion requires SSAO or active stock SSR.
 Missing effects give `FeatureUnavailable`; unsupported accumulation gives `UnsupportedRecipe`.
 Each padded, sample-packed readback must fit both the device buffer limit and 256 MiB.
 For peak bytes, combine live inventories before `validate(limits)` so shared entries count once.

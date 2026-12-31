@@ -490,20 +490,24 @@ impl Captures {
     }
 }
 
-pub(super) fn features(effects: Option<&worldrunner_render_plan::SceneEffects>) -> [bool; 6] {
-    let depth_fitting = effects.is_some_and(|e| e.depth_fitting().is_some());
-    let ao = effects.is_some_and(|e| e.ssao().is_some());
-    let ssr = effects.and_then(|e| e.ssr()).is_some_and(|s| s.enabled);
-    let water_bank = effects.is_some_and(|effects| {
-        !effects.water_bodies().is_empty()
-            && effects.ssr().is_some_and(|ssr| {
-                ssr.enabled
-                    && ssr.hit_facing
-                        == worldrunner_render_plan::SceneSsrHitFacing::AnyForWaterReceivers
-            })
-    });
-    let occlusion = ao || ssr;
-    let prepass = occlusion || depth_fitting;
+pub(super) fn features(
+    effects: Option<&worldrunner_render_plan::SceneEffects>,
+    replaced: worldrunner_render_scene::compositor::StockReplacement,
+) -> [bool; 6] {
+    let Some(effects) = effects else {
+        return [false; 6];
+    };
+    let reflections = effects
+        .ssr()
+        .filter(|ssr| ssr.enabled && !replaced.reflections);
+    let ssr = reflections.is_some();
+    let water_bank = !replaced.water
+        && !effects.water_bodies().is_empty()
+        && reflections.is_some_and(|ssr| {
+            ssr.hit_facing == worldrunner_render_plan::SceneSsrHitFacing::AnyForWaterReceivers
+        });
+    let occlusion = effects.ssao().is_some() || ssr;
+    let prepass = occlusion || effects.depth_fitting().is_some();
     [prepass, prepass, occlusion, ssr, water_bank, ssr]
 }
 
@@ -532,8 +536,9 @@ impl RetainedCaptureRecipe {
     pub(crate) fn validate_effects(
         &self,
         effects: Option<&worldrunner_render_plan::SceneEffects>,
+        replaced: worldrunner_render_scene::compositor::StockReplacement,
     ) -> Result<(), CaptureRequestError> {
-        RetainedHost::validate_capture_features(features(effects), self)
+        RetainedHost::validate_capture_features(features(effects, replaced), self)
     }
 }
 

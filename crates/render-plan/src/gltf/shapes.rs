@@ -120,6 +120,7 @@ pub(super) const TEXTURE_SLOTS: &[(&str, &[&str])] = &[
         &["specularTexture", "specularColorTexture"],
     ),
     ("KHR_materials_transmission", &["transmissionTexture"]),
+    ("KHR_materials_volume", &["thicknessTexture"]),
 ];
 
 pub(super) fn material_record<'a>(material: &'a Value, key: &str) -> &'a Value {
@@ -137,7 +138,25 @@ fn material(value: &Value) -> Result<(), GltfError> {
             child(material_record(value, key), slot)?;
         }
     }
+    validate_volume_texture(value)?;
     super::material_factors::validate(value)
+}
+
+fn validate_volume_texture(material: &Value) -> Result<(), GltfError> {
+    let Some(info) = material["extensions"]["KHR_materials_volume"].get("thicknessTexture") else {
+        return Ok(());
+    };
+    object(info, "thicknessTexture")?;
+    for source in [info, &info["extensions"]["KHR_texture_transform"]] {
+        if let Some(set) = source.get("texCoord")
+            && set.as_u64().and_then(|n| u32::try_from(n).ok()).is_none()
+        {
+            return Err(GltfError::invalid(
+                "thicknessTexture texCoord must be a u32",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn object(value: &Value, name: &str) -> Result<(), GltfError> {

@@ -75,7 +75,7 @@ record_sizes!(
     Channels: 16 => json::animation::Channel,
     Images: 152 => json::Image,
     Lights: 64 => super::GltfLight,
-    Materials: 1472 => (json::Material, super::material_factors::StockPrecision<Option<f64>>),
+    Materials: 1488 => (json::Material, super::material_factors::StockPrecision<Option<f64>>),
     Meshes: 144 => json::Mesh,
     MorphWeights: 4 => f32,
     Nodes: 288 => json::Node,

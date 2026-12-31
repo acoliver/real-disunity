@@ -48,7 +48,7 @@ use crate::{SceneMesh, SceneTexture, SceneValidationError, TextureHandle};
 pub use cameras::{GltfCamera, GltfProjection};
 pub use container::load_glb_path;
 pub use extensions::{
-    GltfClearcoat, GltfMaterialExtensions, GltfSheen, GltfSpecular, GltfTransmission,
+    GltfClearcoat, GltfMaterialExtensions, GltfSheen, GltfSpecular, GltfTransmission, GltfVolume,
 };
 pub use lights::{GltfLight, GltfLightKind};
 pub use limits::{

@@ -15,6 +15,7 @@ pub struct GltfMaterialExtensions {
     pub transmission: Option<GltfTransmission>,
     pub clearcoat: Option<GltfClearcoat>,
     pub sheen: Option<GltfSheen>,
+    pub volume: Option<GltfVolume>,
     /// Names of additional material extensions whose shading effect stock cannot evaluate.
     pub unrecognized: Vec<String>,
 }
@@ -51,12 +52,25 @@ pub struct GltfSheen {
     pub roughness_texture: Option<GltfTextureBinding>,
 }
 
+/// Authored volume parameters, independent of the mesh coordinate space.
+#[derive(Clone, Debug)]
+pub struct GltfVolume {
+    /// A zero thickness describes a thin surface.
+    pub thickness_factor: f32,
+    /// The linear green channel multiplies `thickness_factor`.
+    pub thickness_texture: Option<GltfTextureBinding>,
+    pub attenuation_color: [f32; 3],
+    /// `None` represents infinite attenuation distance.
+    pub attenuation_distance: Option<f32>,
+}
+
 impl GltfMaterialExtensions {
     pub(super) fn bindings(&self) -> impl Iterator<Item = (&'static str, GltfTextureBinding)> {
         let spec = self.specular.as_ref();
         let transmission = self.transmission.as_ref();
         let coat = self.clearcoat.as_ref();
         let sheen = self.sheen.as_ref();
+        let volume = self.volume.as_ref();
         [
             ("specularTexture", spec.and_then(|s| s.texture)),
             ("specularColorTexture", spec.and_then(|s| s.color_texture)),
@@ -75,6 +89,7 @@ impl GltfMaterialExtensions {
                 "sheenRoughnessTexture",
                 sheen.and_then(|s| s.roughness_texture),
             ),
+            ("thicknessTexture", volume.and_then(|v| v.thickness_texture)),
         ]
         .into_iter()
         .filter_map(|(slot, binding)| Some((slot, binding?)))
@@ -86,6 +101,7 @@ pub(super) fn load(
     material: &Material<'_>,
     textures: &mut Textures<'_>,
 ) -> Result<GltfMaterialExtensions, GltfError> {
+    let volume = read::<RawVolume>(material, "KHR_materials_volume")?;
     let specular = material
         .specular()
         .map(|s| {
@@ -115,6 +131,7 @@ pub(super) fn load(
         transmission,
         clearcoat: coat.map(|c| c.resolve(document, textures)).transpose()?,
         sheen: sheen.map(|s| s.resolve(document, textures)).transpose()?,
+        volume: volume.map(|v| v.resolve(document, textures)).transpose()?,
         unrecognized: material
             .extensions()
             .into_iter()
@@ -122,7 +139,7 @@ pub(super) fn load(
             .filter(|name| {
                 !matches!(
                     name.as_str(),
-                    "KHR_materials_clearcoat" | "KHR_materials_sheen"
+                    "KHR_materials_clearcoat" | "KHR_materials_sheen" | "KHR_materials_volume"
                 )
             })
             .cloned()
@@ -248,6 +265,41 @@ impl RawSheen {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct RawVolume {
+    thickness_factor: f32,
+    thickness_texture: Option<Binding>,
+    attenuation_color: [f32; 3],
+    attenuation_distance: Option<f32>,
+}
+
+impl Default for RawVolume {
+    fn default() -> Self {
+        Self {
+            thickness_factor: 0.0,
+            thickness_texture: None,
+            attenuation_color: [1.0; 3],
+            attenuation_distance: None,
+        }
+    }
+}
+
+impl RawVolume {
+    fn resolve(
+        self,
+        document: &Document,
+        textures: &mut Textures<'_>,
+    ) -> Result<GltfVolume, GltfError> {
+        Ok(GltfVolume {
+            thickness_factor: self.thickness_factor,
+            thickness_texture: resolve(self.thickness_texture, document, textures, false)?,
+            attenuation_color: self.attenuation_color,
+            attenuation_distance: self.attenuation_distance,
+        })
+    }
+}
+
 pub(super) const QUANTIZATION: &str = "KHR_mesh_quantization";
 
 pub(super) fn validate_required(root: &gltf::json::Root) -> Result<(), GltfError> {
@@ -266,6 +318,7 @@ pub(super) fn validate_required(root: &gltf::json::Root) -> Result<(), GltfError
                 super::variants::EXT => 8,
                 "EXT_mesh_gpu_instancing" => 9,
                 QUANTIZATION => 10,
+                "KHR_materials_volume" => 11,
                 _ => return Err(GltfError::unsupported(name)),
             };
         if bits & bit != 0 {

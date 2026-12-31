@@ -367,6 +367,8 @@ The loader accepts required and optional `KHR_materials_variants`. `asset.varian
 `primitive.variant_mappings()` lists sparse `(variant, material)` pairs in variant order. A variant may select a different material on each primitive, but can occur only once per primitive. Both indices must be in range. `GltfLimits` defaults to 8,192 names (`max_variants`) and 100,000 references across all primitives (`max_variant_bindings`).
 The loader retains the effective UV sets of all choices. Each primitive may add up to 16 higher UV sets beyond those retained for its base material. Pass the selected material to `into_stock_with_losses` to bake its UV mapping and regenerate tangent frames when needed.
 
+Required and optional `KHR_materials_volume` populate `material.extensions.volume`. `GltfVolume` keeps the authored thickness factor (default zero), attenuation colour (default white) and attenuation distance (`None` for infinite). The green channel of the linear thickness texture multiplies the factor. The binding retains its sampler and `KHR_texture_transform`, and its effective UV set must exist even at zero thickness.
+
 Authored material factors must be finite as `f32` and in range for their fields, including supported material extensions and texture transforms.
 Both stock conversions also check the current values they use, including caller edits, and name invalid factors in `StockConversionError`. Each core `emissiveFactor` component is in `0..=1`. `KHR_materials_emissive_strength` supplies a separate nonnegative multiplier.
 
@@ -433,12 +435,13 @@ Both stock conversions also check the current values they use, including caller 
 ### Strict stock checks
 
 Strict conversion assumes the renderer’s default ambient-only occlusion policy.
-Stock stores numeric factors in millionths. Range checks use values before rounding, and the mask coverage check compares authored coverage with rounded stock coverage. Occlusion compares rounded strength with zero and one, so `0.99999994` passes strict. Effective emissive channels are rounded before testing zero; IOR, specular factor and colour, transmission, clearcoat and sheen colour are also compared after rounding. An omitted sampler filter selects the stock default, the mask check covers the texel alphas rather than filtered samples, and the strict tangent check verifies the tangents the file authored rather than the ones an exporter computed.
+Stock stores numeric factors in millionths. Range checks use values before rounding, and the mask coverage check compares authored coverage with rounded stock coverage. Occlusion compares rounded strength with zero and one, so `0.99999994` passes strict. Effective emissive channels are rounded before testing zero; IOR, specular factor and colour, transmission, volume thickness, clearcoat and sheen colour are also compared after rounding. An omitted sampler filter selects the stock default, the mask check covers the texel alphas rather than filtered samples, and the strict tangent check verifies the tangents the file authored rather than the ones an exporter computed.
 
 Both stock conversions validate current factors, including caller edits, before rounding. Invalid values return `StockConversionError` naming the field:
 
 - Base colour (including alpha), roughness, metallic, occlusion strength, emissive colour, specular factor, transmission, clearcoat and sheen colour must be finite and in `0..=1`.
-- Emissive strength and specular colour must be finite and nonnegative.
+- Emissive strength, specular colour and volume thickness must be finite and nonnegative.
+- Each attenuation colour channel must be in `0..=1`. An explicit attenuation distance must remain finite and positive as `f32`.
 - IOR must be finite and either zero or at least one.
 - Mask alpha cutoff must be finite and nonnegative; strict also rejects a cutoff above one.
 - Normal scale must be finite; strict also rejects values outside `0..=4`.
@@ -470,4 +473,5 @@ Separately, the strict entry points return `StockConversionError` for these cond
 - `KHR_materials_sheen` has a positive colour component.
 - `KHR_materials_specular` has a non-unit factor or colour component, or specifies a texture.
 - `KHR_materials_transmission` has a positive factor.
+- `KHR_materials_volume` has positive thickness after rounding. Lossy conversion reports `StockLoss::Extension { slot: "KHR_materials_volume" }`. At zero rounded thickness, the texture and attenuation cause no stock loss.
 - The material declares an unrecognized extension, including an optional one.

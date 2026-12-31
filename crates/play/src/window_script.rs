@@ -227,7 +227,10 @@ impl WindowScript {
         Ok(host.push_key(at, code, pressed)?)
     }
 
-    fn push_pointer(host: &mut DisunityHost, event: PointerEvent) -> Result<(), PlayError> {
+    pub(crate) fn push_pointer(
+        host: &mut DisunityHost,
+        event: PointerEvent,
+    ) -> Result<(), PlayError> {
         let at = host.input_time()? + Duration::from_nanos(1);
         Ok(host.push_pointer(at, event)?)
     }
@@ -237,7 +240,7 @@ impl WindowScript {
         Ok(host.push_focus(at, focused)?)
     }
 
-    fn push_text(host: &mut DisunityHost, text: &TextInput) -> Result<(), PlayError> {
+    pub(crate) fn push_text(host: &mut DisunityHost, text: &TextInput) -> Result<(), PlayError> {
         let at = host.input_time()? + Duration::from_nanos(1);
         Ok(host.push_text(at, text)?)
     }

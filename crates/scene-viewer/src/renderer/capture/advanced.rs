@@ -273,7 +273,7 @@ impl Renderer {
             .frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        self.game_screen.offer(host.game_screen.as_ref());
+        self.offer_host_screens(Some(&*host))?;
         let (offscreen, settlement) = host.offscreen.take();
         let ticket = Settlement::finish(
             settlement,
@@ -353,7 +353,7 @@ impl Renderer {
             .frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        self.game_screen.offer(host.game_screen.as_ref());
+        self.offer_host_screens(Some(&*host))?;
         let (offscreen, settlement) = host.offscreen.take();
         let ticket = Settlement::finish(
             settlement,

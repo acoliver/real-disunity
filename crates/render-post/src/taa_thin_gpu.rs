@@ -1,7 +1,8 @@
 //! Schedules "temporal create locks", the compute pass at the internal extent `R` that marks
 //! thin-feature candidates, see `taa_thin.wgsl`. The temporal upscale pass gathers the field to the
 //! output extent.
-use crate::{Operation, Stage, StageId};
+use crate::{Operation, PostError, Stage, StageId};
+use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 
 /// Stage name.
 pub const STAGE: &str = "temporal create locks";
@@ -13,21 +14,29 @@ pub const CANDIDATE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float
 /// The pass reading `color` (any float format, at `R`) and the candidate texture it writes.
 pub fn stage(
     device: &wgpu::Device,
+    census: &MemoryCensus,
     color: &wgpu::TextureView,
     size: [u32; 2],
-) -> (Stage, wgpu::Texture) {
-    let out = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("temporal thin candidates"),
-        size: crate::targets::extent(size),
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: CANDIDATE_FORMAT,
-        usage: wgpu::TextureUsages::STORAGE_BINDING
-            | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
+) -> Result<(Stage, Tracked<wgpu::Texture>), PostError> {
+    let out = census
+        .create_texture(
+            device,
+            "temporal thin candidates",
+            ResourceClass::RenderTarget,
+            &wgpu::TextureDescriptor {
+                label: Some("temporal thin candidates"),
+                size: crate::targets::extent(size),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: CANDIDATE_FORMAT,
+                usage: wgpu::TextureUsages::STORAGE_BINDING
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            },
+        )
+        .map_err(PostError::from)?;
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(STAGE),
         source: wgpu::ShaderSource::Wgsl(
@@ -71,5 +80,5 @@ pub fn stage(
             dispatch: [size[0].div_ceil(8), size[1].div_ceil(8), 1],
         },
     };
-    (stage, out)
+    Ok((stage, out))
 }

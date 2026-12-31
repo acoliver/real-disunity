@@ -165,7 +165,7 @@ The same group reports whether the renderer cache that Play keeps from one updat
 `renderers_reused` counts the renderers whose view, mesh, material slots and texture readings were unchanged, so only their placement was recomputed.
 `renderers_remapped` counts the renderers mapped from scratch. `remap_new`, `remap_view`, `remap_mesh`, `remap_slots` and `remap_readings` split it by reason and sum to it.
 `remap_new` is a renderer with no cache entry, `remap_view` one whose view changed apart from its placement, `remap_mesh` one whose mesh resolves differently, `remap_slots` one whose material slots map to other materials and `remap_readings` one whose texture readings changed.
-`renderer_cache_dropped` is 1 when the whole cache was discarded because the snapshot's renderer count differed from the previous update's, and `renderer_cache_prev` and `renderer_cache_now` are the previous and current renderer counts.
+`renderer_cache_dropped` is 1 when at least one held mapping was discarded because its renderer left the snapshot. The other mappings stay. `renderer_cache_prev` and `renderer_cache_now` are the previous and current renderer counts.
 The first update has nothing to drop and reports 0.
 `per_draw_builds` counts per-draw layers built, `main_light_picks` and `light_agreements` count the main-light picks and camera light agreements worked out rather than taken from the memo, and `renderer_mappings` counts renderer slot lists mapped rather than taken from the drain's cache. `retained_lists`, `retained_candidates` and `retained_culls` report the retained list, candidate and cull counts after the pass. `retained_drop_ns` measures nanoseconds spent dropping stale retained entries during that pass.
 
@@ -187,11 +187,12 @@ For example, one operation can draw A, B, A, B. Its first reused admission check
 The registry still checks declared accesses and versions. Replacing a backing invalidates cached freshness checks. These counts measure work, not elapsed time.
 
 The list planning timers are part of `offscreen_offer_plan`, which also covers other records in the initial offer.
-Read `offscreen_offer_pack_constants` separately for packing. Both fields use seconds on `[upd]`.
+Read `offscreen_offer_pack_constants` separately for packing. `offscreen_offer_targets`, `offscreen_offer_upload` and `offscreen_offer_finish` cover target preparation, upload planning and the final assembly steps.
+All five `offscreen_offer_*` timings use seconds on `[upd]`.
 The window report sums repeated fields within each update, converts times to milliseconds in `details_ms` and sums calls in `counters`.
 Adding these nested timings to `build` would double count them. They do not predict the savings from a cache change.
 For complete per-offer coverage, `details_ms.unattributed_list_plan` is `offscreen_offer_plan` minus both list-planning timers, summed per update and excluding dropped updates.
-The report emits this residual only when each producer timer covers every offer; old captures and incomplete groups leave it absent.
+Each `offscreen_offer_targets` starts a new build. The report emits this residual only when every build has one plan and both list timers. A timer from another build cannot fill a gap.
 A cache comparison requires all three terms to reconcile, and over-attribution beyond 500 ns of seconds-field rounding per offer is an error.
 
 Each offscreen build can append a group of counters to `[upd]`, including builds during synchronous drains.
@@ -350,8 +351,7 @@ The path is `PlayerLaunch::globals` to `PreparedPlayer::globals` to `PlayerGpu::
 `play_player_windowless` makes the viewer's `SharedGpu` (`SharedGpu::headless`, so there is no event loop and no display), builds `PlayerGpu` on its device with `window_gpu` and `SharedDevice`, and plays the scene in `RetainedHost::windowless` with the same `PlayerRetainedDriver` and `WindowScript` that `play_player_window` runs, so there is one path from the world to a captured frame.
 The loop calls `WindowlessRetained::frame` and `poll` until the script closes the session, and fails when no frame is submitted for five minutes or a capture does not arrive in that time.
 
-The viewer holds the presentation allocations of a player's scene to `PRESENTATION_BUDGET` (`retained_driver.rs`): the scene's live allocation peak plus 64 MiB, rounded up to 64 MiB, capped at 2 GiB. A scene above the cap is refused with the viewer's typed budget error. Old World's RomeTurn42 with its units and animals drawn needs 1,115,354,872 bytes, over the viewer's fixed 1 GiB default.
-If the viewer later refuses queued settings, Play reports their generation, required peak and actual budget in bytes.
+Play caps the viewer's presentation storage at 2 GiB (`PRESENTATION_CAP_BYTES` in `retained_driver.rs`); Play's own program storage is outside that cap. The viewer's memory census also tracks live and reserved device allocations. Settings that exceed the cap or the available device capacity are refused. Play reports the refused generation, required bytes and available bytes. The last published scene stays available, and Play offers a later lighting update through the normal retained path.
 The last published scene stays available. On the next update Play resends the UI overlay, even if the camera still has to wait for drawable geometry or a usable lens.
 After a settings refusal, a direct session capture waits for the next submitted frame without advancing the game. It captures that frame unless newer work is queued. Scheduled captures keep their accepted generation.
 If the UI plan and viewport are unchanged, Play reuses the prepared frame. Play offers new lighting when it changes.
@@ -606,15 +606,17 @@ The records the adapter generated are in `Report::built` and counted in the cens
 The program runtime holds all GPU storage the host makes (stored textures and meshes, render textures, constants and the staging of pixel reads) under one budget.
 The budget is a total, not a buffer size: it is not tied to the device's `max_buffer_size`, and the runtime reserves its arena in buffers the device can hold (`ProgramRuntime::arena_allocations_within`). wgpu 30 reports no memory size for an adapter, so `storage_budget::choose` picks it with one rule on every adapter, from the two sizes the platform does publish (a size that is not known counts as none):
 
-- the adapter's device-local memory, which `AdapterMemory::probe` reads where the platform publishes it (Linux amdgpu through sysfs, and NVIDIA through `nvidia-smi`'s `memory.total` when it is installed): dedicated VRAM, or an integrated GPU's carve-out;
+- the adapter's device-local memory, which `AdapterMemory::probe` reads where the platform publishes it (Linux amdgpu through sysfs, NVIDIA through `nvidia-smi`'s `memory.total` when it is installed, and macOS integrated Apple GPUs as two thirds of `hw.memsize`): dedicated VRAM, or an integrated GPU's available device-local memory;
 - a quarter of the host's `MemAvailable`, which is what a software adapter such as lavapipe and an integrated GPU, whose textures live in host memory, can use.
 
 The budget is the larger of the two and no less than 512 MiB, except on a discrete GPU, which never takes the host's share (below).
-An adapter that publishes no size on a host that publishes none (Metal and Direct3D today, which have no reader yet) gets 512 MiB: the same rule with both sizes unknown.
+On macOS, an integrated Apple GPU reports two thirds of `hw.memsize` as device-local memory. macOS does not provide the Linux `MemAvailable` input here, so `choose` uses that reported size rather than adding a host share.
+An adapter that publishes no size on a host that publishes none gets 512 MiB: the same rule with both sizes unknown.
 `play` has no option for the budget: a run that left one out drew a different frame of the same game than a run that gave it, and the frame looked valid either way.
 A discrete GPU gets its device-local memory when the probe knows it, whatever the host has: a 5 GiB Quadro P2000 on a host with 28 GiB free used to get 7 GiB, ran out of device memory and killed the process.
 A discrete GPU whose size no probe can read (an NVIDIA card without `nvidia-smi`, or a driver that publishes nothing) gets 512 MiB and the `[gpu] adapter` line says the size is unknown.
-The budget counts what the runtime reserves, and the adapter can hold less (the viewer and the driver use memory too). The viewer's resident scene is counted in the memory census the runtime's submission authority shares with it, so the runtime (built with `ProgramRuntime::count_viewer`) admits an allocation against the budget less the census bytes the runtime does not hold itself (`ProgramRuntime::viewer_bytes`): a 5 GiB card with 2 GiB of viewer scene admits 3 GiB of Play storage, and the refusal is `ProgramError::OverBudget` with that smaller budget, so the reclaim below gives storage back. `storage_budget()` and the `[gpu]` device line keep the configured budget; the holdings line of a refusal adds `viewer N` for the census bytes. Viewer allocations made outside the census stay uncounted, and the device-failure lowering below covers them.
+The arena sets a limit on future storage. Opening it allocates no buffers. Play can start even when a quarter of the host's available memory exceeds the device capacity the viewer detected.
+The runtime checks each allocation against the smaller of its budget and the device capacity, when known. It charges the shared census as storage comes into use and returns the bytes when the storage is released. The viewer's resident scene is counted in the memory census the runtime's submission authority shares with it, so the runtime (built with `ProgramRuntime::count_viewer`) admits an allocation against the budget less the census bytes the runtime does not hold itself (`ProgramRuntime::viewer_bytes`): a 5 GiB card with 2 GiB of viewer scene admits 3 GiB of Play storage, and the refusal is `ProgramError::OverBudget` with that smaller budget, so the reclaim below gives storage back. `storage_budget()` and the `[gpu]` device line keep the configured budget; the holdings line of a refusal adds `viewer N` for the census bytes. Viewer allocations made outside the census stay uncounted, and the device-failure lowering below covers them.
 When the device itself refuses a buffer or texture allocation, the runtime holds nothing for it, returns the reservation and lowers its budget to the bytes it already holds, since the device has no more to give. It reports the failure as `ProgramError::OverBudget` (required is the held bytes plus the failed allocation, budget is the lowered budget), so the reclaim below gives back what the snapshot does not name and asks again, and the process does not fail. The budget never rises again during the run. `storage_budget()` and the holdings line of a refusal report show the lowered budget. A validation failure stays `ProgramError::Gpu`, and a device failure outside the counted storage (a pipeline or a bind group) stays `ProgramError::OutOfDeviceMemory`.
 
 The `[gpu] adapter` report line names the budget and which rule chose it.
@@ -982,15 +984,20 @@ The other statuses are `software`, `unknown`, `missing`, `malformed` and `duplic
 For a hardware comparison, verify each PID against the process presenting to the measured window.
 Match the device, driver, API, save, route, effective settings, sync and focus across uncontended runs.
 Use the same external presentation events and clock for both runs. The update intervals below
-describe work inside Play and cannot establish the rate of presentation.
+measure wall time between submissions. They cannot establish GPU time or presentation rate.
+`update_ms` reports the median and nearest-rank p90 and p95 for included updates.
 Repeat for a steady interval and compare the phase sums, medians and nearest-rank p90 values in milliseconds.
 `elapsed_ms` sums every `[upd] total` in the range, including dropped updates, from the submission before the first selected update to the last selected submission.
 For the first submission of a run, the interval starts at window-loop startup.
 Like `[upd-summary]`, `update_ms` and the phase statistics exclude dropped updates; detail and host statistics and counters also exclude them.
-An all-dropped range still reports elapsed time, with zero update samples and `null` for median and p90.
+An all-dropped range still reports elapsed time, with zero update samples and `null` for median, p90 and p95.
 Only the five entries in `phases_ms` partition `update_ms`, up to rounding in the log.
 The `game` phase includes host and script execution and cannot identify individual gameplay systems.
-In `details_ms`, `advance` and `sync_drain` are inclusive, and `sync_drain_exclusive` excludes nested spans and is already counted in `render`.
+In `details_ms`, `advance` measures the whole game loop. The `game_loop` field includes its own exclusive time plus `host_advance`.
+For example, a 12 ms advance can report 9 ms of `game_loop`, including 3 ms of `host_advance`.
+`sync_drain` is inclusive. Its `sync_drain_exclusive` time already counts toward `render`.
+Read `drains` for the call count. A drain can report zero `sync_render_drain` time when no render thread is attached.
+These CPU wall times can include waits. Adding them to phase totals double counts work.
 The `gap` is already part of `total`.
 `host_ms.total_inclusive` includes the five `[advance-phase]` stages plus `host_ms.remainder`, the time outside those stages.
 The host timings overlap the submission phases; do not add them to those phases or add the inclusive host total to its parts.
@@ -998,6 +1005,7 @@ If any host record is present for a frame but a stage or the footer is missing, 
 Repeated build counters are summed within each update.
 `builds` splits the offscreen builds of the interval into `ordinary` and `synchronous` by each build's `replay_sync` flag, and sums `lists_replayed`, `lists_built` and the `replay_*` counts for each kind.
 Builds without a flag are `unclassified`, `total` covers all three, and `total.lists_built` equals `counters.lists_built`.
+`replay_repacked` is a subset of `lists_replayed`. An older build that omits the count contributes to `without_replay_detail`; an explicit zero counts as reported.
 Each build is read once from its group in the `[upd]` row; the `[drain-phase]` and `[list-runs]` rows repeat the same builds and are ignored.
 A field is `null` when no build of that kind reports it, and `without_replay_detail` counts builds that lack at least one `replay_*` field, so missing detail does not look like zero misses.
 Missing or duplicate updates invalidate the range.

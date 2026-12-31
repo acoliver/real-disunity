@@ -341,11 +341,11 @@ fn native_copy(
     destination_copy.origin = target_origin;
     destination_copy.extent = extent;
     destination_copy.before = Some(before);
-    Ok(Step::Ready(TypedOperation::new(
+    Ok(Step::Ready(Box::new(TypedOperation::new(
         id,
         TypedWork::CopyTexture {
             source: source_copy,
             destination: destination_copy,
         },
-    )))
+    ))))
 }

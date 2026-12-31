@@ -204,11 +204,8 @@ pub(super) struct IndirectResident {
     buffer: Arc<Tracked<Buffer>>,
     records: Arc<[(SelectedRange, std::ops::Range<u32>, IndirectArgs)]>,
     bounds: Arc<Tracked<Buffer>>,
-    cull_groups: Option<Arc<Tracked<Buffer>>>,
-    culled: Option<Arc<Tracked<Buffer>>>,
+    culling: Option<cull::Culling>,
 }
-
-type CullBuffers = (Arc<Tracked<Buffer>>, Arc<Tracked<Buffer>>);
 
 impl Resident {
     pub(crate) fn gathered_bounds(&self) -> Option<&Buffer> {
@@ -230,6 +227,7 @@ pub(super) struct Compaction {
     scratch: parking_lot::RwLock<gather::Scratch>,
     /// The plan and run lists of the view's last gather, built again by each one.
     workspace: parking_lot::RwLock<Workspace>,
+    cull_parameters: cull::Parameters,
     #[cfg(test)]
     pub observed: Observed,
 }
@@ -357,7 +355,7 @@ impl SceneGpu {
             &groups,
             &work.plan().copies,
             buffers.as_ref(),
-            cascade.is_some(),
+            cascade.map(|_| &compaction.cull_parameters),
         );
         let resident = Resident {
             key: Some(key),
@@ -395,10 +393,7 @@ impl SceneGpu {
         let Some(indirect) = resident.indirect else {
             return;
         };
-        let Some(groups) = indirect.cull_groups.as_ref() else {
-            return;
-        };
-        let Some(output) = indirect.culled.as_ref() else {
+        let Some(culling) = indirect.culling.as_ref() else {
             return;
         };
         for index in 0..indirect.records.len() {
@@ -416,11 +411,12 @@ impl SceneGpu {
         cull::dispatch(
             context,
             &cull::CullingBuffers {
+                parameters: &culling.parameters,
                 instances: &buffers.current,
                 bounds: &indirect.bounds,
-                groups,
+                groups: &culling.groups,
                 arguments: &indirect.buffer,
-                output,
+                output: &culling.output,
                 matrix: cascade.matrix,
                 instance_count,
                 group_count: u32::try_from(indirect.records.len())
@@ -447,7 +443,7 @@ impl SceneGpu {
         groups: &[SelectedRange],
         copies: &[plan::Gather],
         buffers: Option<&Buffers>,
-        cascade: bool,
+        cascade: Option<&cull::Parameters>,
     ) -> Option<IndirectResident> {
         if !self.indirect_draws.load() || groups.is_empty() {
             return None;
@@ -494,18 +490,17 @@ impl SceneGpu {
         }
         context.upload_buffer(&buffer, 0, &bytes);
         let bounds = self.stage_gathered_bounds(context, copies)?;
-        let cull_buffers = if cascade {
-            Some(self.stage_cull_buffers(context, buffers?.current.as_ref(), &records)?)
+        let culling = if let Some(kept) = cascade {
+            let source = buffers?.current.as_ref();
+            Some(self.stage_cull_buffers(context, source, &records, kept)?)
         } else {
             None
         };
-        let (cull_groups, culled) = cull_buffers.unzip();
         Some(IndirectResident {
             buffer,
             records: Arc::from(records),
             bounds,
-            cull_groups,
-            culled,
+            culling,
         })
     }
 
@@ -514,7 +509,8 @@ impl SceneGpu {
         context: &mut PrepareContext<'_>,
         source: &Buffer,
         records: &[(SelectedRange, std::ops::Range<u32>, IndirectArgs)],
-    ) -> Option<CullBuffers> {
+        kept: &cull::Parameters,
+    ) -> Option<cull::Culling> {
         let table_size = u64::try_from(records.len()).ok()?.checked_mul(16)?;
         let limits = context.device().limits();
         if table_size > limits.max_buffer_size
@@ -556,7 +552,12 @@ impl SceneGpu {
                 },
             )
             .ok()?;
-        Some((Arc::new(table), Arc::new(output)))
+        let parameters = kept.buffer(context.device(), &self.instances.census).ok()?;
+        Some(cull::Culling {
+            groups: Arc::new(table),
+            output: Arc::new(output),
+            parameters,
+        })
     }
 
     fn upload_cull_groups(
@@ -802,7 +803,8 @@ impl SceneGpu {
         };
         let culled = cascade
             .and(resident.indirect.as_ref())
-            .and_then(|indirect| indirect.culled.as_deref());
+            .and_then(|indirect| indirect.culling.as_ref())
+            .map(|culling| &*culling.output);
         #[cfg(test)]
         let culled = culled.filter(|_| cull::enabled());
         sink.instances(
@@ -829,97 +831,3 @@ pub(super) use test_hooks::Observed;
 pub(crate) use test_hooks::{CommittedGather, CompactionBytes};
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-impl SceneGpu {
-    /// Whether the scene draws compacted groups from indirect arguments, set by tests.
-    pub(crate) fn set_indirect_draws_for_test(&self, supported: bool) {
-        self.indirect_draws.store(supported);
-    }
-
-    pub(crate) fn set_cascade_culling_for_test(enabled: bool) {
-        cull::set_enabled(enabled);
-    }
-
-    pub(crate) fn cascade_cull_dispatches_for_test(&self, view: usize) -> usize {
-        self.views[view].compaction.observed.cull_dispatches.load()
-    }
-
-    pub(crate) fn cascade_cull_matrix_for_test(&self, view: usize) -> Option<glam::Mat4> {
-        self.views[view]
-            .compaction
-            .observed
-            .cull_matrix
-            .load()
-            .map(|bits| glam::Mat4::from_cols_array(&bits.map(f32::from_bits)))
-    }
-
-    pub(crate) fn indirect_cull_ranges_for_test(&self, view: usize) -> Vec<(u32, u32)> {
-        self.views[view]
-            .compaction
-            .committed
-            .read()
-            .indirect
-            .as_ref()
-            .map_or(&[][..], |indirect| indirect.records.as_ref())
-            .iter()
-            .map(|(group, _, _)| (group.slots.start, group.slots.end - group.slots.start))
-            .collect()
-    }
-
-    pub(crate) fn indirect_args_buffer_for_test(&self, view: usize) -> Option<(Buffer, usize)> {
-        self.views[view]
-            .compaction
-            .committed
-            .read()
-            .indirect
-            .as_ref()
-            .map(|indirect| (Buffer::clone(&indirect.buffer), indirect.records.len()))
-    }
-
-    /// The committed indirect argument records of `view`, paired with the group and indices.
-    pub(super) fn indirect_records_for_test(
-        &self,
-        view: usize,
-    ) -> Vec<(
-        (crate::instances::BatchKey, usize),
-        std::ops::Range<u32>,
-        IndirectArgs,
-    )> {
-        let resident = self.views[view].compaction.committed.read().clone();
-        resident
-            .indirect
-            .as_ref()
-            .map_or(&[][..], |indirect| indirect.records.as_ref())
-            .iter()
-            .map(|(group, indices, args)| ((group.key, group.lod), indices.clone(), *args))
-            .collect()
-    }
-
-    /// The `(batch, LOD)` groups of the view's last published selection, in view order.
-    pub(crate) fn published_groups_for_test(
-        &self,
-        view: usize,
-    ) -> Option<Vec<(crate::instances::BatchKey, usize)>> {
-        let selection = self.views[view].published.read();
-        let plan = Plan::new(&selection.ranges)?;
-        Some(
-            plan.groups
-                .iter()
-                .map(|group| (group.key, group.lod))
-                .collect(),
-        )
-    }
-
-    /// The instance counts of the view's last published selection groups, in view order.
-    pub(crate) fn published_group_counts_for_test(&self, view: usize) -> Option<Vec<u32>> {
-        let selection = self.views[view].published.read();
-        let plan = Plan::new(&selection.ranges)?;
-        Some(
-            plan.groups
-                .iter()
-                .map(|group| group.slots.end - group.slots.start)
-                .collect(),
-        )
-    }
-}

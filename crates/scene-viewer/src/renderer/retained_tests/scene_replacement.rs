@@ -67,10 +67,15 @@ fn rendering(factory: &Arc<Factory>) -> GameRendering {
 }
 
 fn setup(factory: &Arc<Factory>) -> (RetainedHost, Renderer) {
+    setup_capped(factory, None)
+}
+
+fn setup_capped(factory: &Arc<Factory>, cap: Option<u64>) -> (RetainedHost, Renderer) {
     let mut host = RetainedHost::new(
         source(),
         crate::ViewerOptions {
             size: [64, 64],
+            presentation_cap_bytes: cap,
             game: rendering(factory),
             capture_pool: crate::CapturePoolPolicy::Derived {
                 recipes: vec![
@@ -126,7 +131,6 @@ fn replace(host: &mut RetainedHost, factory: &Arc<Factory>) -> u64 {
         settings: Some(crate::FrameSettings {
             frame_profile: crate::tests::CLAMP,
             shadows: None,
-            presentation_budget: crate::PresentationBudget(512 * 1024 * 1024).into(),
         }),
     })))
     .unwrap();
@@ -380,4 +384,55 @@ fn factory_refusal_keeps_old_frame() {
         }
     );
     assert_ne!(capture(&mut host, &mut renderer, accepted), before);
+}
+
+#[test]
+fn a_scene_replacement_keeps_the_configured_cap() {
+    const CAP: u64 = 512 * 1024 * 1024;
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let factory = Arc::new(Factory::default());
+    let (mut host, mut renderer) = setup_capped(&factory, Some(CAP));
+    let generation = replace(&mut host, &factory);
+    assert_eq!(
+        outcome(&mut host, &mut renderer),
+        RetainedEvent::SceneReplacement {
+            generation,
+            outcome: crate::SceneReplacementOutcome::Published,
+        }
+    );
+    assert_eq!(renderer.presentation.scheduler.budget().0, CAP);
+}
+
+#[test]
+fn a_scene_replacement_over_the_cap_keeps_the_old_scene() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let factory = Arc::new(Factory::default());
+    let held = {
+        let (_host, renderer) = setup(&factory);
+        renderer
+            .presentation
+            .scheduler
+            .resident_bytes(&renderer.context.device().limits())
+            .unwrap()
+    };
+    let (mut host, mut renderer) = setup_capped(&factory, Some(held + 1));
+    renderer
+        .context
+        .submission()
+        .census()
+        .set_capacity(u64::MAX);
+    let rejected = replace(&mut host, &factory);
+    let event = outcome(&mut host, &mut renderer);
+    assert!(
+        matches!(
+            &event,
+            RetainedEvent::SceneReplacement {
+                generation,
+                outcome: crate::SceneReplacementOutcome::Rejected { reason },
+            } if *generation == rejected && reason.contains(&format!("budget is {}", held + 1))
+        ),
+        "{event:?}"
+    );
+    assert_eq!(host.ready_generation(), 0);
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
 }

@@ -29,14 +29,33 @@ impl<T> Configuration<T> {
         Ok(admitted.pop().expect("one reservation for one set"))
     }
 
-    /// Admits several sets as one request, as [`Self::reserve`] does, and returns a reservation
-    /// for each in order, so that their owners can release them separately. A refusal reserves
-    /// none of them.
+    /// Admits several sets as one request and returns a reservation for each in input order.
+    /// A refusal admits none of the sets, while successful reservations can be released
+    /// independently.
     pub fn reserve_each<E>(
         &mut self,
         limits: &wgpu::Limits,
         allocations: Vec<AllocationSet>,
         pending_policy: Option<AllocationBudgetPolicy>,
+    ) -> Result<Vec<AllocationReservation>, ConfigurationError<E>> {
+        self.reserve_sets(limits, allocations, pending_policy, true)
+    }
+
+    /// Holds an edit's sets together. Its upload performs device admission.
+    pub fn reserve_each_within_budget<E>(
+        &mut self,
+        limits: &wgpu::Limits,
+        allocations: Vec<AllocationSet>,
+    ) -> Result<Vec<AllocationReservation>, ConfigurationError<E>> {
+        self.reserve_sets(limits, allocations, None, false)
+    }
+
+    fn reserve_sets<E>(
+        &mut self,
+        limits: &wgpu::Limits,
+        allocations: Vec<AllocationSet>,
+        pending_policy: Option<AllocationBudgetPolicy>,
+        check_device: bool,
     ) -> Result<Vec<AllocationReservation>, ConfigurationError<E>> {
         self.collect();
         let retained: Vec<_> = self
@@ -54,6 +73,10 @@ impl<T> Configuration<T> {
         )
         .map_err(ConfigurationError::Invalid)?;
         let budget = pending_policy.unwrap_or(self.policy).resolve(required)?;
+        if check_device {
+            self.reserve_generation(&allocations, limits)
+                .map_err(ConfigurationError::Memory)?;
+        }
         if pending_policy.is_none() {
             self.budget = budget;
         }
@@ -64,5 +87,19 @@ impl<T> Configuration<T> {
         self.reservations
             .extend(admitted.iter().map(|held| Arc::downgrade(&held.0)));
         Ok(admitted)
+    }
+
+    /// Admits storage against the configured budget only. The caller's own upload checks the
+    /// device's capacity, so that a device refusal keeps the upload's error.
+    ///
+    /// # Errors
+    /// Fails when the allocations are invalid or the budget cannot hold them.
+    pub fn reserve_within_budget<E>(
+        &mut self,
+        limits: &wgpu::Limits,
+        allocations: AllocationSet,
+    ) -> Result<AllocationReservation, ConfigurationError<E>> {
+        let mut admitted = self.reserve_each_within_budget(limits, vec![allocations])?;
+        Ok(admitted.pop().expect("one reservation for one set"))
     }
 }

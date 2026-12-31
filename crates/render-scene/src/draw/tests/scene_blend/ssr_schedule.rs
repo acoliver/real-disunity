@@ -562,7 +562,7 @@ fn ssr_blend_pending_frame_excludes_disabling_mesh_alpha_until_submit() {
     settings.mesh_alpha = false;
     assert!(matches!(
         frame.reconfigure(&context, settings.clone()),
-        Err(ConfigurationError::Submission(SubmitError::Busy))
+        Err(ConfigurationError::Submission(SubmitError::Busy(_)))
     ));
     assert!(frame.configuration().mesh_alpha);
     pending.submit().unwrap();

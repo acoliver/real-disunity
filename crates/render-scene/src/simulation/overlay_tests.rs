@@ -33,6 +33,7 @@ fn draw(material: Option<UiMaterial>, rect: [f32; 4], order: (i32, usize)) -> Ui
         sorting_layer: 3,
         sorting_order: order.0,
         hierarchy_order: order.1,
+        pop_of: None,
         clip_rect: [0, 0, VIEWPORT[0], VIEWPORT[1]],
     }
 }

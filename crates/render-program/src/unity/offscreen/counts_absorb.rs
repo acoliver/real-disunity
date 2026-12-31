@@ -11,7 +11,11 @@ use super::counts::DrawCounts;
 /// Adds the counts of `other` to `into`, key by key.
 fn add_all<K: Ord + Clone>(into: &mut BTreeMap<K, usize>, other: &BTreeMap<K, usize>) {
     for (key, count) in other {
-        *into.entry(key.clone()).or_default() += count;
+        if let Some(held) = into.get_mut(key) {
+            *held += count;
+        } else {
+            into.insert(key.clone(), *count);
+        }
     }
 }
 
@@ -32,8 +36,11 @@ impl DrawCounts {
         add_all(&mut self.stand_ins, &list.stand_ins);
         add_all(&mut self.missing_channels, &list.missing_channels);
         add_all(&mut self.feedback_loops, &list.feedback_loops);
-        self.texture_lookups
-            .extend(list.texture_lookups.iter().cloned());
+        for name in &list.texture_lookups {
+            if !self.texture_lookups.contains(name) {
+                self.texture_lookups.insert(name.clone());
+            }
+        }
         self.absorb_rows(list);
     }
 
@@ -77,5 +84,23 @@ impl DrawCounts {
         self.camera_causes
             .extend(list.camera_causes.iter().cloned());
         self.passes.extend(list.passes.iter().cloned());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DrawCounts;
+
+    #[test]
+    fn absorb_unions_texture_lookups_without_changing_names() {
+        let mut into = DrawCounts::default();
+        into.texture_lookups.insert("_Shared".to_owned());
+        let mut list = DrawCounts::default();
+        list.texture_lookups.insert("_Shared".to_owned());
+        list.texture_lookups.insert("_Added".to_owned());
+
+        into.absorb(&list);
+
+        assert_eq!(into.texture_lookups, list.texture_lookups);
     }
 }

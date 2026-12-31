@@ -39,7 +39,7 @@ impl FrameRenderer {
         let frame = &input.frame.uniform;
         let shadow = input.frame.shadow;
         self.game_camera
-            .set(&FrameCamera::of(frame, self.frame_slot, self.selected_time));
+            .set(&FrameCamera::of(frame, self.frame_slot));
         self.validate_environment_conventions(frame.specular_convention)?;
         let listed = self.with_prefix_prepass(encoder, plan)?;
         let PassPlan { passes, views } = listed
@@ -95,7 +95,12 @@ impl FrameRenderer {
             velocity: self.chain.targets().velocity_texture().cloned(),
             ssao_requested: self.ssao_requested,
             ssr_requested: self.ssr_requested,
-            deferred: stock_plan::shape::DeferredShape::from_passes(authored.opaque.passes),
+            deferred: stock_plan::shape::DeferredShape::for_frame(
+                authored.opaque.passes,
+                self.ssao
+                    .as_ref()
+                    .map(crate::scene_metadata::SceneMetadata::depth_resource),
+            ),
             overlay_depth: self.overlay.needs_depth(),
             shadow,
         };
@@ -249,6 +254,7 @@ impl FrameRenderer {
         scene: &crate::draw::SceneGpu,
         authored: &[FeatureDeclaration],
     ) -> Result<(Vec<WriteKey>, ExpectedWrites), FrameError> {
+        scene.check_route_options()?;
         self.validate_scene_mesh_alpha(scene)?;
         let expected = collect_expected(self, Some(scene), authored)?;
         let keys = self.capture_effect_keys_for_suffix(device, expected.total)?;

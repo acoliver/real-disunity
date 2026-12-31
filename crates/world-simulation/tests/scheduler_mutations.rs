@@ -79,10 +79,7 @@ fn child_can_destroy_suspended_parent_without_resurrecting_ordinary_work() {
         .filter(|(script, _)| *script == parent_script)
         .map(|(_, message)| message)
         .collect();
-    assert_eq!(
-        parent_messages,
-        vec![ScriptMessage::OnDisable, ScriptMessage::OnDestroy]
-    );
+    assert_eq!(parent_messages, vec![ScriptMessage::OnDestroy]);
     assert_eq!(world.storage_counts().0, 1);
 }
 

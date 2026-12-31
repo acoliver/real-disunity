@@ -6,9 +6,9 @@ description: Use when writing or reviewing Rust or C# code in real-disunity. Def
 # real-disunity code standards
 
 Follow [AGENTS.md](../../../AGENTS.md) and [CONTRIBUTING.md](../../../CONTRIBUTING.md),
-including their explicit source-use boundaries. Do not consult Unity documentation
-or inspect Unity engine, library or package implementation. Select permitted
-game-specific material deliberately and stop uncertain inspection for Andrew.
+including their explicit source-use boundaries. You may reverse engineer the games,
+but not Unity. Keep game details in the private game repositories and hard-code no
+game's behavior in the engine.
 
 ## Ownership (issue #38)
 

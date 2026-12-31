@@ -112,6 +112,7 @@ impl ToneMapOutput {
     pub fn with_effects(
         mut self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         settings: crate::HdrPostSettings,
     ) -> Result<Self, PostError> {
         settings.validate()?;
@@ -119,7 +120,9 @@ impl ToneMapOutput {
             self.tone_map = curve;
         }
         self.post = if settings.enabled() {
-            Some(Box::new(crate::hdr_post::HdrPost::new(device, &settings)?))
+            Some(Box::new(crate::hdr_post::HdrPost::new(
+                device, census, &settings,
+            )?))
         } else {
             None
         };
@@ -129,6 +132,7 @@ impl ToneMapOutput {
     pub fn with_retained_effects(
         mut self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         settings: crate::HdrPostSettings,
         previous: Option<&Self>,
     ) -> Result<Self, PostError> {
@@ -141,7 +145,9 @@ impl ToneMapOutput {
             retained.set_settings(&settings);
             Some(retained)
         } else if settings.enabled() {
-            Some(Box::new(crate::hdr_post::HdrPost::new(device, &settings)?))
+            Some(Box::new(crate::hdr_post::HdrPost::new(
+                device, census, &settings,
+            )?))
         } else {
             None
         };
@@ -246,7 +252,7 @@ impl ToneMapOutput {
     }
     /// Published exposure result for an admitted slot, suitable for asynchronous capture readback.
     pub fn exposure_buffer(&self, slot: usize) -> Option<&wgpu::Buffer> {
-        self.post.as_ref().map(|post| &post.exposure[slot])
+        self.post.as_ref().map(|post| &*post.exposure[slot])
     }
     /// Check a scene's f32 uniform against the compiled fixed multiplier.
     pub fn matches_exposure(&self, exposure: f32) -> bool {
@@ -270,28 +276,39 @@ impl StageFactory for ToneMapOutput {
     fn build_contours(
         &self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         targets: &FrameTargets,
         _persistent: &Resources,
         slot: usize,
         contour: &crate::ContourComposite,
     ) -> Result<StageSet, PostError> {
-        use wgpu::util::DeviceExt;
         self.validate_config(device, targets.config())?;
         if let Some(post) = &self.post {
             return post.build(
                 device,
+                census,
                 targets,
                 slot,
-                self.format,
-                (self.exposure, self.tone_map),
-                Some(contour),
+                crate::hdr_post::PostDisplay {
+                    format: self.format,
+                    exposure: self.exposure,
+                    tone_map: self.tone_map,
+                    contour: Some(contour),
+                },
             );
         }
-        let exposure = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("fixed contour output exposure binding"),
-            contents: &[0; 16],
-            usage: wgpu::BufferUsages::STORAGE,
-        });
+        let exposure = census
+            .create_buffer_init(
+                device,
+                "fixed contour output exposure binding",
+                worldrunner_render_gpu::census::ResourceClass::Uniform,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("fixed contour output exposure binding"),
+                    contents: &[0; 16],
+                    usage: wgpu::BufferUsages::STORAGE,
+                },
+            )
+            .map_err(PostError::from)?;
         let color = crate::scene_color::SceneColor::single(targets.resolved().clone());
         let scene = crate::hdr_taa::Scene {
             targets,
@@ -299,7 +316,7 @@ impl StageFactory for ToneMapOutput {
             extent: targets.config().size,
         };
         let mut set = StageSet::default();
-        crate::post_filters::Filters::new(device, &mut set).build(
+        crate::post_filters::Filters::new(device, census, &mut set).build(
             &scene,
             &crate::HdrPostSettings::default(),
             &exposure,
@@ -348,6 +365,7 @@ impl StageFactory for ToneMapOutput {
     fn build_for_slot(
         &self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         targets: &FrameTargets,
         persistent: &Resources,
         slot: usize,
@@ -356,19 +374,24 @@ impl StageFactory for ToneMapOutput {
         if let Some(post) = &self.post {
             post.build(
                 device,
+                census,
                 targets,
                 slot,
-                self.format,
-                (self.exposure, self.tone_map),
-                None,
+                crate::hdr_post::PostDisplay {
+                    format: self.format,
+                    exposure: self.exposure,
+                    tone_map: self.tone_map,
+                    contour: None,
+                },
             )
         } else {
-            self.build(device, targets, persistent)
+            self.build(device, census, targets, persistent)
         }
     }
     fn build(
         &self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         targets: &FrameTargets,
         _: &Resources,
     ) -> Result<StageSet, PostError> {
@@ -376,11 +399,15 @@ impl StageFactory for ToneMapOutput {
         if let Some(post) = &self.post {
             return post.build(
                 device,
+                census,
                 targets,
                 0,
-                self.format,
-                (self.exposure, self.tone_map),
-                None,
+                crate::hdr_post::PostDisplay {
+                    format: self.format,
+                    exposure: self.exposure,
+                    tone_map: self.tone_map,
+                    contour: None,
+                },
             );
         }
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {

@@ -1,12 +1,24 @@
 //! The engine's deferred route: a game names the targets of its G-buffer, and the engine draws
 //! the game-declared meshes into them with the game's material programs in the depth prefix.
+mod frame_depth;
+mod frame_source;
+#[cfg(test)]
+mod frame_source_animation_tests;
+#[cfg(test)]
+mod frame_source_tests;
+pub(crate) use frame_depth::GbufferFrame;
+pub use frame_source::{
+    DeclaredChoiceConstants, DeclaredFrame, DeclaredFrameSource, DeclaredFrameView,
+    DeclaredPoseLookup,
+};
 mod lighting;
 pub(crate) mod lighting_inputs;
+use super::object_runtime::declared_groups;
 use lighting::Lighting;
 use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 use worldrunner_render_post::{
-    AttachmentDeclaration, AttachmentLoad, AttachmentView, FeatureDeclaration, FeaturePass,
-    FrameError, PassDeclaration, PassEntry, PassSlot, ResourceRef,
+    AttachmentLoad, AttachmentView, FeatureDeclaration, FeaturePass, FrameError, PassDeclaration,
+    PassSlot, ResourceRef,
 };
 use worldrunner_render_program::binding::ResourceLayout;
 use worldrunner_render_program::error::ProgramError;
@@ -17,14 +29,18 @@ use worldrunner_render_program::runtime::ImportTable;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 /// The G-buffer a game's deferred materials write: one frame-sized colour target per entry, at
-/// the location of its position, named for the pass declaration.
+/// the location of its position, named for the pass declaration. `with_frame_depth` requires a
+/// checked, single-sample depth/normal prepass and cannot be combined with `with_depth_target`;
+/// shared routes run in separate depth prefixes with their matching game writer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeferredRoute {
     targets: Vec<(&'static str, wgpu::TextureFormat)>,
     depth: Option<&'static str>,
+    frame_depth: bool,
     lighting: Option<LightingStage>,
     lighting_vertex: Option<LightingStage>,
     lighting_imports: ImportTable,
+    group_source: Option<frame_source::Source>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,10 +61,24 @@ impl DeferredRoute {
         Self {
             targets,
             depth: None,
+            frame_depth: false,
             lighting: None,
             lighting_vertex: None,
             lighting_imports: ImportTable::new(),
+            group_source: None,
         }
+    }
+
+    /// Selects the complete ordered group list and its per-choice constants from each active
+    /// frame camera and the resident pose lookup.
+    #[must_use]
+    pub fn with_group_source(mut self, source: std::sync::Arc<dyn DeclaredFrameSource>) -> Self {
+        self.group_source = Some(frame_source::Source(source));
+        self
+    }
+
+    pub(super) fn has_group_source(&self) -> bool {
+        self.group_source.is_some()
     }
 
     /// Names the G-buffer depth so game passes can borrow it as their depth target.
@@ -62,6 +92,15 @@ impl DeferredRoute {
             "deferred route depth name must differ from every colour target"
         );
         self.depth = Some(name);
+        self
+    }
+
+    /// Uses the frame's checked single-sample depth prepass as the G-buffer depth attachment.
+    /// Shared routes and their G-buffer pass are included in separate prefixes. The option cannot
+    /// be combined with [`Self::with_depth_target`]; planning reports that combination as an error.
+    #[must_use]
+    pub fn with_frame_depth(mut self) -> Self {
+        self.frame_depth = true;
         self
     }
 
@@ -119,10 +158,20 @@ impl DeferredRoute {
     /// them: the names and formats only, without the textures a frame plans.
     pub(crate) fn declarations(&self) -> Vec<(&'static str, wgpu::TextureFormat)> {
         let mut declarations = self.targets.clone();
-        if let Some(name) = self.depth {
+        if let Some(name) = self.depth.filter(|_| !self.frame_depth) {
             declarations.push((name, DEPTH_FORMAT));
         }
         declarations
+    }
+
+    fn check_options(&self) -> Result<(), FrameError> {
+        if self.frame_depth && self.depth.is_some() {
+            return Err(FrameError::FeaturePreparation {
+                feature: "deferred G-buffer",
+                reason: "with_frame_depth and with_depth_target are mutually exclusive".into(),
+            });
+        }
+        Ok(())
     }
 
     /// A fresh shared slot for this route and the handle a renderer generation borrows
@@ -150,6 +199,7 @@ impl DeferredSlot {
 #[derive(Debug)]
 pub(crate) struct Deferred {
     route: DeferredRoute,
+    selected_frame: parking_lot::RwLock<Option<std::sync::Arc<DeclaredFrame>>>,
     /// The targets made for the frame size last planned, shared with any handle a game
     /// inventory borrows from, so a resize replaces what every borrow sees.
     targets: std::sync::Arc<parking_lot::RwLock<Option<Targets>>>,
@@ -160,7 +210,7 @@ pub(crate) struct Deferred {
 pub(crate) struct Targets {
     size: [u32; 2],
     colors: Vec<(AttachmentView, Tracked<wgpu::Texture>)>,
-    depth: (AttachmentView, Tracked<wgpu::Texture>),
+    depth: Option<(AttachmentView, Tracked<wgpu::Texture>)>,
 }
 
 impl Targets {
@@ -169,9 +219,55 @@ impl Targets {
         self.colors.iter().map(|(view, _)| view.clone()).collect()
     }
 
-    pub(crate) fn depth(&self) -> AttachmentView {
-        self.depth.0.clone()
+    pub(crate) fn depth(&self) -> Option<AttachmentView> {
+        self.depth.as_ref().map(|(view, _)| view.clone())
     }
+
+    fn matches(&self, route: &DeferredRoute, size: [u32; 2]) -> bool {
+        self.size == size
+            && self.depth.is_none() == route.frame_depth
+            && self
+                .colors
+                .iter()
+                .map(|(view, _)| (view.resource().name, view.format()))
+                .eq(route.targets.iter().copied())
+            && self.depth.as_ref().is_none_or(|(view, _)| {
+                view.resource().name == route.depth.unwrap_or("deferred G-buffer depth")
+                    && view.format() == DEPTH_FORMAT
+            })
+    }
+}
+
+fn target(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    size: [u32; 2],
+    name: &'static str,
+    format: wgpu::TextureFormat,
+) -> Result<(AttachmentView, Tracked<wgpu::Texture>), ProgramError> {
+    let texture = census.create_texture(
+        device,
+        name,
+        ResourceClass::RenderTarget,
+        &wgpu::TextureDescriptor {
+            label: Some(name),
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        },
+    )?;
+    let view = AttachmentView::new(ResourceRef::new(name), &texture)?;
+    Ok((view, texture))
 }
 
 impl Targets {
@@ -181,53 +277,34 @@ impl Targets {
         route: &DeferredRoute,
         size: [u32; 2],
     ) -> Result<Self, ProgramError> {
-        let target = |name: &'static str, format, usage| -> Result<_, ProgramError> {
-            let texture = census.create_texture(
-                device,
-                name,
-                ResourceClass::RenderTarget,
-                &wgpu::TextureDescriptor {
-                    label: Some(name),
-                    size: wgpu::Extent3d {
-                        width: size[0],
-                        height: size[1],
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage,
-                    view_formats: &[],
-                },
-            )?;
-            let view = AttachmentView::new(ResourceRef::new(name), &texture)?;
-            Ok((view, texture))
-        };
-        let sampled = wgpu::TextureUsages::RENDER_ATTACHMENT
-            | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_SRC;
         Ok(Self {
             size,
             colors: route
                 .targets
                 .iter()
-                .map(|&(name, format)| target(name, format, sampled))
+                .map(|&(name, format)| target(device, census, size, name, format))
                 .collect::<Result<_, _>>()?,
-            depth: target(
-                route.depth.unwrap_or("deferred G-buffer depth"),
-                DEPTH_FORMAT,
-                sampled,
-            )?,
+            depth: (!route.frame_depth)
+                .then(|| {
+                    target(
+                        device,
+                        census,
+                        size,
+                        route.depth.unwrap_or("deferred G-buffer depth"),
+                        DEPTH_FORMAT,
+                    )
+                })
+                .transpose()?,
         })
     }
 
     fn schedule(
         &self,
+        borrowed: Option<&AttachmentView>,
         passes: &mut Vec<PassDeclaration>,
         views: &mut Vec<AttachmentView>,
         declaration: &mut FeatureDeclaration,
-    ) {
+    ) -> ResourceRef {
         let color = |view: &AttachmentView| {
             let mut attachment = crate::compositor::attachment(view.resource(), view, false);
             attachment.load = AttachmentLoad::ClearColor(wgpu::Color::TRANSPARENT);
@@ -237,35 +314,25 @@ impl Targets {
         let mut colors = self.colors.iter().map(|(view, _)| color(view));
         pass.color = colors.next();
         pass.additional_colors = colors.collect();
-        pass.depth = Some(crate::compositor::attachment(
-            self.depth.0.resource(),
-            &self.depth.0,
-            true,
-        ));
+        let view = borrowed.unwrap_or_else(|| &self.depth.as_ref().expect("private route").0);
+        let mut depth = crate::compositor::attachment(view.resource(), view, true);
+        if borrowed.is_some() {
+            depth.load = AttachmentLoad::Load;
+        }
+        pass.depth = Some(depth);
         passes.push(pass);
         views.extend(self.colors.iter().map(|(view, _)| view.clone()));
-        views.push(self.depth.0.clone());
+        if let Some((owned, _)) = &self.depth {
+            views.push(owned.clone());
+        }
         let mut feature = FeaturePass::new(PassSlot::DeferredGbuffer);
         let mut formats = self.colors.iter().map(|(view, _)| view.format());
         feature.color_format = formats.next();
         feature.additional_color_formats = formats.collect();
-        feature.depth_format = Some(DEPTH_FORMAT);
+        feature.depth_format = Some(view.format());
         feature.samples = 1;
         declaration.passes.push(feature);
-    }
-}
-
-/// The colour and depth the opaque pass of `passes` declares.
-fn lighting_attachments(
-    passes: &[PassDeclaration],
-) -> Result<(AttachmentDeclaration, AttachmentDeclaration), FrameError> {
-    let entry = PassEntry::new(PassSlot::Opaque);
-    let Some(opaque) = passes.iter().find(|pass| pass.slot == PassSlot::Opaque) else {
-        return Err(FrameError::MissingPass(entry));
-    };
-    match (&opaque.color, &opaque.depth) {
-        (Some(color), Some(depth)) => Ok((color.clone(), depth.clone())),
-        _ => Err(FrameError::AttachmentContract(entry)),
+        view.resource()
     }
 }
 
@@ -273,6 +340,7 @@ impl Deferred {
     pub(super) fn with_slot(route: DeferredRoute, slot: &DeferredSlot) -> Self {
         Self {
             route,
+            selected_frame: parking_lot::RwLock::new(None),
             targets: slot.shared(),
             lighting: parking_lot::RwLock::default(),
         }
@@ -280,6 +348,29 @@ impl Deferred {
 
     pub(super) fn formats(&self) -> Vec<wgpu::TextureFormat> {
         self.route.formats()
+    }
+
+    pub(super) fn select_groups(
+        &self,
+        camera: &crate::frame::FrameUniform,
+        poses: &dyn DeclaredPoseLookup,
+    ) -> Result<Option<DeclaredFrame>, FrameError> {
+        let Some(source) = &self.route.group_source else {
+            return Ok(None);
+        };
+        source
+            .0
+            .select(&DeclaredFrameView {
+                camera,
+                animation_time: camera.animation_time(),
+                poses,
+            })
+            .map(Some)
+            .map_err(|error| frame_source::selection_error(&error))
+    }
+
+    pub(crate) fn selected_frame(&self) -> Option<std::sync::Arc<DeclaredFrame>> {
+        self.selected_frame.read().clone()
     }
 
     /// Makes the route's targets for a frame of `size`, unless they already have that size.
@@ -303,7 +394,7 @@ impl Deferred {
     ) -> Result<R, ProgramError> {
         let mut held = self.targets.write();
         let targets = match held.take() {
-            Some(targets) if targets.size == size => targets,
+            Some(targets) if targets.matches(&self.route, size) => targets,
             old => match Targets::new(device, census, &self.route, size) {
                 Ok(targets) => targets,
                 Err(error) => {
@@ -315,7 +406,8 @@ impl Deferred {
         Ok(read(held.insert(targets)))
     }
 
-    /// Adds the G-buffer pass to a frame of `size`, making its targets when the size changed.
+    /// Adds the G-buffer pass to `frame`, making its targets when the size changed. The caller has
+    /// checked the route options and, for a route on frame depth, the depth in `frame`.
     ///
     /// # Errors
     /// Refuses a lit route in a frame whose opaque pass is absent or lacks its colour or depth,
@@ -323,7 +415,7 @@ impl Deferred {
     pub(super) fn plan(
         &self,
         (device, census): (&wgpu::Device, &MemoryCensus),
-        size: [u32; 2],
+        frame: &GbufferFrame,
         passes: &mut Vec<PassDeclaration>,
         views: &mut Vec<AttachmentView>,
         declaration: &mut FeatureDeclaration,
@@ -332,18 +424,15 @@ impl Deferred {
             .route
             .lighting
             .is_some()
-            .then(|| lighting_attachments(passes))
+            .then(|| lighting::lighting_attachments(passes, views, frame.depth.as_ref()))
             .transpose()?;
-        self.with_targets(device, census, size, |targets| {
-            targets.schedule(passes, views, declaration);
+        self.with_targets(device, census, frame.size, |targets| {
+            let sampled = targets.schedule(frame.depth.as_ref(), passes, views, declaration);
             if let Some(attachments) = lit {
-                Self::schedule_lighting(targets, attachments, passes, declaration);
+                Self::schedule_lighting(targets, attachments, sampled, passes, declaration);
             }
         })
-        .map_err(|error| FrameError::FeaturePreparation {
-            feature: "deferred G-buffer",
-            reason: error.to_string(),
-        })
+        .map_err(|error| frame_depth::deferred_gbuffer_error(&error))
     }
 
     /// Adds the lighting pass, which takes over the load of the opaque pass's `color` and `depth`.
@@ -352,16 +441,26 @@ impl Deferred {
     /// to those screen-space effects yet.
     fn schedule_lighting(
         targets: &Targets,
-        (color, mut depth): (AttachmentDeclaration, AttachmentDeclaration),
+        attachments: lighting::LightingAttachments,
+        sampled: ResourceRef,
         passes: &mut Vec<PassDeclaration>,
         declaration: &mut FeatureDeclaration,
     ) {
+        let lighting::LightingAttachments {
+            color,
+            mut depth,
+            alias,
+        } = attachments;
         if let Some(opaque) = passes.iter_mut().find(|pass| pass.slot == PassSlot::Opaque) {
             for attachment in [&mut opaque.color, &mut opaque.depth].into_iter().flatten() {
                 attachment.load = AttachmentLoad::Load;
             }
         }
-        depth.read_only = false;
+        depth.read_only = alias;
+        if alias {
+            depth.load = AttachmentLoad::Load;
+            depth.store = wgpu::StoreOp::Store;
+        }
         let mut feature = FeaturePass::new(PassSlot::DeferredLighting);
         feature.color_format = Some(color.format);
         feature.depth_format = Some(depth.format);
@@ -376,7 +475,7 @@ impl Deferred {
                 .colors
                 .iter()
                 .map(|(view, _)| view.resource())
-                .chain(std::iter::once(targets.depth.0.resource())),
+                .chain(std::iter::once(sampled)),
         );
         declaration.passes.push(feature);
     }
@@ -401,7 +500,7 @@ impl Deferred {
                     .colors
                     .iter()
                     .map(|(_, texture)| (**texture).clone())
-                    .chain(std::iter::once((*targets.depth.1).clone()))
+                    .chain(targets.depth.iter().map(|(_, texture)| (**texture).clone()))
                     .collect()
             })
     }
@@ -416,7 +515,11 @@ impl Deferred {
                 .iter()
                 .find(|(view, _)| view.resource().name == name)
                 .map(|(view, _)| view.clone())
-                .or_else(|| (self.route.depth == Some(name)).then(|| targets.depth()))
+                .or_else(|| {
+                    (self.route.depth == Some(name))
+                        .then(|| targets.depth())
+                        .flatten()
+                })
         })
     }
 
@@ -429,7 +532,16 @@ impl Deferred {
                 .iter()
                 .find(|(view, _)| view.resource().name == name)
                 .map(|(_, texture)| (**texture).clone())
-                .or_else(|| (self.route.depth == Some(name)).then(|| (*targets.depth.1).clone()))
+                .or_else(|| {
+                    (self.route.depth == Some(name))
+                        .then(|| {
+                            targets
+                                .depth
+                                .as_ref()
+                                .map(|(_, texture)| (**texture).clone())
+                        })
+                        .flatten()
+                })
         })
     }
 }
@@ -451,6 +563,9 @@ impl super::SceneGpu {
     ) {
         self.declared_route.clone_from(&route);
         self.deferred = route.map(|route| Deferred::with_slot(route, &slot.unwrap_or_default()));
+        if !self.has_frame_source() {
+            self.objects.restore_registered_groups();
+        }
     }
 
     /// The deferred route's shared target slot, for a renderer generation that borrows the
@@ -506,11 +621,6 @@ impl super::SceneGpu {
             .is_some_and(|deferred| deferred.route.lighting.is_some())
     }
 
-    /// Whether this scene has a registered deferred G-buffer route.
-    pub fn has_deferred_route(&self) -> bool {
-        self.deferred.is_some()
-    }
-
     /// Makes the deferred route's targets for a frame of `size` before its depth prefix is
     /// encoded, since a game's prefix pass may write them ahead of the G-buffer pass.
     pub(crate) fn prepare_route_targets(
@@ -521,18 +631,20 @@ impl super::SceneGpu {
         let Some(deferred) = &self.deferred else {
             return Ok(());
         };
+        deferred.route.check_options()?;
+        if deferred.route.frame_depth {
+            return Err(worldrunner_render_post::FrameError::UnsupportedEffect(
+                "shared deferred target preparation requires a checked frame",
+            ));
+        }
         deferred
             .prepare_targets(device, &self.instances.census, size)
-            .map_err(
-                |error| worldrunner_render_post::FrameError::FeaturePreparation {
-                    feature: "deferred G-buffer",
-                    reason: error.to_string(),
-                },
-            )
+            .map_err(|error| frame_depth::deferred_gbuffer_error(&error))
     }
 
     /// Adds the G-buffer pass of the scene's deferred route, when it has one, to a frame of
     /// `size`.
+    #[cfg(test)]
     pub(crate) fn plan_gbuffer(
         &self,
         device: &wgpu::Device,
@@ -541,66 +653,64 @@ impl super::SceneGpu {
         views: &mut Vec<AttachmentView>,
         declaration: &mut FeatureDeclaration,
     ) -> Result<(), FrameError> {
-        if let Some(deferred) = &self.deferred {
-            deferred.plan(
-                (device, &self.instances.census),
-                size,
-                passes,
-                views,
-                declaration,
-            )?;
-        }
-        Ok(())
-    }
-
-    /// Prepares every registered group's G-buffer pipeline before the pass opens.
-    ///
-    /// # Errors
-    /// Returns a feature-preparation error when a group's pipeline cannot be prepared.
-    pub(crate) fn prepare_gbuffer_groups(
-        &self,
-        pipelines: &crate::renderer::ScenePipelines,
-    ) -> Result<(), worldrunner_render_post::FrameError> {
-        let Some(deferred) = &self.deferred else {
-            return Ok(());
-        };
-        let context = pipelines.object_context().gbuffer(&deferred.formats());
-        super::object_runtime::declared_groups::prepare_registered_group_pipelines(
-            &self.objects,
-            &context,
-            &self.instances.pipelines,
+        self.plan_route(
+            device,
+            &GbufferFrame { size, depth: None },
+            passes,
+            views,
+            declaration,
         )
     }
 
-    /// Prepares the game pipelines the G-buffer pass draws with before the pass opens.
+    /// Prepares the game pipelines the G-buffer pass draws `frame` with, in the winding of its
+    /// camera, before the pass opens.
     ///
     /// # Errors
     /// Fails when the runtime refuses a game's program, set or pipeline.
     pub(crate) fn prepare_gbuffer(
         &self,
         pipelines: &crate::renderer::ScenePipelines,
+        frame: &crate::frame::FrameUniform,
+        mode: crate::renderer::depth::DepthMode,
     ) -> Result<(), FrameError> {
         let Some(deferred) = &self.deferred else {
             return Ok(());
         };
-        self.prepare_declared_context(&pipelines.object_context().gbuffer(&deferred.formats()))
+        let context = self
+            .selected_pipelines(pipelines, frame)
+            .object_context()
+            .gbuffer(&deferred.formats(), mode);
+        let (objects, indices) = (&self.objects, &self.instances.pipelines);
+        if deferred.route.has_group_source() {
+            declared_groups::prepare_every_choice(objects, &context, indices)?;
+        }
+        declared_groups::prepare_registered_group_pipelines(objects, &context, indices)?;
+        self.prepare_declared_context(&context)
     }
 
     /// Draws the game-declared meshes into the G-buffer pass, with the G-buffer context of the
-    /// camera's object pipelines.
+    /// camera's object pipelines. Returns the instance groups it drew.
     pub(crate) fn draw_gbuffer(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         pipelines: &crate::renderer::ScenePipelines,
-    ) -> Result<super::DrawnObjects, worldrunner_render_post::FrameError> {
+        mode: crate::renderer::depth::DepthMode,
+    ) -> Result<super::DrawCount, worldrunner_render_post::FrameError> {
         let deferred = self.deferred.as_ref().ok_or_else(|| {
             worldrunner_render_post::FrameError::FeaturePreparation {
                 feature: "deferred G-buffer",
                 reason: "G-buffer route is absent".to_owned(),
             }
         })?;
-        let context = pipelines.object_context().gbuffer(&deferred.formats());
+        let context = self
+            .selected_pipelines(pipelines, &self.drawing_uniform())
+            .object_context()
+            .gbuffer(&deferred.formats(), mode);
+        if mode == crate::renderer::depth::DepthMode::Prepass {
+            pass.set_stencil_reference(crate::renderer::depth::DEFERRED_STENCIL);
+        }
         self.draw_objects_prepared(pass, &self.drawing_frame_group(), &context)
+            .map(|drawn| drawn.groups)
     }
 
     /// The texture of G-buffer target `index`, once a frame planned it.

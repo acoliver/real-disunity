@@ -127,6 +127,7 @@ fn read_linear(context: &GpuContext, texture: &wgpu::Texture) -> Vec<[f32; 4]> {
     let size = [texture.width(), texture.height()];
     let bytes = Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size, texture.format(), 1),
         1_000_000,
     )
@@ -393,6 +394,7 @@ fn opted_in_pane_writes_depth_without_entering_the_prepass() {
         let read = |texture: &wgpu::Texture| {
             Readback::new(
                 context.device(),
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
                 FrameConfig::new([TARGET; 2], texture.format(), 1),
                 1_000_000,
             )

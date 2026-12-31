@@ -260,6 +260,7 @@ impl<'a> Rig<'a> {
     fn read(&self, texture: &wgpu::Texture) -> Vec<u8> {
         Readback::new(
             self.context.device(),
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new(self.size, TextureFormat::Rgba16Float, 1),
             1_000_000,
         )

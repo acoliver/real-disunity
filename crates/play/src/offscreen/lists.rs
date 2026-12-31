@@ -31,7 +31,6 @@ use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use glam::Vec3;
-use worldrunner_render_program::ids::RendererId;
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::unity::offscreen::frame::Attachments;
 use worldrunner_render_program::unity::offscreen::frame::DrawList;
@@ -64,6 +63,7 @@ use super::light_data::item_lit;
 use super::record_set::RecordSet;
 use super::script::Culled;
 
+mod cull;
 mod order;
 use order::{SORT_BY_LAYER, sort, sort_origin};
 
@@ -172,63 +172,6 @@ enum ItemLightFactor {
 }
 
 impl<'a> Mapper<'a> {
-    /// Keeps the renderers the culling record at `record` admits: those of its set, which the world
-    /// fixed when the script culled on the layers of `mask`, that are not wholly outside one of
-    /// `planes`. The world makes a set for every cull; a record without one keeps nothing. The
-    /// renderers of the mask that the planes drop are kept apart for the shadow lists, which cast
-    /// from outside the camera's view; they come from the same set, so a caster that was not
-    /// drawable when the record was made stays out.
-    pub(super) fn cull(&mut self, record: usize, id: u64, mask: u32, planes: &[[f32; 4]]) {
-        let snapshot = self.snapshot;
-        let candidates = snapshot.record_renderers(record).unwrap_or_default();
-        let candidate_inputs: Vec<(usize, Option<u64>)> = candidates
-            .iter()
-            .map(|&index| {
-                let index = index as usize;
-                (index, snapshot.renderer_revisions.get(index).copied())
-            })
-            .collect();
-        if self.reuse_cull((record, id, mask), planes, &candidate_inputs) {
-            return;
-        }
-        let mut by_planes = 0;
-        let mut culled = Culled::default();
-        for &index in candidates {
-            let index = index as usize;
-            let view = &snapshot.renderers[index];
-            if !planes.is_empty() && {
-                let (corners, held) = self.corners_of(view);
-                outside_planes(planes, &corners[..held])
-            } {
-                by_planes += 1;
-                culled.outside_view.push(index);
-            } else {
-                culled.kept.push(index);
-            }
-        }
-        let kept = culled.kept.len();
-        let report = &mut self.report.lists;
-        report.culls += 1;
-        report.kept += kept;
-        report.out_by_planes += by_planes;
-        self.storage.current_cull_ids.insert(id);
-        self.storage.retained_culls.insert(
-            id,
-            super::frame::storage::RetainedCull {
-                record,
-                mask,
-                planes: planes.to_vec(),
-                candidates: candidate_inputs,
-                culled: Arc::new(culled),
-                kept,
-                out_by_planes: by_planes,
-            },
-        );
-        let culled = Arc::clone(&self.storage.retained_culls[&id].culled);
-        self.script.culls.insert(id, culled);
-        self.script.cull_masks.insert(id, mask);
-    }
-
     /// The corners of the box of the renderer's mesh in the world, or the point its matrix places
     /// it at.
     fn corners_of(&self, view: &RendererView) -> ([Vec3; 8], usize) {
@@ -252,11 +195,7 @@ impl<'a> Mapper<'a> {
             self.script.renderers.resize(snapshot.renderers.len(), None);
         }
         let mut cache = std::mem::take(&mut self.renderer_cache);
-        let mapped = self.reused_renderer(
-            cache.get_mut(index),
-            self.renderer_id(index),
-            &snapshot.renderers[index],
-        );
+        let mapped = self.reused_renderer(cache.get_mut(index), index);
         self.renderer_cache = cache;
         if let Err(skip) = mapped {
             *self.report.renderers_skipped.entry(skip).or_default() += 1;
@@ -314,9 +253,19 @@ impl<'a> Mapper<'a> {
             main: &main,
         };
         self.storage.retained_list_position += 1;
+        self.clear_list_resolution();
         if let Some(hit) = self.retained_hit(&inputs) {
             return Ok(hit);
         }
+        let reusable = self
+            .storage
+            .retained_lists
+            .get(inputs.position)
+            .and_then(Option::as_ref)
+            .filter(|held| {
+                self.retained_context_matches(held, &inputs) && self.retained_materials_match(held)
+            })
+            .map(|held| Arc::clone(&held.list));
         let counts_before = self.list_counts_snapshot();
         let draws = match &*desc {
             RendererListDesc::Draw { .. } => self.draw_items(&culled.kept, &desc, (eye, &main)),
@@ -333,12 +282,25 @@ impl<'a> Mapper<'a> {
             self.report.lists.drawn += 1;
             counts.drawn = true;
         }
-        let list = self.retain_list(&inputs, counts, draws);
+        let list = self.retain_list(&inputs, counts, draws, reusable);
         if list.draws.is_empty() {
             Ok(RecordSet::None)
         } else {
             Ok(RecordSet::One(Record::Draws(list)))
         }
+    }
+
+    fn clear_list_resolution(&mut self) {
+        for index in self.list_resolution_touched.drain(..) {
+            self.list_resolution[index] = None;
+        }
+    }
+
+    fn record_list_resolution(&mut self, index: usize, result: bool) {
+        if self.list_resolution[index].is_none() {
+            self.list_resolution_touched.push(index);
+        }
+        self.list_resolution[index] = Some(result);
     }
 
     fn override_material_key(
@@ -674,13 +636,13 @@ impl<'a> Mapper<'a> {
     /// Whether renderer `index` is in the frame, making it there when no camera did. A renderer
     /// that cannot be made is counted by the reason.
     fn usable_renderer(&mut self, index: usize) -> bool {
-        match self.list_renderer(index) {
-            Ok(()) => true,
-            Err(skip) => {
-                self.left_out(census_text::renderer_left_out(skip), 1);
-                false
-            }
+        let result = self.list_renderer(index);
+        let usable = result.is_ok();
+        self.record_list_resolution(index, usable);
+        if let Err(skip) = result {
+            self.left_out(census_text::renderer_left_out(skip), 1);
         }
+        usable
     }
 
     /// The render queue a slot's material draws in and what its shader offers, or `None` when the

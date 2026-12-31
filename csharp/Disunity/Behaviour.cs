@@ -10,5 +10,7 @@ public abstract class Behaviour : Component
 
     private protected abstract bool EnabledState { get; set; }
 
-    public bool isActiveAndEnabled => enabled && gameObject.activeInHierarchy;
+    public bool isActiveAndEnabled => this is MonoBehaviour script
+        ? script.IsActiveAndEnabled
+        : enabled && gameObject.activeInHierarchy;
 }

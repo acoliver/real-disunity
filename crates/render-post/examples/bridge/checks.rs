@@ -15,18 +15,30 @@ fn negative_contracts() {
     let (prefix, suffix, owned) = recipe(&device, &mut registry, &output, false).unwrap();
     assert!(
         registry
-            .compile_capture(&device, prefix.clone(), suffix.clone(), &[])
+            .compile_capture(
+                &device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                prefix.clone(),
+                suffix.clone(),
+                &[]
+            )
             .is_err()
     );
     check_packet_contracts(&device, &registry, &prefix, &suffix, owned);
     let mut undeclared = prefix.clone();
     if let TypedWork::Draws { pass, .. } = &mut undeclared[1].work {
-        pass.uses.clear();
+        std::sync::Arc::make_mut(&mut pass.uses).clear();
     }
     assert!(matches!(
         underlying(
             registry
-                .compile_capture(&device, undeclared, suffix.clone(), &[owned])
+                .compile_capture(
+                    &device,
+                    &worldrunner_render_gpu::census::MemoryCensus::new(),
+                    undeclared,
+                    suffix.clone(),
+                    &[owned]
+                )
                 .err()
                 .unwrap()
         ),
@@ -35,16 +47,23 @@ fn negative_contracts() {
     let mut stale = suffix.clone();
     if let TypedWork::Draws { pass, .. } = &mut stale[0].work {
         let old = &pass.uses[0].view;
-        pass.uses[0] = worldrunner_render_post::contracts::ResourceUse::read(
-            registry
-                .view(old.allocation(), old.range().clone(), 0)
-                .unwrap(),
-            worldrunner_render_post::contracts::UseKind::Sampled,
-        );
+        std::sync::Arc::make_mut(&mut pass.uses)[0] =
+            worldrunner_render_post::contracts::ResourceUse::read(
+                registry
+                    .view(old.allocation(), old.range().clone(), 0)
+                    .unwrap(),
+                worldrunner_render_post::contracts::UseKind::Sampled,
+            );
     }
     assert!(
         registry
-            .compile_capture(&device, prefix.clone(), stale, &[owned])
+            .compile_capture(
+                &device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                prefix.clone(),
+                stale,
+                &[owned]
+            )
             .is_err()
     );
     check_identity(&device, &mut registry, &output, owned).unwrap();
@@ -87,7 +106,7 @@ fn check_identity(
         id("read-only consumer target"),
         TypedWork::Draws {
             pass,
-            draws: vec![],
+            draws: vec![].into(),
         },
     );
     assert!(matches!(
@@ -130,12 +149,18 @@ fn check_packet_contracts(
     if let TypedWork::Draws { draws, .. } = &mut many[1].work {
         let stock = draws[0].clone();
         for _ in 0..8 {
-            draws.insert(0, stock.clone());
+            std::sync::Arc::make_mut(draws).insert(0, stock.clone());
         }
     }
     assert!(
         registry
-            .compile_capture(device, many, suffix.to_vec(), &[owned])
+            .compile_capture(
+                device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                many,
+                suffix.to_vec(),
+                &[owned]
+            )
             .is_ok()
     );
     let mut mismatch = prefix.to_vec();
@@ -151,6 +176,7 @@ fn check_packet_contracts(
     assert!(matches!(
         underlying(refusal(registry.compile_capture(
             device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             mismatch,
             suffix.to_vec(),
             &[owned]

@@ -21,6 +21,8 @@ mod capture;
 pub(crate) use capture::ExpectedPending;
 mod encoding;
 mod environment;
+#[cfg(test)]
+mod environment_admission_tests;
 mod execution;
 mod game_screen;
 #[cfg(all(test, feature = "test-support"))]
@@ -201,13 +203,15 @@ impl Renderer {
         let extents = Extents::for_device(policy.size, context.device())?;
         let initial = extents.unwrap_or_else(Extents::placeholder);
         let viewport = extents.map(|extents| extents.surface);
-        let (declared, route) = environment::Declared::register(&context, &resolved.startup.game)?;
+        let registered = environment::Declared::register(&context, &resolved.startup.game)?;
+        let declared = registered.declared;
         let mut presentation = assembly::surface_presentation(
             &context,
             policy,
             [initial.render, initial.surface],
             &resolved,
-            route,
+            registered.route,
+            registered.scene,
         )?;
         let Resolved {
             scene,
@@ -268,6 +272,20 @@ impl Renderer {
         self.execution.flight()
     }
 
+    #[cfg(test)]
+    pub(crate) fn census_for_test(&self) -> &worldrunner_render_gpu::census::MemoryCensus {
+        self.context.submission().census()
+    }
+
+    /// The bytes counted towards the presentation cap.
+    #[cfg(test)]
+    pub(crate) fn cap_bytes_for_test(&self) -> u64 {
+        self.presentation
+            .scheduler
+            .resident_bytes(&self.context.device().limits())
+            .unwrap()
+    }
+
     /// Draws the host's view when a frame is admitted. The view is resolved once, after admission
     /// and publication, so a frame that is not admitted resolves no camera.
     fn render_admitted(
@@ -319,6 +337,9 @@ impl Renderer {
         dispatch: HostDispatch<'_>,
     ) -> Result<FrameOutput, ViewerError> {
         let execution::AdmittedFrame { admission, output } = admitted;
+        if let Some(host) = host.as_deref_mut() {
+            host.game_facts.current = false;
+        }
         let _ = &dispatch;
         self.prepare_admitted_scene(view, admission.slot(), host.as_deref())?;
         let (shape, frame) = output.into_parts();
@@ -375,6 +396,7 @@ impl Renderer {
             view,
             target::FrameTarget {
                 view: &output,
+                lease: Some(&frame.lease),
                 presents: frame.presents,
             },
             game_screen::ScreenWork {
@@ -446,7 +468,7 @@ impl Renderer {
             actual_format: self.presentation.output_format(),
             expected_format: crate::presentation::COLOR,
             exact_offscreen_backing: self.execution.owns_offscreen_texture(backing),
-            original_view_backing: output.texture() == backing,
+            original_view_backing: output.texture() == &**backing,
             no_surface_frame: !frame.presents,
         })
         .map_err(|reason| {
@@ -488,16 +510,13 @@ impl Renderer {
         &mut self,
         view: &SceneView,
         offscreen: Option<PendingOffscreen>,
-        output: &wgpu::TextureView,
+        target: target::FrameTarget<'_>,
         retained: Option<&mut capture::Products>,
         misses: game_screen::ViewMisses,
     ) -> Result<worldrunner_render_gpu::submission::PreparedFrame, ViewerError> {
         self.encode_frame_preparation(
             view,
-            target::FrameTarget {
-                view: output,
-                presents: false,
-            },
+            target,
             retained,
             game_screen::ScreenWork {
                 operations: offscreen,

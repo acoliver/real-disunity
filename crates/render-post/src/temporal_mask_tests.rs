@@ -46,6 +46,7 @@ fn targets_carry_a_mask_only_when_asked_and_it_matches_the_internal_extent() {
     let (device, _) = crate::gpu_tests::gpu();
     let plain = FrameTargets::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config(),
         crate::TargetOptions::default(),
         crate::SceneDepth::Independent,
@@ -56,8 +57,14 @@ fn targets_carry_a_mask_only_when_asked_and_it_matches_the_internal_extent() {
         velocity: false,
         temporal_mask: true,
     };
-    let masked =
-        FrameTargets::new(&device, config(), options, crate::SceneDepth::Independent).unwrap();
+    let masked = FrameTargets::new(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config(),
+        options,
+        crate::SceneDepth::Independent,
+    )
+    .unwrap();
     let texture = masked.temporal_mask_texture().unwrap();
     assert!(masked.temporal_mask().is_some());
     assert_eq!(texture.format(), TEMPORAL_MASK_FORMAT);
@@ -125,8 +132,14 @@ fn a_frame_without_a_mask_has_no_mask_texture() {
         velocity: true,
         temporal_mask: false,
     };
-    let absent =
-        FrameTargets::new(&device, config(), velocity, crate::SceneDepth::Independent).unwrap();
+    let absent = FrameTargets::new(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config(),
+        velocity,
+        crate::SceneDepth::Independent,
+    )
+    .unwrap();
     assert!(absent.temporal_mask().is_none());
 }
 

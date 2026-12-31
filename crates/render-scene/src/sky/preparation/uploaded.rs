@@ -35,6 +35,7 @@ impl PreparedEnvironmentMaps {
             cube: cube.clone(),
             lut: lut.clone(),
             authored_brdf: None,
+            counted: None,
             transaction: None,
             convention,
             baked_specular_intensity_micro: 1_000_000,

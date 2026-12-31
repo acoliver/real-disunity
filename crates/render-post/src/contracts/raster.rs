@@ -116,7 +116,7 @@ pub struct RasterPass {
     pub id: RasterId,
     pub colors: Vec<Option<ColorAttachment>>,
     pub depth: Option<DepthAttachment>,
-    pub uses: Vec<ResourceUse>,
+    pub uses: std::sync::Arc<Vec<ResourceUse>>,
     pub bindings: Vec<CheckedBindings>,
 }
 impl RasterPass {
@@ -406,7 +406,12 @@ impl StockRaster {
                 )?;
             }
         }
-        Ok(())
+        super::leases::hold_staged(
+            encoder,
+            self.programs
+                .iter()
+                .filter_map(super::operations::ProgramEntry::staged),
+        )
     }
 
     pub(crate) fn encode_program(

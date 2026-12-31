@@ -134,7 +134,13 @@ impl Frame {
 
     fn read<const N: usize>(&self, texture: &wgpu::Texture) -> Vec<[u8; N]> {
         let config = FrameConfig::new([texture.width(), texture.height()], texture.format(), 1);
-        let mut readback = Readback::new(self.context.device(), config, 1 << 20).unwrap();
+        let mut readback = Readback::new(
+            self.context.device(),
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            config,
+            1 << 20,
+        )
+        .unwrap();
         let bytes = readback
             .read(self.context.device(), self.context.submission(), texture)
             .unwrap();

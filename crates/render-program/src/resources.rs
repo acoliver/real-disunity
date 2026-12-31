@@ -4,6 +4,7 @@ use std::any::Any;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use worldrunner_render_gpu::census::Tracked;
 use worldrunner_render_gpu::submission::{FrameOwner, Publications, SubmissionAuthority};
 
 use crate::budget::Reservation;
@@ -14,6 +15,7 @@ macro_rules! handle {
         $(#[$doc])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub struct $name(u64);
+
     };
 }
 
@@ -29,6 +31,13 @@ handle!(
     /// A render target: a color texture and an optional depth texture.
     TargetHandle
 );
+
+#[cfg(feature = "test-support")]
+impl BufferHandle {
+    pub(crate) const fn test_id(self) -> u64 {
+        self.0
+    }
+}
 
 /// A resource a binding takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,13 +75,13 @@ impl BoundResource {
 }
 
 pub(crate) struct BufferEntry {
-    pub(crate) buffer: wgpu::Buffer,
+    pub(crate) buffer: Tracked<wgpu::Buffer>,
     /// The bytes the caller gave; the GPU buffer may be padded to a multiple of four.
     pub(crate) len: u64,
 }
 
 pub(crate) struct TextureEntry {
-    pub(crate) texture: wgpu::Texture,
+    pub(crate) texture: Tracked<wgpu::Texture>,
     pub(crate) view: wgpu::TextureView,
     /// How `view` was made, which a view cannot be asked.
     pub(crate) dimension: wgpu::TextureViewDimension,

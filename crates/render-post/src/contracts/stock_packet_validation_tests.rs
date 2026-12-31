@@ -76,12 +76,13 @@ fn measure_stock_packet_validation(
         &views,
         &features,
         &mut joined,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
     )
     .unwrap();
     let visits = take_version_visits();
     let uploads = packet.operations().len() - 1;
     assert_eq!(raster.passes.len(), uploads + 2);
-    assert_eq!(packet.staged_uploads().count(), uploads);
+    assert_eq!(packet.staged_uploads().unwrap().count(), uploads);
     let sampled = raster.sampled_views();
     assert_eq!(sampled.len(), 1);
     assert_eq!(sampled[0].version(), 1, "sample this frame's writer");

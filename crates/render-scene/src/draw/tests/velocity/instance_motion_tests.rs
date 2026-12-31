@@ -355,6 +355,7 @@ fn output(previous: Previous, samples: MsaaSamples) -> Vec<u8> {
     let device = moving.context.device();
     Readback::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([TARGET, TARGET], COLOR_FORMAT, 1),
         1 << 20,
     )

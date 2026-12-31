@@ -55,14 +55,13 @@ fn storage_views_and_declared_access_are_checked() {
         Err(ContractError::StorageAccess { .. })
     ));
     let mut consumer = reader(&device, &mut registry, "storage declarations");
-    consumer
-        .uses
+    std::sync::Arc::make_mut(&mut consumer.uses)
         .push(ResourceUse::write(selected.clone(), UseKind::Storage));
     assert_eq!(
         checked.validate(&registry, &consumer),
         Err(ContractError::Binding(key))
     );
-    consumer.uses[0] = ResourceUse::read(selected, UseKind::Storage);
+    std::sync::Arc::make_mut(&mut consumer.uses)[0] = ResourceUse::read(selected, UseKind::Storage);
     consumer.bindings.push(checked);
     registry.compile(&device, &[consumer]).unwrap();
     let entry = binding(
@@ -335,7 +334,7 @@ fn read_only_replacement_is_rejected_without_mutating_identity_or_validity() {
     );
     registry.check_view(&old).unwrap();
     let mut consumer = reader(&device, &mut registry, "read only");
-    consumer.uses.push(ResourceUse::read(old, UseKind::Sampled));
+    std::sync::Arc::make_mut(&mut consumer.uses).push(ResourceUse::read(old, UseKind::Sampled));
     consumer.bindings.push(checked);
     registry.compile(&device, &[consumer.clone()]).unwrap();
     let next = registry
@@ -348,7 +347,8 @@ fn read_only_replacement_is_rejected_without_mutating_identity_or_validity() {
         )
         .unwrap();
     consumer.bindings.clear();
-    consumer.uses[0] = ResourceUse::read(view(&registry, next, 7), UseKind::Sampled);
+    std::sync::Arc::make_mut(&mut consumer.uses)[0] =
+        ResourceUse::read(view(&registry, next, 7), UseKind::Sampled);
     registry.compile(&device, &[consumer]).unwrap();
     assert!(
         registry
@@ -379,7 +379,7 @@ fn mutable_replacement_still_invalidates_checked_bindings() {
     )
     .unwrap();
     let mut consumer = reader(&device, &mut registry, "mutable read");
-    consumer.uses.push(ResourceUse::read(old, UseKind::Sampled));
+    std::sync::Arc::make_mut(&mut consumer.uses).push(ResourceUse::read(old, UseKind::Sampled));
     checked.validate(&registry, &consumer).unwrap();
     let next = registry.replace(key, &texture(&device, 1)).unwrap();
     assert_eq!(next.generation(), key.generation() + 1);
@@ -387,7 +387,7 @@ fn mutable_replacement_still_invalidates_checked_bindings() {
         checked.validate(&registry, &consumer),
         Err(ContractError::StaleAllocation(key))
     );
-    consumer.uses[0].view = view(&registry, next, 0);
+    std::sync::Arc::make_mut(&mut consumer.uses)[0].view = view(&registry, next, 0);
     assert!(
         matches!(registry.compile(&device, &[consumer]), Err(ContractError::Pass { source, .. })
         if *source == ContractError::Producer(next))
@@ -420,8 +420,7 @@ fn writable_depth_feedback_and_storage_writes_remain_hazards() {
         &typed_texture(&device, wgpu::TextureFormat::Depth32Float, false),
     );
     let mut depth = depth_pass(view(&registry, key, 1), false);
-    depth
-        .uses
+    std::sync::Arc::make_mut(&mut depth.uses)
         .push(ResourceUse::read(view(&registry, key, 0), UseKind::Sampled));
     assert_hazard(&device, &registry, depth, key);
     let key = import(
@@ -432,13 +431,14 @@ fn writable_depth_feedback_and_storage_writes_remain_hazards() {
     storage.uses = vec![
         ResourceUse::read(view(&registry, key, 0), UseKind::Sampled),
         ResourceUse::write(view(&registry, key, 1), UseKind::Storage),
-    ];
+    ]
+    .into();
     assert_hazard(&device, &registry, storage.clone(), key);
-    storage.uses[0] = ResourceUse::write(view(&registry, key, 2), UseKind::Storage);
+    std::sync::Arc::make_mut(&mut storage.uses)[0] =
+        ResourceUse::write(view(&registry, key, 2), UseKind::Storage);
     assert_hazard(&device, &registry, storage, key);
     let mut color = pass("color feedback", &[view(&registry, key, 1)]);
-    color
-        .uses
+    std::sync::Arc::make_mut(&mut color.uses)
         .push(ResourceUse::read(view(&registry, key, 0), UseKind::Sampled));
     assert_hazard(&device, &registry, color, key);
 }
@@ -579,12 +579,10 @@ fn execute_read_only_draw(device: &wgpu::Device, queue: &wgpu::Queue, storage: b
     let output = texture(device, 1);
     let output_key = import(&mut registry, &output);
     let mut consumer = pass("compatible reads", &[view(&registry, output_key, 1)]);
-    consumer
-        .uses
+    std::sync::Arc::make_mut(&mut consumer.uses)
         .push(ResourceUse::read(source.clone(), UseKind::Sampled));
     let producer = if storage {
-        consumer
-            .uses
+        std::sync::Arc::make_mut(&mut consumer.uses)
             .push(ResourceUse::read(source, UseKind::Storage));
         pass("initialize storage", &[view(&registry, key, 0)])
     } else {
@@ -611,6 +609,7 @@ fn execute_read_only_draw(device: &wgpu::Device, queue: &wgpu::Queue, storage: b
         .unwrap();
     let mut bytes = crate::Readback::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         crate::FrameConfig::new([4, 4], wgpu::TextureFormat::Rgba8Unorm, 1),
         4096,
     )
@@ -650,22 +649,18 @@ fn a_sampled_view_binds_when_each_level_has_a_use_at_its_own_version() {
     );
     let checked = CheckedBindings::build(&device, &registry, std::slice::from_ref(&entry)).unwrap();
     let mut consumer = reader(&device, &mut registry, "levels at their own versions");
-    consumer
-        .uses
+    std::sync::Arc::make_mut(&mut consumer.uses)
         .push(ResourceUse::read(base.clone(), UseKind::Sampled));
     assert_eq!(
         checked.validate(&registry, &consumer),
         Err(ContractError::Binding(key)),
         "the second level has no use"
     );
-    consumer
-        .uses
+    std::sync::Arc::make_mut(&mut consumer.uses)
         .push(ResourceUse::read(second.clone(), UseKind::Sampled));
     assert_eq!(checked.validate(&registry, &consumer), Ok(()));
     let mut no_base = reader(&device, &mut registry, "only the second level");
-    no_base
-        .uses
-        .push(ResourceUse::read(second, UseKind::Sampled));
+    std::sync::Arc::make_mut(&mut no_base.uses).push(ResourceUse::read(second, UseKind::Sampled));
     assert_eq!(
         checked.validate(&registry, &no_base),
         Err(ContractError::Binding(key)),
@@ -717,11 +712,9 @@ fn a_sampled_array_view_binds_layers_at_their_individual_versions() {
         )
         .unwrap();
     let mut consumer = reader(&device, &mut registry, "array layers at their own versions");
-    consumer
-        .uses
+    std::sync::Arc::make_mut(&mut consumer.uses)
         .push(ResourceUse::read(layer_zero, UseKind::Sampled));
-    consumer
-        .uses
+    std::sync::Arc::make_mut(&mut consumer.uses)
         .push(ResourceUse::read(layer_one, UseKind::Sampled));
     assert_eq!(checked.validate(&registry, &consumer), Ok(()));
 }

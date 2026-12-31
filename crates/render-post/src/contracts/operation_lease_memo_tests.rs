@@ -166,16 +166,15 @@ fn scenario_owning<T: Send + 'static>(
         sampled_r0
     };
     let mut pass = rig.pass("lease memo");
-    pass.uses
-        .push(ResourceUse::read(declared, UseKind::Sampled));
+    std::sync::Arc::make_mut(&mut pass.uses).push(ResourceUse::read(declared, UseKind::Sampled));
     let mut operation = TypedOperation::new(
         pass.id,
         TypedWork::Draws {
             pass,
-            draws: vec![draw],
+            draws: vec![draw].into(),
         },
     );
-    operation.buffers = reads(&[], &[&vertex]);
+    operation.buffers = reads(&[], &[&vertex]).into();
     Scenario {
         r1,
         keys,
@@ -411,10 +410,10 @@ fn a_replaced_snapshot_frees_its_frame_owner_after_the_lock_is_released() {
         pass.id,
         TypedWork::Draws {
             pass,
-            draws: vec![draw],
+            draws: vec![draw].into(),
         },
     );
-    replacement.buffers = reads(&[], &[&built.vertex]);
+    replacement.buffers = reads(&[], &[&built.vertex]).into();
     replacement.recording = built.operation.recording.clone();
     drop(built);
     assert_eq!(

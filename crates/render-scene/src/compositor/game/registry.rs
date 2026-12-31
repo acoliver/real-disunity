@@ -14,13 +14,13 @@ use super::shadows::FrameShadows;
 use super::snapshots::FrameSnapshotHandle;
 use super::snapshots::SnapshotReads;
 use super::targets::GameTargets;
-use super::targets::{RouteViews, TargetStore};
+use super::targets::{RouteViews, TargetPlan, TargetStore};
 use super::targets::{TargetDeclaration, TargetLifetime};
 use super::terrain::FrameTerrainHandle;
 use crate::compositor::FrameRenderer;
 use crate::device::GpuContext;
+use std::any::{Any, TypeId};
 use std::sync::Arc;
-use worldrunner_render_gpu::configuration::AllocationSet;
 use worldrunner_render_post::BuildContext;
 use worldrunner_render_post::DrawContext;
 use worldrunner_render_post::FeatureDeclaration;
@@ -35,6 +35,8 @@ use worldrunner_render_post::PreparedFeature;
 
 /// What a factory is given to build the feature of one renderer generation.
 pub struct GameBuild<'a> {
+    /// The renderer-owned game state, shared by the prefix and ordinary features.
+    pub(crate) scene: Option<Arc<dyn Any + Send + Sync>>,
     /// The device, queue and submission authority the renderer was built on. A feature that
     /// keeps its resources with the renderer declares them to [`Self::resources`] instead.
     pub context: &'a GpuContext,
@@ -69,6 +71,88 @@ pub struct GameBuild<'a> {
     /// The opaque snapshots of the frame in flight, published once the frame is planned and only
     /// when a pass of it declared a read of them.
     pub snapshots: FrameSnapshotHandle,
+}
+
+/// Makes the game state of one renderer.
+type SceneFactory = dyn Fn() -> Arc<dyn Any + Send + Sync> + Send + Sync;
+
+/// Receives checked game edits on the render side when their retained generation publishes.
+pub trait GameScene: Send + Sync + 'static {
+    type Edit: Send + 'static;
+
+    /// Applies an edit that was checked before it was accepted.
+    fn publish(&self, generation: u64, edit: Self::Edit);
+
+    /// Reports a successfully submitted frame; the default returns no facts or record.
+    fn submitted(&self, _submission: GameSubmission) -> GameReturns {
+        GameReturns::empty()
+    }
+}
+
+pub(crate) type ScenePublisher = fn(&dyn Any, u64, Box<dyn Any + Send>) -> Result<(), FrameError>;
+pub(crate) type SceneSubmitter = fn(&dyn Any, GameSubmission) -> GameReturns;
+
+#[derive(Clone)]
+pub(crate) struct SceneInstance {
+    pub(crate) receiver: Arc<dyn Any + Send + Sync>,
+    pub(crate) edit_type: TypeId,
+    pub(crate) publish: ScenePublisher,
+    pub(crate) submitted: SceneSubmitter,
+}
+
+fn submitted_to<S: GameScene>(receiver: &dyn Any, submission: GameSubmission) -> GameReturns {
+    receiver
+        .downcast_ref::<S>()
+        .map_or_else(GameReturns::empty, |receiver| {
+            receiver.submitted(submission)
+        })
+}
+
+fn publish_to<S: GameScene>(
+    receiver: &dyn Any,
+    generation: u64,
+    edit: Box<dyn Any + Send>,
+) -> Result<(), FrameError> {
+    let receiver = receiver
+        .downcast_ref::<S>()
+        .ok_or(FrameError::UnsupportedEffect(
+            "game scene receiver type changed",
+        ))?;
+    let edit = edit
+        .downcast::<S::Edit>()
+        .map_err(|_| FrameError::UnsupportedEffect("game scene edit type changed"))?;
+    receiver.publish(generation, *edit);
+    Ok(())
+}
+
+/// An opaque renderer-owned game scene prepared for registration and generation construction.
+#[derive(Clone)]
+pub struct GameSceneInstance(pub(crate) SceneInstance);
+
+impl GameSceneInstance {
+    /// Returns the registered receiver when its concrete type is `S`.
+    pub fn scene<S: GameScene>(&self) -> Result<Arc<S>, FrameError> {
+        scene_receiver(&self.0.receiver)
+    }
+}
+
+fn scene_receiver<S: GameScene>(
+    receiver: &Arc<dyn Any + Send + Sync>,
+) -> Result<Arc<S>, FrameError> {
+    Arc::downcast::<S>(Arc::clone(receiver))
+        .map_err(|_| FrameError::UnsupportedEffect("game scene receiver has another type"))
+}
+
+impl GameBuild<'_> {
+    /// Returns this generation's instance of the registered game scene.
+    pub fn scene<S: GameScene>(&self) -> Result<Arc<S>, FrameError> {
+        let Some(scene) = &self.scene else {
+            return Err(FrameError::UnsupportedEffect(
+                "no game scene receiver registered",
+            ));
+        };
+        scene_receiver(scene)
+    }
 }
 
 /// A game's contribution to the retained renderer: the targets it owns and the frame feature
@@ -123,7 +207,9 @@ pub trait GameFeatureFactory: Send + Sync {
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError>;
 
     /// Builds the feature that adds the game's passes after the depth prepass
-    /// ([`GamePlace::AfterDepthPrepass`](worldrunner_render_post::GamePlace::AfterDepthPrepass)),
+    /// ([`GamePlace::AfterDepthPrepass`](worldrunner_render_post::GamePlace::AfterDepthPrepass))
+    /// and after the deferred G-buffer
+    /// ([`GamePlace::AfterDeferredGbuffer`](worldrunner_render_post::GamePlace::AfterDeferredGbuffer)),
     /// or `None`, the default, for a game that adds none.
     ///
     /// These passes complete the depth prefix that the depth pyramid, the occlusion metadata,
@@ -144,8 +230,10 @@ pub trait GameFeatureFactory: Send + Sync {
     /// snapshots (`context.snapshots`) are written after Opaque, so no pass of this feature can
     /// declare a read of them.
     ///
-    /// The feature plans nothing in a frame without a depth prepass (no SSAO, reflections or
-    /// depth fitting), where [`GameTargets::plan_pass`] refuses the place with
+    /// A shared deferred G-buffer and its game writer are planned into the depth prefix; private
+    /// deferred routes remain in the suffix. Their declarations and target views must agree across
+    /// the split frame. The feature plans nothing in a frame without a depth prepass (no SSAO,
+    /// reflections or depth fitting), where [`GameTargets::plan_pass`] refuses the place with
     /// `FrameError::MissingPass`; check the pass list for `PassSlot::DepthNormalPrepass` first.
     /// Whenever it plans no pass, the frame prepares, commits and finishes it as an ordinary
     /// feature without passes (a prefix encoded separately leaves it to the rest of the frame),
@@ -168,6 +256,11 @@ pub trait GameFeatureFactory: Send + Sync {
 #[derive(Clone, Default)]
 pub struct GamePasses {
     factories: Vec<Arc<dyn GameFeatureFactory>>,
+    scene_factory: Option<Arc<SceneFactory>>,
+    scene_type: Option<TypeId>,
+    scene_edit_type: Option<TypeId>,
+    scene_publisher: Option<ScenePublisher>,
+    scene_submitter: Option<SceneSubmitter>,
 }
 
 impl std::fmt::Debug for GamePasses {
@@ -190,6 +283,36 @@ impl GamePasses {
     pub fn with(mut self, factory: Arc<dyn GameFeatureFactory>) -> Self {
         self.factories.push(factory);
         self
+    }
+
+    /// Registers one renderer-owned receiver factory; clones share the factory only.
+    #[must_use]
+    pub fn with_scene<S: GameScene>(
+        mut self,
+        make: impl Fn() -> S + Send + Sync + 'static,
+    ) -> Self {
+        self.scene_factory = Some(Arc::new(move || Arc::new(make())));
+        self.scene_type = Some(TypeId::of::<S>());
+        self.scene_edit_type = Some(TypeId::of::<S::Edit>());
+        self.scene_publisher = Some(publish_to::<S>);
+        self.scene_submitter = Some(submitted_to::<S>);
+        self
+    }
+
+    /// Creates this inventory's renderer-owned scene, if it registered one.
+    pub fn scene_instance(&self) -> Option<GameSceneInstance> {
+        let make = self.scene_factory.as_ref()?;
+        Some(GameSceneInstance(SceneInstance {
+            receiver: make(),
+            edit_type: self.scene_edit_type?,
+            publish: self.scene_publisher?,
+            submitted: self.scene_submitter?,
+        }))
+    }
+
+    /// Whether this inventory registered a receiver of `S`.
+    pub fn registers_scene<S: GameScene>(&self) -> bool {
+        self.scene_type == Some(TypeId::of::<S>())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -230,25 +353,13 @@ impl GamePasses {
             .collect()
     }
 
-    /// The storage the declared targets add to a renderer's allocation inventory, given the
-    /// store of the generation the renderer replaces, if any: a backing that generation keeps is
-    /// not new storage. A declaration naming a route target adds nothing: the route allocates
-    /// that texture under its own owner, and the game store borrows it.
-    pub(crate) fn allocations(
+    pub(crate) fn target_plan(
         &self,
         frame: &FrameConfig,
         previous: Option<&TargetStore>,
         borrowed: &[&'static str],
-    ) -> AllocationSet {
-        let mut set = AllocationSet::default();
-        TargetStore::allocate(
-            &mut set,
-            previous,
-            &self.declarations(frame),
-            frame.size,
-            borrowed,
-        );
-        set
+    ) -> TargetPlan {
+        TargetPlan::new(previous, self.declarations(frame), frame.size, borrowed)
     }
 
     /// The route targets the inventory borrows. A matching name is one resource, so its game
@@ -310,43 +421,49 @@ impl GamePasses {
         Ok(())
     }
 
-    /// Makes the declared targets of a new generation from `previous`, the store of the
-    /// generation `renderer` replaces, and registers every factory's feature on `renderer`. This
-    /// runs for each renderer generation, so a replacement registers again. Nothing of the live
-    /// generation is touched: the new store becomes the renderer's own, and the caller's, only
-    /// when the whole generation is built.
+    #[cfg(test)]
     pub(crate) fn install(
         &self,
         renderer: &mut FrameRenderer,
         context: &GpuContext,
         previous: Option<&TargetStore>,
     ) -> Result<(), PostError> {
+        let frame = renderer.targets().config();
+        let borrowed = self.route_targets(
+            &frame,
+            renderer
+                .game
+                .route
+                .as_ref()
+                .map_or(&[], |route| route.targets()),
+        )?;
+        self.install_plan(
+            renderer,
+            context,
+            self.target_plan(&frame, previous, &borrowed),
+        )
+    }
+
+    /// Install the admitted targets privately. A failed factory leaves the live store intact.
+    pub(crate) fn install_plan(
+        &self,
+        renderer: &mut FrameRenderer,
+        context: &GpuContext,
+        plan: TargetPlan,
+    ) -> Result<(), PostError> {
+        if renderer.game.scene.is_none() {
+            renderer.game.scene = self.scene_instance().map(|instance| instance.0);
+        }
         if self.factories.is_empty() {
             return Ok(());
         }
         renderer.game.replaces = self.stock_replacement();
-        let frame = renderer.targets().config();
-        let declarations = self.declarations(&frame);
-        // A declaration naming a route target borrows the route's texture instead of
-        // allocating a second one. The route lives on the scene, which the renderer does
-        // not own, so the inventory borrows from the route the caller registered on the
-        // scene before installing; without one, every declaration allocates as before.
-        let route = renderer.game.route.clone();
-        let borrowed: Vec<&'static str> = if let Some(route) = &route {
-            self.route_targets(&frame, route.targets())?
-        } else {
-            Vec::new()
-        };
-        let source: Option<RouteViews> =
-            route.map(|route| RouteViews::new(move |name: &str| route.view(name)));
-        let store = Arc::new(TargetStore::build_with_route(
-            context.device(),
-            previous,
-            &declarations,
-            frame.size,
-            &borrowed,
-            source.as_ref(),
-        ));
+        let source = renderer
+            .game
+            .route
+            .clone()
+            .map(|route| RouteViews::new(move |name: &str| route.view(name)));
+        let store = Arc::new(plan.build(context.device(), source.as_ref()));
         let engine = EngineConstants::new(context.device(), context.submission());
         renderer.game.engine = Some(engine.clone());
         let shared = SharedTextures::default();
@@ -387,7 +504,11 @@ impl RouteHandle {
                     .colors()
                     .into_iter()
                     .find(|view| view.resource().name == name)
-                    .or_else(|| (depth_name == Some(name)).then(|| targets.depth()))
+                    .or_else(|| {
+                        targets
+                            .depth()
+                            .filter(|view| depth_name == Some(name) && view.resource().name == name)
+                    })
             })
         });
         Self { targets, view }
@@ -412,12 +533,18 @@ fn install_factory(
     engine: &EngineConstants,
     shared: &SharedTextures,
 ) -> Result<(), PostError> {
+    let scene = renderer
+        .game
+        .scene
+        .as_ref()
+        .map(|scene| scene.receiver.clone());
     let frame = renderer.targets().config();
     let resources = GameResources::new(context.device(), context.submission(), shared.clone());
     resources.install_target_store(store.clone());
     renderer.game.resources.push(resources.clone());
     let reservation = factory.snapshot_reads();
     let build = |targets: GameTargets| GameBuild {
+        scene: scene.clone(),
         context,
         resources: resources.clone(),
         frame,
@@ -459,6 +586,8 @@ fn install_factory(
 /// What the game inventory installed on one renderer generation.
 #[derive(Default)]
 pub(crate) struct Installed {
+    /// The receiver and publisher carried across retained-scene generations.
+    pub(crate) scene: Option<SceneInstance>,
     /// The stock surfaces the inventory's factories draw themselves, set when the inventory is
     /// installed. The stock water registers after that, so a game that draws the water leaves
     /// the chain with no stock water feature.
@@ -568,6 +697,15 @@ impl PreparedFeature for RegisteredPrepared {
 }
 
 impl FrameRenderer {
+    pub(crate) fn game_submitted(&self, submission: GameSubmission) -> GameReturns {
+        self.game
+            .scene
+            .as_ref()
+            .map_or_else(GameReturns::empty, |scene| {
+                (scene.submitted)(scene.receiver.as_ref(), submission)
+            })
+    }
+
     /// Lends the stock shadow cascades of the frame being prepared to the game's features, when
     /// the renderer has any. `lend` runs only then, so a renderer without game features builds
     /// nothing.
@@ -602,6 +740,20 @@ impl FrameRenderer {
             .map_or_else(Vec::new, |store| store.write_keys())
     }
 
+    pub(crate) fn capture_borrowed_route_keys(
+        &mut self,
+    ) -> Result<Vec<worldrunner_render_gpu::submission::capture::WriteKey>, FrameError> {
+        let textures = self
+            .game
+            .store
+            .as_ref()
+            .map_or_else(Vec::new, |store| store.route_textures());
+        if textures.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.capture_texture_keys(&textures.iter().collect::<Vec<_>>())
+    }
+
     /// The writes the game's passes after the depth prepass add to a capture's prefix: each
     /// target's texture, imported as [`Self::game_capture_imports`] imports it for the suffix,
     /// since those passes may attach any of them, and the route targets the game borrows. A
@@ -632,5 +784,45 @@ impl FrameRenderer {
         self.chain
             .capture_write_keys_initial(&imports)
             .map_err(FrameError::from)
+    }
+}
+
+/// The kind of frame submission reported to a game's retained-scene receiver.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GameSubmissionKind {
+    /// A complete ordinary frame, optionally associated with a capture.
+    Ordinary { capture: Option<u64> },
+    /// A warm-up frame that contributes no capture record.
+    Warmup,
+    /// One sample of a capture recipe.
+    Sample { capture: u64, ordinal: u32 },
+}
+
+/// Identifies one successfully submitted frame for a game's receiver.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GameSubmission {
+    /// Retained scene generation that submitted the frame.
+    pub generation: u64,
+    /// Monotonic frame number assigned before submission.
+    pub frame: u64,
+    /// The submission's purpose and capture association.
+    pub kind: GameSubmissionKind,
+}
+
+/// Facts and capture record returned for one submitted frame.
+pub struct GameReturns {
+    /// Latest scene facts, retained until replacement or another fact update.
+    pub facts: Option<Box<dyn Any + Send>>,
+    /// Capture-specific records are retained only when this submission belongs to a capture.
+    pub record: Option<Box<dyn Any + Send>>,
+}
+
+impl GameReturns {
+    /// No facts or capture record.
+    pub fn empty() -> Self {
+        Self {
+            facts: None,
+            record: None,
+        }
     }
 }

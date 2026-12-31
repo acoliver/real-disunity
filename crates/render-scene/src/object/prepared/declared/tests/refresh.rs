@@ -39,7 +39,7 @@ fn failed_refresh_keeps_all_tables_and_resolutions() {
     objects
         .set_game_programs(&programs, context.device(), &census, &resident)
         .unwrap();
-    let first_table = objects.declared.materials[&0].tables[&1].clone();
+    let first_table = objects.declared.materials[&(0, 0)].tables[&1].clone();
     let resolutions = objects.declared_import_resolutions().to_vec();
     let Err(error) = objects.prepare_declared_import_refresh(&resident[..1]) else {
         panic!("missing texture should refuse refresh");
@@ -48,7 +48,7 @@ fn failed_refresh_keeps_all_tables_and_resolutions() {
         error,
         GameProgramError::UnknownResidentTexture { texture: 1, .. }
     ));
-    assert_eq!(objects.declared.materials[&0].tables[&1], first_table);
+    assert_eq!(objects.declared.materials[&(0, 0)].tables[&1], first_table);
     assert_eq!(objects.declared_import_resolutions(), resolutions);
 }
 
@@ -79,7 +79,7 @@ fn declared_texture_refresh_reuses_buffers_and_rebinds_kept_imports() {
         )
         .unwrap();
     objects.authority().wait_submitted().unwrap();
-    let material = &objects.declared.materials[&0];
+    let material = &objects.declared.materials[&(0, 0)];
     let old = material.tables[&1].get(&semantic).unwrap().clone();
     let instance = material.instance_data.as_ref().unwrap().resource();
     let constants = material.frame_constants.as_ref().unwrap().buffer.resource();
@@ -88,7 +88,7 @@ fn declared_texture_refresh_reuses_buffers_and_rebinds_kept_imports() {
     let before = census.snapshot();
     let refresh = objects.prepare_declared_import_refresh(&[second]).unwrap();
     objects.install_declared_import_refresh(refresh);
-    let material = &objects.declared.materials[&0];
+    let material = &objects.declared.materials[&(0, 0)];
     let fresh = material.tables[&1].get(&semantic).unwrap();
     assert_ne!(old, *fresh, "the declared table follows replacement");
     assert_eq!(

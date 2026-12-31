@@ -1,4 +1,6 @@
-use super::super::{DirectionalShadowSettings, GpuContext, ShadowError, ShadowedScene};
+use super::super::{
+    DirectionalShadowSettings, GpuContext, ShadowError, ShadowedScene, capture_scene_shadowed,
+};
 use super::{
     context,
     fixture::{scene, settings, view},
@@ -16,6 +18,29 @@ use crate::{
     test_support::SceneTestSession,
 };
 use worldrunner_render_gpu::{census::ResourceClass, configuration::AllocationBudget};
+
+#[test]
+fn shadowed_capture_target_refuses_through_the_context_census() {
+    let _session = SceneTestSession::acquire();
+    let context = context();
+    context.submission().census().set_capacity(1);
+    let source = scene(&[[0, 0, 1_000]], 600_000, None);
+
+    let result = capture_scene_shadowed(&context, &source, &view(), settings());
+
+    let refusal = result.as_ref().err().and_then(|error| match error {
+        ShadowError::Offscreen(crate::offscreen::OffscreenError::Post(
+            worldrunner_render_post::PostError::Memory(refusal),
+        )) => Some(refusal),
+        _ => None,
+    });
+    assert!(
+        refusal.is_some_and(|refusal| {
+            refusal.owner == "offscreen RGBA target" && refusal.class == ResourceClass::RenderTarget
+        }),
+        "shadowed capture result {result:?} must refuse through the context census"
+    );
+}
 
 #[test]
 fn capture_only_frame_retains_replaced_shadow_map() {
@@ -44,7 +69,13 @@ fn capture_only_frame_retains_replaced_shadow_map() {
     let census = context.submission().census().clone();
     let old_bytes = u64::from(settings().resolution).pow(2) * 4;
     assert_eq!(census.snapshot().get(ResourceClass::ShadowMap), old_bytes);
-    let capture = TermCapture::new(context.device(), [64, 64], CaptureTerm::SunVisibility);
+    let capture = TermCapture::new(
+        context.device(),
+        context.submission().census(),
+        [64, 64],
+        CaptureTerm::SunVisibility,
+    )
+    .unwrap();
     let prepared = context
         .submission()
         .prepare(context.device(), |encoder, _| {

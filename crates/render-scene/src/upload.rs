@@ -1,9 +1,10 @@
 use crate::texture::PreparedTexture;
 use wgpu::{
     BindGroupLayout, BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingType, Device,
-    FilterMode, Sampler, SamplerDescriptor, ShaderStages, Texture, TextureFormat,
-    TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor, TextureViewDimension,
+    FilterMode, Sampler, SamplerDescriptor, ShaderStages, TextureFormat, TextureSampleType,
+    TextureUsages, TextureView, TextureViewDescriptor, TextureViewDimension,
 };
+use worldrunner_render_gpu::census::Tracked;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_gpu::texture::{
     TextureKind, TextureLayer, TextureUpload, UploadError, packed_mips,
@@ -181,7 +182,7 @@ pub fn upload_type_grid(
     columns: u32,
     rows: u32,
     indices: &[u8],
-) -> Result<Texture, UploadError> {
+) -> Result<Tracked<wgpu::Texture>, UploadError> {
     let mips = packed_mips(TextureFormat::R8Uint, columns, rows, 1, indices)?;
     TextureUpload::new(
         &[TextureLayer {
@@ -201,7 +202,7 @@ pub fn upload_palette_array(
     writer: &SubmissionAuthority,
     label: &str,
     layers: &[PreparedTexture],
-) -> Result<Texture, UploadError> {
+) -> Result<Tracked<wgpu::Texture>, UploadError> {
     let layers: Vec<_> = layers.iter().map(texture_layer).collect();
     TextureUpload::new(&layers, 0, TextureKind::Array)?.upload(
         device,
@@ -246,7 +247,7 @@ pub fn upload_texture(
     device: &Device,
     writer: &SubmissionAuthority,
     prepared: &PreparedTexture,
-) -> Result<Texture, UploadError> {
+) -> Result<Tracked<wgpu::Texture>, UploadError> {
     if let Some(cube) = prepared.cube() {
         return upload_cube(device, writer, cube);
     }
@@ -264,14 +265,17 @@ pub fn upload_texture(
 pub(crate) fn placeholder_with_view(
     device: &Device,
     writer: &SubmissionAuthority,
-) -> (Texture, TextureView) {
-    let texture = placeholder_texture(device, writer);
+) -> Result<(Tracked<wgpu::Texture>, TextureView), UploadError> {
+    let texture = placeholder_texture(device, writer)?;
     let view = texture.create_view(&TextureViewDescriptor::default());
-    (texture, view)
+    Ok((texture, view))
 }
 
 /// Creates the neutral texture bound where a material omits an optional map.
-pub fn placeholder_texture(device: &Device, writer: &SubmissionAuthority) -> Texture {
+pub fn placeholder_texture(
+    device: &Device,
+    writer: &SubmissionAuthority,
+) -> Result<Tracked<wgpu::Texture>, UploadError> {
     texel_texture(device, writer, "placeholder", PLACEHOLDER_TEXEL)
 }
 
@@ -281,7 +285,7 @@ pub(crate) fn texel_texture(
     writer: &SubmissionAuthority,
     label: &'static str,
     texel: [u8; 4],
-) -> Texture {
+) -> Result<Tracked<wgpu::Texture>, UploadError> {
     let mips =
         packed_mips(TextureFormat::Rgba8Unorm, 1, 1, 1, &texel).expect("constant texel layout");
     TextureUpload::new(
@@ -296,7 +300,6 @@ pub(crate) fn texel_texture(
     )
     .expect("constant texel layout")
     .upload(device, writer, label, TextureUsages::empty())
-    .expect("constant texture supported")
 }
 
 #[cfg(test)]
@@ -373,7 +376,7 @@ fn upload_cube(
     device: &Device,
     writer: &SubmissionAuthority,
     cube: &worldrunner_render_plan::SceneSpecularCube,
-) -> Result<Texture, UploadError> {
+) -> Result<Tracked<wgpu::Texture>, UploadError> {
     let format = crate::texture::cube_format(cube);
     let faces = cube
         .bytes()

@@ -7,7 +7,7 @@ mod camera_tests;
 use crate::{ViewerError, ViewerOptions};
 pub use camera::{CameraContinuity, TemporalHistoryReset};
 pub(crate) use offscreen_slot::OffscreenSlot;
-use std::{collections::BTreeMap, time::Duration};
+use std::{any::Any, collections::BTreeMap, time::Duration};
 use worldrunner_render_plan::world_procedural::WorldProceduralFrame;
 use worldrunner_render_plan::{RenderScene, SceneCamera, SceneEffects, SceneObject};
 use worldrunner_render_program::offscreen::PendingOffscreen;
@@ -57,12 +57,20 @@ pub use statistics::{
 };
 mod decals;
 pub use decals::DecalUpdate;
+mod first_drawable;
+pub use first_drawable::{
+    FirstPresentedDrawableFailure, FirstPresentedDrawableOutcome,
+    FirstPresentedDrawableRequestError,
+};
 mod event_host;
+mod game_facts;
 mod objects;
 pub(crate) mod resource_edits;
 pub use event_host::RetainedEventHost;
 mod windowless;
 pub use windowless::WindowlessRetained;
+#[cfg(test)]
+pub(crate) use windowless::tests::environment::prepared_scene;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) mod windowed_tests;
 #[cfg(test)]
@@ -190,7 +198,7 @@ pub enum RetainedUpdate {
     /// Adds textures, materials and meshes after the resident ones without rebuilding the scene.
     /// The new items take the next handles in each table, and the new materials and later
     /// objects may use old and new items alike. Validation covers only the new items; only
-    /// their bytes are prepared, admitted against the presentation budget and uploaded.
+    /// their bytes are prepared, admitted against the memory census and uploaded.
     /// Items that depend on state shared by the whole scene (impostors, fade thresholds, terrain
     /// contact, specular cubes) fail with `DrawError::NeedsRebuild` and change nothing.
     AppendResources(worldrunner_render_plan::SceneAppend),
@@ -291,12 +299,12 @@ pub enum RetainedEvent {
         generation: u64,
         outcome: RetainedCaptureOutcome,
     },
-    /// The presentation peak exceeded the budget (both in bytes). This settings generation
-    /// and its queued dependents were discarded. The published scene remains available.
+    /// This settings generation exceeds the available device memory. It and its queued
+    /// dependents were discarded, and the published scene remains available.
     SettingsRefused {
         generation: u64,
         required: u64,
-        budget: u64,
+        available: u64,
     },
     /// Outcome of a previously accepted whole-scene update.
     SceneReplacement {
@@ -345,44 +353,6 @@ pub trait RetainedDriver {
     }
 }
 
-/// Why a queued-generation first drawable request was rejected.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum FirstPresentedDrawableRequestError {
-    #[error("generation {generation} has not been accepted")]
-    UnknownGeneration { generation: u64 },
-    #[error("generation {generation} is older than published generation {published}")]
-    StaleGeneration { generation: u64, published: u64 },
-    #[error("generation {generation} has already been submitted")]
-    AlreadyPresented { generation: u64 },
-    #[error("generation {generation} was superseded by queued generation {by}")]
-    Superseded { generation: u64, by: u64 },
-    #[error("a first drawable request is already outstanding")]
-    AlreadyPending,
-    #[error("the host is exiting")]
-    Exiting,
-}
-
-/// Terminal reason when a requested generation did not produce a drawable readback.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FirstPresentedDrawableFailure {
-    Offscreen,
-    UnsupportedTexture,
-    Superseded,
-    Submission,
-    Mapping,
-    Shutdown,
-}
-
-/// Pixels from the first actual native drawable submitted for a queued scene generation.
-#[derive(Clone, Debug, PartialEq)]
-pub enum FirstPresentedDrawableOutcome {
-    Completed {
-        frame: u64,
-        image: worldrunner_render_scene::offscreen::RgbaImage,
-    },
-    Failed(FirstPresentedDrawableFailure),
-}
-
 /// CPU state is available without starting a display or GPU. Edits become visible
 /// in generation order on admitted frames. CPU preparation never waits on the event
 /// thread; GPU allocation/upload uses the existing renderer at publication.
@@ -428,8 +398,11 @@ pub struct RetainedHost {
     pub(crate) remote_failure: Option<ViewerError>,
     /// Capture notifications the renderer handed over, not yet delivered to the driver.
     pub(crate) capture_events: std::collections::VecDeque<capture::CaptureEvent>,
+    pub(crate) capture_record: Option<(u64, Box<dyn std::any::Any + Send>)>,
     /// Main's counts of the captures it requested.
     pub(crate) capture_counts: capture::CaptureCounts,
+    /// Main's copy of the facts the game returned with its submitted frames.
+    pub(crate) game_facts: game_facts::GameFacts,
     /// The latest submitted frame's statistics, which main builds from the frame's result.
     pub(crate) statistics: Option<RetainedFrameStatistics>,
     /// The generation whose first presented drawable main asked for, until its outcome arrives.
@@ -453,6 +426,7 @@ pub struct RetainedHost {
     pub(crate) refusal_applied: u64,
     /// Bounds accepted updates on main; a full queue returns `ViewerError::BackPressure`.
     pub(crate) preparation_limit: usize,
+    pub(crate) live_game_edits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     pub(crate) scene: Option<RenderScene>,
     pub(crate) initial_scene: Option<RenderScene>,
     initial_content: Option<startup::Supplier>,
@@ -469,9 +443,12 @@ pub struct RetainedHost {
     pub(crate) occluded: bool,
     pub(crate) keep_drawing_while_occluded: bool,
     window_level: winit::window::WindowLevel,
-    /// Test census capacity for texture tiers, set on the context before the first resident.
+    /// Test census capacity, set on the context before the first resident.
     #[cfg(test)]
     pub(crate) texture_tier_memory_override: Option<u64>,
+    /// Test census capacity for admission tests, set on the context before the first resident.
+    #[cfg(test)]
+    pub(crate) census_capacity_override: Option<u64>,
 }
 
 impl RetainedHost {
@@ -482,6 +459,16 @@ impl RetainedHost {
         self.changed_inputs.world_procedural = Some(render_host::Replace(
             (!frame.draws().is_empty()).then(|| std::sync::Arc::new(frame)),
         ));
+    }
+
+    /// Returns the latest game facts copied from a render return on main.
+    pub fn game_facts<T: Any + Send>(&self) -> Option<&T> {
+        self.game_facts.get()
+    }
+
+    /// Whether the latest copied game facts belong to the current submitted frame.
+    pub fn game_facts_current(&self) -> bool {
+        self.game_facts.current
     }
 
     /// Effective startup options, including any selected-adapter frame decision.

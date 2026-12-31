@@ -50,6 +50,7 @@ fn gradient() -> Vec<u8> {
 fn read(context: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
     worldrunner_render_post::Readback::new(
         context.device(),
+        context.submission().census(),
         worldrunner_render_post::FrameConfig::new(SIZE, texture.format(), 1),
         8192,
     )

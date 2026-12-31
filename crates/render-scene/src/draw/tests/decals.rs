@@ -443,9 +443,9 @@ fn retained_transform_and_removal_change_pixels_without_unrelated_allocations() 
     .unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     let mesh = gpu.meshes[0].lods[0].vertices.buffer().clone();
-    let material = gpu.retained.material_uniforms[0].clone();
+    let material = gpu.retained.material_uniforms[0].resource();
     let texture = (*gpu.retained.textures[0]).clone();
-    let terrain = gpu.terrain.as_ref().unwrap().resources.uniform.clone();
+    let terrain = gpu.terrain.as_ref().unwrap().resources.uniform.resource();
     let original = capture_gpu(&context, &mut gpu, &pipelines, 1, true);
     let group = gpu.decals.group();
     let mut moved = decal();
@@ -458,10 +458,13 @@ fn retained_transform_and_removal_change_pixels_without_unrelated_allocations() 
     let removed = capture_gpu(&context, &mut gpu, &pipelines, 1, true);
     assert_ne!(removed, edited);
     assert_eq!(removed, capture(&context, &source(false, true), 1));
-    assert_eq!(mesh, *gpu.meshes[0].lods[0].vertices.buffer());
-    assert_eq!(material, gpu.retained.material_uniforms[0]);
+    assert_eq!(mesh, gpu.meshes[0].lods[0].vertices.buffer().clone());
+    assert_eq!(material, gpu.retained.material_uniforms[0].resource());
     assert_eq!(texture, *gpu.retained.textures[0]);
-    assert_eq!(terrain, gpu.terrain.as_ref().unwrap().resources.uniform);
+    assert_eq!(
+        terrain,
+        gpu.terrain.as_ref().unwrap().resources.uniform.resource()
+    );
 }
 
 #[test]

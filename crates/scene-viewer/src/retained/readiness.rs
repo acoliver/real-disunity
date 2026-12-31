@@ -4,8 +4,13 @@ use super::{
     SceneEffects, SceneObject, ViewerError, ViewerOptions,
 };
 use std::{
+    any::Any,
     collections::VecDeque,
-    sync::{Arc, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     task::Poll,
 };
 use worldrunner_render_plan::{PickTables, SceneGeometry, SceneResources};
@@ -14,6 +19,7 @@ use worldrunner_render_scene::draw::PreparedScene;
 #[derive(Debug)]
 pub(crate) enum QueuedUpdate {
     Edit(RetainedUpdate),
+    GameOnly,
     ReplaceScene(Replacement),
 }
 
@@ -96,8 +102,22 @@ pub(crate) struct Queued {
     pub replacement: bool,
 }
 
+pub(crate) struct GameEdit {
+    pub edit: Box<dyn Any + Send>,
+    pub credit: Credit,
+}
+
+pub(crate) struct Credit(Arc<AtomicUsize>);
+
+impl Drop for Credit {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 pub(crate) struct Preparation {
     pub generation: u64,
+    pub game: Option<GameEdit>,
     /// The scene immediately before a settings edit, moved here until it publishes.
     pub(super) before_settings: Option<Box<RenderScene>>,
     pub pick_scene: Option<Arc<RenderScene>>,
@@ -213,6 +233,90 @@ impl Readiness {
 }
 
 impl RetainedHost {
+    fn ensure_editable(&self) -> Result<(), ViewerError> {
+        if self.exit {
+            return Err(ViewerError::Driver("host is exiting".into()));
+        }
+        self.require_initial_scene()
+    }
+
+    /// Accepts a checked game edit alongside a retained update.
+    pub fn apply_with_game<S: worldrunner_render_scene::compositor::GameScene>(
+        &mut self,
+        update: Option<RetainedUpdate>,
+        edit: S::Edit,
+    ) -> Result<u64, ViewerError> {
+        self.ensure_editable()?;
+        if !self.options.game.passes.registers_scene::<S>() {
+            return Err(ViewerError::Driver(format!(
+                "no game scene receiver registered for {}",
+                std::any::type_name::<S>()
+            )));
+        }
+        if let Some(generation) = self.pending_replacement() {
+            return Err(ViewerError::PendingScene { generation });
+        }
+        if self.preparations_in_flight() == self.preparation_limit {
+            return Err(ViewerError::BackPressure {
+                limit: self.preparation_limit,
+            });
+        }
+        match update.as_ref() {
+            None => {}
+            Some(RetainedUpdate::Objects(objects)) if !objects.is_empty() => {}
+            _ => {
+                return Err(ViewerError::Driver(
+                    "game edits require no update or a non-empty object update".into(),
+                ));
+            }
+        }
+        let Some(credit) = self.acquire_game_edit_credit() else {
+            return Err(ViewerError::BackPressure {
+                limit: self.preparation_limit,
+            });
+        };
+        if let Some(update) = update {
+            self.apply(update)?;
+        } else {
+            let metadata = SceneReadiness::new(self.scene.as_ref(), &self.options);
+            self.enqueue_preparation(
+                QueuedUpdate::GameOnly,
+                None,
+                metadata,
+                Dependencies::default(),
+                Vec::new(),
+                self.decals.keys().copied().collect(),
+            );
+        }
+        self.staged_preparations
+            .back_mut()
+            .expect("accepted game edit preparation")
+            .game = Some(GameEdit {
+            edit: Box::new(edit),
+            credit,
+        });
+        Ok(self.accepted_generation())
+    }
+
+    fn acquire_game_edit_credit(&self) -> Option<Credit> {
+        let count = &self.live_game_edits;
+        let mut current = count.load(Ordering::Acquire);
+        loop {
+            if current >= self.preparation_limit {
+                return None;
+            }
+            match count.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Some(Credit(Arc::clone(count))),
+                Err(actual) => current = actual,
+            }
+        }
+    }
+
     /// Bounds accepted updates, including completed preparations awaiting publication.
     /// A full queue returns `ViewerError::BackPressure` without changing scene state.
     /// CPU texture, geometry and terrain preparation run off-thread. GPU allocation and upload still
@@ -318,7 +422,7 @@ impl RetainedHost {
         update: RetainedUpdate,
         dependencies: Dependencies,
     ) -> Result<(), ViewerError> {
-        self.require_initial_scene()?;
+        self.ensure_editable()?;
         let waits = dependencies.pages || dependencies.geometry;
         if let Some(generation) = self.pending_replacement()
             && (waits || !matches!(update, RetainedUpdate::Ui(_)))
@@ -443,6 +547,7 @@ impl RetainedHost {
         self.staged_preparations.push_back(Preparation {
             before_settings: None,
             generation,
+            game: None,
             pick_scene,
             pick_tables: None,
             metadata,
@@ -531,18 +636,20 @@ impl RetainedHost {
 
     /// Refuse a queued settings head at the allocation boundary and deliver the driver's event.
     pub fn refuse_settings_for_test(&mut self, driver: &mut dyn super::RetainedDriver) {
-        use worldrunner_render_gpu::configuration::{
-            AllocationBudget, AllocationBudgetPolicy, ConfigurationError,
-        };
-        let error = AllocationBudgetPolicy::Fixed(AllocationBudget(268_615_936))
-            .resolve(269_247_480)
+        use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass};
+        use worldrunner_render_gpu::configuration::ConfigurationError;
+        let census = MemoryCensus::new();
+        census.set_capacity(9);
+        let refusal = census
+            .admits(ResourceClass::Mesh, "settings test", 10)
             .unwrap_err();
-        let error = ViewerError::Configuration(error);
+        let error = ViewerError::Configuration(ConfigurationError::Memory(refusal));
         assert!(self.reject_settings(&error));
-        let ViewerError::Configuration(ConfigurationError::Budget { required, budget }) = error
-        else {
+        let ViewerError::Configuration(ConfigurationError::Memory(refusal)) = error else {
             unreachable!();
         };
+        let required = refusal.bytes;
+        let available = refusal.free;
         let refused = self.refused_settings.take().unwrap();
         let generation = refused.generation;
         self.refusal_shown = Some(refused);
@@ -552,7 +659,7 @@ impl RetainedHost {
                 &super::RetainedEvent::SettingsRefused {
                     generation,
                     required,
-                    budget,
+                    available,
                 },
             )
             .unwrap();

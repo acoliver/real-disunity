@@ -86,14 +86,19 @@ fn render(context: &GpuContext, scene: &RenderScene, samples: u32) -> Vec<u8> {
         .unwrap();
     renderer.encode_resolve(&mut encoder);
     encoder.finish().submit().unwrap().index().unwrap();
-    Readback::new(device, FrameConfig::new([32, 32], format, 1), 100_000)
-        .unwrap()
-        .read(
-            device,
-            context.submission(),
-            renderer.targets().resolved().texture(),
-        )
-        .unwrap()
+    Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        FrameConfig::new([32, 32], format, 1),
+        100_000,
+    )
+    .unwrap()
+    .read(
+        device,
+        context.submission(),
+        renderer.targets().resolved().texture(),
+    )
+    .unwrap()
 }
 
 fn rgb(bytes: &[u8], x: usize, y: usize) -> [f32; 3] {

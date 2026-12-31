@@ -214,7 +214,7 @@ fn storage_ranges(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<std::ops::Range<
     operations
         .operations()
         .iter()
-        .flat_map(|op| &op.buffers)
+        .flat_map(|op| op.buffers.iter())
         .filter(|use_| use_.kind == BufferUseKind::Storage)
         .map(|use_| use_.view.range())
         .collect()

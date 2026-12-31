@@ -85,4 +85,4 @@ fn planned_bytes(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

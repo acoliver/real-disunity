@@ -24,15 +24,17 @@ pub(crate) const BINDING: u32 = 23;
 
 pub(crate) fn upload(
     device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     bytes: &[u8],
-) -> Result<wgpu::Buffer, crate::draw::DrawError> {
+) -> Result<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>, crate::draw::DrawError> {
     validate_size(bytes.len() as u64, &device.limits())?;
     Ok(worldrunner_render_gpu::resource::upload_buffer(
         device,
+        census,
         "terrain triangle source",
         wgpu::BufferUsages::STORAGE,
         bytes,
-    ))
+    )?)
 }
 
 fn validate_size(required: u64, limits: &wgpu::Limits) -> Result<(), crate::draw::DrawError> {

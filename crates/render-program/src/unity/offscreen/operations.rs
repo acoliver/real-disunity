@@ -32,6 +32,10 @@ pub struct OffscreenOperations {
     pub(super) lease: FrameLease,
     pub(super) tracker: Tracker,
     pub(super) operations: OperationList,
+    pub(super) mesh_writes: Vec<(
+        worldrunner_render_post::contracts::AllocationKey,
+        crate::offscreen::mesh_hold::Hold,
+    )>,
     pub(super) reads: Vec<ResourceUse>,
     pub(super) exports: Vec<Export>,
     pub(super) shares: Vec<Arc<Reservation>>,
@@ -248,7 +252,7 @@ impl OffscreenOperations {
         };
         validate_clear_backing(&self.tracker, texture, backing, color, imported.color)?;
         validate_clear_attachment(color)?;
-        draws.push(draw);
+        std::sync::Arc::make_mut(draws).push(draw);
         Ok(())
     }
 
@@ -463,6 +467,7 @@ impl OffscreenOperations {
             lease: arena.lease(),
             tracker: Tracker::new(arena.lease()),
             operations: OperationList::default(),
+            mesh_writes: Vec::new(),
             reads: Vec::new(),
             exports: Vec::new(),
             shares: Vec::new(),
@@ -498,6 +503,7 @@ impl OffscreenOperations {
             lease: self.lease,
             registry: self.tracker.registry,
             operations: self.operations,
+            mesh_writes: self.mesh_writes,
             reads: self.reads,
             exports: self.exports,
             shares: self.shares,

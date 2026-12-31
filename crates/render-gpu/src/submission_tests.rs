@@ -94,11 +94,11 @@ fn failure_cancel_busy_and_next_frame_publication() {
     assert_eq!(*resident.lock().unwrap(), 0);
     assert!(matches!(
         authority.prepare(&device, |_, _| Ok::<_, ()>(())),
-        Err(PrepareError::Busy)
+        Err(PrepareError::Busy(_))
     ));
     assert!(matches!(
         authority.clone().prepare(&device, |_, _| Ok::<_, ()>(())),
-        Err(PrepareError::Busy)
+        Err(PrepareError::Busy(_))
     ));
     prepared.cancel();
     assert_eq!(*resident.lock().unwrap(), 0);
@@ -264,10 +264,16 @@ fn configuration_reservation_excludes_every_clone_until_release() {
     std::thread::spawn(move || {
         assert!(matches!(
             other.prepare(&worker_device, |_, _| Ok::<_, ()>(())),
-            Err(PrepareError::Busy)
+            Err(PrepareError::Busy(_))
         ));
-        assert!(matches!(other.submit_commands([]), Err(SubmitError::Busy)));
-        assert!(matches!(other.try_configuration(), Err(SubmitError::Busy)));
+        assert!(matches!(
+            other.submit_commands([]),
+            Err(SubmitError::Busy(_))
+        ));
+        assert!(matches!(
+            other.try_configuration(),
+            Err(SubmitError::Busy(_))
+        ));
     })
     .join()
     .unwrap();
@@ -534,7 +540,10 @@ fn begin_is_admitted_while_the_previous_frame_waits_on_the_lane() {
         .unwrap();
     assert!(!queued.is_submitted());
     let recording = authority.begin(&device).unwrap();
-    assert!(matches!(authority.begin(&device), Err(SubmitError::Busy)));
+    assert!(matches!(
+        authority.begin(&device),
+        Err(SubmitError::Busy(_))
+    ));
     recording.finish().cancel();
     release.send(()).unwrap();
     queued.index().unwrap();
@@ -560,7 +569,7 @@ fn queued_jobs_hold_serials_flight_and_configuration() {
     assert!(!authority.is_idle());
     assert!(matches!(
         authority.try_configuration(),
-        Err(SubmitError::Busy)
+        Err(SubmitError::Busy(_))
     ));
     release.send(()).unwrap();
     device

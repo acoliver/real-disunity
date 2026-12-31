@@ -1,9 +1,10 @@
 use super::*;
+use crate::retained::resource_edits::PreparedEdit;
 use crate::retained::resource_edits::tests::{
     append, combined, material_on, mesh, object, texture,
 };
 use crate::{ObjectId, RetainedHost, RetainedUpdate};
-use worldrunner_render_scene::draw::ResourceBase;
+use worldrunner_render_scene::draw::{PreparedAppend, ResourceBase};
 
 struct Fixture {
     context: GpuContext,
@@ -381,47 +382,49 @@ pub(super) fn large_texture() -> worldrunner_render_plan::SceneTexture {
     }
 }
 
-pub(super) fn budgeted_presentation(
-    context: &GpuContext,
-    headroom: u64,
-) -> crate::presentation::Presentation {
+fn presentation(context: &GpuContext) -> crate::presentation::Presentation {
     let size = Viewport {
         width: 64,
         height: 64,
     };
-    let policy = |budget: crate::PresentationBudget| crate::presentation::PresentationPolicy {
+    let policy = crate::presentation::PresentationPolicy {
         game: crate::GameRendering::default(),
         receiver_gradients:
             worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-        budget: budget.into(),
+        presentation_cap_bytes: None,
         capture_pool: crate::CapturePoolPolicy::default(),
         recipes: false,
     };
-    let make = |budget| {
-        crate::presentation::Presentation::new(
-            context,
-            COLOR,
-            [size, size],
-            crate::tests::CLAMP,
-            None,
-            &policy(budget),
-        )
-        .unwrap()
-    };
-    let probe = make(crate::PresentationBudget(u64::MAX / 2));
-    let resident = probe
-        .scheduler
-        .resident_bytes(&context.device().limits())
-        .unwrap();
-    make(crate::PresentationBudget(resident + headroom))
+    crate::presentation::Presentation::new(
+        context,
+        COLOR,
+        [size, size],
+        crate::tests::CLAMP,
+        None,
+        &policy,
+    )
+    .unwrap()
 }
 
 #[test]
-fn an_append_over_the_budget_fails_and_changes_nothing() {
+fn an_append_over_the_census_capacity_fails_and_changes_nothing() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let mut fixture = Fixture::new(None);
-    let mut presentation = budgeted_presentation(&fixture.context, 1024 * 1024);
+    let mut presentation = presentation(&fixture.context);
+    fixture.host.stage_render();
+    fixture
+        .streaming
+        .publish(
+            &fixture.context,
+            &mut fixture.resident,
+            &mut presentation,
+            &mut fixture.host.render,
+            None,
+        )
+        .unwrap();
+    fixture.host.apply_render_effects();
     let before = fixture.frame();
+    fixture.context.submission().census().set_capacity(1);
     let base = fixture.resident.scene_mut().resource_base();
     fixture
         .host
@@ -448,9 +451,10 @@ fn an_append_over_the_budget_fails_and_changes_nothing() {
     assert!(
         matches!(
             error,
-            crate::ViewerError::Configuration(
-                worldrunner_render_gpu::configuration::ConfigurationError::Budget { .. }
-            )
+            crate::ViewerError::Draw(worldrunner_render_scene::draw::DrawError::Memory(
+                ref refusal
+            )) if refusal.class == worldrunner_render_gpu::census::ResourceClass::Mesh
+                && refusal.bytes > refusal.free
         ),
         "{error}"
     );
@@ -459,10 +463,10 @@ fn an_append_over_the_budget_fails_and_changes_nothing() {
 }
 
 #[test]
-fn an_append_inside_the_budget_is_admitted() {
+fn an_append_inside_the_census_capacity_is_admitted() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let mut fixture = Fixture::new(None);
-    let mut presentation = budgeted_presentation(&fixture.context, 64 * 1024 * 1024);
+    let mut presentation = presentation(&fixture.context);
     fixture
         .host
         .apply(RetainedUpdate::AppendResources(
@@ -715,4 +719,65 @@ fn an_append_prepared_for_other_tables_is_refused_and_changes_nothing() {
     assert_eq!(fixture.resident.scene_mut().resource_base(), base);
 }
 
+#[test]
+fn an_unsupported_prepared_edit_remains_pending() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test_with_features(wgpu::Features::empty()).unwrap();
+    let source = source();
+    let mut resident = Resident::new(&context, &source, None, crate::tests::CLAMP).unwrap();
+    let mut append = append();
+    let mut bytes = vec![0; 156];
+    bytes[..4].copy_from_slice(b"DDS ");
+    bytes[4..8].copy_from_slice(&124u32.to_le_bytes());
+    bytes[12..16].copy_from_slice(&4u32.to_le_bytes());
+    bytes[16..20].copy_from_slice(&4u32.to_le_bytes());
+    bytes[76..80].copy_from_slice(&32u32.to_le_bytes());
+    bytes[84..88].copy_from_slice(b"DX10");
+    bytes[128..132].copy_from_slice(&72u32.to_le_bytes());
+    bytes[132..136].copy_from_slice(&3u32.to_le_bytes());
+    bytes[140..144].copy_from_slice(&1u32.to_le_bytes());
+    append.textures[0] = SceneTexture::Encoded {
+        encoding: TextureEncoding::DdsContainer,
+        color_space: TextureColorSpace::Srgb,
+        bytes: bytes.into(),
+    };
+    let prepared = PreparedAppend::new(
+        ResourceBase {
+            textures: source.resources().textures().len(),
+            materials: source.resources().materials().len(),
+            meshes: source.geometry().meshes().len(),
+        },
+        &append,
+    )
+    .unwrap();
+    assert!(
+        prepared
+            .required_features()
+            .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
+    );
+    let update = RetainedUpdate::AppendResources(append);
+    let mut pending = Some(PreparedEdit::Append(prepared));
+    let size = Viewport {
+        width: 64,
+        height: 64,
+    };
+    let mut presentation = crate::presentation::fixtures::presentation(&context, COLOR, size);
+    let result =
+        super::super::resource_edit::admit(&context, &mut presentation, pending.as_ref().unwrap())
+            .and_then(|reservation| {
+                super::super::resource_edit::publish_admitted(
+                    &context,
+                    &mut resident,
+                    &mut pending,
+                    &update,
+                    reservation,
+                )
+            });
+
+    assert!(matches!(
+        result,
+        Err(crate::ViewerError::UnsupportedScene(_))
+    ));
+    assert!(pending.is_some());
+}
 mod batches;

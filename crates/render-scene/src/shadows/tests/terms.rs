@@ -22,7 +22,13 @@ fn sun_visibility_capture_matches_cpu_occluder_projection_across_edge() {
     let mut renderer = shadowed(&context, &source, settings()).unwrap();
     let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
     let target = OffscreenTarget::new(context.device(), view.viewport()).unwrap();
-    let capture = TermCapture::new(context.device(), [64, 64], CaptureTerm::SunVisibility);
+    let capture = TermCapture::new(
+        context.device(),
+        context.submission().census(),
+        [64, 64],
+        CaptureTerm::SunVisibility,
+    )
+    .unwrap();
     let prepared = context
         .submission()
         .prepare(context.device(), |encoder, _| {
@@ -48,6 +54,7 @@ fn sun_visibility_capture_matches_cpu_occluder_projection_across_edge() {
     prepared.submit().unwrap().index().unwrap();
     let mut read = worldrunner_render_post::Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         worldrunner_render_post::FrameConfig::new([64, 64], wgpu::TextureFormat::Rgba16Float, 1),
         1024 * 1024,
     )

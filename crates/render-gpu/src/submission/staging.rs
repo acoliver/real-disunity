@@ -104,28 +104,33 @@ impl<B: Clone> Pool<B> {
     /// no recording or free chunk has room. `len` must be a nonzero multiple of four.
     /// `limit` returns the device's `max_buffer_size`; it is read only when a chunk is created,
     /// and every chunk is at most that large, so `len` must not exceed it.
-    pub(super) fn reserve(
+    pub(super) fn reserve_aligned(
         &mut self,
         transaction: u64,
         len: u64,
         limit: impl FnOnce() -> u64,
         create: impl FnOnce(u64) -> B,
+        alignment: u64,
     ) -> Reservation<B> {
         assert!(
             len != 0 && len.is_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT),
             "staged uploads must be a nonzero multiple of {} bytes, got {len}",
             wgpu::COPY_BUFFER_ALIGNMENT
         );
+        assert!(
+            alignment != 0 && alignment.is_multiple_of(ALIGNMENT),
+            "staged upload alignment must be a nonzero multiple of {ALIGNMENT} bytes, got {alignment}"
+        );
         assert_ne!(transaction, 0, "staging requires a recording transaction");
         self.latest = self.latest.max(transaction);
         self.recall();
         let index = self
-            .recording_with_room(transaction, len)
+            .recording_with_room(transaction, len, alignment)
             .or_else(|| self.smallest_free(len))
             .unwrap_or_else(|| self.create(len, limit(), create));
         let chunk = &mut self.chunks[index];
         let offset = match &mut chunk.state {
-            State::Recording { used, .. } => used.next_multiple_of(ALIGNMENT),
+            State::Recording { used, .. } => used.next_multiple_of(alignment),
             State::Free => 0,
             State::Submitted(_) => unreachable!("selected chunks are mapped"),
         };
@@ -191,10 +196,10 @@ impl<B: Clone> Pool<B> {
         });
     }
 
-    fn recording_with_room(&self, transaction: u64, len: u64) -> Option<usize> {
+    fn recording_with_room(&self, transaction: u64, len: u64, alignment: u64) -> Option<usize> {
         self.chunks.iter().position(|chunk| {
             matches!(chunk.state, State::Recording { owner, used }
-                if owner == transaction && used.next_multiple_of(ALIGNMENT) + len <= chunk.size)
+                if owner == transaction && used.next_multiple_of(alignment) + len <= chunk.size)
         })
     }
 
@@ -238,18 +243,16 @@ fn chunk(
     census: &crate::census::MemoryCensus,
     size: u64,
 ) -> crate::census::Tracked<wgpu::Buffer> {
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("frame upload staging"),
-        size,
-        usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
-        mapped_at_creation: true,
-    });
-    let entry = census.track_owned(
-        crate::census::ResourceClass::Staging,
+    census.create_staging_buffer(
+        device,
         "frame upload staging",
-        size,
-    );
-    crate::census::Tracked::new(buffer, entry)
+        &wgpu::BufferDescriptor {
+            label: Some("frame upload staging"),
+            size,
+            usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: true,
+        },
+    )
 }
 
 /// A chunk buffer, counted as staging in the authority's census while any clone lives.
@@ -269,13 +272,15 @@ impl Staging {
         census: &crate::census::MemoryCensus,
         transaction: u64,
         bytes: &[u8],
+        alignment: u64,
     ) -> (wgpu::Buffer, u64) {
         let len = bytes.len() as u64;
-        let reservation = self.0.lock().unwrap().reserve(
+        let reservation = self.0.lock().unwrap().reserve_aligned(
             transaction,
             len,
             || device.limits().max_buffer_size,
             |size| Arc::new(chunk(device, census, size)),
+            alignment,
         );
         let buffer: &wgpu::Buffer = &reservation.buffer;
         buffer

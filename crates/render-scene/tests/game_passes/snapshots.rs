@@ -373,6 +373,7 @@ fn depth_tested_red_overlay() -> worldrunner_render_scene::simulation::UiOverlay
         sorting_layer: 0,
         sorting_order: 0,
         hierarchy_order: 0,
+        pop_of: None,
         clip_rect: [0, 0, 64, 48],
     };
     worldrunner_render_scene::simulation::UiOverlay::from_presentation(

@@ -330,6 +330,7 @@ impl<'a> Fixture<'a> {
     fn pixels(&self) -> Vec<u8> {
         Readback::new(
             self.context.device(),
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new([EDGE; 2], OffscreenTarget::SCENE_FORMAT, 1),
             1_000_000,
         )

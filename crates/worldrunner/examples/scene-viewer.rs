@@ -279,8 +279,8 @@ fn shadows() -> Option<DirectionalShadowSettings> {
 fn viewer_options(terrain: bool) -> Result<ViewerOptions, Error> {
     Ok(ViewerOptions {
         activity_reason: worldrunner_scene_viewer::ActivityReason::default(),
-        presentation_budget: worldrunner_scene_viewer::PresentationBudget::default().into(),
         capture_pool: worldrunner_scene_viewer::CapturePoolPolicy::default(),
+        presentation_cap_bytes: None,
         window_size_unit: worldrunner_scene_viewer::WindowSizeUnit::default(),
         window_mode: worldrunner_scene_viewer::WindowMode::default(),
         camera_convention: worldrunner_camera::ViewConvention::RIGHT_HANDED,

@@ -7,7 +7,61 @@ use super::{AttachmentLoad, GamePlace, PassEntry, PassSlot, ResourceRef, opaque,
 use std::sync::Arc;
 use wgpu::CompareFunction;
 use worldrunner_render_post::FrameError;
+use worldrunner_render_post::PassDeclaration;
 use worldrunner_render_post::PlanningViews;
+
+#[test]
+fn frame_depth_prefix_writer_uses_shared_targets() {
+    let spec = GamePassSpec::new(AFTER_PREPASS, 0)
+        .writing([normals()])
+        .with_depth(DepthAccess::ReadWrite);
+    let passes = plan(&prefix_targets(), &spec).expect("prefix route writer plan");
+    let game = passes
+        .iter()
+        .find(|pass| pass.slot == PassSlot::Game(AFTER_PREPASS))
+        .expect("prefix game entry");
+    let prepass = passes
+        .iter()
+        .find(|pass| pass.slot == PassSlot::DepthNormalPrepass)
+        .expect("prefix prepass entry");
+    assert_eq!(
+        game.color.as_ref().expect("game colour").resource,
+        prepass.color.as_ref().expect("prepass normals").resource,
+        "prefix writer must target prepass normals"
+    );
+    assert_eq!(
+        game.color.as_ref().expect("game colour").load,
+        AttachmentLoad::Load,
+        "prefix writer must load prepass normals"
+    );
+    assert_eq!(
+        game.depth.as_ref().expect("game depth").resource,
+        prepass.depth.as_ref().expect("prepass depth").resource,
+        "prefix writer must use prepass depth"
+    );
+    assert_eq!(
+        game.depth.as_ref().expect("game depth").load,
+        AttachmentLoad::Load,
+        "prefix writer must load prepass depth"
+    );
+    assert_eq!(
+        passes[1].entry(),
+        PassEntry::new(PassSlot::Opaque),
+        "Opaque must follow the prepass"
+    );
+}
+
+#[test]
+fn frame_depth_prefix_writer_is_rejected_by_ordinary_targets() {
+    let spec = GamePassSpec::new(AFTER_PREPASS, 0)
+        .writing([normals()])
+        .with_depth(DepthAccess::ReadWrite);
+    let result = plan(&ordinary_targets(), &spec);
+    assert!(
+        matches!(result, Err(FrameError::UnsupportedEffect(_))),
+        "ordinary targets must reject prefix-only writer"
+    );
+}
 
 const AFTER_PREPASS: GamePlace = GamePlace::AfterDepthPrepass;
 
@@ -259,5 +313,63 @@ fn prefix_game_passes_without_a_prepass_to_follow_are_refused_by_name() {
         super::super::place_after_prepass(&mut stock_only, 1),
         Ok(()),
         "a prefix without game passes needs no prepass"
+    );
+}
+
+#[test]
+fn frame_depth_prefix_interleaves_the_route() {
+    let mut gbuffer = target_writer(0);
+    gbuffer.slot = PassSlot::DeferredGbuffer;
+    let mut after_deferred = target_writer(0);
+    after_deferred.slot = PassSlot::Game(GamePlace::AfterDeferredGbuffer);
+    let mut after_depth_1 = target_writer(1);
+    after_depth_1.slot = PassSlot::Game(GamePlace::AfterDepthPrepass);
+    let mut after_depth_0 = target_writer(0);
+    after_depth_0.slot = PassSlot::Game(GamePlace::AfterDepthPrepass);
+    let mut passes = vec![
+        prepass(),
+        gbuffer,
+        PassDeclaration::new(PassSlot::DepthPyramid(0)),
+        after_deferred,
+        after_depth_1,
+        after_depth_0,
+    ];
+    super::super::place_after_prepass(&mut passes, 3).unwrap();
+    assert_eq!(
+        passes
+            .iter()
+            .map(PassDeclaration::entry)
+            .collect::<Vec<_>>(),
+        [
+            PassEntry::new(PassSlot::DepthNormalPrepass),
+            PassEntry::new(PassSlot::Game(AFTER_PREPASS)),
+            PassEntry::nth(PassSlot::Game(AFTER_PREPASS), 1),
+            PassEntry::new(PassSlot::DeferredGbuffer),
+            PassEntry::new(PassSlot::Game(GamePlace::AfterDeferredGbuffer)),
+            PassEntry::new(PassSlot::DepthPyramid(0)),
+        ],
+        "depth-prefix game entries must surround the G-buffer in forward order"
+    );
+    assert!(
+        matches!(
+            passes[1].color.as_ref().unwrap().load,
+            AttachmentLoad::ClearColor(_)
+        ),
+        "first after-prepass writer must clear its target"
+    );
+    assert_eq!(
+        passes[2].color.as_ref().unwrap().load,
+        AttachmentLoad::Load,
+        "later after-prepass writer must load its target"
+    );
+    assert_eq!(
+        passes[4].color.as_ref().unwrap().load,
+        AttachmentLoad::Load,
+        "after-deferred writer must load the G-buffer target"
+    );
+    assert_eq!(
+        passes[4].depth.as_ref().unwrap().load,
+        AttachmentLoad::Load,
+        "after-deferred writer must preserve frame depth"
     );
 }

@@ -140,12 +140,12 @@ fn declared_imports_invalidate_on_replacement() {
         .set_game_programs(&programs, &device, &census, &[red])
         .unwrap();
     assert_eq!(objects.declared_import_resolutions().len(), 1);
-    let before = objects.declared.materials[&0].tables[&1].clone();
+    let before = objects.declared.materials[&(0, 0)].tables[&1].clone();
     let refresh = objects
         .prepare_declared_import_refresh(&[texture(&device)])
         .unwrap();
     objects.install_declared_import_refresh(refresh);
-    let after = &objects.declared.materials[&0].tables[&1];
+    let after = &objects.declared.materials[&(0, 0)].tables[&1];
     assert!(
         !Arc::ptr_eq(&before, after),
         "replacement installs its resolved table"
@@ -346,9 +346,9 @@ fn declared_import_of_an_undeclared_frame_block_is_refused_without_replacing_pro
             block: 9,
         }
     );
-    assert!(objects.declared.materials.contains_key(&0));
+    assert!(objects.declared.materials.contains_key(&(0, 0)));
     assert_eq!(
-        objects.declared.materials[&0].program.frame_constants[0].index,
+        objects.declared.materials[&(0, 0)].program.frame_constants[0].index,
         2
     );
 }
@@ -403,7 +403,7 @@ fn declared_frame_constant_import_holds_the_selected_block_range() {
     objects
         .set_game_programs(&programs, &device, &census, &[])
         .unwrap();
-    let material = &objects.declared.materials[&0];
+    let material = &objects.declared.materials[&(0, 0)];
     let imported = material.tables[&1].get(&semantic).unwrap();
     let ImportedResource::BufferRange {
         buffer,
@@ -505,7 +505,7 @@ fn declared_shared_import_is_present_in_each_material_table() {
         .unwrap();
     for material in [1, 2] {
         assert!(
-            objects.declared.materials[&0].tables[&material]
+            objects.declared.materials[&(0, 0)].tables[&material]
                 .get(&semantic)
                 .is_some()
         );
@@ -554,7 +554,7 @@ fn declared_duplicate_frame_constant_index_is_refused_before_allocation() {
         "refusal precedes buffer creation"
     );
     assert_eq!(
-        objects.declared.materials[&0].program.frame_constants[0].index,
+        objects.declared.materials[&(0, 0)].program.frame_constants[0].index,
         2
     );
 }
@@ -598,7 +598,7 @@ fn declared_frame_constant_import_is_present_in_each_material_table() {
         .unwrap();
     for material in [1, 2] {
         assert!(
-            objects.declared.materials[&0].tables[&material]
+            objects.declared.materials[&(0, 0)].tables[&material]
                 .get(&semantic)
                 .is_some()
         );
@@ -627,13 +627,13 @@ fn declared_imports_with_equal_raw_indices_keep_distinct_resources() {
         .set_game_programs(&programs, &device, &census, &[resident.clone(), resident])
         .unwrap();
     assert!(matches!(
-        objects.declared.materials[&0].tables[&1]
+        objects.declared.materials[&(0, 0)].tables[&1]
             .get(&semantic)
             .unwrap(),
         ImportedResource::BufferRange { .. }
     ));
     assert!(matches!(
-        objects.declared.materials[&0].tables[&2]
+        objects.declared.materials[&(0, 0)].tables[&2]
             .get(&semantic)
             .unwrap(),
         ImportedResource::Texture(_)
@@ -648,12 +648,19 @@ fn prepare_declared_import_refresh_preserves_skin_palette_import() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = GpuContext::shared_for_test().expect("test device");
     let census = context.submission().census().clone();
-    let palette = context.device().create_buffer(&wgpu::BufferDescriptor {
-        label: Some("refresh skin palette"),
-        size: 48,
-        usage: wgpu::BufferUsages::STORAGE,
-        mapped_at_creation: false,
-    });
+    let palette = census
+        .create_buffer(
+            context.device(),
+            "refresh skin palette",
+            worldrunner_render_gpu::census::ResourceClass::Instance,
+            &wgpu::BufferDescriptor {
+                label: Some("refresh skin palette"),
+                size: 48,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            },
+        )
+        .unwrap();
     let empty = worldrunner_render_plan::RenderScene::new(worldrunner_render_plan::SceneParts {
         resources: worldrunner_render_plan::SceneResources::new(Vec::new(), Vec::new()).unwrap(),
         geometry: worldrunner_render_plan::SceneGeometry::new(Vec::new(), Vec::new()).unwrap(),
@@ -732,3 +739,6 @@ fn skinned_declared_pipeline_refuses_velocity_context() {
         refused.as_ref().err()
     );
 }
+
+#[path = "tests/choice_groups.rs"]
+mod choice_groups;

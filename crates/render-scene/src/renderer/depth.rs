@@ -7,6 +7,7 @@ use wgpu::{
 
 /// The stencil reference of the passes that own stencil ownership marks.
 pub(crate) const STENCIL_REFERENCE: u32 = 1;
+pub(crate) const DEFERRED_STENCIL: u32 = 2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum DepthMode {

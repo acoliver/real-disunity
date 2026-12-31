@@ -78,7 +78,7 @@ fn buffer_texture_transfers_preserve_selected_mip_and_array_layers() {
         .encode(&registry, &mut encoder, None, |_, _| {})
         .unwrap();
     queue.submit([encoder.finish()]);
-    let mut pending = AsyncReadback::begin(&staging).unwrap();
+    let mut pending = AsyncReadback::begin(&staging, None).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let bytes = loop {
         device.poll(wgpu::PollType::Poll).unwrap();
@@ -118,8 +118,7 @@ fn invalid_copy_capacity_extents_and_phantom_declarations_are_typed() {
     let mut phantom = operations;
     if let TypedWork::CopyBufferToTexture { source, .. } = &phantom[1].work {
         let source = source.clone();
-        phantom[0]
-            .buffers
+        std::sync::Arc::make_mut(&mut phantom[0].buffers)
             .push(BufferUse::read(source, BufferUseKind::Storage));
     }
     assert!(matches!(

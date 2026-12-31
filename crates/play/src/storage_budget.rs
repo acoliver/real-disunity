@@ -3,7 +3,8 @@
 //! wgpu 30 reports no memory size for an adapter: `AdapterInfo` has no heap or VRAM size, and
 //! `Limits` only bounds one buffer, which says nothing about the total. One rule sizes the budget
 //! for every adapter from the two sizes the platform does publish, with an unknown size counting
-//! as none:
+//! as none. macOS integrated Apple GPUs publish two thirds of `hw.memsize` as device-local memory,
+//! and macOS has no host-available-memory reader here, so that reported size drives their budget:
 //!
 //! - the adapter's device-local memory, read by `AdapterMemory::probe` (dedicated VRAM, or an
 //!   integrated GPU's carve-out), and
@@ -19,8 +20,8 @@
 //! with 28 GiB free was given 7 GiB, allocated past what it had, and the device failed. A discrete
 //! adapter gets its device-local memory when that is known. NVIDIA's proprietary driver publishes
 //! no size in sysfs, and `AdapterMemory::probe` then asks `nvidia-smi`; when neither answers, the
-//! size is unknown and the budget is [`DEFAULT_BYTES`], the smallest memory a discrete adapter
-//! has, rather than a figure taken from the host. The runtime refuses what does not fit that
+//! size is unknown and the budget is [`DEFAULT_BYTES`], rather than a figure taken from the host.
+//! The runtime refuses what does not fit that
 //! budget by name, and refuses an allocation the device itself fails the same way.
 //!
 //! The budget is not a buffer limit. The runtime reserves its arena in buffers the device can

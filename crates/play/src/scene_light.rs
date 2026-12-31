@@ -357,7 +357,7 @@ impl CameraPublication {
         let RetainedEvent::SettingsRefused {
             generation,
             required,
-            budget,
+            available,
         } = event
         else {
             return None;
@@ -367,7 +367,7 @@ impl CameraPublication {
         self.queued = (pose, lens);
         lighting.settings_refused(effects);
         Some(format!(
-            "viewer refused settings generation {generation}: requires {required} bytes, budget is {budget} bytes"
+            "viewer refused settings generation {generation}: requires {required} bytes, {available} bytes were free"
         ))
     }
 

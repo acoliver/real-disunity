@@ -36,9 +36,8 @@ pub struct UiGraphic {
     /// The texture the quads sample, or none for plain colour. A `Target` is kept when the world
     /// no longer holds it; the player decides what a missing render texture draws.
     pub texture: Option<UiTexture>,
-    /// The game's own material of the renderer, or none when the engine draws the graphic with its
-    /// own look: no material, a destroyed one, or one whose shader has no source or is the
-    /// engine's UI shader.
+    /// The material of the renderer that a program draws, or none when the engine draws the
+    /// graphic with its own look (see `draws_natively`), has no material or a destroyed one.
     pub material: Option<UiMaterial>,
     pub quads: Vec<UiGraphicQuad>,
     /// Unpaired triangle-list vertices in the same drawn space as quads.
@@ -81,12 +80,13 @@ pub(super) fn extract_graphics_from_maps(
         let Some(rect) = rects.get(&component.object) else {
             continue;
         };
-        if let Some(graphic) = extract_graphic(world, component, rect, groups, camera, |canvas| {
-            rects.get(roots.get(&canvas)?).copied()
-        })? {
+        let root_rect = |canvas| rects.get(roots.get(&canvas)?).copied();
+        if let Some(graphic) = extract_graphic(world, component, rect, groups, camera, root_rect)? {
             let at = order.get(&component.object).copied().unwrap_or(usize::MAX);
             found.push((at, graphic));
         }
+        // Pops are emitted by the contribution layer, which can sort them after their
+        // descendants' text as well as graphics. This legacy path stays graphics-only.
     }
     found.sort_by_key(|(at, _)| *at);
     Ok(found.into_iter().map(|(_, graphic)| graphic).collect())
@@ -117,16 +117,66 @@ pub(super) fn extract_graphic<'a>(
         .clip_rect
         .and_then(|clip| CanvasClip::new(clip, root_rect(rect.canvas)?.local_to_world));
     let material = UiMaterial::of(world, renderer.world_material);
-    let sort_key = if overlay {
-        crate::DrawSortKey::ungrouped(rect.sorting_layer, rect.sorting_order)
-    } else {
-        world.draw_sort_key(component.object, rect.sorting_layer, rect.sorting_order)?
-    };
+    let sort_key = graphic_sort_key(world, component.object, rect)?;
     Ok(graphic(
         renderer,
         rect,
         (overlay, alpha, clip),
         material,
+        sort_key,
+    ))
+}
+
+/// The key a graphic sorts by. A mask's pop draw uses the same key as the mask.
+fn graphic_sort_key(
+    world: &World,
+    object: ObjectHandle,
+    rect: &RectLayout,
+) -> Result<crate::DrawSortKey, WorldError> {
+    if rect.on_screen() {
+        Ok(crate::DrawSortKey::ungrouped(
+            rect.sorting_layer,
+            rect.sorting_order,
+        ))
+    } else {
+        world.draw_sort_key(object, rect.sorting_layer, rect.sorting_order)
+    }
+}
+
+/// The pop draw for `renderer` when its pop slot 0 holds a game material: the mask's own
+/// geometry and clip rectangle, drawn with the pop material. None when there is no pop
+/// material, when the renderer is culled or invisible, or when the pop has no visible quad.
+pub(super) fn extract_pop<'a>(
+    world: &World,
+    component: &crate::ComponentSnapshot,
+    rect: &RectLayout,
+    groups: &BTreeMap<ObjectHandle, super::CanvasGroup>,
+    camera: Option<&crate::presentation::Camera>,
+    root_rect: impl FnOnce(ObjectHandle) -> Option<&'a RectLayout>,
+) -> Result<Option<UiGraphic>, WorldError> {
+    let ComponentDesc::CanvasRenderer(renderer) = &component.desc else {
+        return Ok(None);
+    };
+    let Some(pop) = UiMaterial::of(world, renderer.pop_world_material) else {
+        return Ok(None);
+    };
+    let overlay = rect.on_screen();
+    if renderer.flags.cull || !overlay && !camera_admits(world, camera, component.object)? {
+        return Ok(None);
+    }
+    let alpha = unit(renderer.alpha) * unit(effective_alpha(world, groups, component.object)?);
+    if alpha <= 0. {
+        return Ok(None);
+    }
+    let clip = renderer
+        .clip_rect
+        .and_then(|clip| CanvasClip::new(clip, root_rect(rect.canvas)?.local_to_world));
+    let sort_key = graphic_sort_key(world, component.object, rect)?;
+    Ok(graphic(
+        renderer,
+        rect,
+        (overlay, alpha, clip),
+        Some(pop),
         sort_key,
     ))
 }

@@ -160,6 +160,7 @@ pub(crate) fn read_f32(
     let size = [texture.width(), texture.height()];
     let raw = Readback::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size, texture.format(), 1),
         1_000_000,
     )

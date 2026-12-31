@@ -11,6 +11,8 @@ pub(super) struct Pipelines {
     pub signature: Signature,
     pub hard: wgpu::RenderPipeline,
     pub soft: wgpu::RenderPipeline,
+    pub line_hard: wgpu::RenderPipeline,
+    pub line_soft: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
 }
 
@@ -40,6 +42,16 @@ impl Pipelines {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -51,11 +63,34 @@ impl Pipelines {
             label: Some(LABEL),
             source: wgpu::ShaderSource::Wgsl(source(multisampled).into()),
         });
-        let make = |compare| pipeline(device, &pipeline_layout, &shader, signature, compare);
+        let make = |compare, topology| {
+            pipeline(
+                device,
+                &pipeline_layout,
+                &shader,
+                signature,
+                compare,
+                topology,
+            )
+        };
         Self {
             signature,
-            hard: make(wgpu::CompareFunction::LessEqual),
-            soft: make(wgpu::CompareFunction::Always),
+            hard: make(
+                wgpu::CompareFunction::LessEqual,
+                wgpu::PrimitiveTopology::TriangleList,
+            ),
+            soft: make(
+                wgpu::CompareFunction::Always,
+                wgpu::PrimitiveTopology::TriangleList,
+            ),
+            line_hard: make(
+                wgpu::CompareFunction::LessEqual,
+                wgpu::PrimitiveTopology::LineList,
+            ),
+            line_soft: make(
+                wgpu::CompareFunction::Always,
+                wgpu::PrimitiveTopology::LineList,
+            ),
             layout,
         }
     }
@@ -65,6 +100,7 @@ impl Pipelines {
         device: &wgpu::Device,
         camera: &wgpu::Buffer,
         depth: &wgpu::TextureView,
+        parameters: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(LABEL),
@@ -78,6 +114,10 @@ impl Pipelines {
                     binding: 1,
                     resource: wgpu::BindingResource::TextureView(depth),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: parameters.as_entire_binding(),
+                },
             ],
         })
     }
@@ -89,6 +129,7 @@ fn pipeline(
     shader: &wgpu::ShaderModule,
     signature: Signature,
     compare: wgpu::CompareFunction,
+    topology: wgpu::PrimitiveTopology,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(LABEL),
@@ -99,11 +140,18 @@ fn pipeline(
             buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: STRIDE as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4, 2 => Unorm16x2, 3 => Float32],
+                attributes: &wgpu::vertex_attr_array![
+                    0 => Float32x3,
+                    1 => Unorm8x4,
+                    2 => Unorm16x2,
+                ],
             })],
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         },
-        primitive: wgpu::PrimitiveState::default(),
+        primitive: wgpu::PrimitiveState {
+            topology,
+            ..wgpu::PrimitiveState::default()
+        },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: signature.depth,
             depth_write_enabled: Some(false),
@@ -111,7 +159,10 @@ fn pipeline(
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),
-        multisample: wgpu::MultisampleState { count: signature.samples, ..wgpu::MultisampleState::default() },
+        multisample: wgpu::MultisampleState {
+            count: signature.samples,
+            ..wgpu::MultisampleState::default()
+        },
         fragment: Some(wgpu::FragmentState {
             module: shader,
             entry_point: Some("fs"),

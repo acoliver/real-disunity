@@ -72,6 +72,14 @@ fn measure(rig: &mut Rig, frame: &OffscreenFrame, kind: BuildKind) -> ReplayMetr
         counts.stamp_list_shape + counts.stamp_list_draws + counts.stamp_list_values
     );
     assert_eq!(
+        counts.stamp_globals,
+        counts.stamp_globals_reads
+            + counts.stamp_globals_rest
+            + counts.stamp_globals_no_plan
+            + counts.stamp_globals_repack
+            + counts.stamp_globals_effects
+    );
+    assert_eq!(
         (counts.disabled
             + counts.missing_none
             + counts.missing_ordinary
@@ -164,6 +172,7 @@ fn replay_metrics_alternating_kinds_keep_one_book_each_and_never_grow() {
         measure(&mut rig, &ordinary, Ordinary),
         ReplayMetrics {
             eligible: 3,
+            global_diffs: 1,
             ..Default::default()
         }
     );
@@ -171,6 +180,7 @@ fn replay_metrics_alternating_kinds_keep_one_book_each_and_never_grow() {
         measure(&mut rig, &sync, Sync),
         ReplayMetrics {
             eligible: 1,
+            global_diffs: 1,
             ..Default::default()
         }
     );

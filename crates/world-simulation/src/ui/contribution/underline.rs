@@ -53,6 +53,7 @@ pub(super) fn contributions(
                 },
                 link: Some(segment.link),
                 hierarchy_order: rect.hierarchy_order,
+                pop_of: None,
                 clip_rect,
             });
         }

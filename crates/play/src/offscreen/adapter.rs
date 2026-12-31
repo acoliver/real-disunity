@@ -100,6 +100,49 @@ struct RegisteredShader {
     revision: u64,
 }
 
+fn mapper_counters(report: &Report) -> String {
+    format!(
+        concat!(
+            "globals_records={} globals_clones={} view_layers_built={} ",
+            "renderer_list_ns={} renderer_list_calls={} mesh_list_ns={} mesh_list_calls={} ",
+            "renderers_reused={} renderers_remapped={} remap_view={} remap_mesh={} ",
+            "remap_slots={} remap_readings={} remap_new={} renderer_cache_dropped={} ",
+            "renderer_cache_prev={} renderer_cache_now={} per_draw_builds={} ",
+            "main_light_picks={} renderer_mappings={} light_agreements={} ",
+            "retained_lists={} retained_candidates={} retained_culls={} retained_drop_ns={} {}"
+        ),
+        report.globals_records,
+        report.globals_clones,
+        report.view_layers_built,
+        report.renderer_list_ns,
+        report.renderer_list_calls,
+        report.mesh_list_ns,
+        report.mesh_list_calls,
+        report.renderers_reused,
+        report.renderer_remaps,
+        report.remap_view,
+        report.remap_mesh,
+        report.remap_slots,
+        report.remap_readings,
+        report.remap_new,
+        report.renderer_cache_dropped,
+        report.renderer_cache_prev,
+        report.renderer_cache_now,
+        report.per_draw_builds,
+        report.main_light_picks,
+        report.renderer_mappings,
+        report.agreements,
+        report.retained_lists,
+        report.retained_candidates,
+        report.retained_culls,
+        report.retained_drop_ns,
+        report
+            .lists
+            .retained_misses
+            .counters(report.lists.retained_hits),
+    )
+}
+
 impl OffscreenAdapter {
     /// An adapter that loads shaders from the player's `data_directory`.
     #[must_use]
@@ -227,42 +270,7 @@ impl OffscreenAdapter {
         );
         self.variants_made |= !adapted.frame.probe.variants.is_empty();
         crate::update_timing::Profile::detail("mapper_counters", || {
-            format!(
-                concat!(
-                    "globals_records={} globals_clones={} view_layers_built={} ",
-                    "renderer_list_ns={} renderer_list_calls={} mesh_list_ns={} mesh_list_calls={} ",
-                    "renderers_reused={} renderers_remapped={} remap_view={} remap_mesh={} ",
-                    "remap_slots={} remap_readings={} remap_new={} renderer_cache_dropped={} ",
-                    "renderer_cache_prev={} renderer_cache_now={} per_draw_builds={} ",
-                    "main_light_picks={} renderer_mappings={} light_agreements={} ",
-                    "retained_lists={} retained_candidates={} retained_culls={} retained_drop_ns={}"
-                ),
-                adapted.report.globals_records,
-                adapted.report.globals_clones,
-                adapted.report.view_layers_built,
-                adapted.report.renderer_list_ns,
-                adapted.report.renderer_list_calls,
-                adapted.report.mesh_list_ns,
-                adapted.report.mesh_list_calls,
-                adapted.report.renderers_reused,
-                adapted.report.renderer_remaps,
-                adapted.report.remap_view,
-                adapted.report.remap_mesh,
-                adapted.report.remap_slots,
-                adapted.report.remap_readings,
-                adapted.report.remap_new,
-                adapted.report.renderer_cache_dropped,
-                adapted.report.renderer_cache_prev,
-                adapted.report.renderer_cache_now,
-                adapted.report.per_draw_builds,
-                adapted.report.main_light_picks,
-                adapted.report.renderer_mappings,
-                adapted.report.agreements,
-                adapted.report.retained_lists,
-                adapted.report.retained_candidates,
-                adapted.report.retained_culls,
-                adapted.report.retained_drop_ns,
-            )
+            mapper_counters(&adapted.report)
         });
         self.finish_frame(adapted, notes)
     }
@@ -332,6 +340,7 @@ impl OffscreenAdapter {
         // What the snapshot names is stamped before anything is uploaded, so that making room for
         // one upload never gives back another the snapshot is about to use.
         self.stamp(&meshes.ids, &wanted);
+        self.release_unnamed_mesh_versions(gpu);
         self.register_meshes(meshes, assets, gpu, notes, settling);
         self.register_defaults(gpu.state, gpu.runtime, notes);
         self.register_textures(&wanted, assets, gpu, notes, settling);

@@ -47,19 +47,21 @@ fn set_three_group_without_unpack_range_is_refused_by_name() {
         .register_group(InstanceGroup {
             id: 7,
             format: 0,
+            choice: 0,
             bounds: [glam::Vec3::ZERO, glam::Vec3::ONE],
             count: 1,
-            records: Arc::from(vec![0_u8; 16]),
+            data: crate::object::GroupData::Records(Arc::from(vec![0_u8; 16])),
             draw: GroupDraw {
                 material: 0,
                 mesh: 0,
                 level: 0,
                 indices: 0..3,
+                winding: crate::object::Winding::Ordinary,
             },
         })
         .unwrap();
     assert_eq!(
-        super::super::group_checks::validate_group_unpack(&programs, None),
+        super::super::group_checks::validate_group_unpack(programs.groups(), None),
         Err(GameProgramError::GroupUnpackMissing { group: 7 })
     );
 }

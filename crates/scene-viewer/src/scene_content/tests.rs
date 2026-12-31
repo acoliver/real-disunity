@@ -73,3 +73,13 @@ fn invalid_startup_settings_fail_before_rendering() {
     options.ssr.as_mut().unwrap().max_distance_millimeters = 0;
     assert!(crate::RetainedHost::new(crate::tests::scene(false), options).is_err());
 }
+
+#[test]
+fn a_zero_presentation_cap_is_an_invalid_option() {
+    let mut options = crate::tests::options();
+    options.presentation_cap_bytes = Some(0);
+    assert!(matches!(
+        crate::RetainedHost::new(crate::tests::scene(false), options),
+        Err(crate::ViewerError::InvalidOptions(reason)) if reason.contains("presentation cap")
+    ));
+}

@@ -157,12 +157,24 @@ fn the_census_counts_the_chunks_and_a_replacement_leaves_only_the_bytes_it_repla
         resident + packed_bytes(&quad()),
         "after one replacement"
     );
-    // The first replacement was alone in its chunk, which the second releases.
+    // The first replacement was alone in its chunk, which stays counted until it is collected.
     replace(&mut gpu, &rigid_ribbon());
     assert_eq!(
         mesh_census(&context) - before,
+        resident + packed_bytes(&quad()) + packed_bytes(&rigid_ribbon()),
+        "after two replacements, before the first is collected"
+    );
+    let submission = context.submission();
+    let serial = submission.submitted_serial();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    submission
+        .await_completion_record(context.device(), serial, deadline)
+        .unwrap();
+    gpu.collect_completed_resources(submission.completed_serial());
+    assert_eq!(
+        mesh_census(&context) - before,
         resident + packed_bytes(&rigid_ribbon()),
-        "after two replacements"
+        "after the first replacement is collected"
     );
     drop(gpu);
     assert_eq!(

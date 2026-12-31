@@ -388,6 +388,7 @@ fn read_lane(context: &GpuContext, target: &wgpu::Texture, lane: u32) -> Vec<f32
         * u64::from(size[1]);
     Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size, output.format(), 1),
         budget,
     )

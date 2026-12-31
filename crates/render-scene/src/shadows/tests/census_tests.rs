@@ -2,6 +2,7 @@ use super::super::{DirectionalShadowSettings, GpuContext};
 use super::{
     context,
     fixture::{scene, settings, view},
+    shadowed,
 };
 use crate::compositor::ColorDepth;
 use crate::draw::PreparedScene;
@@ -210,4 +211,46 @@ fn a_shadow_map_the_device_cannot_hold_is_refused_before_creation() {
     let message = error.to_string();
     assert!(message.contains(&depth.to_string()), "{message}");
     assert_eq!(census.snapshot().get(ResourceClass::ShadowMap), 0);
+}
+
+fn owner_bytes(census: &worldrunner_render_gpu::census::MemoryCensus, owner: &str) -> u64 {
+    census
+        .snapshot()
+        .owners()
+        .iter()
+        .filter(|(name, _)| name == owner)
+        .map(|(_, bytes)| bytes)
+        .sum()
+}
+
+#[test]
+fn empty_decal_array_is_shared_by_shadow_frames_and_retires_with_the_scene() {
+    let _session = SceneTestSession::acquire();
+    let context = context();
+    let census = context.submission().census();
+    let before = owner_bytes(census, "empty decal array");
+    let renderer = shadowed(
+        &context,
+        &scene(&[[0, 0, 1_000]], 600_000, None),
+        settings(),
+    )
+    .unwrap();
+    assert_eq!(owner_bytes(census, "empty decal array") - before, 4);
+    drop(renderer);
+    assert_eq!(owner_bytes(census, "empty decal array"), before);
+}
+
+#[test]
+fn shadow_frames_do_not_keep_the_arrays_of_removed_decals() {
+    let _session = SceneTestSession::acquire();
+    let context = context();
+    let census = context.submission().census();
+    let before = owner_bytes(census, "decal shape array");
+    let source = scene(&[[0, 0, 1_000]], 600_000, None)
+        .with_decals(vec![crate::draw::tests::decals::decal()])
+        .unwrap();
+    let mut renderer = shadowed(&context, &source, settings()).unwrap();
+    assert!(owner_bytes(census, "decal shape array") > before);
+    renderer.gpu.set_decal_placements(Vec::new()).unwrap();
+    assert_eq!(owner_bytes(census, "decal shape array"), before);
 }

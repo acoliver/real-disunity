@@ -59,7 +59,6 @@ impl RetainedHost {
                 frame: FrameSettings {
                     frame_profile: options.frame_profile,
                     shadows: options.shadows,
-                    presentation_budget: options.presentation_budget,
                 },
                 capture_pool: candidate.capture_pool,
             }),
@@ -79,7 +78,7 @@ impl RetainedHost {
             camera,
             game,
             frame,
-            capture_pool: _,
+            capture_pool,
         } = replacement;
         self.options.pose = camera.pose;
         self.options.camera = camera.lens;
@@ -87,7 +86,7 @@ impl RetainedHost {
         self.options.game = game;
         self.options.frame_profile = frame.frame_profile;
         self.options.shadows = frame.shadows;
-        self.options.presentation_budget = frame.presentation_budget;
+        self.capture_pool = capture_pool;
         self.initial_scene = None;
         self.scene = Some(scene.clone());
         self.derive_maps(scene);

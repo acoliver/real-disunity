@@ -7,6 +7,7 @@ fn factory(device: &wgpu::Device, sharpness: Option<f32>) -> ToneMapOutput {
         .unwrap()
         .with_effects(
             device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             HdrPostSettings {
                 upscale: Some(UpscaleSettings {
                     mode: UpscaleMode::Easu,
@@ -53,6 +54,7 @@ fn gpu_hdr_upscale_runs_after_tone_mapping_before_transfer() {
     for sharpness in [None, Some(0.0)] {
         let chain = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             Resources::default(),
             factory(&device, sharpness),
@@ -92,10 +94,15 @@ fn capture(
         &output.create_view(&wgpu::TextureViewDescriptor::default()),
     );
     queue.submit([encoder.finish()]);
-    Readback::new(device, config, 100_000)
-        .unwrap()
-        .read(device, &crate::test_authority(queue), &output)
-        .unwrap()
+    Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config,
+        100_000,
+    )
+    .unwrap()
+    .read(device, &crate::test_authority(queue), &output)
+    .unwrap()
 }
 
 #[test]
@@ -106,6 +113,7 @@ fn gpu_native_extent_omits_reconstruction_and_sharpening() {
         ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard).unwrap();
     let control = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         plain,
@@ -114,6 +122,7 @@ fn gpu_native_extent_omits_reconstruction_and_sharpening() {
     .unwrap();
     let candidate = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         factory(&device, Some(0.0)),
@@ -129,7 +138,12 @@ fn gpu_native_extent_omits_reconstruction_and_sharpening() {
     // The public schedule contract must preserve native pass count.
     let schedule = candidate
         .factory()
-        .build(&device, candidate.targets(), &Resources::default())
+        .build(
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            candidate.targets(),
+            &Resources::default(),
+        )
         .unwrap();
     assert_eq!(schedule.stages.iter().filter(|s| s.enabled).count(), 1);
 }
@@ -180,6 +194,7 @@ fn gpu_post_chain_scale_timings_are_informational() {
             .with_render_extent(render);
         let chain = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             Resources::default(),
             factory(&device, Some(0.0)),
@@ -223,6 +238,7 @@ fn gpu_hdr_reduced_extent_requires_explicit_reconstruction() {
     assert!(matches!(
         PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             Resources::default(),
             plain,

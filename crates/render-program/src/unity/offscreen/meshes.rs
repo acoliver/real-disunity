@@ -3,14 +3,17 @@
 
 use rustc_hash::FxHashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use crate::error::ProgramError;
 use crate::ids::MeshId;
+use crate::offscreen::mesh_hold::Record;
 use crate::resources::BufferHandle;
 use crate::runtime::ProgramRuntime;
 
 use super::error::OffscreenError;
 use super::frame::{ChannelFormat, Mesh, MeshIndices, SubMesh};
+use super::mesh_upload::PendingWrite;
 
 /// Where one channel's bytes are in the mesh's buffer.
 pub(super) struct ChannelInfo {
@@ -40,6 +43,9 @@ pub(super) struct MeshInfo {
     pub(super) channels: Vec<ChannelInfo>,
     pub(super) index: Option<IndexInfo>,
     pub(super) sub_meshes: Vec<SubMesh>,
+    pub(super) record: Record,
+    pub(super) newest: u64,
+    pub(super) pending: Option<Arc<[u8]>>,
 }
 
 impl MeshInfo {
@@ -48,6 +54,14 @@ impl MeshInfo {
             .iter()
             .find(|channel| channel.source == source)
     }
+}
+
+struct MeshContent {
+    bytes: Vec<u8>,
+    channels: Vec<ChannelInfo>,
+    positions: Option<Vec<f32>>,
+    cpu_indices: Option<Vec<u32>>,
+    index: Option<IndexInfo>,
 }
 
 #[derive(Default)]
@@ -66,7 +80,7 @@ impl MeshTable {
         let old = self.meshes.remove(&id)?;
         self.retired.push(old.buffer);
         self.retired
-            .retain(|buffer| matches!(runtime.release_buffer(*buffer), Err(ProgramError::Busy)));
+            .retain(|buffer| matches!(runtime.release_buffer(*buffer), Err(ProgramError::Busy(_))));
         Some(old.bytes)
     }
 
@@ -79,55 +93,147 @@ impl MeshTable {
     ) -> Result<(), OffscreenError> {
         let bad = |reason: String| OffscreenError::BadMesh { mesh: id, reason };
         check(mesh).map_err(bad)?;
-        let mut bytes = Vec::new();
-        let mut channels = Vec::new();
-        for channel in &mesh.channels {
-            let start = place(&mut bytes);
-            bytes.extend(&channel.bytes);
-            channels.push(ChannelInfo {
-                source: channel.source,
-                format: channel.format,
-                range: start..bytes.len() as u64,
-            });
-        }
-        let positions = mesh
-            .channels
-            .iter()
-            .find(|channel| channel.source == POSITION_CHANNEL)
-            .filter(|channel| channel.format == ChannelFormat::Float32x3)
-            .map(|channel| {
-                channel
-                    .bytes
-                    .chunks_exact(4)
-                    .map(|float| f32::from_le_bytes([float[0], float[1], float[2], float[3]]))
-                    .collect()
-            });
-        let cpu_indices = match &mesh.indices {
-            MeshIndices::None => None,
-            MeshIndices::U16(values) => {
-                Some(values.iter().map(|index| u32::from(*index)).collect())
-            }
-            MeshIndices::U32(values) => Some(values.clone()),
+        let content = mesh_content(mesh);
+        let byte_len = content.bytes.len();
+        let retained = self.meshes.get(&id).filter(|old| {
+            same_layout(
+                old,
+                mesh,
+                &content.channels,
+                content.index.as_ref(),
+                content.bytes.len(),
+            )
+        });
+        let (buffer, record, newest, pending) = if let Some(old) = retained {
+            (
+                old.buffer,
+                old.record.clone(),
+                old.newest + 1,
+                Some(padded(content.bytes)),
+            )
+        } else {
+            (
+                runtime.create_buffer("offscreen mesh", &content.bytes)?,
+                Record::default(),
+                0,
+                None,
+            )
         };
-        let index = write_indices(&mut bytes, &mesh.indices);
-        let buffer = runtime.create_buffer("offscreen mesh", &bytes)?;
         let info = MeshInfo {
             buffer,
             vertex_count: mesh.vertex_count,
-            positions,
-            cpu_indices,
-            bytes: (bytes.len() as u64).next_multiple_of(4),
-            channels,
-            index,
+            positions: content.positions,
+            cpu_indices: content.cpu_indices,
+            bytes: (byte_len as u64).next_multiple_of(4),
+            channels: content.channels,
+            index: content.index,
             sub_meshes: mesh.sub_meshes.clone(),
+            record,
+            newest,
+            pending,
         };
-        if let Some(old) = self.meshes.insert(id, info) {
+        if let Some(old) = self.meshes.insert(id, info)
+            && old.buffer != buffer
+        {
             self.retired.push(old.buffer);
         }
         self.retired
-            .retain(|buffer| matches!(runtime.release_buffer(*buffer), Err(ProgramError::Busy)));
+            .retain(|buffer| matches!(runtime.release_buffer(*buffer), Err(ProgramError::Busy(_))));
         Ok(())
     }
+    pub(super) fn pending_writes(&mut self) -> Vec<(BufferHandle, PendingWrite)> {
+        let mut pending = Vec::new();
+        for info in self.meshes.values_mut() {
+            if info.record.needs_write(info.newest) {
+                if let Some(bytes) = &info.pending {
+                    pending.push((
+                        info.buffer,
+                        PendingWrite {
+                            bytes: Arc::clone(bytes),
+                            hold: info.record.hold(info.newest),
+                        },
+                    ));
+                }
+            } else {
+                info.pending = None;
+            }
+        }
+        pending
+    }
+}
+
+fn mesh_content(mesh: &Mesh) -> MeshContent {
+    let mut bytes = Vec::new();
+    let channels: Vec<_> = mesh
+        .channels
+        .iter()
+        .map(|channel| {
+            let start = place(&mut bytes);
+            bytes.extend(&channel.bytes);
+            ChannelInfo {
+                source: channel.source,
+                format: channel.format,
+                range: start..bytes.len() as u64,
+            }
+        })
+        .collect();
+    let positions = mesh
+        .channels
+        .iter()
+        .find(|channel| channel.source == POSITION_CHANNEL)
+        .filter(|channel| channel.format == ChannelFormat::Float32x3)
+        .map(|channel| {
+            channel
+                .bytes
+                .chunks_exact(4)
+                .map(|float| f32::from_le_bytes([float[0], float[1], float[2], float[3]]))
+                .collect()
+        });
+    let cpu_indices = match &mesh.indices {
+        MeshIndices::None => None,
+        MeshIndices::U16(values) => Some(values.iter().map(|index| u32::from(*index)).collect()),
+        MeshIndices::U32(values) => Some(values.clone()),
+    };
+    let index = write_indices(&mut bytes, &mesh.indices);
+    MeshContent {
+        bytes,
+        channels,
+        positions,
+        cpu_indices,
+        index,
+    }
+}
+
+fn same_layout(
+    old: &MeshInfo,
+    mesh: &Mesh,
+    channels: &[ChannelInfo],
+    index: Option<&IndexInfo>,
+    size: usize,
+) -> bool {
+    let same_index = match (old.index.as_ref(), index) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.format == b.format && a.range == b.range,
+        _ => false,
+    };
+    old.vertex_count == mesh.vertex_count
+        && old.bytes == size.next_multiple_of(4) as u64
+        && old.channels.len() == channels.len()
+        && old
+            .channels
+            .iter()
+            .zip(channels)
+            .all(|(a, b)| a.source == b.source && a.format == b.format && a.range == b.range)
+        && same_index
+        && old.sub_meshes.len() == mesh.sub_meshes.len()
+        && old.sub_meshes.iter().zip(&mesh.sub_meshes).all(|(a, b)| {
+            a.first == b.first && a.count == b.count && a.base_vertex == b.base_vertex
+        })
+}
+
+fn padded(mut bytes: Vec<u8>) -> Arc<[u8]> {
+    bytes.resize(bytes.len().next_multiple_of(4), 0);
+    bytes.into()
 }
 
 /// Pads `bytes` to a multiple of four and returns the length, where the next piece starts.

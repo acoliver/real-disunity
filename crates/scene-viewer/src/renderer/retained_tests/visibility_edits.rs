@@ -48,6 +48,22 @@ fn visibility_fixture() -> (GpuContext, RetainedHost, Resident, OffscreenTarget)
     (context, host, resident, target)
 }
 
+/// The edit kept the instance and left no instance upload pending.
+fn assert_same_settled_instance(
+    resident: &mut Resident,
+    context: &GpuContext,
+    handle: worldrunner_render_scene::draw::InstanceHandle,
+) {
+    assert_eq!(resident.scene_mut().instance_handles().next(), Some(handle));
+    assert!(
+        resident
+            .scene_mut()
+            .flush_instances(context.device(), context.submission())
+            .unwrap()
+            .is_empty()
+    );
+}
+
 #[test]
 fn objects_hide_and_restore_same_caster() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
@@ -63,26 +79,12 @@ fn objects_hide_and_restore_same_caster() {
         host.object(ObjectId(0)).unwrap().casts_shadow(),
         casts_shadow
     );
-    assert_eq!(resident.scene_mut().instance_handles().next(), Some(handle));
-    assert!(
-        resident
-            .scene_mut()
-            .flush_instances(context.device(), context.submission())
-            .unwrap()
-            .is_empty()
-    );
+    assert_same_settled_instance(&mut resident, &context, handle);
     let hidden = frame(&mut resident, &context, &mut target);
     assert_eq!(camera_coverage(&hidden), 0);
     assert_ne!(hidden, initial);
     apply_visibility(&mut objects, &mut resident, &mut host, ObjectId(0), true);
-    assert_eq!(resident.scene_mut().instance_handles().next(), Some(handle));
-    assert!(
-        resident
-            .scene_mut()
-            .flush_instances(context.device(), context.submission())
-            .unwrap()
-            .is_empty()
-    );
+    assert_same_settled_instance(&mut resident, &context, handle);
     let restored = frame(&mut resident, &context, &mut target);
     assert_eq!(camera_coverage(&restored), visible_coverage);
     assert_eq!(restored, initial);

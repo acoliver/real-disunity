@@ -459,7 +459,7 @@ fn raster_operation(rig: &mut Rig) -> TypedOperation {
             resolve: None,
         })],
         depth: None,
-        uses: Vec::new(),
+        uses: Vec::new().into(),
         bindings: Vec::new(),
     };
     TypedOperation::new(id("raster"), TypedWork::Raster(pass))

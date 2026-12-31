@@ -227,6 +227,7 @@ fn disunity_renderer_list_create_draw(world: u64, desc: *const DisunityDrawRende
 fn disunity_renderer_list_create_shadow(world: u64, desc: *const DisunityShadowRendererList, planes: *const f32, list: *mut u64) -> DisunityResult
 fn disunity_rotation_read(world: u64, object: u64, x: *mut f32, y: *mut f32, z: *mut f32, w: *mut f32) -> DisunityResult
 fn disunity_rotation_write(world: u64, object: u64, x: f32, y: f32, z: f32, w: f32) -> DisunityResult
+fn disunity_script_active_and_enabled(world: u64, identity: u64, output: *mut u32) -> crate::DisunityResult
 fn disunity_script_destroy(world: u64, identity: u64) -> DisunityResult
 fn disunity_script_enabled(world: u64, identity: u64, output: *mut u32) -> crate::DisunityResult
 fn disunity_script_execution_order(world: u64, identity: u64, order: i32) -> DisunityResult

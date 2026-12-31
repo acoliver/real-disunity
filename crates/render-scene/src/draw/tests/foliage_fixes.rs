@@ -230,19 +230,21 @@ fn upload_contact_materials(
     scene: &RenderScene,
 ) -> Result<wgpu::Buffer, DrawError> {
     let prepared = super::super::PreparedScene::new(scene)?;
-    let heights = super::super::contact::height_buffer(device, &prepared.contact)?;
+    let heights =
+        super::super::contact::height_buffer(device, authority.census(), &prepared.contact)?;
     let (_textures, views) =
         super::super::resources::upload_textures(device, authority, &prepared.textures)?;
-    let (_placeholder, view) = crate::upload::placeholder_with_view(device, authority);
+    let (_placeholder, view) = crate::upload::placeholder_with_view(device, authority)?;
     let (_uniforms, imports) = super::super::resources::upload_materials(
         device,
+        authority.census(),
         scene,
         &super::super::resources::MaterialBindings {
             views: &views,
             placeholder: &view,
             heights: &heights,
         },
-    );
+    )?;
     let materials = scene.resources().materials().len();
     assert_eq!(imports.len(), materials);
     let objects = crate::object::prepared::PreparedObjects::new(authority.clone(), imports, None);
@@ -256,7 +258,7 @@ fn upload_contact_materials(
             )
             .unwrap_or_else(|error| panic!("material {material} prepares: {error}"));
     }
-    Ok(heights)
+    Ok(heights.resource())
 }
 
 fn fitted_normal_scene(fit: bool) -> RenderScene {

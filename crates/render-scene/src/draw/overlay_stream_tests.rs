@@ -6,6 +6,7 @@ use crate::dynamic::{
 };
 use glam::UVec2;
 use std::num::NonZeroU64;
+use worldrunner_render_gpu::submission::{HoldKind, Holder};
 use worldrunner_world_simulation::ui::{UiStreamFrame, UiStreamFrameKey, UiStreamImageId};
 
 fn snapshot(revision: u64, size: UVec2) -> UiStreamFrame {
@@ -48,6 +49,19 @@ fn install(f: &mut Fixture, overlay: UiOverlay) -> Result<GpuWork, DynamicError>
         assert_eq!(work, GpuWork::default());
     }
     result.map(|()| work)
+}
+
+/// The refusal still names the prepared frame of this file that blocked the overlay.
+fn held_by_frame(error: &DynamicError) -> bool {
+    matches!(
+        error,
+        DynamicError::Submission(SubmitError::Busy(refusal))
+            if matches!(
+                refusal.holder(),
+                Holder::Held { kind: HoldKind::Frame, location, .. }
+                    if location.file().ends_with("overlay_stream_tests.rs")
+            )
+    )
 }
 
 fn plane_work(work: GpuWork) -> [usize; 3] {
@@ -98,7 +112,7 @@ fn prepared_work_defers_writes_until_cancelled() {
     assert_eq!(install(&mut f, a).unwrap(), GpuWork::default());
     assert!(matches!(
         install(&mut f, picture(2)),
-        Err(DynamicError::StreamImagesBusy)
+        Err(error) if error.is_busy() && held_by_frame(&error)
     ));
     assert_eq!(
         f.scene.overlay.as_ref().unwrap().source.streams[0]
@@ -209,7 +223,7 @@ fn guarded_republish_of_the_installed_overlay_defers_while_work_is_prepared() {
         });
     assert!(matches!(
         result,
-        Err(OverlayInstallError::Stage(DynamicError::StreamImagesBusy))
+        Err(OverlayInstallError::Stage(error)) if error.is_busy() && held_by_frame(&error)
     ));
     assert!(!configured);
     assert!(Arc::ptr_eq(f.scene.overlay.as_ref().unwrap(), &previous));

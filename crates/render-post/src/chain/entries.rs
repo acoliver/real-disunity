@@ -17,6 +17,8 @@ pub fn encode_program_segment(
     if let Some(imports) = schedule.program_imports() {
         registry.join(imports.registry)?;
     }
+    let publications = worldrunner_render_gpu::submission::Publications::for_encoder(encoder)?;
+    let census = publications.authority().census().clone();
     let raster = crate::contracts::stock::compile_entries(
         device,
         super::Checks::Contract,
@@ -24,6 +26,7 @@ pub fn encode_program_segment(
         &[],
         &[],
         &mut registry,
+        &census,
     )?;
     raster.preflight_programs(schedule, encoder)?;
     record_schedule(schedule, &raster, encoder, &[], None, |_, _, _, _| {
@@ -221,9 +224,9 @@ impl<F: StageFactory> PostChain<F> {
             raster: &raster,
             compute: &compute,
             borrowed,
-            completed: &completed,
+            completed: &completed.entries,
         })?;
-        self.finish_feature_draws(device, encoder, borrowed, &completed, drawn)
+        self.finish_feature_draws(device, encoder, borrowed, &completed.entries, drawn)
     }
 
     /// Checks `plan` in full and compiles it, taking the geometry prefix it completes after the
@@ -231,7 +234,13 @@ impl<F: StageFactory> PostChain<F> {
     fn admit_entries(
         &mut self,
         input: Admission<'_, '_>,
-    ) -> Result<(crate::contracts::StockRaster, Vec<crate::PassEntry>), crate::FrameError> {
+    ) -> Result<
+        (
+            crate::contracts::StockRaster,
+            super::geometry_prefix::CompletedPrefix,
+        ),
+        crate::FrameError,
+    > {
         let Admission {
             device,
             encoder,
@@ -263,6 +272,7 @@ impl<F: StageFactory> PostChain<F> {
             plan.views,
             declarations,
             registry,
+            &self.census,
         )?;
         if native.is_some() {
             crate::frame::validate_products(

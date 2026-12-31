@@ -20,10 +20,19 @@ pub enum InstanceStreams {
     /// Only the engine's instance attributes accompany the declared vertex stream.
     #[default]
     Engine,
+    /// Only the declared vertex stream accompanies each group instance.
+    VertexOnly,
     /// Engine attributes and one game-defined instance record stream.
     EngineAndRecords(RecordStream),
     /// Only one game-defined instance record stream accompanies the declared vertices.
     Records(RecordStream),
+}
+
+impl InstanceStreams {
+    /// Whether only instance groups draw with these streams, so that no scene placement can.
+    pub(crate) fn groups_only(&self) -> bool {
+        matches!(self, Self::VertexOnly | Self::Records(_))
+    }
 }
 
 /// One game-defined instance vertex buffer.
@@ -175,6 +184,8 @@ pub enum GameCullMode {
 pub struct GameMaterialProgram {
     /// The format id declared by the scene's `SceneGeometry`.
     pub format_id: u16,
+    /// The independently registered program choice for this format.
+    pub choice: u16,
     /// Independently declared stage modules used by this material program.
     pub stages: GameStageSources,
     /// Cull mode in the G-buffer pass. Shadow casters do not use it.
@@ -199,6 +210,8 @@ pub struct GameMaterialProgram {
     pub frame_constants: Vec<FrameConstantBlock>,
     /// Vertex-stepped instance streams shared by every material slot.
     pub streams: InstanceStreams,
+    /// Vertex fields read by this choice. `None` uses the scene format's fields.
+    pub vertex_attributes: Option<Vec<worldrunner_render_plan::DeclaredAttribute>>,
 }
 
 /// Shader modules used by the vertex, G-buffer fragment and optional masked caster stages.
@@ -260,6 +273,7 @@ impl GameMaterialProgram {
     pub fn new(format_id: u16, stages: GameStageSources) -> Self {
         Self {
             format_id,
+            choice: 0,
             stages,
             gbuffer_cull: GameCullMode::Material,
             material_layout: ResourceLayout::default(),
@@ -272,7 +286,25 @@ impl GameMaterialProgram {
             imports: BTreeMap::new(),
             frame_constants: Vec::new(),
             streams: InstanceStreams::Engine,
+            vertex_attributes: None,
         }
+    }
+
+    /// Selects a program choice while retaining the declared vertex format.
+    #[must_use]
+    pub fn with_choice(mut self, choice: u16) -> Self {
+        self.choice = choice;
+        self
+    }
+
+    /// Overrides the format's vertex view for this choice.
+    #[must_use]
+    pub fn with_vertex_attributes(
+        mut self,
+        attributes: Vec<worldrunner_render_plan::DeclaredAttribute>,
+    ) -> Self {
+        self.vertex_attributes = Some(attributes);
+        self
     }
 
     /// Sets the cull mode of the G-buffer pass. Shadow casters do not use it.
@@ -331,21 +363,37 @@ impl GameMaterialProgram {
 /// Stable identity of a registered instance group.
 pub type GroupId = u64;
 
-/// One instance group submitted through a declared vertex format's record stream.
-#[derive(Clone, Debug)]
+/// One instance group drawn with a program of a declared vertex format.
+#[derive(Clone, Debug, PartialEq)]
 pub struct InstanceGroup {
     /// Stable identity within one registration.
     pub id: GroupId,
     /// Registered declared vertex format whose program draws this group.
     pub format: u16,
+    /// Registered program choice within `format`.
+    pub choice: u16,
     /// World-space minimum and maximum corners of the group's bounds.
     pub bounds: [Vec3; 2],
-    /// Number of records in `records` and instances to draw.
+    /// Number of records or uniform-backed instances to draw.
     pub count: u32,
-    /// Packed instance records, in the registered format's field order.
-    pub records: Arc<[u8]>,
+    /// Per-instance data supplied to the group draw.
+    pub data: GroupData,
     /// Material, mesh level and index range drawn by this group.
     pub draw: GroupDraw,
+}
+
+/// Data source for one registered group.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GroupData {
+    /// Packed instance records using the program's declared record stream.
+    Records(Arc<[u8]>),
+    /// A per-draw uniform prefix. The engine zero-fills its reflected block tail.
+    Uniform {
+        /// Semantic used by the program's reflected resource binding.
+        semantic: EngineSemantic,
+        /// Immutable bytes copied to the start of the full reflected block.
+        prefix: Arc<[u8]>,
+    },
 }
 
 /// The declared mesh level and material range drawn for an instance group.
@@ -359,35 +407,59 @@ pub struct GroupDraw {
     pub level: usize,
     /// Index range relative to the selected level.
     pub indices: Range<u32>,
+    /// Front-face orientation and cull behavior for this group.
+    pub winding: Winding,
+}
+
+/// Front-face orientation used for one declared group draw.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Winding {
+    /// The mesh uses the program's ordinary front-face orientation.
+    #[default]
+    Ordinary,
+    /// The mesh's front face is reversed by a reflected transform.
+    Mirrored,
+    /// Both faces are accepted.
+    TwoSided,
 }
 
 /// The registered program for each declared format in a scene.
 #[derive(Clone, Debug, Default)]
 pub struct GameMaterialPrograms {
-    programs: BTreeMap<u16, GameMaterialProgram>,
+    programs: BTreeMap<(u16, u16), GameMaterialProgram>,
     groups: Vec<InstanceGroup>,
 }
 
 impl GameMaterialPrograms {
-    /// Registers one program per format id, returning a replaced registration if present.
+    /// Registers one program per format and choice, returning a replaced registration if present.
     pub fn register(&mut self, program: GameMaterialProgram) -> Option<GameMaterialProgram> {
-        self.programs.insert(program.format_id, program)
+        self.programs
+            .insert((program.format_id, program.choice), program)
     }
 
-    /// Finds the material program for a declared format id.
+    /// Finds the default material program for a declared format id.
     pub fn get(&self, format_id: u16) -> Option<&GameMaterialProgram> {
-        self.programs.get(&format_id)
+        self.get_choice(format_id, 0)
     }
 
-    /// Returns all registered programs keyed by their declared format id.
-    pub fn iter(&self) -> impl Iterator<Item = (&u16, &GameMaterialProgram)> {
+    /// Finds one program choice for a declared format id.
+    pub fn get_choice(&self, format_id: u16, choice: u16) -> Option<&GameMaterialProgram> {
+        self.programs.get(&(format_id, choice))
+    }
+
+    /// Returns all registered programs keyed by format and choice.
+    pub fn iter(&self) -> impl Iterator<Item = (&(u16, u16), &GameMaterialProgram)> {
         self.programs.iter()
     }
 
     /// Registers a group. Register its format program first.
     pub fn register_group(&mut self, group: InstanceGroup) -> Result<(), GameProgramError> {
-        if !self.programs.contains_key(&group.format) {
-            return Err(GameProgramError::GroupWithoutProgram(group.format));
+        if !self.programs.contains_key(&(group.format, group.choice)) {
+            return Err(GameProgramError::GroupWithoutChoice {
+                group: group.id,
+                format: group.format,
+                choice: group.choice,
+            });
         }
         if self.groups.iter().any(|existing| existing.id == group.id) {
             return Err(GameProgramError::DuplicateGroup(group.id));
@@ -415,6 +487,7 @@ mod tests {
     fn program(format_id: u16, instance_data: &[u8], stride: u32) -> GameMaterialProgram {
         GameMaterialProgram {
             format_id,
+            choice: 0,
             stages: GameStageSources::new(
                 StageModule {
                     source: StageSource::Wgsl(Arc::from("")),
@@ -443,6 +516,7 @@ mod tests {
             imports: BTreeMap::new(),
             frame_constants: Vec::new(),
             streams: InstanceStreams::Engine,
+            vertex_attributes: None,
         }
     }
 
@@ -526,20 +600,26 @@ mod tests {
         let group = |id| InstanceGroup {
             id,
             format: 1,
+            choice: 0,
             bounds: [Vec3::ZERO, Vec3::ONE],
             count: 0,
-            records: Arc::from([]),
+            data: GroupData::Records(Arc::from([])),
             draw: GroupDraw {
                 material: 0,
                 mesh: 0,
                 level: 0,
                 indices: 0..1,
+                winding: Winding::Ordinary,
             },
         };
         let mut programs = GameMaterialPrograms::default();
         assert_eq!(
             programs.register_group(group(4)),
-            Err(GameProgramError::GroupWithoutProgram(1))
+            Err(GameProgramError::GroupWithoutChoice {
+                group: 4,
+                format: 1,
+                choice: 0
+            })
         );
         programs.register(program(1, &[], 0));
         assert!(programs.register_group(group(4)).is_ok());

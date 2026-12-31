@@ -23,6 +23,7 @@ fn invalid_frame_targets_fail_without_gpu_validation_errors() {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let result = FrameTargets::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new([8, 8], format, samples),
             crate::TargetOptions::default(),
             crate::SceneDepth::Independent,
@@ -56,6 +57,7 @@ fn copy_texture_load_preserves_float32_without_requiring_filterability() {
             let config = FrameConfig::new([3, 2], format, 1);
             let chain = PostChain::new(
                 &device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
                 config,
                 Resources::default(),
                 CopyOutput::new(&device, format),
@@ -71,7 +73,13 @@ fn copy_texture_load_preserves_float32_without_requiring_filterability() {
                 &output.create_view(&wgpu::TextureViewDescriptor::default()),
             );
             queue.submit([encoder.finish()]);
-            let mut readback = Readback::new(&device, config, 1024).unwrap();
+            let mut readback = Readback::new(
+                &device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                config,
+                1024,
+            )
+            .unwrap();
             let original = readback
                 .read(
                     &device,
@@ -104,6 +112,7 @@ fn hdr_four_sample_resolve_and_copy_preserve_values_outside_unorm_range() {
     let factory = CopyOutput::new(&device, format);
     let mut chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([17, 9], format, 4),
         Resources::default(),
         factory.clone(),
@@ -121,7 +130,13 @@ fn hdr_four_sample_resolve_and_copy_preserve_values_outside_unorm_range() {
             &output.create_view(&wgpu::TextureViewDescriptor::default()),
         );
         queue.submit([encoder.finish()]);
-        let mut readback = Readback::new(&device, FrameConfig::new(size, format, 1), 4096).unwrap();
+        let mut readback = Readback::new(
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            FrameConfig::new(size, format, 1),
+            4096,
+        )
+        .unwrap();
         let pixels = readback
             .read(&device, &crate::test_authority(&queue), &output)
             .unwrap();
@@ -150,6 +165,7 @@ fn copy_rejects_integer_sources_without_gpu_validation_errors() {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let targets = FrameTargets::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new([8, 8], format, 1),
             crate::TargetOptions::default(),
             crate::SceneDepth::Independent,
@@ -158,6 +174,7 @@ fn copy_rejects_integer_sources_without_gpu_validation_errors() {
         assert!(targets.resolve().is_none());
         let result = CopyOutput::new(&device, wgpu::TextureFormat::Rgba8Unorm).build(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             &targets,
             &Resources::default(),
         );
@@ -185,6 +202,7 @@ fn copy_rejects_non_float_or_non_renderable_outputs_without_gpu_validation_error
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let result = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new([8, 8], wgpu::TextureFormat::Rgba8Unorm, 1),
             Resources::default(),
             CopyOutput::new(&device, format),
@@ -209,6 +227,7 @@ fn copy_preserves_pattern_orientation_alpha_and_every_srgb_code() {
         let config = FrameConfig::new([257, 3], format, 1);
         let chain = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             Resources::default(),
             CopyOutput::new(&device, format),
@@ -238,7 +257,13 @@ fn copy_preserves_pattern_orientation_alpha_and_every_srgb_code() {
             &output.create_view(&wgpu::TextureViewDescriptor::default()),
         );
         queue.submit([encoder.finish()]);
-        let mut readback = Readback::new(&device, config, 1024 * 1024).unwrap();
+        let mut readback = Readback::new(
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            config,
+            1024 * 1024,
+        )
+        .unwrap();
         let original = readback
             .read(
                 &device,
@@ -370,6 +395,7 @@ fn a_screen_through_the_clamp_output_keeps_every_srgb_code() {
     let config = FrameConfig::new(size, wgpu::TextureFormat::Rgba16Float, 1);
     let chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         crate::ToneMapOutput::new(screen_format, 1.0, crate::ToneMap::Clamp).unwrap(),
@@ -432,7 +458,13 @@ fn assert_screen_output_codes(
     screen_format: wgpu::TextureFormat,
 ) {
     let readable = FrameConfig::new(size, screen_format, 1);
-    let mut readback = Readback::new(device, readable, 1024 * 1024).unwrap();
+    let mut readback = Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        readable,
+        1024 * 1024,
+    )
+    .unwrap();
     let shown = readback
         .read(device, &crate::test_authority(queue), output)
         .unwrap();
@@ -489,9 +521,14 @@ fn assert_uploaded_rows(uploaded: &[u8], scene: &[u8], copied: &[u8], format: wg
     }
 }
 
-fn copy_chain(device: &wgpu::Device, config: FrameConfig) -> PostChain<CopyOutput> {
+fn copy_chain(
+    device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+    config: FrameConfig,
+) -> PostChain<CopyOutput> {
     PostChain::new(
         device,
+        census,
         config,
         Resources::default(),
         CopyOutput::new(device, config.format),
@@ -515,7 +552,8 @@ fn standard_copy_round_trips_every_eight_bit_code_exactly() {
         let screen = crate::taa_gpu_test_support::sampled(&device, "uploaded bytes", size, format);
         crate::taa_gpu_test_support::write_texture(&queue, &screen, &uploaded, 4);
         let config = FrameConfig::new(size, format, 1);
-        let chain = copy_chain(&device, config);
+        let census = worldrunner_render_gpu::census::MemoryCensus::new();
+        let chain = copy_chain(&device, &census, config);
         let seed = CopyOutput::bottom_first(&device, format)
             .source(
                 &device,
@@ -546,7 +584,13 @@ fn standard_copy_round_trips_every_eight_bit_code_exactly() {
             &output.create_view(&wgpu::TextureViewDescriptor::default()),
         );
         queue.submit([encoder.finish()]);
-        let mut readback = Readback::new(&device, config, 1024 * 1024).unwrap();
+        let mut readback = Readback::new(
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            config,
+            1024 * 1024,
+        )
+        .unwrap();
         let scene = readback
             .read(
                 &device,

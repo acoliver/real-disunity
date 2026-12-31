@@ -10,7 +10,7 @@ mod test_hooks;
 pub(super) enum Execution {
     Surface(Box<SurfaceExecution>),
     Offscreen {
-        texture: wgpu::Texture,
+        output: OutputTexture,
         flight: FrameAdmission,
         authority: SubmissionAuthority,
     },
@@ -18,7 +18,7 @@ pub(super) enum Execution {
 impl Execution {
     #[cfg(all(test, feature = "test-support", target_os = "linux"))]
     pub(super) fn owns_offscreen_texture(&self, candidate: &wgpu::Texture) -> bool {
-        matches!(self, Self::Offscreen { texture, .. } if texture == candidate)
+        matches!(self, Self::Offscreen { output, .. } if &*output.texture == candidate)
     }
 
     pub fn offscreen(
@@ -27,20 +27,33 @@ impl Execution {
         capacity: usize,
         format: wgpu::TextureFormat,
     ) -> Result<Self, ViewerError> {
+        let resource = texture(
+            context.submission().census(),
+            context.device(),
+            size,
+            format,
+        )?;
+        let output = OutputTexture::new(resource, context.submission());
         Ok(Self::Offscreen {
-            texture: texture(context.device(), size, format),
+            output,
             authority: context.submission().clone(),
             flight: FrameAdmission::new(capacity).map_err(|e| ViewerError::Gpu(e.to_string()))?,
         })
     }
-    pub fn resize(&mut self, device: &wgpu::Device, size: [u32; 2]) -> Result<(), ViewerError> {
+    pub fn resize(&mut self, context: &GpuContext, size: [u32; 2]) -> Result<(), ViewerError> {
         match self {
-            Self::Surface(surface) => surface.resize(device, size),
-            Self::Offscreen {
-                texture: target, ..
-            } => {
+            Self::Surface(surface) => surface.resize(context.device(), size),
+            Self::Offscreen { output: target, .. } => {
                 if !size.contains(&0) {
-                    *target = texture(device, size, target.format());
+                    let replacement = texture(
+                        context.submission().census(),
+                        context.device(),
+                        size,
+                        target.texture.format(),
+                    )?;
+                    let replacement = OutputTexture::new(replacement, context.submission());
+                    let previous = std::mem::replace(target, replacement);
+                    previous.detach();
                 }
                 Ok(())
             }
@@ -53,9 +66,7 @@ impl Execution {
     ) -> Result<Option<AdmittedFrame>, ViewerError> {
         match self {
             Self::Surface(surface) => surface.acquire(context, output),
-            Self::Offscreen {
-                texture, flight, ..
-            } => {
+            Self::Offscreen { output, flight, .. } => {
                 let admission = match flight.try_acquire() {
                     Ok(admission) => admission,
                     Err(AdmissionError::WouldBlock) => return Ok(None),
@@ -63,10 +74,7 @@ impl Execution {
                 };
                 Ok(Some(AdmittedFrame {
                     admission,
-                    output: OutputFrame {
-                        texture: texture.clone(),
-                        presents: false,
-                    },
+                    output: output.frame(false),
                 }))
             }
         }
@@ -118,12 +126,16 @@ impl Execution {
             Err(AdmissionError::WouldBlock) => return Ok(None),
             Err(error) => return Err(ViewerError::Gpu(error.to_string())),
         };
+        let texture = texture(
+            context.submission().census(),
+            context.device(),
+            size,
+            format,
+        )?;
+        let owner = OutputTexture::new(texture, context.submission());
         Ok(Some(ReadyFrame {
             admission,
-            frame: OutputFrame {
-                texture: texture(context.device(), size, format),
-                presents: false,
-            },
+            frame: owner.capture_frame(),
         }))
     }
     /// Submits an encoded frame with the output it drew into. A windowed frame that got no
@@ -182,15 +194,66 @@ impl Execution {
 #[derive(Clone, Copy)]
 pub(super) struct FrameTarget<'a> {
     pub(super) view: &'a wgpu::TextureView,
+    pub(super) lease: Option<&'a worldrunner_render_gpu::submission::FrameLease>,
     pub(super) presents: bool,
 }
 
+/// A retained output and its submission lease.
+pub(super) struct OutputTexture {
+    pub(super) texture: worldrunner_render_gpu::census::Tracked<wgpu::Texture>,
+    owner: worldrunner_render_gpu::submission::FrameOwner<
+        worldrunner_render_gpu::census::Tracked<wgpu::Texture>,
+    >,
+}
+
+impl OutputTexture {
+    pub(super) fn new(
+        texture: worldrunner_render_gpu::census::Tracked<wgpu::Texture>,
+        authority: &SubmissionAuthority,
+    ) -> Self {
+        Self {
+            owner: worldrunner_render_gpu::submission::FrameOwner::new(texture.clone(), authority),
+            texture,
+        }
+    }
+
+    pub(super) fn frame(&self, presents: bool) -> OutputFrame {
+        OutputFrame {
+            texture: self.texture.clone(),
+            lease: self.owner.lease(),
+            owner: None,
+            presents,
+        }
+    }
+
+    pub(super) fn capture_frame(self) -> OutputFrame {
+        OutputFrame {
+            texture: self.texture.clone(),
+            lease: self.owner.lease(),
+            owner: Some(self),
+            presents: false,
+        }
+    }
+
+    pub(super) fn detach(self) {
+        self.owner.detach();
+    }
+}
+
 pub(super) fn texture(
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     device: &wgpu::Device,
     size: [u32; 2],
     format: wgpu::TextureFormat,
-) -> wgpu::Texture {
-    worldrunner_render_post::color_texture(device, "retained output", size, format)
+) -> Result<worldrunner_render_gpu::census::Tracked<wgpu::Texture>, ViewerError> {
+    worldrunner_render_post::color_texture_with_census(
+        device,
+        census,
+        "retained output",
+        size,
+        format,
+    )
+    .map_err(ViewerError::Post)
 }
 
 #[cfg(test)]
@@ -202,18 +265,24 @@ mod authority_tests {
         let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
         let viewer = SubmissionAuthority::new(queue.clone());
         let foreign = SubmissionAuthority::new(queue);
-        let output = texture(&device, [1, 1], wgpu::TextureFormat::Rgba8Unorm);
+        let output = texture(
+            viewer.census(),
+            &device,
+            [1, 1],
+            wgpu::TextureFormat::Rgba8Unorm,
+        )
+        .unwrap();
         let mut execution = Execution::Offscreen {
-            texture: output.clone(),
+            output: OutputTexture::new(output, &viewer),
             authority: viewer.clone(),
             flight: FrameAdmission::new(1).unwrap(),
         };
         for lane in [&foreign, &viewer.clone()] {
             let ready = ReadyFrame {
                 admission: execution.flight().try_acquire().unwrap(),
-                frame: OutputFrame {
-                    texture: output.clone(),
-                    presents: false,
+                frame: match &execution {
+                    Execution::Offscreen { output, .. } => output.frame(false),
+                    Execution::Surface(_) => unreachable!(),
                 },
             };
             let mut owner = None;

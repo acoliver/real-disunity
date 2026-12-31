@@ -1,4 +1,4 @@
-use super::fixture::{Rig, SCENE_FORMAT, SIZE, quad_scene};
+use super::fixture::{Rig, SCENE_FORMAT, SIZE, quad_scene, view};
 use super::shadowed::{capture_fit, shadowed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -189,6 +189,26 @@ fn depth_prefix_and_ordinary_feature_read_each_drawn_frames_time() {
     };
     assert_eq!(times_read(&prefix), times);
     assert_eq!(times_read(&ordinary), times);
+    let expected = view(SIZE);
+    for snapshots in [&prefix, &ordinary] {
+        for camera in snapshots.lock().unwrap().iter() {
+            assert_eq!(camera.scene_view, expected);
+            assert_eq!(camera.view_projection, expected.view_projection_matrix());
+            assert_eq!(
+                camera.unjittered_view_projection,
+                expected.view_projection_matrix()
+            );
+            assert_eq!(
+                camera.view,
+                expected.resolved_view().reconstruction_view_matrix()
+            );
+            assert_eq!(camera.raster_viewport, SIZE);
+            assert_eq!(
+                camera.scene_view.clip_distances_meters().map(f32::to_bits),
+                [0.1, 10.0].map(f32::to_bits)
+            );
+        }
+    }
 }
 fn rig() -> (Rig, Arc<Mutex<Vec<FrameCamera>>>) {
     let seen = Arc::new(Mutex::new(Vec::new()));

@@ -31,6 +31,7 @@ fn upload_camera(context: &GpuContext, screen: &SceneMetadata) {
         height_fog: None,
         view: glam::Mat4::IDENTITY,
         view_projection: projection,
+        scene_view: crate::test_support::scene_view(screen.size),
         camera_position: glam::Vec3::ZERO,
         camera_position_millimeters: [0; 3],
         sun_direction: glam::Vec3::Z,
@@ -43,6 +44,7 @@ fn upload_camera(context: &GpuContext, screen: &SceneMetadata) {
         exposure: 1.0,
         unlit: false,
         animation_time_milliseconds: 0,
+        selected_animation_time: None,
         temporal: None,
         material_mip_bias: 0.0,
         raster_viewport: screen.size,
@@ -119,6 +121,7 @@ fn gpu_pack_preserves_metre_depth_and_sky_coverage() {
     draw(&context, &pipeline, &group, &output);
     let bytes = Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([2, 1], output.format(), 1),
         1024,
     )

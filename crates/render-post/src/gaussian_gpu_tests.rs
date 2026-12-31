@@ -123,20 +123,34 @@ fn gpu_gaussian_replacement_validates_before_retiring_targets() {
     let old = c.configured[0].resources.textures[0].clone();
     let before = c.targets().resolved().clone();
     assert!(c.resize(&device, [4, 4]).is_err());
-    assert_eq!(&before, c.targets().resolved());
-    assert_eq!(old, c.configured[0].resources.textures[0]);
+    assert_eq!(before, c.targets().resolved().clone());
+    assert_eq!(
+        old.resource(),
+        c.configured[0].resources.textures[0].resource()
+    );
     c.resize(&device, [39, 25]).unwrap();
-    assert_ne!(old, c.configured[0].resources.textures[0]);
+    assert_ne!(
+        old.resource(),
+        c.configured[0].resources.textures[0].resource()
+    );
     let invalid = c
         .factory()
         .clone()
-        .with_effects(&device, settings(44, 8))
+        .with_effects(
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            settings(44, 8),
+        )
         .unwrap();
     assert!(c.reconfigure(&device, invalid).is_err());
     let plain = c
         .factory()
         .clone()
-        .with_effects(&device, HdrPostSettings::default())
+        .with_effects(
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            HdrPostSettings::default(),
+        )
         .unwrap();
     c.reconfigure(&device, plain).unwrap();
     assert!(c.configured[0].resources.textures.is_empty());

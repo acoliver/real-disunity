@@ -370,10 +370,15 @@ fn draw_probe(rig: &Rig, pipeline: &wgpu::RenderPipeline, group: &wgpu::BindGrou
     }
     encoder.finish().submit().unwrap().index().unwrap();
     let config = worldrunner_render_post::FrameConfig::new([3, 1], format, 1);
-    worldrunner_render_post::Readback::new(device, config, 1 << 16)
-        .unwrap()
-        .read(device, &rig.gpu.authority, &target)
-        .unwrap()
+    worldrunner_render_post::Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config,
+        1 << 16,
+    )
+    .unwrap()
+    .read(device, &rig.gpu.authority, &target)
+    .unwrap()
 }
 
 #[test]

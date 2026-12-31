@@ -12,7 +12,7 @@ use worldrunner_render_program::unity::offscreen::{BuildKind, BuildOffer, Replay
 use super::super::texture;
 use super::{
     Rig, TARGET, VIEW_TINT, alpha, crowded, item, list, lists_frame, masked, noop, records,
-    set_separate_mesh, warmed,
+    set_separate_mesh_with_new_layout, warmed,
 };
 
 /// What one offered build did, and why the lists it built were not replayed.
@@ -102,6 +102,7 @@ fn a_synchronous_segment_between_two_ordinary_builds_leaves_the_ordinary_lists_t
         after.replay,
         ReplayMetrics {
             eligible: 3,
+            global_diffs: 2,
             ..Default::default()
         }
     );
@@ -161,11 +162,11 @@ fn a_segment_that_writes_a_texture_the_frame_samples_rebuilds_only_the_lists_tha
 }
 
 #[test]
-fn a_replaced_mesh_between_two_builds_rebuilds_only_the_list_that_draws_it() {
+fn a_mesh_layout_change_between_two_builds_rebuilds_only_its_list() {
     let mut rig = noop();
     let (frame, between) = warmed_pair(&mut rig);
     synchronous(&mut rig, &between);
-    set_separate_mesh(&mut rig, 0.25);
+    set_separate_mesh_with_new_layout(&mut rig, 0.25);
     let after = ordinary(&mut rig, &frame);
     assert_eq!((after.built, after.replayed), (1, 2), "{after:?}");
     assert_eq!(after.replay.missing_sync, 0, "{after:?}");
@@ -216,6 +217,7 @@ fn a_refused_segment_publishes_nothing_and_the_ordinary_lists_still_replay() {
         ReplayMetrics {
             eligible: 1,
             effects: 1,
+            global_diffs: 1,
             // The refused build left other allocations behind, so the first check, the imports,
             // already differs.
             effects_imports: 1,

@@ -151,6 +151,7 @@ impl Fixture {
 fn temporal_frame() -> FrameUniform {
     let mut frame = frame_from(pose());
     frame.temporal = Some(crate::frame::temporal::TemporalView {
+        scene_view: frame.scene_view,
         unjittered_view_projection: frame.view_projection,
         previous_view_projection: frame.view_projection,
         jitter_pixels: [0.0; 2],
@@ -163,28 +164,33 @@ fn temporal_frame() -> FrameUniform {
 }
 
 fn attachments(context: &GpuContext) -> [TextureView; 3] {
+    let depth = depth_texture(
+        context.device(),
+        context.submission().census(),
+        Viewport {
+            width: TARGET,
+            height: TARGET,
+        },
+    )
+    .unwrap();
+    let depth_view = depth.create_view(&TextureViewDescriptor::default());
     [
         color_texture(
             context.device(),
             "raw history colour",
             [TARGET, TARGET],
             HDR,
-        ),
+        )
+        .create_view(&TextureViewDescriptor::default()),
         color_texture(
             context.device(),
             "raw history velocity",
             [TARGET, TARGET],
             TextureFormat::Rg16Float,
-        ),
-        depth_texture(
-            context.device(),
-            Viewport {
-                width: TARGET,
-                height: TARGET,
-            },
-        ),
+        )
+        .create_view(&TextureViewDescriptor::default()),
+        depth_view,
     ]
-    .map(|texture| texture.create_view(&TextureViewDescriptor::default()))
 }
 
 fn record_raw(

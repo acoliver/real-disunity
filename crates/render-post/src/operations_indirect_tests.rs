@@ -104,15 +104,15 @@ fn declared(
         id("indirect draw"),
         TypedWork::Draws {
             pass: rig.pass("indirect draw"),
-            draws: vec![draw],
+            draws: vec![draw].into(),
         },
     );
     operation.buffers = vec![
         BufferUse::read(scene.stream.clone(), BufferUseKind::Vertex),
         BufferUse::read(scene.indices.clone(), BufferUseKind::Index),
-    ];
-    operation
-        .buffers
+    ]
+    .into();
+    std::sync::Arc::make_mut(&mut operation.buffers)
         .extend(indirect.map(|view| BufferUse::read(view, BufferUseKind::Indirect)));
     operation
 }
@@ -163,7 +163,7 @@ fn writer(rig: &Rig, scene: &Scene) -> TypedOperation {
             workgroups: [1, 1, 1],
         },
     );
-    operation.buffers = vec![BufferUse::read_write(whole, 0, BufferUseKind::Storage)];
+    operation.buffers = vec![BufferUse::read_write(whole, 0, BufferUseKind::Storage)].into();
     operation
 }
 
@@ -334,7 +334,7 @@ fn args_the_same_operation_writes_as_storage_are_a_buffer_usage_error() {
     let mut rig = noop();
     let scene = scene(&mut rig, args_usage());
     let mut operation = draw_operation(&rig, &scene, geometry(&scene, Some(args(&rig, &scene, 0))));
-    operation.buffers.push(BufferUse::read_write(
+    std::sync::Arc::make_mut(&mut operation.buffers).push(BufferUse::read_write(
         view(&rig, &scene, 0..ARGS_BYTES, 1),
         0,
         BufferUseKind::Storage,

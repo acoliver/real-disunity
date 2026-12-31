@@ -34,8 +34,10 @@ pub struct ContourStatistics {
 
 pub(crate) struct Targets {
     admitted: bool,
-    pending: [Option<wgpu::Texture>; 3],
-    pub(crate) published: Arc<parking_lot::RwLock<[Option<wgpu::Texture>; 3]>>,
+    pending: [Option<worldrunner_render_gpu::census::Tracked<wgpu::Texture>>; 3],
+    pub(crate) published: Arc<
+        parking_lot::RwLock<[Option<worldrunner_render_gpu::census::Tracked<wgpu::Texture>>; 3]>,
+    >,
     encoded: Option<(worldrunner_render_gpu::submission::Publications, usize)>,
 }
 
@@ -56,7 +58,9 @@ impl Targets {
     }
 
     pub(crate) fn target(&self, slot: usize) -> Option<wgpu::Texture> {
-        self.published.read()[slot].clone()
+        self.published.read()[slot]
+            .as_ref()
+            .map(worldrunner_render_gpu::census::Tracked::resource)
     }
 
     pub(crate) fn capture_source(
@@ -72,7 +76,9 @@ impl Targets {
                 *encoded_slot == slot && owner.same_transaction(encoded)
             })
         {
-            Ok(self.pending[slot].clone())
+            Ok(self.pending[slot]
+                .as_ref()
+                .map(worldrunner_render_gpu::census::Tracked::resource))
         } else {
             Ok(self.target(slot))
         }
@@ -105,35 +111,44 @@ impl Targets {
     pub(crate) fn provision(
         &mut self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         slot: usize,
         members: usize,
         depth: Option<&AttachmentDeclaration>,
-    ) -> Option<wgpu::Texture> {
+    ) -> Result<Option<wgpu::Texture>, FrameError> {
         if members == 0 {
-            return None;
+            return Ok(None);
         }
         let depth = depth.expect("validated opaque depth");
         if self.pending[slot].as_ref().is_none_or(|texture| {
             [texture.width(), texture.height()] != depth.size
                 || texture.sample_count() != depth.samples
         }) {
-            self.pending[slot] = Some(device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(RESOURCE.name),
-                size: wgpu::Extent3d {
-                    width: depth.size[0],
-                    height: depth.size[1],
-                    depth_or_array_layers: 1,
+            let tracked = census.create_texture(
+                device,
+                RESOURCE.name,
+                worldrunner_render_gpu::census::ResourceClass::RenderTarget,
+                &wgpu::TextureDescriptor {
+                    label: Some(RESOURCE.name),
+                    size: wgpu::Extent3d {
+                        width: depth.size[0],
+                        height: depth.size[1],
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: depth.samples,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: FORMAT,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
                 },
-                mip_level_count: 1,
-                sample_count: depth.samples,
-                dimension: wgpu::TextureDimension::D2,
-                format: FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            }));
+            )?;
+            self.pending[slot] = Some(tracked);
         }
-        self.pending[slot].clone()
+        Ok(self.pending[slot]
+            .as_ref()
+            .map(worldrunner_render_gpu::census::Tracked::resource))
     }
 
     pub(crate) fn schedule(
@@ -156,8 +171,11 @@ impl Targets {
                     .find(|pass| pass.slot == PassSlot::Opaque)
                     .and_then(|pass| pass.depth.as_ref())
                     .expect("validated opaque depth");
-                let texture = self.pending[slot].as_ref().expect("active contour target");
-                views.push(AttachmentView::new(RESOURCE, texture)?);
+                let texture = self.pending[slot]
+                    .as_ref()
+                    .map(worldrunner_render_gpu::census::Tracked::resource)
+                    .expect("active contour target");
+                views.push(AttachmentView::new(RESOURCE, &texture)?);
                 let pass = pass(depth);
                 let mut feature = FeaturePass::new(PassSlot::ContourIds);
                 feature.color_format = Some(FORMAT);
@@ -266,7 +284,13 @@ mod tests {
         let context = crate::device::GpuContext::shared_for_test().unwrap();
         let device = context.device();
         let mut targets = Targets::default();
-        assert!(targets.provision(device, 2, 0, None).is_none());
+        let census = context.submission().census().clone();
+        assert!(
+            targets
+                .provision(device, &census, 2, 0, None)
+                .unwrap()
+                .is_none()
+        );
         assert!(targets.pending.iter().all(Option::is_none));
         assert!(targets.published.read().iter().all(Option::is_none));
         assert!(targets.encoded.is_none());
@@ -279,14 +303,22 @@ mod tests {
             store: wgpu::StoreOp::Store,
             read_only: false,
         };
-        let first = targets.provision(device, 1, 1, Some(&depth)).unwrap();
+        let first = targets
+            .provision(device, &census, 1, 1, Some(&depth))
+            .unwrap()
+            .unwrap();
         assert_eq!(
-            targets.provision(device, 1, 1, Some(&depth)),
+            targets
+                .provision(device, &census, 1, 1, Some(&depth))
+                .unwrap(),
             Some(first.clone())
         );
         assert!(targets.target(1).is_none());
         assert!(targets.encoded.is_none());
-        let other = targets.provision(device, 0, 1, Some(&depth)).unwrap();
+        let other = targets
+            .provision(device, &census, 0, 1, Some(&depth))
+            .unwrap()
+            .unwrap();
         assert_ne!(first, other);
         let mut opaque = PassDeclaration::new(PassSlot::Opaque);
         opaque.depth = Some(depth.clone());
@@ -320,7 +352,10 @@ mod tests {
         encoder.finish().submit().unwrap().index().unwrap();
         assert_eq!(targets.target(1), Some(first.clone()));
         depth.size = [48, 36];
-        let resized = targets.provision(device, 1, 1, Some(&depth)).unwrap();
+        let resized = targets
+            .provision(device, &census, 1, 1, Some(&depth))
+            .unwrap()
+            .unwrap();
         assert_ne!(resized, first);
         assert_eq!([resized.width(), resized.height()], depth.size);
         passes[0].depth = Some(depth);

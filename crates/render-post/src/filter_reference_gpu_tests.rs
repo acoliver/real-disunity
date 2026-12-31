@@ -116,10 +116,15 @@ pub(super) fn render(
         &[&group],
     );
     queue.submit([encoder.finish()]);
-    Readback::new(device, FrameConfig::new(size, format, 1), 65536)
-        .unwrap()
-        .read(device, &crate::test_authority(queue), &output)
-        .unwrap()
+    Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        FrameConfig::new(size, format, 1),
+        65536,
+    )
+    .unwrap()
+    .read(device, &crate::test_authority(queue), &output)
+    .unwrap()
 }
 
 fn fixture(size: [u16; 2]) -> Image {

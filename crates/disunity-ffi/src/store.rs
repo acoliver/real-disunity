@@ -38,6 +38,10 @@ pub(crate) struct Session {
     pub font_ids: BTreeMap<u64, worldrunner_world_simulation::FontId>,
     pub textures: crate::textures::TextureStore,
     pub meshes: crate::meshes::MeshStore,
+    /// Version identities currently retained for draws taken by the last graphics snapshot.
+    pub mesh_versions: std::collections::BTreeSet<u64>,
+    /// The next per-draw mesh identity, never reused during this session.
+    next_mesh_version: u64,
     /// The mesh renderers the last prepared frame shows.
     pub mesh_objects: Vec<Arc<MeshObject>>,
     /// The lights the last prepared frame shows.
@@ -163,6 +167,18 @@ impl Session {
         }
         Ok(object)
     }
+    pub(crate) fn mesh_version_candidate(&self) -> Result<u64, &'static str> {
+        let version = self.next_mesh_version;
+        if !crate::meshes::is_mesh_version_identity(version) {
+            return Err("the session exhausted its mesh version identities");
+        }
+        Ok(version)
+    }
+
+    pub(crate) fn advance_mesh_version(&mut self, version: u64) {
+        debug_assert_eq!(self.next_mesh_version, version);
+        self.next_mesh_version = version + 1;
+    }
 }
 
 pub(crate) fn create_world(store: &mut Store) -> Result<u64, AllocationError> {
@@ -199,6 +215,8 @@ pub(crate) fn create_world(store: &mut Store) -> Result<u64, AllocationError> {
             font_ids: BTreeMap::new(),
             textures: BTreeMap::new(),
             meshes: BTreeMap::new(),
+            mesh_versions: std::collections::BTreeSet::new(),
+            next_mesh_version: crate::meshes::FIRST_MESH_VERSION,
             mesh_objects: Vec::new(),
             lights: Vec::new(),
             render_shadows: None,

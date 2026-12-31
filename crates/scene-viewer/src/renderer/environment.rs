@@ -52,19 +52,35 @@ pub(super) struct Declared {
     )>,
 }
 
+pub(super) struct RegisteredDeclared {
+    pub(super) declared: Option<Declared>,
+    pub(super) route: Option<RouteHandle>,
+    pub(super) scene: Option<worldrunner_render_scene::compositor::GameSceneInstance>,
+}
+
 impl Declared {
     /// Runs the game's registration, if it has one. The handle lends the route's targets to the
     /// renderer generation that will draw the scene, which must be built with it.
     pub(super) fn register(
         context: &GpuContext,
         game: &crate::GameRendering,
-    ) -> Result<(Option<Self>, Option<RouteHandle>), ViewerError> {
+    ) -> Result<RegisteredDeclared, ViewerError> {
+        let scene = game.passes.scene_instance();
         let Some(register) = &game.declared else {
-            return Ok((None, None));
+            return Ok(RegisteredDeclared {
+                declared: None,
+                route: None,
+                scene,
+            });
         };
         let resources = worldrunner_render_scene::compositor::GameResources::for_context(context);
+        let callback = crate::DeclaredRegistrationContext {
+            gpu: context,
+            resources: &resources,
+            scene: scene.clone(),
+        };
         let registered = register
-            .register(context, &resources)
+            .register(&callback)
             .map_err(ViewerError::DeclaredRegistration)?;
         let programs = registered.programs;
         let route = registered.route;
@@ -79,7 +95,11 @@ impl Declared {
             resources,
             route,
         };
-        Ok((Some(declared), handle))
+        Ok(RegisteredDeclared {
+            declared: Some(declared),
+            route: handle,
+            scene,
+        })
     }
 
     pub(super) fn install(self, resident: &mut Resident) -> Result<(), ViewerError> {
@@ -105,7 +125,7 @@ pub(super) fn new_resident(
 ) -> Result<Resident, ViewerError> {
     let mut prepared = worldrunner_render_scene::draw::PreparedScene::new(scene)?;
     let chosen = tiers.apply(context, &mut prepared, shadows, 0);
-    let reservation = presentation.prepare_scene(context, &prepared, None)?;
+    let reservation = presentation.prepare_scene(context, &prepared)?;
     let mut resident = Resident::from_prepared(context, prepared, shadows, profile, None)?;
     resident
         .scene_mut()

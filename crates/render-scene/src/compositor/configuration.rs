@@ -11,6 +11,7 @@ use build::{Carried, allocate};
 mod retained;
 pub(crate) mod snapshots;
 use super::FrameRenderer;
+use super::game::TargetPlan;
 use crate::device::GpuContext;
 pub use encoding::FrameEncoding;
 use worldrunner_render_gpu::configuration::{
@@ -91,7 +92,15 @@ impl RendererConfiguration {
     }
 
     pub fn allocations(&self) -> AllocationSet {
-        self.allocations_after(None, &[])
+        self.allocations_with_history(false)
+    }
+    /// Allocations for a new scene generation, excluding the retained timing ring.
+    pub fn new_scene_allocations_with_route(
+        &self,
+        route: Option<&crate::compositor::RouteHandle>,
+    ) -> Result<AllocationSet, PostError> {
+        self.generation_plan(false, None, route)
+            .map(|(inventory, _)| inventory)
     }
     /// Inventory allocations after excluding game targets borrowed from a deferred route.
     pub fn allocations_with_route(
@@ -101,14 +110,9 @@ impl RendererConfiguration {
         let borrowed = self
             .game_passes
             .route_targets(&self.frame, route.map_or(&[], |handle| handle.targets()))?;
-        Ok(self.allocations_after(None, &borrowed))
+        Ok(self.full_inventory(false, &borrowed))
     }
-    /// The inventory of one generation when it replaces the one whose game targets are `previous`.
-    fn allocations_after(
-        &self,
-        previous: Option<&super::game::TargetStore>,
-        borrowed: &[&'static str],
-    ) -> AllocationSet {
+    fn allocations_after(&self, targets: &TargetPlan) -> AllocationSet {
         let mut set = worldrunner_render_post::allocation::target_allocations(
             self.frame,
             self.post.resolve.active_taa().is_some(),
@@ -119,66 +123,73 @@ impl RendererConfiguration {
         screen_allocations(self, &mut set);
         if self.contour_ids {
             set.extend(worldrunner_render_post::allocation::contour_allocations(
-                self.frame,
+                self.frame, self.post,
             ));
-            set.texture(
+            let mut ids = AllocationSet::default();
+            ids.texture(
                 "contour IDs",
                 [self.frame.size[0], self.frame.size[1], 1],
                 crate::contours::FORMAT,
                 [1, self.frame.samples],
                 3,
             );
+            set.extend(ids.counted_at_creation());
         }
         snapshots::allocations(self, &mut set);
-        if self.timing != TimingMode::Disabled {
-            set.extend(worldrunner_render_post::allocation::timing_allocations());
-        }
-        set.extend(
-            self.game_passes
-                .allocations(&self.frame, previous, borrowed),
-        );
+        targets.allocate(&mut set);
         set.extend(self.additional.clone());
         set
     }
     /// Includes exposure storage preserved by an earlier post-processing generation.
     pub fn allocations_with_history(&self, retained_effect_history: bool) -> AllocationSet {
-        self.inventory_after(retained_effect_history, None, &[])
+        self.full_inventory(retained_effect_history, &[])
+    }
+    fn timing_ring(&self, features: wgpu::Features) -> Option<AllocationSet> {
+        (self.timing != TimingMode::Disabled && features.contains(wgpu::Features::TIMESTAMP_QUERY))
+            .then(worldrunner_render_post::allocation::timing_allocations)
+    }
+    fn full_inventory(
+        &self,
+        retained_effect_history: bool,
+        borrowed: &[&'static str],
+    ) -> AllocationSet {
+        let targets = self.game_passes.target_plan(&self.frame, None, borrowed);
+        let mut set = self.inventory_after(retained_effect_history, &targets);
+        if self.timing != TimingMode::Disabled {
+            set.extend(worldrunner_render_post::allocation::timing_allocations());
+        }
+        set
     }
     fn inventory_after(
         &self,
         retained_effect_history: bool,
-        previous: Option<&super::game::TargetStore>,
-        borrowed: &[&'static str],
+        targets: &TargetPlan,
     ) -> AllocationSet {
-        let mut allocations = self.allocations_after(previous, borrowed);
+        let mut allocations = self.allocations_after(targets);
         if retained_effect_history && !self.post.enabled() {
             allocations.extend(worldrunner_render_post::allocation::exposure_allocations());
-            allocations.buffer("exposure staging", 16, 3);
+            let mut staging = AllocationSet::default();
+            staging.buffer("exposure staging", 16, 3);
+            allocations.extend(staging.counted_at_creation());
         }
         allocations
     }
-    fn allocation_plan(
+    fn generation_plan(
         &self,
-        context: &GpuContext,
         retained_effect_history: bool,
         previous: Option<&super::game::TargetStore>,
         route: Option<&crate::compositor::RouteHandle>,
-    ) -> Result<AllocationSet, PostError> {
+    ) -> Result<(AllocationSet, TargetPlan), PostError> {
         let borrowed = self
             .game_passes
             .route_targets(&self.frame, route.map_or(&[], |handle| handle.targets()))?;
-        if self.timing == TimingMode::Optional
-            && !context
-                .device()
-                .features()
-                .contains(wgpu::Features::TIMESTAMP_QUERY)
-        {
-            let mut effective = self.clone();
-            effective.timing = TimingMode::Disabled;
-            Ok(effective.inventory_after(retained_effect_history, previous, &borrowed))
-        } else {
-            Ok(self.inventory_after(retained_effect_history, previous, &borrowed))
-        }
+        let targets = self
+            .game_passes
+            .target_plan(&self.frame, previous, &borrowed);
+        Ok((
+            self.inventory_after(retained_effect_history, &targets),
+            targets,
+        ))
     }
     fn prepass_metadata(&self) -> Option<super::depth_reuse::Prepass> {
         super::depth_reuse::prepass_metadata(
@@ -266,13 +277,16 @@ fn screen_allocations(settings: &RendererConfiguration, set: &mut AllocationSet)
                 set.extend(receiver.allocations(settings.frame.size));
             }
             // Combined scene depth costs two float planes; relief also retains its own prepass.
-            set.texture(
+            // The frame depth's creation charges both planes.
+            let mut ownership = AllocationSet::default();
+            ownership.texture(
                 "scene depth ownership reserve",
                 [w, h, 1],
                 wgpu::TextureFormat::Depth32Float,
                 [1, 1],
                 1,
             );
+            set.extend(ownership.counted_at_creation());
         }
         // Depth-only frames keep every stage for features that declare reads of them, and
         // add the constant occlusion texel their receivers bind.
@@ -516,7 +530,16 @@ pub struct ConfiguredFrameRenderer {
     state: Configuration<FrameRenderer>,
     settings: RendererConfiguration,
     history: ToneMapOutput,
+    // Every generation carries the same timer. Only its owner charges the device.
+    _timing_reservation: Option<worldrunner_render_gpu::configuration::AllocationReservation>,
 }
+struct ReplacementPlan {
+    allocations: AllocationSet,
+    game: TargetPlan,
+    route: Option<super::RouteHandle>,
+    scene: Option<super::game::SceneInstance>,
+}
+
 impl ConfiguredFrameRenderer {
     /// `budget` is a fixed [`AllocationBudget`] or a policy that resolves one from the
     /// required bytes.
@@ -525,8 +548,8 @@ impl ConfiguredFrameRenderer {
         settings: RendererConfiguration,
         budget: impl Into<AllocationBudgetPolicy>,
     ) -> Result<Self, ConfigurationError<PostError>> {
-        Self::new_with(context, settings, budget, None, |settings| {
-            allocate(context, settings, Carried::default())
+        Self::new_with(context, settings, budget, None, |settings, carried| {
+            allocate(context, settings, carried)
         })
     }
 
@@ -538,75 +561,84 @@ impl ConfiguredFrameRenderer {
         settings: RendererConfiguration,
         budget: impl Into<AllocationBudgetPolicy>,
         handle: Option<crate::compositor::RouteHandle>,
+        scene: Option<crate::compositor::GameSceneInstance>,
     ) -> Result<Self, ConfigurationError<PostError>> {
         let route = handle.clone();
-        Self::new_with(context, settings, budget, route.as_ref(), move |settings| {
-            allocate(
-                context,
-                settings,
-                Carried {
-                    route: handle,
-                    ..Carried::default()
-                },
-            )
-        })
+        Self::new_with(
+            context,
+            settings,
+            budget,
+            route.as_ref(),
+            move |settings, carried| {
+                allocate(
+                    context,
+                    settings,
+                    Carried {
+                        route: handle,
+                        scene: scene.map(|scene| scene.0),
+                        ..carried
+                    },
+                )
+            },
+        )
     }
     fn new_with(
         context: &GpuContext,
         settings: RendererConfiguration,
         budget: impl Into<AllocationBudgetPolicy>,
         route: Option<&crate::compositor::RouteHandle>,
-        allocate: impl FnOnce(&RendererConfiguration) -> Result<FrameRenderer, PostError>,
+        allocate: impl FnOnce(&RendererConfiguration, Carried<'_>) -> Result<FrameRenderer, PostError>,
     ) -> Result<Self, ConfigurationError<PostError>> {
         let budget = budget.into();
         settings
             .validate(context, route)
             .map_err(ConfigurationError::Allocation)?;
-        let allocations = settings
-            .allocation_plan(context, false, None, route)
+        let (allocations, game) = settings
+            .generation_plan(false, None, route)
             .map_err(ConfigurationError::Allocation)?;
-        let required = allocations
-            .validate(&context.device().limits())
+        let timing = settings.timing_ring(context.device().features());
+        let limits = context.device().limits();
+        let mut startup = allocations.clone();
+        if let Some(ring) = &timing {
+            startup.extend(ring.clone());
+        }
+        let required = startup
+            .validate(&limits)
             .map_err(ConfigurationError::Invalid)?;
         budget.resolve::<PostError>(required)?;
+        let device_required = startup
+            .gpu_bytes(&limits)
+            .map_err(ConfigurationError::Invalid)?;
         let _guard = context.submission().try_replacement()?;
-        let renderer = allocate(&settings);
+        context
+            .submission()
+            .census()
+            .admits(
+                worldrunner_render_gpu::census::ResourceClass::RenderTarget,
+                "renderer generation",
+                device_required,
+            )
+            .map_err(ConfigurationError::Memory)?;
+        let renderer = allocate(&settings, Carried::initial(game));
         context.submission().check_device()?;
         let renderer = renderer.map_err(ConfigurationError::Allocation)?;
         let history = history_output(&renderer);
-        let state = Configuration::new(
-            context.submission(),
-            renderer,
-            allocations,
-            &context.device().limits(),
-            budget,
-        )
-        .map_err(|error| match error {
-            ConfigurationError::Budget { required, budget } => {
-                ConfigurationError::Budget { required, budget }
-            }
-            ConfigurationError::Invalid(message) => ConfigurationError::Invalid(message),
-            ConfigurationError::TextureArrayLayers {
-                required,
-                available,
-            } => ConfigurationError::TextureArrayLayers {
-                required,
-                available,
-            },
-            ConfigurationError::ForeignDevice => ConfigurationError::ForeignDevice,
-            ConfigurationError::Submission(error) => ConfigurationError::Submission(error),
-            ConfigurationError::Memory(refusal) => ConfigurationError::Memory(refusal),
-            ConfigurationError::Allocation(never) => match never {},
-        })?
-        .counted(
-            worldrunner_render_gpu::census::ResourceClass::RenderTarget,
-            &context.device().limits(),
-        );
+        let mut state =
+            Configuration::new(context.submission(), renderer, allocations, &limits, budget)
+                .map_err(initial_configuration_error)?
+                .counted(
+                    worldrunner_render_gpu::census::ResourceClass::RenderTarget,
+                    &limits,
+                );
+        let timing_reservation = timing
+            .map(|ring| state.reserve_within_budget::<PostError>(&limits, ring))
+            .transpose()?;
         install_game_generation(&state);
         Ok(Self {
             state,
             settings,
             history,
+            _timing_reservation: timing_reservation,
         })
     }
     pub fn configuration(&self) -> &RendererConfiguration {
@@ -631,8 +663,23 @@ impl ConfiguredFrameRenderer {
         self.state
             .reserve(&context.device().limits(), allocations, pending_policy)
     }
-    /// Admits a scene upload or resource edit as [`Self::reserve`] does, with a reservation for
-    /// each part that can be released on its own.
+    /// Admits a resource edit against the budget only; its upload checks the device's capacity.
+    pub fn reserve_within_budget(
+        &mut self,
+        context: &GpuContext,
+        allocations: AllocationSet,
+    ) -> Result<
+        worldrunner_render_gpu::configuration::AllocationReservation,
+        ConfigurationError<PostError>,
+    > {
+        if !self.state.uses_authority(context.submission()) {
+            return Err(ConfigurationError::ForeignDevice);
+        }
+        self.state
+            .reserve_within_budget(&context.device().limits(), allocations)
+    }
+    /// Admits a complete scene upload as one budget request and keeps independently releasable
+    /// reservations for the scene, meshes and textures.
     pub fn reserve_resources(
         &mut self,
         context: &GpuContext,
@@ -647,10 +694,27 @@ impl ConfiguredFrameRenderer {
             .reserve_each(&limits, resources.into_sets(), pending_policy)
             .map(crate::draw::ResourceReservations::new)
     }
+
+    /// Admits an edit against the budget only; the upload checks device capacity itself.
+    pub fn reserve_resources_within_budget(
+        &mut self,
+        context: &GpuContext,
+        resources: crate::draw::ResourceAllocations,
+    ) -> Result<crate::draw::ResourceReservations, ConfigurationError<PostError>> {
+        if !self.state.uses_authority(context.submission()) {
+            return Err(ConfigurationError::ForeignDevice);
+        }
+        let limits = context.device().limits();
+        self.state
+            .reserve_each_within_budget(&limits, resources.into_sets())
+            .map(crate::draw::ResourceReservations::new)
+    }
+
     /// Drops frame snapshots that may retain replaced scene resources.
     pub fn empty_scene_lends(&self) {
         self.state.current().empty_replaced_scene_lends();
     }
+
     /// Complete live target and independently reserved storage.
     pub fn resident_bytes(&self, limits: &wgpu::Limits) -> Result<u64, &'static str> {
         self.state.resident_bytes(limits)
@@ -666,6 +730,28 @@ impl ConfiguredFrameRenderer {
     }
     pub fn generation(&self) -> u64 {
         self.state.generation()
+    }
+    /// Whether the live renderer accepts this game's edit type.
+    pub fn accepts_game_edit(&self, edit: &dyn std::any::Any) -> bool {
+        self.state
+            .current()
+            .game
+            .scene
+            .as_ref()
+            .is_some_and(|scene| scene.edit_type == edit.type_id())
+    }
+    /// Publishes one checked edit to the live renderer's scene receiver.
+    pub fn publish_game_edit(
+        &self,
+        generation: u64,
+        edit: Box<dyn std::any::Any + Send>,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        let scene = self.state.current().game.scene.as_ref().ok_or(
+            worldrunner_render_post::FrameError::UnsupportedEffect(
+                "no game scene receiver registered",
+            ),
+        )?;
+        (scene.publish)(scene.receiver.as_ref(), generation, edit)
     }
     /// Whether replacement must retain exposure storage from prior effects.
     pub fn has_effect_history(&self) -> bool {
@@ -711,13 +797,12 @@ impl ConfiguredFrameRenderer {
         self.reconfigure_inner(context, settings, None, Replacement::Rebind(environment))
     }
 
-    fn reconfigure_inner(
-        &mut self,
+    fn replacement_plan(
+        &self,
         context: &GpuContext,
-        settings: RendererConfiguration,
-        guard: Option<&worldrunner_render_gpu::submission::ConfigurationGuard>,
-        replacement: Replacement,
-    ) -> Result<(), ConfigurationError<PostError>> {
+        settings: &RendererConfiguration,
+        replacement: &Replacement,
+    ) -> Result<ReplacementPlan, ConfigurationError<PostError>> {
         // Contexts pair one device with one authority; wgpu IDs may repeat across instances.
         if !self.state.uses_authority(context.submission()) {
             return Err(ConfigurationError::ForeignDevice);
@@ -735,28 +820,53 @@ impl ConfiguredFrameRenderer {
                 "custom registrations require a custom replacement builder",
             ));
         }
-        let game = replacement
+        let previous_store = replacement
             .keeps_scene()
-            .then(|| previous.game.store.clone())
+            .then_some(previous.game.store.as_deref())
             .flatten();
+        let scene = match replacement {
+            Replacement::NewScene(scene) => scene.scene.clone().map(|scene| scene.0),
+            _ => previous.game.scene.clone(),
+        };
         // A retained scene keeps the previous generation's route handle, whose slot the
         // scene still plans into. A new scene carries its own handle, prepared before
         // this generation builds.
-        let route = match &replacement {
+        let route = match replacement {
             Replacement::NewScene(scene) => scene.route.clone(),
             _ => previous.game.route.clone(),
         };
         settings
             .validate(context, route.as_ref())
             .map_err(ConfigurationError::Allocation)?;
-        let allocations = settings
-            .allocation_plan(
-                context,
+        let (allocations, game) = settings
+            .generation_plan(
                 replacement.keeps_scene() && self.has_effect_history(),
-                game.as_deref(),
+                previous_store,
                 route.as_ref(),
             )
             .map_err(ConfigurationError::Allocation)?;
+        Ok(ReplacementPlan {
+            allocations,
+            game,
+            route,
+            scene,
+        })
+    }
+
+    fn reconfigure_inner(
+        &mut self,
+        context: &GpuContext,
+        settings: RendererConfiguration,
+        guard: Option<&worldrunner_render_gpu::submission::ConfigurationGuard>,
+        replacement: Replacement,
+    ) -> Result<(), ConfigurationError<PostError>> {
+        let ReplacementPlan {
+            allocations,
+            game,
+            route,
+            scene,
+        } = self.replacement_plan(context, &settings, &replacement)?;
+        let previous = self.state.current();
         let carry = replacement
             .keeps_scene()
             .then(|| FrameContinuity::from_renderer(previous));
@@ -770,8 +880,9 @@ impl ConfiguredFrameRenderer {
                 Carried {
                     history,
                     timing: Some(timing),
-                    game: game.as_deref(),
-                    route: route.clone(),
+                    game,
+                    route,
+                    scene,
                 },
             )?;
             let scope =
@@ -808,6 +919,28 @@ impl ConfiguredFrameRenderer {
         self.state.current_mut().select_frame_slot(slot);
     }
 }
+fn initial_configuration_error(
+    error: ConfigurationError<std::convert::Infallible>,
+) -> ConfigurationError<PostError> {
+    match error {
+        ConfigurationError::Budget { required, budget } => {
+            ConfigurationError::Budget { required, budget }
+        }
+        ConfigurationError::Invalid(message) => ConfigurationError::Invalid(message),
+        ConfigurationError::TextureArrayLayers {
+            required,
+            available,
+        } => ConfigurationError::TextureArrayLayers {
+            required,
+            available,
+        },
+        ConfigurationError::ForeignDevice => ConfigurationError::ForeignDevice,
+        ConfigurationError::Submission(error) => ConfigurationError::Submission(error),
+        ConfigurationError::Memory(refusal) => ConfigurationError::Memory(refusal),
+        ConfigurationError::Allocation(never) => match never {},
+    }
+}
+
 // Only a successful installation gives the factories their generation. Neither another
 // configuration on the same queue nor a rejected replacement can change it.
 fn install_game_generation(state: &Configuration<FrameRenderer>) {

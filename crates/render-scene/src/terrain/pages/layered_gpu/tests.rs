@@ -105,7 +105,7 @@ pub(super) fn execute(
     let device = context.device();
 
     let mut registry = ResourceRegistry::default();
-    let (output, mut operations) = source
+    let (output, mut operations, _counted) = source
         .operations(device, context.submission(), &mut registry, positions)
         .unwrap();
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {

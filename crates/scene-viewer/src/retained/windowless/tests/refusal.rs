@@ -8,8 +8,8 @@ use super::{WindowlessRetained, host};
 use crate::render_thread::gate::Gate;
 use crate::renderer::retained_tests::resource_budget::reflection_source_with_unused_blend;
 use crate::{
-    PresentationBudget, PresentationBudgetPolicy, RetainedCaptureOutcome, RetainedDriver,
-    RetainedEvent, RetainedHost, RetainedTick, RetainedUpdate, SharedGpu, ViewerError,
+    RetainedCaptureOutcome, RetainedDriver, RetainedEvent, RetainedHost, RetainedTick,
+    RetainedUpdate, SharedGpu, ViewerError,
 };
 use std::{cell::RefCell, rc::Rc, sync::mpsc};
 use worldrunner_render_gpu::configuration::ConfigurationError;
@@ -82,32 +82,45 @@ impl Drop for Held {
     }
 }
 
-pub(super) fn budgeted_host(policy: PresentationBudgetPolicy) -> RetainedHost {
+fn budgeted_host(
+    cap: Option<u64>,
+    passes: worldrunner_render_scene::compositor::GamePasses,
+) -> RetainedHost {
     let mut host = host(reflection_source_with_unused_blend());
-    host.options.presentation_budget = policy;
+    host.options.presentation_cap_bytes = cap;
+    host.options.game.passes = passes;
     host
 }
 
-/// The presentation bytes startup needs, measured with a budget that follows the requirement.
-fn startup_bytes() -> u64 {
+/// The bytes that count towards the cap once the first frame is drawn, measured with the same
+/// game inventory as the run.
+fn startup_bytes(passes: worldrunner_render_scene::compositor::GamePasses) -> u64 {
     let mut driver = Recorder::default();
-    let mut run = budgeted_host(PresentationBudgetPolicy::Derived {
-        headroom_bytes: 0,
-        granularity_bytes: 1,
-        cap_bytes: None,
-    })
-    .windowless(&mut driver, None)
-    .unwrap();
+    let mut run = budgeted_host(None, passes)
+        .windowless(&mut driver, None)
+        .unwrap();
     assert!(run.frame_settled().unwrap());
-    let bytes = run.host().statistics().unwrap().presentation_budget_bytes;
+    let bytes = run.with_renderer(|renderer| renderer.cap_bytes_for_test());
     run.shutdown().unwrap();
     bytes
 }
 
 /// A run that has drawn its first frame under the fixed budget.
 pub(super) fn start(driver: &mut Recorder, gpu: Option<SharedGpu>) -> WindowlessRetained<'_> {
-    let budget = PresentationBudget(startup_bytes() + HEADROOM);
-    let mut run = budgeted_host(budget.into())
+    start_with_passes(
+        driver,
+        gpu,
+        worldrunner_render_scene::compositor::GamePasses::new(),
+    )
+}
+
+pub(super) fn start_with_passes(
+    driver: &mut Recorder,
+    gpu: Option<SharedGpu>,
+    passes: worldrunner_render_scene::compositor::GamePasses,
+) -> WindowlessRetained<'_> {
+    let cap = startup_bytes(passes.clone()) + HEADROOM;
+    let mut run = budgeted_host(Some(cap), passes)
         .windowless(driver, gpu)
         .unwrap();
     assert!(run.frame_settled().unwrap(), "startup fits the budget");

@@ -8,18 +8,6 @@ use worldrunner_render_program::binding::{
 };
 use worldrunner_render_program::module::StageSource;
 
-fn binding(index: u32, semantic: &'static str, kind: ResourceKind) -> ResourceBinding {
-    ResourceBinding {
-        at: BindingAddress {
-            set: 1,
-            binding: index,
-        },
-        source: BindingSource::Engine(EngineSemantic::named(semantic)),
-        visibility: wgpu::ShaderStages::FRAGMENT,
-        kind,
-    }
-}
-
 fn ao_route() -> crate::draw::DeferredRoute {
     let source = "
 @group(1) @binding(0) var ao: texture_2d<f32>;
@@ -103,4 +91,33 @@ fn absent_environment_is_imported_as_black() {
             .all(|(_, pixel)| pixel[0] <= 2),
         "environment neutral is black on covered texels"
     );
+}
+
+pub(super) fn binding(index: u32, semantic: &'static str, kind: ResourceKind) -> ResourceBinding {
+    ResourceBinding {
+        at: BindingAddress {
+            set: 1,
+            binding: index,
+        },
+        source: BindingSource::Engine(EngineSemantic::named(semantic)),
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        kind,
+    }
+}
+
+pub(super) fn depth_probe_route() -> crate::draw::DeferredRoute {
+    let source = "\n@group(1) @binding(0) var depth: texture_depth_2d;\n@fragment fn fs_light(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {\n let value = textureLoad(depth, vec2<i32>(at.xy), 0);\n if value < 1.0 { return vec4(1.0, 0.0, 0.0, 1.0); }\n return vec4(0.0, 1.0, 0.0, 1.0);\n}";
+    super::deferred_gbuffer::route().with_lighting(
+        worldrunner_render_program::module::StageSource::Wgsl(std::sync::Arc::from(source)),
+        "fs_light",
+        worldrunner_render_program::binding::ResourceLayout::new(vec![binding(
+            0,
+            "deferred.depth",
+            ResourceKind::Texture {
+                dimension: wgpu::TextureViewDimension::D2,
+                sample: wgpu::TextureSampleType::Depth,
+                multisampled: false,
+            },
+        )]),
+    )
 }

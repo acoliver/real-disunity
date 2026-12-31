@@ -1,11 +1,36 @@
 use super::{GpuContext, Renderer, ViewerError};
 use crate::GpuTiming;
 use crate::retained::RenderHost;
-use worldrunner_render_scene::device::DeviceRequest;
+use worldrunner_render_scene::device::{AdapterIdentity, DeviceRequest};
 #[cfg(test)]
 mod test_hooks;
 #[cfg(test)]
 pub(crate) use test_hooks::adapter_timing;
+
+fn memory_census_line(identity: &AdapterIdentity, capacity: u64) -> String {
+    // A size the adapter class cannot use is not where the capacity came from.
+    let used = identity.gpu_usable_memory().and(identity.memory);
+    let source = match used.map(|memory| memory.source) {
+        Some(worldrunner_render_gpu::adapter_memory::AdapterMemorySource::LinuxDrm) => "sysfs",
+        Some(worldrunner_render_gpu::adapter_memory::AdapterMemorySource::NvidiaSmi) => {
+            "nvidia-smi"
+        }
+        Some(worldrunner_render_gpu::adapter_memory::AdapterMemorySource::MacOS) => "macOS",
+        Some(worldrunner_render_gpu::adapter_memory::AdapterMemorySource::Declared) => "declared",
+        None => "assumed because unknown",
+    };
+    format!("GPU memory census: capacity {capacity} bytes ({source})")
+}
+
+fn report_memory_census(context: &GpuContext) {
+    let identity = context.adapter_identity();
+    let capacity = context
+        .submission()
+        .census()
+        .capacity()
+        .expect("device creation configures the memory census");
+    eprintln!("{}", memory_census_line(&identity, capacity));
+}
 
 /// Stock geometry and output stages use pass-level timestamp writes.
 pub(crate) fn features() -> wgpu::Features {
@@ -22,14 +47,16 @@ pub(super) async fn context(
     } else {
         wgpu::Features::empty()
     };
-    Ok(GpuContext::from_adapter(
+    let context = GpuContext::from_adapter(
         adapter,
         &DeviceRequest {
             features: required | timing,
             ..DeviceRequest::default()
         },
     )
-    .await?)
+    .await?;
+    report_memory_census(&context);
+    Ok(context)
 }
 
 /// A device made before the window for the viewer and `caller` together: timestamps when
@@ -49,7 +76,7 @@ pub(crate) async fn shared_context(
         optional_features: wgpu::Features::TEXTURE_COMPRESSION_BC,
         ..worldrunner_render_gpu::device::DeviceRequirements::default()
     };
-    Ok(GpuContext::from_adapter(
+    let context = GpuContext::from_adapter(
         adapter,
         &DeviceRequest {
             features: timing,
@@ -57,7 +84,9 @@ pub(crate) async fn shared_context(
             shared: viewer.union(caller),
         },
     )
-    .await?)
+    .await?;
+    report_memory_census(&context);
+    Ok(context)
 }
 
 impl Renderer {
@@ -230,6 +259,42 @@ mod tests {
         .unwrap();
         disabled.apply_render_effects();
         assert_eq!(disabled.gpu_timing(), GpuTiming::Disabled);
+    }
+
+    #[test]
+    fn memory_census_line_names_capacity_and_source() {
+        let identity = AdapterIdentity {
+            name: "Apple GPU".to_owned(),
+            class: worldrunner_render_scene::device::AdapterClass::Integrated,
+            backend: wgpu::Backend::Metal,
+            memory: Some(worldrunner_render_gpu::adapter_memory::AdapterMemory {
+                device_local: 8 << 30,
+                host_visible_device_local: None,
+                host_mappable: None,
+                source: worldrunner_render_gpu::adapter_memory::AdapterMemorySource::MacOS,
+            }),
+        };
+        assert_eq!(
+            memory_census_line(&identity, 7_516_192_768),
+            "GPU memory census: capacity 7516192768 bytes (macOS)"
+        );
+        let unknown = AdapterIdentity {
+            memory: None,
+            ..identity
+        };
+        assert_eq!(
+            memory_census_line(&unknown, 7_516_192_768),
+            "GPU memory census: capacity 7516192768 bytes (assumed because unknown)"
+        );
+        let software = AdapterIdentity {
+            class: worldrunner_render_scene::device::AdapterClass::Software,
+            memory: Some(worldrunner_render_gpu::adapter_memory::AdapterMemory::declared(4 << 30)),
+            ..unknown
+        };
+        assert_eq!(
+            memory_census_line(&software, 7_516_192_768),
+            "GPU memory census: capacity 7516192768 bytes (assumed because unknown)"
+        );
     }
 
     #[test]

@@ -17,6 +17,9 @@ impl Renderer {
     }
 }
 
+#[cfg(test)]
+type BeforeRecipeSubmit = Box<dyn FnOnce(&wgpu::Device) + Send>;
+
 /// What a test arranges for the next frames the renderer records.
 #[cfg(test)]
 #[derive(Default)]
@@ -25,6 +28,7 @@ pub(crate) struct RenderHooks {
     pub(crate) gate: Option<crate::render_thread::gate::Gate>,
     /// Makes the next frame panic once.
     pub(crate) panic_once: bool,
+    before_recipe_submit: Option<BeforeRecipeSubmit>,
 }
 
 #[cfg(test)]
@@ -37,5 +41,18 @@ impl RenderHooks {
             !std::mem::take(&mut self.panic_once),
             "render thread test panic"
         );
+    }
+
+    pub(crate) fn before_recipe_submit(
+        &mut self,
+        hook: impl FnOnce(&wgpu::Device) + Send + 'static,
+    ) {
+        self.before_recipe_submit = Some(Box::new(hook));
+    }
+
+    pub(super) fn start_before_recipe_submit(&mut self, device: &wgpu::Device) {
+        if let Some(hook) = self.before_recipe_submit.take() {
+            hook(device);
+        }
     }
 }

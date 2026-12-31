@@ -19,11 +19,12 @@
 //!   already counts. A level larger than a chunk gets a chunk of its own.
 //! * **Lifetime and holes.** A chunk is reference counted by the spans that read it and is
 //!   counted under [`ResourceClass::Mesh`] until the last of them drops. A replaced mesh uploads
-//!   into new chunks and drops its old spans. The bytes it leaves in a chunk other meshes still
+//!   into new chunks, and its old spans are held until the work submitted before the replacement
+//!   has completed and the scene collects them. The bytes it leaves in a chunk other meshes still
 //!   share stay allocated and are never written again, so a recorded but unsubmitted pass cannot
-//!   see them change. The chunk is released when its last level is replaced. The holes of a
+//!   see them change. The chunk is released when the last level it holds is collected. The holes of a
 //!   scene are bounded by the bytes of its first upload and appends, since a replacement chunk
-//!   is released by the next replacement of its mesh.
+//!   is released once the next replacement of its mesh is collected.
 //! * **Appends.** Each append and replacement packs its own chunks, so a single mesh uploaded
 //!   alone fills a chunk of its own, as it filled buffers of its own before.
 
@@ -36,6 +37,7 @@ use worldrunner_render_gpu::configuration::AllocationScope;
 use super::DrawError;
 use super::prepared::{DeclaredLevel, PreparedMesh};
 use crate::object::layout::GeometryLayout;
+use crate::object::prepared::declared::DeclaredSelector;
 
 /// The format of every index in every chunk.
 pub(super) const INDEX_FORMAT: IndexFormat = IndexFormat::Uint32;
@@ -281,10 +283,12 @@ impl MeshArena {
     }
 }
 
-/// How a level the game packed is drawn: its declared format and the offset of its unpack slot.
+/// How a level the game packed is drawn: its declared format, the program choice and faces it is
+/// drawn with, and the offset of its unpack slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct DeclaredDraw {
     pub format: u16,
+    pub selector: DeclaredSelector,
     pub unpack_offset: u32,
 }
 
@@ -300,6 +304,7 @@ fn declared_draw(
     })?;
     Ok(DeclaredDraw {
         format,
+        selector: DeclaredSelector::default(),
         unpack_offset,
     })
 }
@@ -393,7 +398,7 @@ fn create_filled<'a>(
                 mapped_at_creation: bytes > 0,
             },
         )
-        .map_err(|refusal| refusal.to_string())?;
+        .map_err(|refusal| refusal.describe())?;
     if bytes > 0 {
         {
             let mut view = buffer

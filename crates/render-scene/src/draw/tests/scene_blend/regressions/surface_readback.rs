@@ -39,6 +39,7 @@ fn mesh_instance_tint_scales_blend_rgb_without_changing_alpha_or_opt_in_depth() 
         let texture = snapshot.texture();
         let depth = Readback::new(
             context.device(),
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new([TARGET; 2], texture.format(), 1),
             1_000_000,
         )
@@ -106,10 +107,12 @@ fn zero_alpha_blend_casts_the_same_shadow_depth_as_opaque_only_when_opted_in() {
         gpu.prepare_object_context(&caster).unwrap();
         let buffer = worldrunner_render_gpu::resource::upload_buffer(
             device,
+            context.submission().census(),
             "blend cascade frame",
             wgpu::BufferUsages::UNIFORM,
             &light_frame(&uniform, matrix).to_bytes(),
-        );
+        )
+        .unwrap();
         let group = crate::draw::decals::empty_group(device, pipelines.frame_layout(), &buffer);
         crate::draw::tests::curved_wind::read_depth_by(&context, (None, None), |pass| {
             gpu.draw_casters_prepared(pass, &group, &caster, ShadowCascade { index: 0, matrix })

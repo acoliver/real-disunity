@@ -29,7 +29,9 @@ pub struct AdapterIdentity {
     pub class: AdapterClass,
     /// The wgpu graphics API used by this adapter, independent of hardware class.
     pub backend: wgpu::Backend,
-    /// The adapter's memory where the platform publishes it (Linux DRM sysfs), else `None`.
+    /// The adapter's memory where the platform publishes it: Linux DRM sysfs, NVIDIA's
+    /// `nvidia-smi`, or two thirds of `hw.memsize` for an integrated macOS GPU. This is `None`
+    /// on platforms without a readable source.
     pub memory: Option<worldrunner_render_gpu::adapter_memory::AdapterMemory>,
 }
 
@@ -38,7 +40,8 @@ impl AdapterIdentity {
     /// measure against. A discrete adapter draws from its own VRAM. An integrated adapter draws
     /// from its carve-out and also from the system memory it maps (the DRM GTT), so a small
     /// carve-out does not make it look full. `None` when the size is unknown or the adapter is
-    /// software, virtual or unclassified, and then neither tiers nor admission act on memory.
+    /// software, virtual or unclassified. The census then assumes 8 GiB of device-local memory,
+    /// and texture tiers use the census capacity.
     #[must_use]
     pub fn gpu_usable_memory(&self) -> Option<u64> {
         let memory = self.memory?;

@@ -1,20 +1,33 @@
 //! Allocation of a complete stock renderer generation.
 use super::{RendererConfiguration, install_jitter};
 use crate::compositor::FrameRenderer;
-use crate::compositor::game::TargetStore;
+use crate::compositor::game::SceneInstance;
+use crate::compositor::game::TargetPlan;
 use crate::device::GpuContext;
 use worldrunner_render_post::{PostChain, PostError, Resources, ToneMapOutput};
 
 /// What a generation takes over from the one it replaces: the effect history, the timing state
-/// and the store of the game's targets. None of it is changed by building the replacement.
-#[derive(Default)]
+/// and the planned game targets. None of it is changed by building the replacement.
 pub(super) struct Carried<'a> {
     pub history: Option<&'a ToneMapOutput>,
     pub timing: Option<worldrunner_render_post::TimingState>,
-    pub game: Option<&'a TargetStore>,
+    pub game: TargetPlan,
     /// The route handle for the scene this generation serves, registered before the game
     /// inventory installs. `None` when the scene has no deferred route.
     pub route: Option<crate::compositor::RouteHandle>,
+    pub scene: Option<SceneInstance>,
+}
+
+impl Carried<'_> {
+    pub(super) fn initial(game: TargetPlan) -> Self {
+        Self {
+            history: None,
+            timing: None,
+            game,
+            route: None,
+            scene: None,
+        }
+    }
 }
 
 pub(super) fn allocate(
@@ -45,7 +58,12 @@ fn output(
     history: Option<&ToneMapOutput>,
 ) -> Result<ToneMapOutput, PostError> {
     ToneMapOutput::new(settings.output_format, settings.exposure, settings.tone_map)?
-        .with_retained_effects(context.device(), settings.post, history)
+        .with_retained_effects(
+            context.device(),
+            context.submission().census(),
+            settings.post,
+            history,
+        )
 }
 
 fn new_renderer(
@@ -107,6 +125,7 @@ fn scene_chain(
     let device = context.device();
     PostChain::new(
         device,
+        context.submission().census(),
         settings.frame,
         Resources::default(),
         factory,
@@ -133,11 +152,12 @@ fn finish_renderer(
     // The route registers first: the inventory borrows the route's targets only when the
     // handle is on the renderer before it installs.
     renderer.game.route.clone_from(&carried.route);
+    renderer.game.scene.clone_from(&carried.scene);
     // The inventory installs first: what its factories draw decides whether the stock water
     // registers.
     settings
         .game_passes
-        .install(renderer, context, carried.game)?;
+        .install_plan(renderer, context, carried.game)?;
     renderer.install_water_bodies(device, context.submission(), settings.water.clone())?;
     ensure_snapshots(renderer, device, settings);
     restore_timing(renderer, context, settings.timing, carried.timing)?;
@@ -163,7 +183,10 @@ fn restore_timing(
     } else {
         renderer
             .configure_timing(context.device(), context.submission(), mode)
-            .map_err(|error| PostError::Allocation(error.to_string()))?;
+            .map_err(|error| match error {
+                worldrunner_render_post::TimingError::Memory(refusal) => PostError::Memory(refusal),
+                error => PostError::Allocation(error.to_string()),
+            })?;
     }
     Ok(())
 }

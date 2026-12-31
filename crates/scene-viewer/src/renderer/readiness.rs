@@ -191,8 +191,8 @@ impl Streaming {
         if self
             .replacement_registration
             .as_ref()
-            .is_some_and(|(generation, _, _)| {
-                !registration_matches(*generation, candidate_generation)
+            .is_some_and(|registration| {
+                !registration_matches(registration.generation, candidate_generation)
             })
         {
             self.replacement_registration = None;
@@ -223,7 +223,7 @@ impl Streaming {
         host: &mut RenderHost,
         viewport: Option<Viewport>,
     ) -> Result<(), ViewerError> {
-        self.collect(context.submission().completed_serial());
+        self.collect_edits(resident, context.submission().completed_serial());
         if host.publication_blocked() {
             return Ok(());
         }
@@ -236,55 +236,95 @@ impl Streaming {
             }
             return Ok(());
         }
+        if let Some(game) = &front.game
+            && !presentation.scheduler.accepts_game_edit(game.edit.as_ref())
+        {
+            return Err(ViewerError::Post(
+                worldrunner_render_post::PostError::Frame(
+                    worldrunner_render_post::FrameError::FeaturePreparation {
+                        feature: "game edit",
+                        reason: format!(
+                            "generation {} has an incompatible game edit type",
+                            front.generation
+                        ),
+                    },
+                ),
+            ));
+        }
         let serial = context.submission().submitted_serial();
         if !self.advance_preparation(context, Some(resident), (presentation, 0), front)? {
             return Ok(());
         }
-        let shadow_policy = self.shadow_policy();
-        if let Some(pending) = self.preparing.as_mut() {
-            let next = &mut pending.resident;
-            next.apply_shadow_policy(shadow_policy)?;
-            let gpu = next.scene_mut();
-            gpu.finish_retained_terrain();
-            let decals = gpu.decal_placements();
-            gpu.set_decal_placements(
-                front
-                    .decal_ids
-                    .iter()
-                    .copied()
-                    .zip(decals.into_iter().map(|(_, decal)| decal))
-                    .collect(),
-            )?;
-            if let Some(effects) = pending.scene.effects() {
-                super::retained::configure_effects(context, next, presentation, effects)?;
-            }
-            let PreparedResident {
-                resident: mut next_resident,
-                chosen,
-                ..
-            } = self.preparing.take().expect("prepared resident");
-            self.objects.handles = Some(
-                front
-                    .ids
-                    .iter()
-                    .copied()
-                    .zip(next_resident.scene_mut().instance_handles())
-                    .collect(),
-            );
-            self.restore_visibility(next_resident.scene_mut(), &front.visibility)?;
-            let mut old_resident = std::mem::replace(resident, next_resident);
-            self.carried
-                .add(&old_resident.scene_mut().take_statistics());
-            self.retired.push_back((serial, old_resident));
-            self.tiers.chosen = chosen;
+        if self.preparing.is_some() {
+            self.publish_prepared(context, resident, presentation, front, serial)?;
         } else if matches!(
             self.apply_in_place(context, resident, presentation, front)?,
             super::retained::UiPublication::Deferred
         ) {
             return Ok(());
         }
+        if let Some(game) = front.game.take() {
+            presentation
+                .scheduler
+                .publish_game_edit(front.generation, game.edit)
+                .map_err(worldrunner_render_post::PostError::from)?;
+            drop(game.credit);
+        }
         host.publish_front();
         Ok(())
+    }
+
+    fn publish_prepared(
+        &mut self,
+        context: &super::GpuContext,
+        resident: &mut Resident,
+        presentation: &mut Presentation,
+        front: &Preparation,
+        serial: u64,
+    ) -> Result<(), ViewerError> {
+        let shadow_policy = self.shadow_policy();
+        let pending = self.preparing.as_mut().expect("prepared resident");
+        let next = &mut pending.resident;
+        next.apply_shadow_policy(shadow_policy)?;
+        let gpu = next.scene_mut();
+        gpu.finish_retained_terrain();
+        let decals = gpu.decal_placements();
+        gpu.set_decal_placements(
+            front
+                .decal_ids
+                .iter()
+                .copied()
+                .zip(decals.into_iter().map(|(_, decal)| decal))
+                .collect(),
+        )?;
+        if let Some(effects) = pending.scene.effects() {
+            super::retained::configure_effects(context, next, presentation, effects)?;
+        }
+        let PreparedResident {
+            resident: mut next_resident,
+            chosen,
+            ..
+        } = self.preparing.take().expect("prepared resident");
+        self.objects.handles = Some(
+            front
+                .ids
+                .iter()
+                .copied()
+                .zip(next_resident.scene_mut().instance_handles())
+                .collect(),
+        );
+        self.restore_visibility(next_resident.scene_mut(), &front.visibility)?;
+        let mut old_resident = std::mem::replace(resident, next_resident);
+        self.carried
+            .add(&old_resident.scene_mut().take_statistics());
+        self.retired.push_back((serial, old_resident));
+        self.tiers.chosen = chosen;
+        Ok(())
+    }
+
+    fn collect_edits(&mut self, resident: &mut Resident, completed: u64) {
+        self.collect(completed);
+        resident.scene_mut().collect_completed_resources(completed);
     }
 
     /// Reapplies retained visibility after installing a rebuilt GPU resident.
@@ -340,6 +380,9 @@ impl Streaming {
         front: &mut crate::retained::readiness::Preparation,
     ) -> Result<super::retained::UiPublication, ViewerError> {
         super::retained::preflight_preparation(presentation, front)?;
+        if matches!(front.update, QueuedUpdate::GameOnly) {
+            return Ok(super::retained::UiPublication::Applied);
+        }
         let QueuedUpdate::Edit(update) = &front.update else {
             unreachable!("whole-scene replacement cannot publish in place");
         };
@@ -350,14 +393,21 @@ impl Streaming {
         } else if let crate::RetainedUpdate::Decal(update) = update {
             super::retained::apply_decal(resident.scene_mut(), update)?;
         } else if let Some(edit) = front.edit.as_ref() {
-            let reservation = self.admit_edit(context, presentation, edit)?;
-            let replaced = super::resource_edit::publish_admitted(
-                context,
-                resident,
-                &mut front.edit,
-                update,
-                reservation,
-            )?;
+            let result = self
+                .admit_edit(context, presentation, edit)
+                .and_then(|reservation| {
+                    super::resource_edit::publish_admitted(
+                        context,
+                        resident,
+                        &mut front.edit,
+                        update,
+                        reservation,
+                    )
+                });
+            // Either admission can wait for an older submission. Retire its backing and
+            // budget together, even when the new edit still does not fit.
+            self.collect_edits(resident, context.submission().completed_serial());
+            let replaced = result?;
             if !replaced.is_empty() {
                 presentation.scheduler.empty_scene_lends();
                 self.retired_reservations
@@ -416,20 +466,18 @@ impl Streaming {
         front: &Preparation,
         mut prepared: worldrunner_render_scene::draw::PreparedScene,
     ) -> Result<(), ViewerError> {
-        let (shadows, profile, budget) = match &front.update {
-            QueuedUpdate::ReplaceScene(candidate) => (
-                candidate.frame.shadows,
-                candidate.frame.frame_profile,
-                Some(candidate.frame.presentation_budget.allocation_policy()),
-            ),
-            QueuedUpdate::Edit(_) => {
+        let (shadows, profile) = match &front.update {
+            QueuedUpdate::ReplaceScene(candidate) => {
+                (candidate.frame.shadows, candidate.frame.frame_profile)
+            }
+            QueuedUpdate::Edit(_) | QueuedUpdate::GameOnly => {
                 super::shared::validate_scene_device(context, prepared.scene(), self.shadows)?;
-                (self.shadows, self.profile, None)
+                (self.shadows, self.profile)
             }
         };
         let chosen = self.tiers.apply(context, &mut prepared, shadows, beside);
         let scene = prepared.scene().clone();
-        let reservation = presentation.prepare_scene(context, &prepared, budget)?;
+        let reservation = presentation.prepare_scene(context, &prepared)?;
         let before = context.submission().submitted_serial();
         let scope = AllocationScope::new(context.device());
         let next = Resident::from_prepared(
@@ -472,9 +520,9 @@ impl Streaming {
         previous: Option<&mut Resident>,
     ) -> Result<(), ViewerError> {
         if matches!(&front.update, QueuedUpdate::ReplaceScene(_)) {
-            if let Some((generation, declared, _)) = self.replacement_registration.as_mut()
-                && *generation == front.generation
-                && let Some(declared) = declared.take()
+            if let Some(registration) = self.replacement_registration.as_mut()
+                && registration.generation == front.generation
+                && let Some(declared) = registration.declared.take()
             {
                 declared.install(next)?;
             }
@@ -525,6 +573,13 @@ struct PreparedResident {
     chosen: Option<worldrunner_render_scene::texture::TierChoice>,
 }
 
+struct ReplacementRegistration {
+    generation: u64,
+    declared: Option<super::environment::Declared>,
+    route: Option<worldrunner_render_scene::compositor::RouteHandle>,
+    scene: Option<worldrunner_render_scene::compositor::GameSceneInstance>,
+}
+
 pub(super) struct Streaming {
     pub captures: super::capture::Captures,
     pub objects: super::retained::Objects,
@@ -538,11 +593,7 @@ pub(super) struct Streaming {
     pub tiers: TextureTiers,
     pub ui: super::ui_targets::UiStaging,
     preparing: Option<PreparedResident>,
-    replacement_registration: Option<(
-        u64,
-        Option<super::environment::Declared>,
-        Option<worldrunner_render_scene::compositor::RouteHandle>,
-    )>,
+    replacement_registration: Option<ReplacementRegistration>,
     retired_reservations: std::collections::VecDeque<(u64, Vec<Arc<AllocationReservation>>)>,
 }
 impl Streaming {

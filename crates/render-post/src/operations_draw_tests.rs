@@ -82,8 +82,7 @@ fn producer(
             workgroups: [2, 2, 1],
         },
     );
-    operation
-        .textures
+    std::sync::Arc::make_mut(&mut operation.textures)
         .push(ResourceUse::write(view, UseKind::Storage));
     operation
 }
@@ -124,7 +123,7 @@ fn consumer(
             resolve: None,
         })],
         depth: None,
-        uses: vec![ResourceUse::read(source, UseKind::Sampled)],
+        uses: vec![ResourceUse::read(source, UseKind::Sampled)].into(),
         bindings: vec![bindings],
     };
     TypedOperation::new(
@@ -183,6 +182,7 @@ fn compute_to_fullscreen_requires_declared_producer_and_preserves_bytes() {
     queue.submit([encoder.finish()]);
     let mut readback = crate::Readback::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         crate::FrameConfig::new([2, 2], wgpu::TextureFormat::Rgba8Unorm, 1),
         512,
     )

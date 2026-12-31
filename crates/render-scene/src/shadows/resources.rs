@@ -16,8 +16,7 @@ use worldrunner_render_gpu::submission::{FrameOwner, Publications};
 #[cfg(test)]
 use worldrunner_render_shadow::{DepthFragmentState, DepthPipelineDescriptor};
 use worldrunner_render_shadow::{
-    DepthMap, DepthMapBudget, DepthMapDescriptor, DepthMapError, ReceiverDescriptor,
-    ReceiverDimension,
+    DepthMap, DepthMapDescriptor, DepthMapError, ReceiverDescriptor, ReceiverDimension,
 };
 
 use super::DirectionalShadowSettings;
@@ -173,9 +172,12 @@ pub(super) struct ShadowMap {
     /// Detached when replaced; recorded frames keep the depth map's census entry through
     /// completion, in the lease's owned value.
     census_owner: Option<FrameOwner<worldrunner_render_gpu::census::CensusEntry>>,
-    pub uniform: wgpu::Buffer,
+    pub uniform: worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
     pub group: wgpu::BindGroup,
-    slots: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+    slots: Vec<(
+        worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+        wgpu::BindGroup,
+    )>,
     pub(super) sampler: wgpu::Sampler,
 }
 
@@ -235,46 +237,45 @@ impl ShadowMap {
     ) -> Result<Self, DepthMapError> {
         let device = context.device();
         // The depth map is admitted before it exists; a device that cannot hold it refuses it.
-        let reserved = context
-            .submission()
-            .census()
-            .reserve(
-                worldrunner_render_gpu::census::ResourceClass::ShadowMap,
-                "directional shadow depth",
-                settings.depth_bytes(layers),
-            )
-            .map_err(|refusal| refused(&refusal))?;
+        let reserved = context.submission().census().reserve(
+            worldrunner_render_gpu::census::ResourceClass::ShadowMap,
+            "directional shadow depth",
+            settings.depth_bytes(layers),
+        )?;
         let depth = shadow_depth_map(device, &reserved, settings, layers)?;
         let sampler = settings.configuration().comparison_sampler(device);
         let slots: Vec<_> = (0..3)
-            .map(|_| {
-                let uniform = upload_buffer(
-                    device,
-                    "shadow uniform",
-                    wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
-                    &[0; SHADOW_UNIFORM_BYTES],
-                );
-                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("directional shadow"),
-                    layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: uniform.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::TextureView(depth.receiver_view()),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 2,
-                            resource: wgpu::BindingResource::Sampler(&sampler),
-                        },
-                    ],
-                });
-                (uniform, group)
-            })
-            .collect();
+            .map(
+                |_| -> Result<_, worldrunner_render_gpu::census::MemoryRefusal> {
+                    let uniform = upload_buffer(
+                        device,
+                        context.submission().census(),
+                        "shadow uniform",
+                        wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
+                        &[0; SHADOW_UNIFORM_BYTES],
+                    )?;
+                    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("directional shadow"),
+                        layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: uniform.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(depth.receiver_view()),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: wgpu::BindingResource::Sampler(&sampler),
+                            },
+                        ],
+                    });
+                    Ok((uniform, group))
+                },
+            )
+            .collect::<Result<Vec<_>, _>>()?;
         // The map counts itself through the census now, so release what the reservation held
         // for it instead of counting the bytes again. The lease keeps the map, and its census
         // entry, until frames that retained it finish, as the entry did before.
@@ -300,20 +301,12 @@ impl Drop for ShadowMap {
     }
 }
 
-fn refused(refusal: &worldrunner_render_gpu::census::MemoryRefusal) -> DepthMapError {
-    DepthMapError::TextureBudget {
-        required: refusal.bytes,
-        budget: refusal.free,
-    }
-}
-
 fn shadow_depth_map(
     device: &wgpu::Device,
     reserved: &worldrunner_render_gpu::census::Reservation,
     settings: DirectionalShadowSettings,
     layers: u32,
 ) -> Result<DepthMap, DepthMapError> {
-    let maximum = u64::from(super::MAX_SHADOW_RESOLUTION);
     DepthMap::from_reservation(
         device,
         reserved,
@@ -323,12 +316,6 @@ fn shadow_depth_map(
             layers,
             receiver_dimension: ReceiverDimension::D2Array,
             readback: cfg!(test),
-            budget: DepthMapBudget {
-                max_resolution: super::MAX_SHADOW_RESOLUTION,
-                max_layers: 4,
-                max_texture_bytes: maximum * maximum * 4 * 4,
-                max_readback_bytes: if cfg!(test) { maximum * maximum * 4 } else { 0 },
-            },
         },
     )
 }
@@ -385,34 +372,43 @@ pub(super) fn uniform_bytes_with_sampling(
 }
 
 type DepthFrameSlots = (
-    Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+    Vec<(
+        worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+        crate::draw::decals::EmptyGroup,
+    )>,
     worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
 );
 
 pub(super) fn depth_frames(
     context: &crate::device::GpuContext,
     layout: &wgpu::BindGroupLayout,
+    palette: &std::sync::Arc<crate::draw::decals::Palette>,
 ) -> Result<DepthFrameSlots, worldrunner_render_gpu::census::MemoryRefusal> {
     use crate::frame::FRAME_UNIFORM_BYTES;
     let zero_lights =
         crate::draw::local_lights::zero_buffer(context.device(), context.submission().census())?;
     let slots = (0..4)
-        .map(|_| {
-            let buffer = upload_buffer(
-                context.device(),
-                "shadow frame",
-                wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
-                &[0; FRAME_UNIFORM_BYTES],
-            );
-            let group = crate::draw::decals::empty_group_with_lights(
-                context.device(),
-                layout,
-                &buffer,
-                &zero_lights,
-            );
-            (buffer, group)
-        })
-        .collect::<Vec<_>>();
+        .map(
+            |_| -> Result<_, worldrunner_render_gpu::census::MemoryRefusal> {
+                let buffer = upload_buffer(
+                    context.device(),
+                    context.submission().census(),
+                    "shadow frame",
+                    wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
+                    &[0; FRAME_UNIFORM_BYTES],
+                )?;
+                let group = crate::draw::decals::empty_group_with_lights(
+                    context.device(),
+                    context.submission().census(),
+                    layout,
+                    &buffer,
+                    &zero_lights,
+                    palette,
+                )?;
+                Ok((buffer, group))
+            },
+        )
+        .collect::<Result<Vec<_>, _>>()?;
     Ok((slots, zero_lights))
 }
 

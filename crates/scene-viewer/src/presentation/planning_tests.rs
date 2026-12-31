@@ -1,5 +1,4 @@
-use crate::{FrameProfile, PresentationBudget, PresentationBudgetPolicy, WindowSizeUnit};
-use worldrunner_render_gpu::configuration::{AllocationBudget, ConfigurationError};
+use crate::{FrameProfile, WindowSizeUnit};
 
 #[test]
 fn window_units_preserve_requested_backing_size() {
@@ -17,10 +16,6 @@ fn window_units_preserve_requested_backing_size() {
         );
     }
     assert_eq!(WindowSizeUnit::default(), WindowSizeUnit::Logical);
-    assert_eq!(
-        PresentationBudgetPolicy::default(),
-        PresentationBudgetPolicy::Fixed(PresentationBudget::default())
-    );
 }
 
 #[test]
@@ -52,43 +47,10 @@ fn descriptor_plans_cover_profiles_scales_and_recipe_reservation() {
                 let required = set.validate(&limits).unwrap();
                 assert!(required > previous);
                 previous = required;
-                assert_policy_admission(&set, &limits, required);
+                let _ = &set;
             }
         }
     }
-}
-
-fn assert_policy_admission(
-    set: &worldrunner_render_gpu::configuration::AllocationSet,
-    limits: &wgpu::Limits,
-    required: u64,
-) {
-    let policy = PresentationBudgetPolicy::Derived {
-        headroom_bytes: 37,
-        granularity_bytes: 256,
-        cap_bytes: None,
-    };
-    let effective = policy
-        .allocation_policy()
-        .resolve::<std::convert::Infallible>(required)
-        .unwrap();
-    assert!(effective.0 >= required + 37);
-    assert_eq!(effective.0 % 256, 0);
-    assert!(matches!(
-        set.validate_budget::<std::convert::Infallible>(limits, AllocationBudget(required - 1)),
-        Err(ConfigurationError::Budget { .. })
-    ));
-    let capped = PresentationBudgetPolicy::Derived {
-        headroom_bytes: 0,
-        granularity_bytes: 1,
-        cap_bytes: Some(required - 1),
-    };
-    assert!(matches!(
-        capped
-            .allocation_policy()
-            .resolve::<std::convert::Infallible>(required),
-        Err(ConfigurationError::Budget { .. })
-    ));
 }
 
 fn profiles() -> [FrameProfile; 5] {

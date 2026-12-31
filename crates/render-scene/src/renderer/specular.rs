@@ -99,27 +99,23 @@ pub(super) struct Specialization {
     receivers: Arc<parking_lot::RwLock<BTreeMap<(ReceiverLayout, bool), ScenePipelines>>>,
 }
 impl Specialization {
-    #[expect(clippy::too_many_arguments)]
     pub fn new(
-        device: &wgpu::Device,
+        inputs: &super::PipelineInputs<'_>,
         origin: TextOrigin,
         source: Arc<str>,
         terrain: &str,
-        shadow: &ShadowLayouts,
-        screen: Option<&wgpu::BindGroupLayout>,
-        options: Options,
         family: &crate::terrain::program::Family,
     ) -> Self {
         let unlit: Arc<str> = super::unlit_source(&source).as_ref().into();
         Self {
-            device: device.clone(),
+            device: inputs.device.clone(),
             origin,
             source,
             unlit,
             terrain: terrain.into(),
-            shadow: shadow.clone(),
-            screen: screen.cloned(),
-            options,
+            shadow: inputs.shadow.clone(),
+            screen: inputs.screen.cloned(),
+            options: inputs.options,
             cache: Arc::default(),
             gather: Arc::default(),
             alpha: Arc::default(),

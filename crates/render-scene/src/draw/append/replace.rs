@@ -17,7 +17,7 @@ use super::{
 use crate::draw::mesh_arena::GpuMesh;
 use crate::draw::resources::{GroupInputs, material_imports, table_index, upload_textures};
 use crate::draw::visibility::MeshSelection;
-use crate::draw::{DrawError, ResourceAllocations, SceneGpu, admission, descriptors, prepared};
+use crate::draw::{DrawError, ResourceAllocations, SceneGpu, descriptors, prepared};
 use crate::instances::skin::{SkinNeed, mesh_skeletons, skin_needs};
 use crate::object::prepared::PreparedImportRefresh;
 use crate::renderer::ScenePipelines;
@@ -273,7 +273,7 @@ impl SceneGpu {
         }
         self.admit_replacements(replacements)?;
         let storage = replacements.allocations().merged();
-        admission::admit(device, authority.census(), &storage)?;
+        self.admit_resource_edit(device, &storage)?;
         let (textures, views) = upload_textures(device, authority, &replacements.textures)?;
         let tables = self.rebound_tables(device, replacements, views);
         let meshes = self.arena.upload(
@@ -455,11 +455,13 @@ impl SceneGpu {
         if uploaded.is_empty() {
             return;
         }
+        let serial = self.retired.authority().submitted_serial();
         let sources = replacements.texture_indices().zip(&replacements.textures);
         for ((index, source), texture) in sources.zip(uploaded) {
             self.resource_counters
                 .replace_texture(index, source.as_prepared().payload_bytes());
-            self.retained.textures[index] = texture;
+            let old = std::mem::replace(&mut self.retained.textures[index], texture);
+            self.retired.retire_texture(serial, old);
         }
         self.retained.lent_textures.get_mut().take();
     }
@@ -468,12 +470,14 @@ impl SceneGpu {
         if uploaded.is_empty() {
             return;
         }
+        let serial = self.retired.authority().submitted_serial();
         let sources = replacements.mesh_edits.iter().zip(&replacements.meshes);
         for ((edit, source), mesh) in sources.zip(uploaded) {
             let index = edit.index;
             self.resource_counters
                 .replace_mesh(index, mesh_payload_bytes(source));
-            self.meshes[index] = mesh;
+            let old = std::mem::replace(&mut self.meshes[index], mesh);
+            self.retired.retire_mesh(serial, old);
             self.mesh_selection[index] = edit.selection.clone();
             self.instances
                 .skin

@@ -1,7 +1,7 @@
 //! Material and global property values, looked up by name.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::resources::Resource;
@@ -117,10 +117,13 @@ impl NameFilter {
 
 static NEXT_STAMP: AtomicU64 = AtomicU64::new(1);
 
+/// A run of named values in name order, shared between copies of a set until one is edited.
+type Chunk = Vec<(Cow<'static, str>, PropertyValue)>;
+
 /// Named property values, such as a material's or the globals'.
 #[derive(Clone)]
 pub struct PropertySet {
-    values: BTreeMap<Cow<'static, str>, PropertyValue>,
+    chunks: Vec<Arc<Chunk>>,
     filter: NameFilter,
     /// 0 for an empty set, otherwise a number no other content shares: set on every change and
     /// kept by a clone, which holds the same values.
@@ -132,30 +135,54 @@ pub struct PropertySet {
 impl std::fmt::Debug for PropertySet {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PropertySet")
-            .field("values", &self.values)
+            .field("values", &ValuesDebug(self))
             .finish_non_exhaustive()
+    }
+}
+
+struct ValuesDebug<'a>(&'a PropertySet);
+
+impl std::fmt::Debug for ValuesDebug<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_map().entries(self.0.iter()).finish()
     }
 }
 
 impl PartialEq for PropertySet {
     fn eq(&self, other: &Self) -> bool {
-        self.values == other.values
+        self.iter().eq(other.iter())
     }
 }
+
+const CHUNK_CAPACITY: usize = 32;
 
 impl PropertySet {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            values: BTreeMap::new(),
+            chunks: Vec::new(),
             filter: NameFilter([0; FILTER_WORDS]),
             stamp: 0,
         }
     }
 
     pub fn set(&mut self, name: &str, value: PropertyValue) {
-        self.changed(hash_name(name));
-        self.values.insert(Cow::Owned(name.to_owned()), value);
+        if let Some((chunk, position)) = self.value_position(name) {
+            Arc::make_mut(&mut self.chunks[chunk])[position].1 = value;
+            self.changed(hash_name(name));
+            return;
+        }
+        self.set_value(Cow::Owned(name.to_owned()), value);
+    }
+
+    fn value_position(&self, name: &str) -> Option<(usize, usize)> {
+        let index = self.chunk_index(name);
+        self.chunks.get(index).and_then(|chunk| {
+            chunk
+                .binary_search_by(|(held, _)| held.as_ref().cmp(name))
+                .ok()
+                .map(|position| (index, position))
+        })
     }
 
     /// Records a change under a name with this hash.
@@ -167,13 +194,49 @@ impl PropertySet {
     /// [`Self::set`] for a name that lives for the whole program, such as a builtin's: the set
     /// keeps the name as it is and does not copy it.
     pub fn set_static(&mut self, name: &'static str, value: PropertyValue) {
-        self.changed(hash_name(name));
-        self.values.insert(Cow::Borrowed(name), value);
+        if let Some((chunk, position)) = self.value_position(name) {
+            Arc::make_mut(&mut self.chunks[chunk])[position].1 = value;
+            self.changed(hash_name(name));
+            return;
+        }
+        self.set_value(Cow::Borrowed(name), value);
+    }
+
+    fn set_value(&mut self, name: Cow<'static, str>, value: PropertyValue) {
+        self.changed(hash_name(&name));
+        let index = self.chunk_index(&name);
+        if self.chunks.is_empty() {
+            self.chunks.push(Arc::new(vec![(name, value)]));
+            return;
+        }
+        let index = index.min(self.chunks.len() - 1);
+        let chunk = Arc::make_mut(&mut self.chunks[index]);
+        match chunk.binary_search_by(|(held, _)| held.as_ref().cmp(name.as_ref())) {
+            Ok(position) => chunk[position].1 = value,
+            Err(position) => {
+                chunk.insert(position, (name, value));
+                if chunk.len() > CHUNK_CAPACITY {
+                    let right = chunk.split_off(CHUNK_CAPACITY / 2);
+                    self.chunks.insert(index + 1, Arc::new(right));
+                }
+            }
+        }
+    }
+
+    fn chunk_index(&self, name: &str) -> usize {
+        self.chunks
+            .partition_point(|chunk| chunk.last().is_some_and(|(last, _)| last.as_ref() < name))
     }
 
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&PropertyValue> {
-        self.values.get(name)
+        let index = self.chunk_index(name);
+        self.chunks.get(index).and_then(|chunk| {
+            chunk
+                .binary_search_by(|(held, _)| held.as_ref().cmp(name))
+                .ok()
+                .map(|position| &chunk[position].1)
+        })
     }
 
     /// Equal stamps mean equal values: every change gives the set a stamp no other content has,
@@ -187,7 +250,7 @@ impl PropertySet {
     /// answers without searching.
     pub(crate) fn get_keyed(&self, key: NameKey<'_>) -> Option<&PropertyValue> {
         if self.filter.may_contain(key.hash) {
-            self.values.get(key.name)
+            self.get(key.name)
         } else {
             None
         }
@@ -195,7 +258,7 @@ impl PropertySet {
 
     #[cfg(feature = "unity")]
     pub(crate) fn is_empty(&self) -> bool {
-        self.values.is_empty()
+        self.chunks.is_empty()
     }
 
     /// Equality for retained work: the same names with values that agree by
@@ -205,17 +268,60 @@ impl PropertySet {
         if self.stamp != 0 && self.stamp == other.stamp {
             return true;
         }
-        self.values.len() == other.values.len()
+        let self_len: usize = self.chunks.iter().map(|chunk| chunk.len()).sum();
+        let other_len: usize = other.chunks.iter().map(|chunk| chunk.len()).sum();
+        if self_len != other_len {
+            return false;
+        }
+        if self.chunks.len() == other.chunks.len()
             && self
-                .values
+                .chunks
                 .iter()
-                .zip(&other.values)
-                .all(|((a_name, a), (b_name, b))| a_name == b_name && a.same_bits(b))
+                .zip(&other.chunks)
+                .all(|(a, b)| a.len() == b.len())
+        {
+            return self.chunks.iter().zip(&other.chunks).all(|(a, b)| {
+                Arc::ptr_eq(a, b)
+                    || a.iter()
+                        .zip(b.iter())
+                        .all(|((a_name, a), (b_name, b))| a_name == b_name && a.same_bits(b))
+            });
+        }
+        self.iter()
+            .zip(other.iter())
+            .all(|((a_name, a), (b_name, b))| a_name == b_name && a.same_bits(b))
     }
 
     /// The values in name order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &PropertyValue)> {
-        self.values.iter().map(|(name, value)| (&**name, value))
+        self.chunks
+            .iter()
+            .flat_map(|chunk| chunk.iter().map(|(name, value)| (name.as_ref(), value)))
+    }
+
+    #[cfg(all(test, feature = "unity"))]
+    fn rechunk_for_test(&mut self, size: usize) {
+        let values: Vec<_> = self
+            .iter()
+            .map(|(name, value)| (Cow::Owned(name.to_owned()), value.clone()))
+            .collect();
+        self.chunks = values
+            .chunks(size)
+            .map(|chunk| Arc::new(chunk.to_vec()))
+            .collect();
+    }
+
+    #[cfg(test)]
+    fn chunk_identity(&self, name: &str) -> Option<usize> {
+        self.chunks
+            .iter()
+            .find(|chunk| {
+                chunk
+                    .first()
+                    .is_some_and(|(first, _)| first.as_ref() <= name)
+                    && chunk.last().is_some_and(|(last, _)| last.as_ref() >= name)
+            })
+            .map(|chunk| Arc::as_ptr(chunk) as usize)
     }
 }
 
@@ -242,6 +348,7 @@ pub(crate) fn lookup_keyed<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     const BUILTINS: [&str; 4] = [
         "unity_ObjectToWorld",
@@ -252,6 +359,215 @@ mod tests {
 
     fn value(i: u8) -> PropertyValue {
         PropertyValue::Vector([f32::from(i), 0.0, 1.0, 0.0])
+    }
+
+    fn chunk_identity(set: &PropertySet, name: &str) -> Option<usize> {
+        set.chunk_identity(name)
+    }
+
+    #[test]
+    fn editing_a_copy_keeps_untouched_chunks_shared() {
+        let mut original = PropertySet::new();
+        for i in 0..70 {
+            original.set(&format!("name-{i:03}"), value(i));
+        }
+        assert!(original.chunks.len() > 1);
+        assert!(original.chunks.iter().any(|chunk| chunk.len() > 1));
+        let mut copy = original.clone();
+        copy.set("name-035", value(99));
+        for (name, n) in [("name-000", 0), ("name-060", 60)] {
+            assert_eq!(chunk_identity(&original, name), chunk_identity(&copy, name));
+            assert_eq!(original.get(name), Some(&value(n)));
+        }
+        assert_ne!(
+            chunk_identity(&original, "name-035"),
+            chunk_identity(&copy, "name-035")
+        );
+        assert_eq!(original.get("name-035"), Some(&value(35)));
+        assert_eq!(copy.get("name-035"), Some(&value(99)));
+    }
+
+    #[test]
+    fn mixed_updates_match_a_name_ordered_map() {
+        let mut set = PropertySet::new();
+        let mut expected = BTreeMap::new();
+        for i in (0..240_u16).map(|i| (i * 97) % 240) {
+            let name = format!("name-{i:03}");
+            let n = u8::try_from(i % 200).unwrap();
+            if i % 2 == 0 {
+                set.set(&name, value(n));
+            } else {
+                set.set_static(Box::leak(name.clone().into_boxed_str()), value(n));
+            }
+            expected.insert(name, value(n));
+        }
+        for i in (0..240_u16).step_by(3) {
+            let name = format!("name-{i:03}");
+            let n = u8::try_from((i + 1) % 200).unwrap();
+            if i % 2 == 0 {
+                set.set(&name, value(n));
+            } else {
+                set.set_static(Box::leak(name.clone().into_boxed_str()), value(n));
+            }
+            expected.insert(name, value(n));
+        }
+        assert_eq!(set.iter().count(), expected.len());
+        for (name, expected_value) in &expected {
+            assert_eq!(set.get(name), Some(expected_value), "{name}");
+            assert_eq!(
+                set.get_keyed(NameKey::new(name)),
+                Some(expected_value),
+                "{name}"
+            );
+        }
+        let actual: Vec<_> = set
+            .iter()
+            .map(|(name, value)| (name.to_owned(), value.clone()))
+            .collect();
+        assert_eq!(actual, expected.into_iter().collect::<Vec<_>>());
+    }
+
+    #[cfg(feature = "unity")]
+    #[test]
+    fn equality_does_not_depend_on_chunk_boundaries() {
+        let mut first = PropertySet::new();
+        for i in 0..70 {
+            first.set(&format!("name-{i:03}"), value(i));
+        }
+        let mut second = first.clone();
+        second.rechunk_for_test(17);
+        let first_lengths: Vec<_> = first.chunks.iter().map(|chunk| chunk.len()).collect();
+        let second_lengths: Vec<_> = second.chunks.iter().map(|chunk| chunk.len()).collect();
+        assert_ne!(first_lengths, second_lengths);
+        assert_eq!(first, second);
+        assert!(first.same_bits(&second));
+        second.set("name-035", value(99));
+        assert_ne!(first, second);
+        assert!(!first.same_bits(&second));
+    }
+
+    #[cfg(feature = "unity")]
+    #[test]
+    fn equality_and_same_bits_keep_float_semantics() {
+        let mut nan = PropertySet::new();
+        nan.set("_A", PropertyValue::Float(f32::NAN));
+        let copy = nan.clone();
+        assert!(nan.same_bits(&copy));
+        assert_ne!(nan, copy);
+        let mut positive_zero = PropertySet::new();
+        positive_zero.set("_A", PropertyValue::Float(0.0));
+        let mut negative_zero = PropertySet::new();
+        negative_zero.set("_A", PropertyValue::Float(-0.0));
+        assert_eq!(positive_zero, negative_zero);
+        assert!(!positive_zero.same_bits(&negative_zero));
+    }
+
+    #[test]
+    fn small_sets_iter_in_name_order_and_get_each_value() {
+        for count in 1..=4_u8 {
+            let mut set = PropertySet::new();
+            for i in (0..count).rev() {
+                let name = format!("name-{i}");
+                set.set(&name, value(i));
+            }
+            let actual: Vec<_> = set
+                .iter()
+                .map(|(name, value)| (name.to_owned(), value.clone()))
+                .collect();
+            let expected: Vec<_> = (0..count)
+                .map(|i| (format!("name-{i}"), value(i)))
+                .collect();
+            assert_eq!(actual, expected);
+            for i in 0..count {
+                assert_eq!(set.get(&format!("name-{i}")), Some(&value(i)));
+            }
+        }
+    }
+
+    fn assert_chunk_shape(set: &PropertySet, expected_count: usize) {
+        assert_eq!(set.chunks.len(), expected_count);
+        assert!(
+            set.chunks
+                .iter()
+                .all(|chunk| (1..=CHUNK_CAPACITY).contains(&chunk.len()))
+        );
+    }
+
+    fn insertion_indices(order: usize, count: usize) -> Vec<usize> {
+        match order {
+            0 => (0..count).collect(),
+            1 => (0..count).rev().collect(),
+            _ => (0..count).map(|i| (i * 97) % count).collect(),
+        }
+    }
+
+    fn assert_insertion_order_chunks(order: usize) {
+        for count in 1..=4 {
+            let mut set = PropertySet::new();
+            for index in insertion_indices(order, count) {
+                set.set(
+                    &format!("name-{index:03}"),
+                    value(u8::try_from(index).unwrap()),
+                );
+            }
+            assert_chunk_shape(&set, 1);
+        }
+        let mut thirty_two = PropertySet::new();
+        for index in insertion_indices(order, 32) {
+            thirty_two.set(
+                &format!("name-{index:03}"),
+                value(u8::try_from(index).unwrap()),
+            );
+        }
+        assert_chunk_shape(&thirty_two, 1);
+        let mut two_forty = PropertySet::new();
+        for index in insertion_indices(order, 240) {
+            two_forty.set(
+                &format!("name-{index:03}"),
+                value(u8::try_from(index).unwrap()),
+            );
+        }
+        assert!(
+            two_forty.chunks.len() <= 15,
+            "order {order} has {} chunks",
+            two_forty.chunks.len()
+        );
+        assert!(
+            two_forty
+                .chunks
+                .iter()
+                .all(|chunk| (1..=CHUNK_CAPACITY).contains(&chunk.len()))
+        );
+    }
+
+    #[test]
+    fn ascending_insertions_use_bounded_chunks() {
+        assert_insertion_order_chunks(0);
+    }
+
+    #[test]
+    fn descending_insertions_use_bounded_chunks() {
+        assert_insertion_order_chunks(1);
+    }
+
+    #[test]
+    fn mixed_insertions_use_bounded_chunks() {
+        assert_insertion_order_chunks(2);
+    }
+
+    #[test]
+    fn overwriting_a_name_keeps_the_held_name() {
+        let mut set = PropertySet::new();
+        set.set_static("held-name", value(1));
+        let held_ptr = match &set.chunks[0][0].0 {
+            Cow::Borrowed(name) => name.as_ptr(),
+            Cow::Owned(_) => panic!("static name was not held as borrowed"),
+        };
+        set.set("held-name", value(2));
+        match &set.chunks[0][0].0 {
+            Cow::Borrowed(name) => assert_eq!(name.as_ptr(), held_ptr),
+            Cow::Owned(_) => panic!("overwrite replaced the held name"),
+        }
     }
 
     #[test]

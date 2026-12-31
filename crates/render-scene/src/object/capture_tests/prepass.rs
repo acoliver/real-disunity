@@ -62,10 +62,12 @@ pub(in crate::object) fn pipelines(
 ) -> (ScenePipelines, BindGroup, Vec<TextureFormat>) {
     let uniform = worldrunner_render_gpu::resource::upload_buffer(
         context.device(),
+        context.submission().census(),
         "object capture prepass camera",
         wgpu::BufferUsages::UNIFORM,
         &camera(frame),
-    );
+    )
+    .unwrap();
     let (pipelines, group) =
         pipelines_from_sources(context.device(), &uniform, sources(output).as_sources());
     let formats = match output {

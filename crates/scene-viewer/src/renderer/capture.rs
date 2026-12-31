@@ -16,6 +16,7 @@ pub(super) use products::Products;
 #[cfg(all(test, feature = "test-support", target_os = "linux"))]
 pub(super) use products::{DisplayRoute, OrdinaryBacking};
 use worldrunner_render_gpu::flight::CompletionTicket;
+use worldrunner_render_scene::device::GpuContext;
 
 struct Pending {
     id: u64,
@@ -23,16 +24,18 @@ struct Pending {
     completion: CaptureCompletion,
     ticket: CompletionTicket,
     image: Products,
+    record: Option<Box<dyn std::any::Any + Send>>,
     #[cfg(feature = "test-support")]
     display_points: Option<[[u32; 2]; 2]>,
 }
 
 impl Pending {
     fn deliver(
-        &self,
+        &mut self,
         host: &mut RenderHost,
         products: RetainedCaptureProducts,
     ) -> Result<(), ViewerError> {
+        let record = self.record.take();
         if !host.captures.accepts_result(self.id) {
             // Cancellation delivery must not publish a second result.
             return Ok(());
@@ -41,6 +44,7 @@ impl Pending {
         if host.captures.recipes.contains_key(&self.id) {
             host.captures
                 .complete_recipe(self.id, &self.completion, sample, products);
+            host.captures.set_last_record(record);
             return Ok(());
         }
         let image = products
@@ -64,6 +68,7 @@ impl Pending {
             #[cfg(feature = "test-support")]
             display_diagnostic,
         );
+        host.captures.set_last_record(record);
         Ok(())
     }
 
@@ -110,7 +115,7 @@ impl Renderer {
         };
         let readiness = self.retained_pages_ready(host, view)?;
         let request = self.streaming.captures.prepare(
-            self.context.device(),
+            &self.context,
             host,
             output,
             &self.presentation.scheduler,
@@ -154,7 +159,7 @@ impl Captures {
 
     pub(super) fn prepare(
         &mut self,
-        device: &wgpu::Device,
+        context: &GpuContext,
         host: &mut RenderHost,
         output: super::execution::OutputShape,
         scheduler: &worldrunner_render_scene::compositor::ConfiguredFrameRenderer,
@@ -192,8 +197,8 @@ impl Captures {
             .map_or(&[crate::CaptureOutput::Srgb8][..], |recipe| {
                 recipe.outputs()
             });
-        let mut image = Products::new(device, output, scene, outputs, self.spare.pop())?;
-        image.features(device, scheduler, outputs)?;
+        let mut image = Products::new(context, output, scene, outputs, self.spare.pop())?;
+        image.features(context, scheduler, outputs)?;
         Ok(Some((id, image)))
     }
 
@@ -203,6 +208,7 @@ impl Captures {
         image: Option<(u64, Products)>,
         ticket: CompletionTicket,
         completion: &CaptureCompletion,
+        record: Option<Box<dyn std::any::Any + Send>>,
     ) -> Result<(), ViewerError> {
         self.advance_frame();
         if let Some((id, mut image)) = image {
@@ -229,6 +235,7 @@ impl Captures {
                 completion: *completion,
                 ticket,
                 image,
+                record,
                 #[cfg(feature = "test-support")]
                 display_points,
             });
@@ -266,7 +273,7 @@ impl Captures {
             if pending.ticket.is_complete()
                 && let Some(image) = pending.image.try_read()?
             {
-                let pending = self.pending.remove(index);
+                let mut pending = self.pending.remove(index);
                 pending.deliver(host, image)?;
                 // The map and GPU ticket have both finished before slot reuse.
                 if self.spare.len() < 3
@@ -350,6 +357,9 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod census_tests;
 
 #[cfg(test)]
 mod feature_tests;

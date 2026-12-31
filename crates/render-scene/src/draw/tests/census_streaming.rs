@@ -40,12 +40,32 @@ fn streamed_terrain_uploads_are_counted_by_owner() {
     let context = context();
     let (gpu, frame) = streamed_gpu(&context);
     prepare_streamed_frame(&context, &gpu, &frame);
-    let owners = context.submission().census().snapshot().owners().to_vec();
-    assert!(
-        owners
+    let expected = gpu
+        .terrain
+        .as_ref()
+        .and_then(|terrain| terrain.streaming.as_ref())
+        .unwrap()
+        .prepared_buffer_bytes();
+    let census = context.submission().census().clone();
+    let counted = census
+        .snapshot()
+        .owners()
+        .iter()
+        .filter(|(owner, _)| owner == "terrain chunks")
+        .map(|(_, bytes)| *bytes)
+        .sum::<u64>();
+    assert_eq!(counted, expected, "streamed buffers count once by owner");
+    drop(gpu);
+    assert_eq!(
+        census
+            .snapshot()
+            .owners()
             .iter()
-            .any(|(owner, bytes)| owner == "terrain chunks" && *bytes > 0),
-        "{owners:?}"
+            .filter(|(owner, _)| owner == "terrain chunks")
+            .map(|(_, bytes)| *bytes)
+            .sum::<u64>(),
+        0,
+        "dropping uploaded chunks releases their census bytes"
     );
 }
 

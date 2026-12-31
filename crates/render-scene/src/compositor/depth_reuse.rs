@@ -78,7 +78,107 @@ pub(crate) fn mode(samples: u32, paired: bool, relief: bool) -> DepthMode {
     }
 }
 
+/// Checks one of the two textures `prepare_metadata_depth` can select for the prepass depth.
+fn check_depth_destination(
+    size: [u32; 2],
+    resource: worldrunner_render_post::ResourceRef,
+    texture: &wgpu::Texture,
+    format: wgpu::TextureFormat,
+) -> Result<(), FrameError> {
+    let view = AttachmentView::new(resource, texture)?;
+    if view.format() != format {
+        return Err(FrameError::AttachmentView(resource));
+    }
+    crate::draw::GbufferFrame::check_view(size, &view)
+}
+
 impl FrameRenderer {
+    pub(crate) fn check_stock_route(
+        &self,
+        gpu: &SceneGpu,
+        size: [u32; 2],
+        samples: u32,
+    ) -> Result<(), FrameError> {
+        self.check_route_basics(gpu, size, samples)?;
+        if gpu.uses_frame_depth() {
+            let source = self.ssao.as_ref().ok_or(FrameError::MissingPass(
+                worldrunner_render_post::PassEntry::new(
+                    worldrunner_render_post::PassSlot::DepthNormalPrepass,
+                ),
+            ))?;
+            crate::draw::GbufferFrame::from_metadata(size, source)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_fitted_route(
+        &self,
+        gpu: &SceneGpu,
+        size: [u32; 2],
+        samples: u32,
+    ) -> Result<(), FrameError> {
+        self.check_route_basics(gpu, size, samples)
+    }
+
+    pub(crate) fn check_suffix_route(
+        &self,
+        gpu: &SceneGpu,
+        encoder: &wgpu::CommandEncoder,
+        size: [u32; 2],
+        samples: u32,
+    ) -> Result<(), FrameError> {
+        self.check_route_basics(gpu, size, samples)?;
+        if gpu.uses_frame_depth() && self.ssao.is_none() {
+            let prefix = self.chain.geometry_prefix_plan(encoder)?.ok_or(
+                worldrunner_render_post::FrameError::MissingPass(
+                    worldrunner_render_post::PassEntry::new(
+                        worldrunner_render_post::PassSlot::DepthNormalPrepass,
+                    ),
+                ),
+            )?;
+            crate::draw::GbufferFrame::from_passes(size, &prefix.entries.declared(), prefix.views)?;
+        }
+        Ok(())
+    }
+
+    fn check_route_basics(
+        &self,
+        gpu: &SceneGpu,
+        size: [u32; 2],
+        samples: u32,
+    ) -> Result<(), FrameError> {
+        if !gpu.uses_frame_depth() {
+            return Ok(());
+        }
+        gpu.check_route_options()?;
+        gpu.refuse_multisampled_route(samples)?;
+        if self.targets().config().samples != samples {
+            return Err(FrameError::AttachmentContract(
+                worldrunner_render_post::PassEntry::new(
+                    worldrunner_render_post::PassSlot::DeferredGbuffer,
+                ),
+            ));
+        }
+        if let Some(source) = &self.ssao {
+            crate::draw::GbufferFrame::from_metadata(size, source)?;
+            if self.targets().scene_depth() == SceneDepth::Ownership {
+                check_depth_destination(
+                    size,
+                    worldrunner_render_post::ResourceRef::new("scene depth"),
+                    self.targets().depth().texture(),
+                    wgpu::TextureFormat::Depth32FloatStencil8,
+                )?;
+                check_depth_destination(
+                    size,
+                    crate::frame::metadata::FrameProduct::prepass_depth().resource(),
+                    &source.independent_depth,
+                    wgpu::TextureFormat::Depth32Float,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn share_metadata_depth(&mut self, device: &wgpu::Device) {
         if self.targets().scene_depth() == SceneDepth::Ownership {
             let depth = self.targets().depth().texture().clone();
@@ -152,6 +252,41 @@ impl FrameRenderer {
         self.ssao
             .as_ref()
             .map(|screen| screen.geometry_for_depth(depth))
+    }
+
+    pub(crate) fn route_depth_resource(
+        &self,
+        opaque: &AttachmentView,
+        source: Option<&AttachmentView>,
+    ) -> Result<worldrunner_render_post::ResourceRef, worldrunner_render_post::FrameError> {
+        if let Some(source) = source
+            && source.texture() == opaque.texture()
+        {
+            if source.resource().mip != opaque.resource().mip
+                || source.resource().layer != opaque.resource().layer
+            {
+                return Err(worldrunner_render_post::FrameError::AttachmentView(
+                    opaque.resource(),
+                ));
+            }
+            return Ok(source.resource());
+        }
+        Ok(self.scene_depth_resource(opaque))
+    }
+
+    pub(crate) fn validate_route_depth(
+        &self,
+        gpu: &SceneGpu,
+        size: [u32; 2],
+        encoder: &wgpu::CommandEncoder,
+        depth: &AttachmentView,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        if !gpu.uses_frame_depth() {
+            return Ok(());
+        }
+        let frame = self.gbuffer_frame(gpu, size, Some(encoder))?;
+        self.route_depth_resource(depth, frame.depth.as_ref())?;
+        Ok(())
     }
 
     pub(crate) fn scene_depth_resource(

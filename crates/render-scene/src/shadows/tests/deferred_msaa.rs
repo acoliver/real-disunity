@@ -71,4 +71,18 @@ fn a_multisampled_scene_with_a_deferred_route_is_refused_by_name() {
     );
     encode(4, None).expect("a multisampled scene without a route draws");
     encode(1, Some(route())).expect("a single-sample scene with a route draws");
+    let shared = encode(4, Some(route().with_frame_depth()));
+    assert!(
+        matches!(
+            shared,
+            Err(FrameError::FeaturePreparation { reason, .. })
+                if reason == "multisampled scenes are not supported by the deferred route"
+        ),
+        "shared route must preserve the existing 4x refusal"
+    );
+    let no_prepass = encode(1, Some(route().with_frame_depth()));
+    assert!(
+        matches!(no_prepass, Err(FrameError::MissingPass(_))),
+        "a shared route without checked prepass depth must be refused"
+    );
 }

@@ -17,7 +17,7 @@ fn rendered_declared_import_tracks_replaced_resident_texture() {
     frame(&mut renderer, &context);
     let albedo = renderer.scene_mut().gbuffer_texture(0).unwrap();
     let first = read_rgba8(&context, &albedo);
-    assert_drawn_colour(&first, [182, 182, 182, 255]);
+    assert_fixture_grey(&first);
 
     let replacement = SceneTexture::Texels {
         format: TexelFormat::Rgba8Unorm,

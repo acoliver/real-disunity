@@ -9,6 +9,9 @@ description = "Disunity C ABI: revision-checked exports over engine-owned handle
 [lib]
 crate-type = ["rlib", "cdylib"]
 
+[features]
+test-support = []
+
 [dependencies]
 worldrunner-camera = { path = "../camera" }
 worldrunner-world-simulation = { path = "../world-simulation", features = ["ui"] }

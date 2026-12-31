@@ -9,7 +9,7 @@ use worldrunner_world_simulation::ComponentHandle;
 use worldrunner_world_simulation::graphics::{OffscreenWork, RendererListDesc, TargetRef};
 
 use super::frame::Mapper;
-use super::ui_frame::{AtlasRun, UiFrame, atlas_id};
+use super::ui_frame::{AtlasRun, UiFrame, atlas_id, scratch_id};
 
 #[derive(Clone, Copy)]
 struct ListFilter {
@@ -332,6 +332,34 @@ impl<'a> UiSchedule<'a> {
                     color: true,
                     depth: false,
                     stencil: false,
+                    value: [0.; 4],
+                    depth_value: 1.,
+                    stencil_value: 0,
+                },
+                None,
+                None,
+            );
+            // Clear the scratch depth and stencil once a frame, before the first batch,
+            // so a mask's stencil survives across batches and never into the next frame.
+            // Colour is left alone: each batch reseeds it from the atlas.
+            mapper.map_work(
+                at,
+                &OffscreenWork::SetRenderTarget {
+                    color: vec![TargetRef::Render(scratch_id())],
+                    depth: None,
+                    mip: 0,
+                    face: -1,
+                    slice: -1,
+                },
+                None,
+                None,
+            );
+            mapper.map_work(
+                at,
+                &OffscreenWork::ClearRenderTarget {
+                    color: false,
+                    depth: true,
+                    stencil: true,
                     value: [0.; 4],
                     depth_value: 1.,
                     stencil_value: 0,

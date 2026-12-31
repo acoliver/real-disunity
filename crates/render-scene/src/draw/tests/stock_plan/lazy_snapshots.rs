@@ -200,6 +200,91 @@ fn caller_views(device: &wgpu::Device, format: wgpu::TextureFormat) -> [Attachme
     ]
 }
 
+fn caller_frame() -> FrameUniform {
+    let view = SceneView::new(
+        viewpoint(0),
+        camera(),
+        Viewport {
+            width: EXTENT,
+            height: EXTENT,
+        },
+    )
+    .unwrap();
+    FrameUniform::new(&view, None).unwrap()
+}
+struct FrameRunner<'a> {
+    device: &'a wgpu::Device,
+    submission: &'a SubmissionAuthority,
+    renderer: &'a mut crate::compositor::FrameRenderer,
+    passes: &'a [PassDeclaration],
+    views: &'a [worldrunner_render_post::AttachmentView],
+    frame: FrameUniform,
+    readback: &'a mut Readback,
+    painter: &'a mut Painter,
+    tint: &'a wgpu::Buffer,
+}
+
+fn run_frames(runner: &mut FrameRunner<'_>) {
+    let frames = [
+        (0.125_f32, 0x3000_u16),
+        (0.25, 0x3400),
+        (0.5, 0x3800),
+        (0.75, 0x3a00),
+    ];
+    let mut built = None;
+    for (index, (red, bits)) in frames.into_iter().enumerate() {
+        write_tint(runner.submission, runner.tint, red);
+        let bound = Arc::new(parking_lot::RwLock::new(None));
+        let mut sampler = Sampler(bound.clone());
+        let mut encoder = runner.submission.begin(runner.device).unwrap();
+        runner
+            .renderer
+            .encode_frame(
+                runner.device,
+                &mut encoder,
+                PassPlan {
+                    passes: runner.passes,
+                    views: runner.views,
+                },
+                None,
+                &mut [
+                    BorrowedFeature {
+                        declaration: paints(),
+                        prepared: &mut *runner.painter,
+                    },
+                    BorrowedFeature {
+                        declaration: reads_snapshot(),
+                        prepared: &mut sampler,
+                    },
+                ],
+                FrameInput {
+                    uniform: runner.frame,
+                    shadow: None,
+                },
+            )
+            .unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
+        let frame_number = index + 1;
+        let bank = runner.renderer.snapshots.as_ref().unwrap()[0].color.clone();
+        let texture = bound.read().clone().expect("the caller prepared");
+        assert_eq!(texture, bank, "frame {frame_number} samples the bank");
+        assert_eq!(
+            runner
+                .readback
+                .read(runner.device, runner.submission, &texture)
+                .unwrap(),
+            texels(bits),
+            "frame {frame_number} samples the colour it wrote this frame"
+        );
+        let statistics = runner.renderer.stock_plan_statistics();
+        assert_eq!(statistics.rebuilds, 1, "frame {frame_number}");
+        assert_eq!(statistics.binding_resolutions, 1, "frame {frame_number}");
+        assert_eq!(statistics.reuses, index as u64, "frame {frame_number}");
+        let first = *built.get_or_insert(statistics.binding);
+        assert_eq!(statistics.binding, first, "frame {frame_number}");
+    }
+}
+
 #[test]
 fn gpu_caller_snapshot_reader_without_screen_space_effects_hits_from_the_second_frame() {
     let _session = crate::test_support::SceneTestSession::acquire();
@@ -221,88 +306,25 @@ fn gpu_caller_snapshot_reader_without_screen_space_effects_hits_from_the_second_
     let format = renderer.targets().config().format;
     let views = caller_views(device, format);
     let passes = passes(&views[0], &views[1]);
-    let view = SceneView::new(
-        viewpoint(0),
-        camera(),
-        Viewport {
-            width: EXTENT,
-            height: EXTENT,
-        },
-    )
-    .unwrap();
-    let frame = FrameUniform::new(&view, None).unwrap();
+    let frame = caller_frame();
     let mut readback = Readback::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([EXTENT, EXTENT], format, 1),
         1_000_000,
     )
     .unwrap();
 
     let (mut painter, tint) = Painter::new(device, format);
-    let mut built = None;
-    let frames = [
-        (0.125_f32, 0x3000_u16),
-        (0.25, 0x3400),
-        (0.5, 0x3800),
-        (0.75, 0x3a00),
-    ];
-    for (index, (red, bits)) in frames.into_iter().enumerate() {
-        write_tint(context.submission(), &tint, red);
-        let bound = Arc::new(parking_lot::RwLock::new(None));
-        let mut sampler = Sampler(bound.clone());
-        let mut encoder = context.submission().begin(device).unwrap();
-        renderer
-            .encode_frame(
-                device,
-                &mut encoder,
-                PassPlan {
-                    passes: &passes,
-                    views: &views,
-                },
-                None,
-                &mut [
-                    BorrowedFeature {
-                        declaration: paints(),
-                        prepared: &mut painter,
-                    },
-                    BorrowedFeature {
-                        declaration: reads_snapshot(),
-                        prepared: &mut sampler,
-                    },
-                ],
-                FrameInput {
-                    uniform: frame,
-                    shadow: None,
-                },
-            )
-            .unwrap();
-        encoder.finish().submit().unwrap().index().unwrap();
-
-        let frame_number = index + 1;
-        let bank = renderer
-            .snapshots
-            .as_ref()
-            .expect("the first frame allocated the banks")[0]
-            .color
-            .clone();
-        let texture = bound.read().clone().expect("the caller prepared");
-        assert_eq!(texture, bank, "frame {frame_number} samples the bank");
-        assert_eq!(
-            readback
-                .read(device, context.submission(), &texture)
-                .unwrap(),
-            texels(bits),
-            "frame {frame_number} samples the colour it wrote this frame"
-        );
-
-        let statistics = renderer.stock_plan_statistics();
-        assert_eq!(statistics.rebuilds, 1, "frame {frame_number}");
-        assert_eq!(
-            statistics.binding_resolutions, 1,
-            "frame {frame_number} finds the table the first frame resolved"
-        );
-        assert_eq!(statistics.reuses, index as u64, "frame {frame_number}");
-        let first = *built.get_or_insert(statistics.binding);
-        assert_eq!(statistics.binding, first, "frame {frame_number}");
-    }
+    run_frames(&mut FrameRunner {
+        device,
+        submission: context.submission(),
+        renderer: &mut renderer,
+        passes: &passes,
+        views: &views,
+        frame,
+        readback: &mut readback,
+        painter: &mut painter,
+        tint: &tint,
+    });
 }

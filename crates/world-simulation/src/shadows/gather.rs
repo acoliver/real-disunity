@@ -150,7 +150,9 @@ impl World {
                 }
                 filter_desc.mesh
             }
-            RendererKind::Skinned if source.skin_mesh != 0 => source.skin_mesh,
+            RendererKind::Skinned | RendererKind::Particle if source.skin_mesh != 0 => {
+                source.skin_mesh
+            }
             RendererKind::Skinned | RendererKind::Particle => return None,
         })
     }

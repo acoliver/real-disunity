@@ -454,6 +454,7 @@ fn read_mip_layer(context: &GpuContext, ssr: &Ssr, index: usize, bank: u32) -> V
 fn read_layer(context: &GpuContext, texture: &wgpu::Texture, layer: u32) -> Vec<u8> {
     let mut readback = Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([texture.width(), texture.height()], texture.format(), 1),
         1_000_000,
     )

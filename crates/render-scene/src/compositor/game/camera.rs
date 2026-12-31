@@ -14,6 +14,8 @@ pub struct FrameCamera {
     /// Clip-from-scene transform the stock passes rasterise with. It carries the sub-pixel jitter
     /// while projection jitter is on.
     pub view_projection: Mat4,
+    /// Exact viewer view used to rasterise this frame, including raster size and jitter.
+    pub scene_view: crate::view::SceneView,
     /// The same transform without jitter, which CPU selection and temporal reprojection use.
     pub unjittered_view_projection: Mat4,
     /// Right-handed view transform for reconstructing positions from depth.
@@ -33,17 +35,12 @@ pub struct FrameCamera {
 }
 
 impl FrameCamera {
-    pub(crate) fn of(
-        frame: &crate::frame::FrameUniform,
-        frame_slot: usize,
-        selected_time: Option<Duration>,
-    ) -> Self {
+    pub(crate) fn of(frame: &crate::frame::FrameUniform, frame_slot: usize) -> Self {
         Self {
-            animation_time: selected_time.unwrap_or_else(|| {
-                Duration::from_millis(u64::from(frame.animation_time_milliseconds))
-            }),
+            animation_time: frame.animation_time(),
             animation_time_milliseconds: frame.animation_time_milliseconds,
             view_projection: frame.view_projection,
+            scene_view: frame.scene_view,
             unjittered_view_projection: frame.selection_view_projection(),
             view: frame.view,
             camera_position: frame.camera_position,

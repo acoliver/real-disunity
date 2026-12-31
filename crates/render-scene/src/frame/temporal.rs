@@ -42,6 +42,8 @@ pub const PREVIOUS_FRAME_BYTES: usize = 80;
 /// Present on a [`FrameUniform`](super::FrameUniform) only while projection jitter is on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TemporalView {
+    /// Unjittered viewer view before raster retargeting, used when a frame is prepared again.
+    pub scene_view: crate::view::SceneView,
     /// Clip-from-scene transform without jitter, the one the resolve reprojects with.
     pub unjittered_view_projection: Mat4,
     /// Unjittered clip-from-scene transform of the previous published frame.

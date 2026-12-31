@@ -16,7 +16,8 @@ use super::ScenePipelines;
 use crate::device::GpuContext;
 use crate::frame::FRAME_UNIFORM_BYTES;
 use crate::pipeline::PipelineKey;
-use crate::renderer::ScenePipelineOptions;
+use crate::renderer::{ScenePipelineOptions, depth_texture};
+use crate::view::Viewport;
 
 /// The colour format the governed capture target uses.
 const COLOR_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
@@ -97,4 +98,35 @@ fn the_frame_layout_the_pipelines_expose_accepts_the_frame_uniform() {
         "the frame uniform must satisfy the layout the pipelines were built \
          from: {error:?}"
     );
+}
+
+#[test]
+fn scene_depth_counts_while_the_texture_lives() {
+    use worldrunner_render_gpu::census::{ResourceClass, texture_bytes};
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let census = context.submission().census().clone();
+    let before = census.snapshot();
+    let depth = depth_texture(
+        context.device(),
+        &census,
+        Viewport {
+            width: 64,
+            height: 32,
+        },
+    )
+    .unwrap();
+    let snapshot = census.snapshot();
+    assert_eq!(
+        snapshot.get(ResourceClass::RenderTarget) - before.get(ResourceClass::RenderTarget),
+        texture_bytes(&depth),
+        "the scene depth counts as a render target"
+    );
+    assert!(
+        snapshot
+            .owners()
+            .contains(&("scene-depth".to_owned(), texture_bytes(&depth)))
+    );
+    drop(depth);
+    assert_eq!(census.snapshot(), before);
 }

@@ -11,11 +11,12 @@ impl FrameRenderer {
         if let Some(time) = self.animation_time {
             frame.animation_time_milliseconds = time;
         }
+        frame.selected_animation_time = self.selected_time;
         if !self.chain.factory().matches_exposure(frame.exposure) {
             return Err(FrameError::FixedExposureMismatch);
         }
         frame.exposure = 1.0;
-        Ok(self.jitter_frame(frame))
+        self.jitter_frame(frame)
     }
 
     /// Supplies the admitted clock sample for the next prepared frame, without rounding timed

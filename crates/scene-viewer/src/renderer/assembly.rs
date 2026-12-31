@@ -67,6 +67,7 @@ pub(super) fn surface_presentation(
     sizes: [Viewport; 2],
     resolved: &Resolved<'_>,
     route: Option<RouteHandle>,
+    scene: Option<worldrunner_render_scene::compositor::GameSceneInstance>,
 ) -> Result<Presentation, ViewerError> {
     configured_presentation(
         context,
@@ -77,13 +78,14 @@ pub(super) fn surface_presentation(
         (
             &crate::presentation::PresentationPolicy {
                 receiver_gradients: crate::presentation::receiver_reservation(resolved.shadows),
-                budget: resolved.startup.presentation_budget,
+                presentation_cap_bytes: resolved.startup.presentation_cap_bytes,
                 capture_pool: crate::CapturePoolPolicy::Fixed(resolved.startup.capture_pool),
                 recipes: resolved.startup.recipes,
                 game: resolved.startup.game.clone(),
             },
             route,
         ),
+        scene,
     )
 }
 
@@ -97,6 +99,7 @@ pub(super) fn configured_presentation(
         &crate::presentation::PresentationPolicy,
         Option<RouteHandle>,
     ),
+    scene: Option<worldrunner_render_scene::compositor::GameSceneInstance>,
 ) -> Result<Presentation, ViewerError> {
     let plan = crate::presentation::PresentationPlan::new(
         context,
@@ -107,5 +110,5 @@ pub(super) fn configured_presentation(
         (policy, route.as_ref()),
         false,
     )?;
-    Presentation::from_plan(context, plan, sizes[0], policy, route)
+    Presentation::from_plan(context, plan, sizes[0], policy, route, scene)
 }

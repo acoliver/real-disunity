@@ -26,6 +26,7 @@ impl StageFactory for SpatialUpscale {
     fn build(
         &self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         targets: &FrameTargets,
         _: &Resources,
     ) -> Result<StageSet, PostError> {
@@ -33,36 +34,41 @@ impl StageFactory for SpatialUpscale {
         let mut set = StageSet::default();
         append(
             device,
+            census,
             &mut set,
             targets.resolved(),
             targets.config().output_extent(),
             self,
-        );
+        )?;
         Ok(set)
     }
 }
 
 pub(crate) fn append(
     device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     set: &mut StageSet,
     source: &wgpu::TextureView,
     output: [u32; 2],
     factory: &SpatialUpscale,
-) {
+) -> Result<(), crate::PostError> {
     let sharpness = factory.settings.sharpness;
     let module = module(device, "FSR 1 spatial reconstruction");
     // Half precision between display-referred passes halves their memory traffic.
-    let intermediate = sharpness.map(|_| {
-        let texture = crate::color_texture(
-            device,
-            "RCAS input",
-            output,
-            wgpu::TextureFormat::Rgba16Float,
-        );
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        set.resources.textures.push(texture);
-        view
-    });
+    let intermediate = sharpness
+        .map(|_| {
+            let texture = crate::targets::color_texture_with_census(
+                device,
+                census,
+                "RCAS input",
+                output,
+                wgpu::TextureFormat::Rgba16Float,
+            )?;
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            set.resources.textures.push(texture);
+            Ok::<wgpu::TextureView, crate::PostError>(view)
+        })
+        .transpose()?;
     let entry = match factory.settings.mode {
         UpscaleMode::Bilinear => "bilinear",
         UpscaleMode::Easu => "easu",
@@ -104,6 +110,7 @@ pub(crate) fn append(
             },
         );
     }
+    Ok(())
 }
 pub(crate) fn append_native(
     device: &wgpu::Device,

@@ -52,7 +52,9 @@ impl RetainedHost {
             changed_inputs: super::render_host::ChangedInputs::default(),
             statistics: None,
             capture_events: std::collections::VecDeque::new(),
+            capture_record: None,
             capture_counts: super::capture::CaptureCounts::default(),
+            game_facts: super::game_facts::GameFacts::default(),
             remote: None,
             remote_flight: None,
             finished_frames: std::collections::VecDeque::new(),
@@ -82,6 +84,7 @@ impl RetainedHost {
             initial_scene: scene.clone(),
             scene,
             preparation_limit: 64,
+            live_game_edits: std::sync::Arc::default(),
             initial_content: supplier,
             objects: super::BTreeMap::new(),
             visible: super::BTreeMap::new(),
@@ -96,6 +99,8 @@ impl RetainedHost {
             window_level: winit::window::WindowLevel::Normal,
             #[cfg(test)]
             texture_tier_memory_override: None,
+            #[cfg(test)]
+            census_capacity_override: None,
         };
         if let Some(scene) = host.scene.clone() {
             host.derive_maps(&scene);

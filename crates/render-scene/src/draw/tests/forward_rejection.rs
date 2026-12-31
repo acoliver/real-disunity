@@ -76,6 +76,7 @@ pub(super) fn moving_frame(pose: CameraPose, effects: Option<&SceneEffects>) -> 
     let mut frame = FrameUniform::new(&view(pose), effects).unwrap();
     frame.animation_time_milliseconds = 250;
     frame.temporal = Some(crate::frame::temporal::TemporalView {
+        scene_view: frame.scene_view,
         unjittered_view_projection: frame.view_projection,
         previous_view_projection: frame.view_projection,
         jitter_pixels: [0.0; 2],

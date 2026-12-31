@@ -21,6 +21,7 @@ fn held(world: u64, handle: u64) -> CanvasRenderer {
 fn set_count(world: u64, handle: u64, count: u32) {
     let value = DisunityCanvasRenderer {
         material_count: count,
+        pop_material_count: count,
         ..DisunityCanvasRenderer::default()
     };
     assert_eq!(
@@ -42,22 +43,39 @@ fn a_material_write_stores_the_world_material_and_clears_it_past_the_count() {
     assert_eq!(stored.materials[0], 7);
     assert_eq!(stored.world_material, Some(MaterialId::from_bits(id)));
 
-    for (pop, index) in [(0, 1), (1, 0)] {
-        let write = disunity_canvas_renderer_material_write(world, handle, pop, index, 8, id);
-        assert_ne!(
-            write.code, 0,
-            "pop {pop} slot {index} holds no world material"
-        );
-    }
     assert_eq!(
-        held(world, handle),
-        stored,
-        "a rejected write changes nothing"
+        disunity_canvas_renderer_material_write(world, handle, 1, 0, 8, id).code,
+        0,
+        "pop slot zero stores its world material"
     );
+    assert_eq!(
+        held(world, handle).pop_world_material,
+        Some(MaterialId::from_bits(id))
+    );
+    assert_eq!(
+        disunity_canvas_renderer_material_write(world, handle, 1, 0, 0, 0).code,
+        0,
+        "zero clears the pop world material"
+    );
+    assert_eq!(held(world, handle).pop_world_material, None);
+    let rejected = disunity_canvas_renderer_material_write(world, handle, 1, 1, 8, id);
+    assert_ne!(
+        rejected.code, 0,
+        "pop slot one cannot hold a world material"
+    );
+    assert_eq!(held(world, handle), stored);
 
+    assert_eq!(
+        disunity_canvas_renderer_material_write(world, handle, 1, 0, 8, id).code,
+        0
+    );
     set_count(world, handle, 0);
     let emptied = held(world, handle);
     assert_eq!((emptied.materials[0], emptied.world_material), (0, None));
+    assert_eq!(
+        emptied.pop_world_material, None,
+        "a count of zero clears the pop slot"
+    );
 
     set_count(world, handle, 1);
     assert_eq!(

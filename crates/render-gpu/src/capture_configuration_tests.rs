@@ -22,13 +22,19 @@ fn buffer(device: &wgpu::Device) -> wgpu::Buffer {
 }
 
 fn assert_clone_busy(device: &wgpu::Device, cloned: &SubmissionAuthority) {
-    assert!(matches!(cloned.begin(device), Err(SubmitError::Busy)));
+    assert!(matches!(cloned.begin(device), Err(SubmitError::Busy(_))));
     assert!(matches!(
         cloned.prepare(device, |_, _| Ok::<_, ()>(())),
-        Err(PrepareError::Busy)
+        Err(PrepareError::Busy(_))
     ));
-    assert!(matches!(cloned.submit_commands([]), Err(SubmitError::Busy)));
-    assert!(matches!(cloned.try_configuration(), Err(SubmitError::Busy)));
+    assert!(matches!(
+        cloned.submit_commands([]),
+        Err(SubmitError::Busy(_))
+    ));
+    assert!(matches!(
+        cloned.try_configuration(),
+        Err(SubmitError::Busy(_))
+    ));
     assert!(matches!(
         cloned.begin_capture(
             device,
@@ -36,7 +42,7 @@ fn assert_clone_busy(device: &wgpu::Device, cloned: &SubmissionAuthority) {
             (),
             |_, _, ()| Ok::<_, ()>(())
         ),
-        Err(CaptureError::Submission(SubmitError::Busy))
+        Err(CaptureError::Submission(SubmitError::Busy(_)))
     ));
 }
 
@@ -56,7 +62,7 @@ fn assert_excluded(
     });
     assert!(matches!(
         replacement,
-        Err(ConfigurationError::Submission(SubmitError::Busy))
+        Err(ConfigurationError::Submission(SubmitError::Busy(_)))
     ));
     assert_eq!(calls.get(), generation);
     assert_eq!(configuration.generation(), generation);

@@ -11,7 +11,7 @@ use crate::{
 };
 use glam::{UVec2, Vec2};
 use std::{collections::BTreeMap, num::NonZeroU64, sync::Arc};
-use worldrunner_render_gpu::submission::PreparedFrame;
+use worldrunner_render_gpu::submission::{PreparedFrame, SubmitError};
 use worldrunner_render_plan::{RenderScene, SceneGeometry, SceneParts, SceneResources};
 use worldrunner_world_simulation::graphics::MaterialId;
 use worldrunner_world_simulation::ui::{
@@ -188,6 +188,7 @@ fn material_draw(material: Option<UiMaterial>, color: [f32; 4], sorting_order: i
         sorting_layer: 0,
         sorting_order,
         hierarchy_order: 0,
+        pop_of: None,
         clip_rect: [0, 0, 10, 10],
     }
 }
@@ -456,7 +457,7 @@ fn queued_capture_keeps_old_picture_and_shared_scene_uses_one_spare() {
     let (mut old, pending) = fixture.prepare(&fixture.renderer(&scene));
     assert!(matches!(
         fixture.install(&mut scene, &payload(&b)),
-        Err(DynamicError::StreamImagesBusy)
+        Err(DynamicError::Submission(SubmitError::Busy(_)))
     ));
     pending.submit().unwrap().index().unwrap();
     fixture.install(&mut scene, &payload(&b)).unwrap();

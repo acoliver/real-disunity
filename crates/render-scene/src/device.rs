@@ -1,4 +1,5 @@
 //! Explicit GPU acquisition with caller-selected feature requirements.
+
 use wgpu::{Adapter, Device, Features, Instance, PowerPreference, RequestAdapterOptions};
 
 use thiserror::Error;
@@ -7,6 +8,21 @@ mod adapter;
 pub use adapter::{AdapterClass, AdapterIdentity};
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
+
+/// Assumed device-local memory for adapters whose usable size is unknown.
+const ASSUMED_DEVICE_LOCAL_BYTES: u64 = 8 << 30;
+
+/// Sets the census device-local size from the selected adapter or the documented unknown-size assumption.
+pub(crate) fn configure_memory_census(
+    identity: &AdapterIdentity,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+) {
+    census.set_device_local(
+        identity
+            .gpu_usable_memory()
+            .unwrap_or(ASSUMED_DEVICE_LOCAL_BYTES),
+    );
+}
 
 /// The scene device request against an adapter offering `available` limits: the one place that
 /// says what every scene device (production and test) asks for.
@@ -170,11 +186,10 @@ impl GpuContext {
         let submission =
             worldrunner_render_gpu::submission::SubmissionAuthority::new(queue.clone());
         submission.set_indirect_draw_support(negotiated.downlevel_flags, device.features());
-        // Scene uploads are admitted against the memory the adapter can draw from, where the
-        // platform publishes it.
-        if let Some(bytes) = AdapterIdentity::from(adapter.get_info()).gpu_usable_memory() {
-            submission.census().set_device_local(bytes);
-        }
+        configure_memory_census(
+            &AdapterIdentity::from(adapter.get_info()),
+            submission.census(),
+        );
         let report_loss = submission.device_loss_reporter();
         device.set_device_lost_callback(move |reason, message| {
             report_loss(format!("{reason:?}: {message}"));

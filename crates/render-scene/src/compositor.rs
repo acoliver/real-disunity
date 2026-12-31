@@ -114,21 +114,32 @@ pub use game::GameBuffer;
 pub use game::GameBufferDeclaration;
 pub use game::GameBufferUsage;
 pub use game::GameBuild;
+pub use game::GameChunkDraws;
 pub use game::GameComputeSpec;
 pub use game::GameDraw;
 pub use game::GameDrawGeometry;
 pub use game::GameFeatureFactory;
+pub use game::GameFramePlan;
 pub use game::GameLevel;
+pub use game::GamePassSource;
 pub use game::GamePassSpec;
 pub use game::GamePasses;
+pub use game::GamePlanView;
+pub use game::GamePlannedPass;
 pub use game::GameReadback;
 pub use game::GameResourceError;
 pub use game::GameResources;
+pub use game::GameReturns;
 pub use game::GameSampler;
+pub use game::GameScene;
+pub use game::GameSceneInstance;
+pub use game::GameSubmission;
+pub use game::GameSubmissionKind;
 pub use game::GameTargets;
 pub use game::GameTexture;
 pub use game::GameTextureDeclaration;
 pub use game::GameTextureLevel;
+pub use game::GameTextureRegion;
 pub use game::GameWindowDeclaration;
 pub use game::GameWindowRead;
 pub use game::GameWindowReadback;
@@ -151,6 +162,7 @@ pub use game::PageWrite;
 pub use game::PassTarget;
 pub use game::PostWaterDepth;
 pub use game::ReadyDraw;
+pub use game::RecordedPass;
 pub use game::RouteHandle;
 pub use game::SampledMatch;
 pub use game::SceneMeshSlot;
@@ -166,6 +178,7 @@ pub use game::TargetExtent;
 pub use game::TargetLifetime;
 pub use game::TerrainMaterialArrayError;
 pub use game::TerrainMaterialChannel;
+pub use game::VertexGeometry;
 pub use game::VertexInputDeclaration;
 pub use game::WINDOW_FORMATS;
 pub use game::WindowReadbackError;
@@ -202,6 +215,7 @@ use worldrunner_render_post::Resources;
 
 /// What a constructor decides for a renderer; [`FrameRenderer::assemble`] fills in the rest.
 struct Assembly {
+    census: worldrunner_render_gpu::census::MemoryCensus,
     contour_format: wgpu::TextureFormatFeatures,
     output_format: wgpu::TextureFormat,
     config: FrameConfig,
@@ -311,6 +325,7 @@ impl FrameRenderer {
         Self::assemble(
             device,
             Assembly {
+                census: worldrunner_render_gpu::census::MemoryCensus::new(),
                 contour_format: crate::contours::FORMAT
                     .guaranteed_format_features(device.features()),
                 output_format: crate::offscreen::OffscreenTarget::COLOR_FORMAT,
@@ -369,6 +384,7 @@ impl FrameRenderer {
             temporal: std::sync::Arc::default(),
             chain: PostChain::new(
                 device,
+                &parts.census,
                 parts.config,
                 Resources::default(),
                 parts.factory,

@@ -313,7 +313,7 @@ pub(super) fn attachments_pass(
         id,
         colors,
         depth,
-        uses,
+        uses: uses.into(),
         bindings: Vec::new(),
     })
 }
@@ -364,7 +364,7 @@ pub(super) fn clear_step(
     )?;
     Ok(Some(Step::Camera {
         id: pass.id,
-        pass,
+        pass: Box::new(pass),
         draws: 0..0,
     }))
 }
@@ -556,7 +556,7 @@ pub(super) fn list_step(
     )?;
     Ok(Step::Camera {
         id: pass.id,
-        pass,
+        pass: Box::new(pass),
         draws,
     })
 }

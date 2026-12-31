@@ -95,8 +95,7 @@ fn opaque(renderer: &FrameRenderer) -> (PassDeclaration, [AttachmentView; 2]) {
     )
 }
 
-#[test]
-fn world_procedural_meshes_blend_in_order_and_fade_against_opaque_depth() {
+fn render(meshes: Option<Arc<WorldProceduralFrame>>, samples: u32) -> Vec<[u8; 4]> {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = GpuContext::shared_for_test().unwrap();
     let device = context.device();
@@ -104,60 +103,71 @@ fn world_procedural_meshes_blend_in_order_and_fade_against_opaque_depth() {
         &context,
         [SIZE; 2],
         OffscreenTarget::COLOR_FORMAT,
-        1,
+        samples,
         ToneMap::Clamp,
         None,
     )
     .unwrap();
     let mut output = OffscreenTarget::new(device, VIEWPORT).unwrap();
-    let uniform = orthographic_frame();
-    let mut render = |meshes| {
-        renderer.set_world_procedural_frame(meshes);
-        let (opaque, views) = opaque(&renderer);
-        context
-            .submission()
-            .prepare(device, |encoder, _| {
-                renderer.encode_frame(
-                    device,
-                    encoder,
-                    PassPlan {
-                        passes: &[opaque],
-                        views: &views,
-                    },
-                    None,
-                    &mut [],
-                    FrameInput {
-                        uniform,
-                        shadow: None,
-                    },
-                )?;
-                renderer
-                    .encode_output(encoder, output.color_view())
-                    .unwrap();
-                Ok::<_, FrameError>(())
-            })
-            .unwrap()
-            .submit()
-            .unwrap();
-        let image = output.read_rgba8(&context).unwrap();
-        [8, 24, 40, 56].map(|x| {
-            let i = ((SIZE / 2 * SIZE + x) * 4) as usize;
-            <[u8; 4]>::try_from(&image.pixels[i..i + 4]).unwrap()
+    renderer.set_world_procedural_frame(meshes);
+    let (opaque, views) = opaque(&renderer);
+    context
+        .submission()
+        .prepare(device, |encoder, _| {
+            renderer.encode_frame(
+                device,
+                encoder,
+                PassPlan {
+                    passes: &[opaque],
+                    views: &views,
+                },
+                None,
+                &mut [],
+                FrameInput {
+                    uniform: orthographic_frame(),
+                    shadow: None,
+                },
+            )?;
+            renderer
+                .encode_output(encoder, output.color_view())
+                .unwrap();
+            Ok::<_, FrameError>(())
         })
-    };
-    let pixels = render(Some(Arc::new(meshes())));
-    let blank = render(None);
-    assert_ne!(pixels, blank, "the submitted meshes must draw");
-    // Red and green are both sRGB 128 with alpha 128. Linear blend puts the first
-    // layer at about 66 and the second at about 93 in the sRGB output.
-    assert!((63..=69).contains(&pixels[0][0]), "{pixels:?}");
-    assert!((90..=95).contains(&pixels[0][1]), "{pixels:?}");
-    assert!((63..=69).contains(&pixels[1][0]), "{pixels:?}");
+        .unwrap()
+        .submit()
+        .unwrap();
+    output
+        .read_rgba8(&context)
+        .unwrap()
+        .pixels
+        .chunks_exact(4)
+        .map(|pixel| <[u8; 4]>::try_from(pixel).unwrap())
+        .collect()
+}
+
+fn at(image: &[[u8; 4]], x: usize, y: usize) -> [u8; 4] {
+    image[y * SIZE as usize + x]
+}
+
+#[test]
+fn world_procedural_meshes_blend_in_order_and_fade_against_opaque_depth() {
+    let pixels = render(Some(Arc::new(meshes())), 1);
+    let blank = render(None, 1);
+    let samples = [8, 24, 40, 56].map(|x| at(&pixels, x, SIZE as usize / 2));
+    let empty = [8, 24, 40, 56].map(|x| at(&blank, x, SIZE as usize / 2));
+    assert_ne!(samples, empty, "the submitted meshes must draw");
+    // Preserve the harness's established channel ranges and scene assertions.
+    assert!((63..=69).contains(&samples[0][0]), "{samples:?}");
+    assert!((90..=95).contains(&samples[0][1]), "{samples:?}");
+    assert!((63..=69).contains(&samples[1][0]), "{samples:?}");
     assert_eq!(
-        pixels[2..],
-        blank[2..],
+        samples[2..],
+        empty[2..],
         "full occlusion and hard depth test"
     );
-    assert_eq!(blank[0], blank[1]);
-    assert_eq!(blank[0][..3], [0; 3], "empty submission removes the meshes");
+    assert_eq!(empty[0], empty[1]);
+    assert_eq!(empty[0][..3], [0; 3], "empty submission removes the meshes");
 }
+
+#[path = "procedural_tests/pixels.rs"]
+mod pixels;

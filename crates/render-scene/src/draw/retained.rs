@@ -126,7 +126,7 @@ impl SceneGpu {
             pages.write().frame_slot = slot;
         }
         self.frame_buffer = buffer.clone();
-        self.frame_group = group.clone();
+        self.frame_group = group.group.clone();
     }
 
     fn validate_relief_placement(&self, object: SceneObject) -> Result<(), InstanceError> {
@@ -150,8 +150,8 @@ impl SceneGpu {
         let Some(programs) = &self.declared_programs else {
             return Ok(());
         };
-        for (&format, program) in programs.iter() {
-            if matches!(program.streams, crate::object::InstanceStreams::Records(_))
+        for (&(format, _choice), program) in programs.iter() {
+            if program.streams.groups_only()
                 && self.meshes.get(mesh).is_some_and(|mesh| {
                     mesh.lods
                         .iter()
@@ -372,7 +372,8 @@ impl SceneGpu {
         self.record_light_upload(slot);
         self.local_lights
             .stage(context, slot, self.decals.light_buffer());
-        self.objects.stage_group_records(context);
+        self.objects
+            .stage_declared_inputs(context, self.has_frame_source());
         context.upload_buffer(&self.frame_buffer, 0, &frame.to_bytes());
         context.upload_buffer(
             self.decals.previous_buffer(),

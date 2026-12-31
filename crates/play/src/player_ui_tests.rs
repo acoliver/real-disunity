@@ -1,5 +1,7 @@
 use super::*;
-use crate::player_ui::{PlayerUi, Screen};
+use crate::driver::FIRST_COVERAGE_TEXTURE;
+use crate::player_ui::{PlayerUi, Screen, graphic_textures};
+use crate::retained_driver::ui_tests::{booted_fixture_host, fixture_turn};
 use std::sync::Arc;
 use worldrunner_render_plan::{SceneTexture, TexelFormat, TextureColorSpace};
 use worldrunner_scene_viewer::RetainedUpdate;
@@ -39,6 +41,7 @@ fn fixture() -> (UiPresentation, SpriteTextures) {
             sorting_layer: 0,
             sorting_order: 0,
             hierarchy_order: 1,
+            pop_of: None,
             clip_rect: [0, 0, 8, 8],
         }],
         ..Default::default()
@@ -185,6 +188,65 @@ fn conversion_failure_removes_the_image_and_later_storage_restores_it() {
     assert!(!player.failures.contains_key(&id));
     assert!(changes(&mut ui, &plan, 64, &textures, &player));
     assert!(!changes(&mut ui, &plan, 64, &textures, &player));
+}
+
+#[test]
+fn a_hidden_ui_default_stencil_mask_names_a_material_beside_an_ordinary_graphic() {
+    let _turn = fixture_turn();
+    let mut host = booted_fixture_host();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    host.run_slice(&root.join("csharp/PortableFixture/ui-hidden-mask.fixture"))
+        .unwrap();
+    host.export_presentation(square().size, FIRST_COVERAGE_TEXTURE)
+        .unwrap();
+    let mut plan = host.ui_presentation().unwrap();
+    assert_eq!(
+        plan.draws.len(),
+        2,
+        "the renderer submits the ordinary graphic and the mask"
+    );
+    assert!(
+        plan.draws[0].material.is_none(),
+        "the ordinary graphic is drawn natively"
+    );
+    assert!(
+        plan.draws[1].material.is_some(),
+        "the mask names its material"
+    );
+    let ordinary = plan.draws[0].texture.unwrap();
+    let Some(UiTexture::Image(hidden)) = plan.draws[1].texture else {
+        panic!("the mask samples an image");
+    };
+
+    let mut textures = SpriteTextures::default();
+    let mut player = PlayerTextures::default();
+    player
+        .refresh(&host, graphic_textures(&plan), &mut textures)
+        .unwrap();
+    assert!(
+        textures.textures.contains_key(&hidden),
+        "the mask keeps its image's real identity"
+    );
+    let mut ui = PlayerUi::default();
+    ui.prepare(&mut plan, square(), &textures, &player, |_| {})
+        .unwrap();
+    let update = ui
+        .update(plan, square(), &textures, &player, |_| {})
+        .unwrap();
+    let Some(RetainedUpdate::Ui(overlay)) = update else {
+        panic!("the first update sends an overlay");
+    };
+    assert_eq!(
+        overlay.quad_count(),
+        2,
+        "the ordinary quad and the mask's run, which holds no colour"
+    );
+    let sampled: Vec<_> = overlay.textures_for_test().map(|(key, _)| key).collect();
+    assert_eq!(
+        sampled,
+        [ordinary],
+        "only the ordinary graphic is sampled natively"
+    );
 }
 
 #[test]

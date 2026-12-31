@@ -37,8 +37,13 @@ impl Streaming {
     ) -> Result<(), ViewerError> {
         let (front, candidate, scene) = front_replacement(host)?;
         validate_scene_device(context, scene, candidate.frame.shadows)?;
-        let policy = replacement_policy(&candidate.frame, candidate.capture_pool, &candidate.game);
-        let route = self.replacement_route(context, front.generation, &candidate.game)?;
+        let policy = replacement_policy(
+            &candidate.frame,
+            (presentation.cap_bytes, candidate.capture_pool),
+            &candidate.game,
+        );
+        let (route, scene_instance) =
+            self.replacement_route(context, front.generation, &candidate.game)?;
         let look = (candidate.frame.frame_profile, &policy, route.as_ref());
         let plan = replacement_plan(context, presentation, host, look, scene, viewport)?;
         let beside = replacement_beside(&plan.settings, route.as_ref(), &context.device().limits());
@@ -62,9 +67,12 @@ impl Streaming {
             context,
             plan,
             SceneFrameConfiguration {
-                budget: policy.budget.allocation_policy(),
+                budget: worldrunner_render_gpu::configuration::AllocationBudgetPolicy::Fixed(
+                    crate::presentation::cap_budget(presentation.cap_bytes),
+                ),
                 environment: bindings,
                 route,
+                scene: scene_instance,
             },
         )?;
         let Some(pending) = self.preparing.take() else {
@@ -93,15 +101,26 @@ impl Streaming {
         context: &GpuContext,
         front: u64,
         game: &crate::GameRendering,
-    ) -> Result<Option<RouteHandle>, ViewerError> {
-        if let Some((generation, _, route)) = &self.replacement_registration
-            && super::registration_matches(*generation, Some(front))
+    ) -> Result<
+        (
+            Option<RouteHandle>,
+            Option<worldrunner_render_scene::compositor::GameSceneInstance>,
+        ),
+        ViewerError,
+    > {
+        if let Some(registration) = &self.replacement_registration
+            && super::registration_matches(registration.generation, Some(front))
         {
-            return Ok(route.clone());
+            return Ok((registration.route.clone(), registration.scene.clone()));
         }
-        let (declared, route) = environment::Declared::register(context, game)?;
-        self.replacement_registration = Some((front, declared, route.clone()));
-        Ok(route)
+        let registered = environment::Declared::register(context, game)?;
+        self.replacement_registration = Some(super::ReplacementRegistration {
+            generation: front,
+            declared: registered.declared,
+            route: registered.route.clone(),
+            scene: registered.scene.clone(),
+        });
+        Ok((registered.route, registered.scene))
     }
 }
 
@@ -145,12 +164,12 @@ fn replacement_handles(
 
 fn replacement_policy(
     frame: &crate::FrameSettings,
-    capture_pool: u64,
+    (presentation_cap_bytes, capture_pool): (Option<u64>, u64),
     game: &crate::GameRendering,
 ) -> PresentationPolicy {
     PresentationPolicy {
         receiver_gradients: receiver_reservation(frame.shadows),
-        budget: frame.presentation_budget,
+        presentation_cap_bytes,
         capture_pool: CapturePoolPolicy::Fixed(capture_pool),
         recipes: true,
         game: game.clone(),
@@ -232,8 +251,11 @@ fn replacement_beside(
     route: Option<&RouteHandle>,
     limits: &wgpu::Limits,
 ) -> u64 {
-    match settings.allocations_with_route(route) {
-        Ok(allocations) => allocations.validate(limits).unwrap_or(u64::MAX),
+    match settings.new_scene_allocations_with_route(route) {
+        Ok(allocations) => allocations
+            .validate(limits)
+            .and_then(|_| allocations.gpu_bytes(limits))
+            .unwrap_or(u64::MAX),
         Err(_) => u64::MAX,
     }
 }

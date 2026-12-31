@@ -175,9 +175,10 @@ pub enum OffscreenWork {
     /// mesh's coordinates to the world) and the material's pass, into the bound targets with the
     /// current view and projection. `submesh` picks one sub-mesh; a `pass` of -1 draws every
     /// pass. The world keeps no mesh contents (the host reads them by identity), so it checks
-    /// that the identity is nonzero and leaves an identity nothing stored to the host. `block` is
-    /// the draw's own property block, read between its per-draw values and the material, as a
-    /// renderer's block is; the world checks that the render textures it names are alive.
+    /// that the identity is nonzero and leaves the identity for the host to read. If a script
+    /// changes a stored mesh after this record, the world redirects this draw to the old contents.
+    /// `block` is the draw's own property block, read between its per-draw values and the material,
+    /// as a renderer's block is; the world checks that the render textures it names are alive.
     /// `instances` is how many instances the draw makes (1 for a plain draw). Zero is a draw of
     /// nothing that keeps its place among the records, as a procedural draw of a zero count does.
     DrawMesh {
@@ -362,6 +363,7 @@ impl World {
         self.graphics.direct_writes.clear();
         self.graphics.offscreen.extend(ordered);
         self.note_material_draw(&mut work);
+        self.note_mesh_draw(&mut work);
         self.graphics.offscreen.push(work);
         Ok(())
     }
@@ -381,6 +383,8 @@ impl World {
     /// the draws before the edit name a copy of the state they saw instead, under an id of
     /// generation 0 that no material of the world has. The map holds those copies, each under the
     /// id the records use; it is empty for a frame whose draws saw one state of each material.
+    /// Mesh draws are redirected to a reserved identity on the first mesh edit after a draw. The
+    /// host keeps that mesh version until the snapshot's work has finished reading it.
     ///
     /// The third value is the global state the records replay from: the state as it was before
     /// the first change since the previous take, or `None` when nothing changed and the world's
@@ -402,6 +406,7 @@ impl World {
             work.extend(self.ordered_global_records());
         }
         self.graphics.direct_writes.clear();
+        self.graphics.mesh_versions.clear();
         self.graphics.handles.clear();
         self.graphics.lists.clear();
         self.graphics.retired_textures.clear();

@@ -19,6 +19,7 @@ mod prefix_participant_tests;
 mod prepare;
 mod prepared;
 mod registered;
+mod retained_copy;
 pub use compute::ComputeDeclaration;
 pub(crate) use compute::ComputeStaging;
 pub use compute::StorageWrite;
@@ -87,6 +88,7 @@ impl GamePlace {
     const fn forward_position(self) -> (u8, u32) {
         match self {
             Self::AfterDepthPrepass => (1, 1),
+            Self::AfterDeferredGbuffer => (1, 3),
             Self::BeforeOpaque => (8, 0),
             Self::AfterOpaque => (10, 0),
             Self::AfterOpaqueSnapshots => (12, 1),

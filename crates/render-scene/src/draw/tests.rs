@@ -676,11 +676,13 @@ fn draw_resident(
     let color_view = color.create_view(&TextureViewDescriptor::default());
     let depth = depth_texture(
         device,
+        context.submission().census(),
         Viewport {
             width: TARGET,
             height: TARGET,
         },
-    );
+    )
+    .unwrap();
     let depth_view = depth.create_view(&TextureViewDescriptor::default());
     assert_eq!(depth.format(), DEPTH_FORMAT);
 

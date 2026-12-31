@@ -50,7 +50,7 @@ impl ComponentStore {
 
     pub(crate) fn insert(&mut self, id: Identity, value: ComponentSnapshot) {
         #[cfg(feature = "ui")]
-        if let Some(material) = world_material(&value.desc) {
+        for material in world_materials(&value.desc).into_iter().flatten() {
             self.bind_renderer(material, value.handle, value.object);
         }
         track(&mut self.cameras, id, false, is_camera(&value.desc));
@@ -112,14 +112,20 @@ impl ComponentStore {
         #[cfg(feature = "ui")]
         {
             let (handle, owner) = (slot.handle, slot.object);
-            let (before, after) = (world_material(&previous), world_material(&slot.desc));
-            if before != after {
-                if let Some(material) = before {
-                    self.unbind_renderer(material, handle);
-                }
-                if let Some(material) = after {
-                    self.bind_renderer(material, handle, owner);
-                }
+            let (before, after) = (world_materials(&previous), world_materials(&slot.desc));
+            for material in before
+                .into_iter()
+                .flatten()
+                .filter(|m| !after.contains(&Some(*m)))
+            {
+                self.unbind_renderer(material, handle);
+            }
+            for material in after
+                .into_iter()
+                .flatten()
+                .filter(|m| !before.contains(&Some(*m)))
+            {
+                self.bind_renderer(material, handle, owner);
             }
         }
         Some(previous)
@@ -147,10 +153,19 @@ impl ComponentStore {
 
     #[cfg(feature = "ui")]
     fn unbind_stored_renderer(&mut self, id: Identity) {
-        if let Some(component) = self.arena.get(id)
-            && let Some(material) = world_material(&component.desc)
-        {
-            self.unbind_renderer(material, component.handle);
+        let Some((handle, materials)) = self.arena.get(id).map(|component| {
+            (
+                component.handle,
+                world_materials(&component.desc)
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>(),
+            )
+        }) else {
+            return;
+        };
+        for material in materials {
+            self.unbind_renderer(material, handle);
         }
     }
 
@@ -194,12 +209,17 @@ impl ComponentStore {
     }
 }
 
+/// The world materials a component holds: main slot 0 and pop slot 0, each once when both
+/// hold the same material.
 #[cfg(feature = "ui")]
-fn world_material(desc: &ComponentDesc) -> Option<MaterialId> {
-    match desc {
-        ComponentDesc::CanvasRenderer(renderer) => renderer.world_material,
-        _ => None,
-    }
+fn world_materials(desc: &ComponentDesc) -> [Option<MaterialId>; 2] {
+    let ComponentDesc::CanvasRenderer(renderer) = desc else {
+        return [None, None];
+    };
+    let pop = (renderer.pop_world_material != renderer.world_material)
+        .then_some(renderer.pop_world_material)
+        .flatten();
+    [renderer.world_material, pop]
 }
 
 fn is_camera(desc: &ComponentDesc) -> bool {

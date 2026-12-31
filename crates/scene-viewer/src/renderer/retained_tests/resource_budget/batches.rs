@@ -1,5 +1,8 @@
 //! The presentation budget admits a batch of replacements as a whole.
+use super::cap_reservations_alpha::{capped, large_textures};
+use super::replacement_tests::{append_two_squares, next_handles};
 use super::*;
+use crate::retained::resource_edits::tests::{mesh, texture};
 use worldrunner_render_plan::SceneReplacements;
 
 const MIB: u64 = 1024 * 1024;
@@ -48,7 +51,7 @@ fn a_batch_releases_every_reservation_it_replaces_on_retire() {
 fn a_batch_that_does_not_fit_as_a_whole_changes_nothing() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let furnished = || {
-        let mut fixture = Budgeted::new(13 * MIB);
+        let mut fixture = capped(13 * MIB);
         fixture.apply(large_textures(1, 2)).unwrap();
         fixture.retire();
         fixture
@@ -59,6 +62,13 @@ fn a_batch_that_does_not_fit_as_a_whole_changes_nothing() {
 
     let mut fixture = furnished();
     let (reserved, resident) = (fixture.reserved(), fixture.resident());
+    let (texture_bytes, mesh_bytes) = {
+        let statistics = fixture.resident.scene_mut().statistics();
+        (
+            statistics.textures.resident_bytes,
+            statistics.mesh_buffers.resident_bytes,
+        )
+    };
     let error = fixture.apply(large_replacements(&[1, 2])).unwrap_err();
     assert!(
         matches!(
@@ -67,8 +77,29 @@ fn a_batch_that_does_not_fit_as_a_whole_changes_nothing() {
                 worldrunner_render_gpu::configuration::ConfigurationError::Budget { .. }
             )
         ),
-        "{error}"
+        "the combined replacement is refused by the presentation budget: {error}"
     );
-    assert_eq!(fixture.reserved(), reserved);
-    assert_eq!(fixture.resident(), resident);
+    assert_eq!(
+        fixture.reserved(),
+        reserved,
+        "refusal releases every new reservation"
+    );
+    assert_eq!(
+        fixture.resident(),
+        resident,
+        "refusal preserves total resident storage"
+    );
+    let statistics = fixture.resident.scene_mut().statistics();
+    assert_eq!(
+        statistics.textures.resident_bytes, texture_bytes,
+        "refusal preserves textures"
+    );
+    assert_eq!(
+        statistics.mesh_buffers.resident_bytes, mesh_bytes,
+        "refusal preserves meshes"
+    );
+    assert!(
+        fixture.host.preparations_for_test()[0].edit.is_some(),
+        "the refused batch stays queued"
+    );
 }

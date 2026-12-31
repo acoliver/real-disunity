@@ -299,3 +299,31 @@ fn concrete_suspended_admission_uses_configured_extent_until_resize_resumes() {
     );
     assert_eq!(host.request_capture_recipe(0, srgb_recipe(100_000)), Ok(1));
 }
+
+#[test]
+fn supplier_reserves_bounded_hdr_and_native_display_on_a_wide_surface() {
+    let display_bytes = 5120 * 80 * 12;
+    let hdr_bytes = 4096 * 64 * 40;
+    let mut options = crate::tests::options();
+    options.size = [2560, 40];
+    options.window_size_unit = crate::WindowSizeUnit::Logical;
+    options.capture_pool = crate::CapturePoolPolicy::Fixed(display_bytes + hdr_bytes);
+    let mut host =
+        RetainedHost::with_initial_content(options, |_| Ok(synthetic_content())).unwrap();
+    let hdr = crate::RetainedCaptureRecipe::new(
+        1,
+        1,
+        crate::CaptureJitter::None,
+        false,
+        vec![crate::CaptureOutput::LinearHdr],
+        hdr_bytes,
+    )
+    .unwrap();
+    assert_eq!(host.request_capture_recipe(0, hdr), Ok(0));
+    resolve_startup(&mut host, [5120, 80]).unwrap();
+    assert_eq!(host.size(), [5120, 80]);
+    assert_eq!(
+        host.request_capture_recipe(0, srgb_recipe(display_bytes)),
+        Ok(1)
+    );
+}

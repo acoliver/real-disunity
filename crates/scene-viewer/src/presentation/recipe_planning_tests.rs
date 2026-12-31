@@ -650,3 +650,57 @@ fn accumulated_mixed_resolution_recipe_keeps_full_extent_storage_charges() {
     check_mixed_budget(2, ACCUMULATED_BYTES - 1, ACCUMULATED_BYTES);
     check_mixed_budget(2, ACCUMULATED_BYTES, ACCUMULATED_BYTES);
 }
+
+fn check_wide_surface(temporal_samples: u32, required: u64) {
+    let surface = [5120, 80];
+    let mut options = mixed_resolution_options();
+    options.capture_pool = crate::CapturePoolPolicy::Fixed(required);
+    let mut host = crate::RetainedHost::new(crate::tests::scene(false), options.clone()).unwrap();
+    let _ = host.input(crate::RetainedInput::Resized(surface));
+    let recipe = |limit| {
+        RetainedCaptureRecipe::new(
+            1,
+            temporal_samples,
+            CaptureJitter::None,
+            false,
+            vec![CaptureOutput::Srgb8, CaptureOutput::LinearHdr],
+            limit,
+        )
+        .unwrap()
+    };
+    let exact = recipe(required);
+    crate::plan_presentation(
+        surface,
+        &options,
+        host.scene().effects(),
+        &wgpu::Limits::default(),
+        wgpu::Features::empty(),
+        crate::PresentationPlanning {
+            capture: PresentationCapture::Recipe(&exact),
+            retained_effect_history: false,
+        },
+    )
+    .unwrap();
+    let limit = required - 1;
+    let short = host.request_capture_recipe(0, recipe(limit));
+    let fit = host.request_capture_recipe(0, exact);
+    assert_eq!(
+        (short, fit),
+        (
+            Err(crate::CaptureRequestError::RecipeBudget { required, limit }),
+            Ok(0)
+        )
+    );
+    assert_eq!(host.size(), surface);
+}
+
+#[test]
+fn wide_surface_bounds_the_scene_before_applying_render_scale() {
+    // The ordinary 4096 x 64 raster is halved by EASU. The display stays native.
+    check_wide_surface(1, 5120 * 80 * 12 + 2048 * 32 * 40);
+}
+
+#[test]
+fn wide_surface_accumulation_keeps_the_full_recipe_raster() {
+    check_wide_surface(2, 5120 * 80 * (12 + 40 + 2 * 48 + 4));
+}

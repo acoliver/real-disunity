@@ -124,7 +124,7 @@ fn ssr_blend_caller_alpha_keeps_main_final_depth_and_late_resolve() {
                 passes: &passes,
                 views: &views,
             },
-            offscreen.as_ref(),
+            offscreen.as_deref(),
             &mut features,
             FrameInput {
                 uniform,

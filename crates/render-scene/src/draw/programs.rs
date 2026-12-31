@@ -1,5 +1,6 @@
 //! Player program draws admitted for the next frame.
 
+use std::sync::Arc;
 use worldrunner_render_program::offscreen::AdmittedOffscreen;
 use worldrunner_render_program::runtime::AdmittedPrograms;
 
@@ -12,7 +13,7 @@ mod test_hooks;
 #[derive(Debug, Default)]
 pub(crate) struct PlayerWork {
     pub(crate) programs: Option<AdmittedPrograms>,
-    pub(crate) offscreen: Option<AdmittedOffscreen>,
+    pub(crate) offscreen: Option<Arc<AdmittedOffscreen>>,
 }
 
 impl SceneGpu {
@@ -50,12 +51,12 @@ impl SceneGpu {
     /// ([`crate::compositor::FrameEncoding::encode_shadowed`]) encode them. A later call replaces
     /// operations that no frame
     /// took.
-    pub fn offer_program_entries(&mut self, offscreen: AdmittedOffscreen) {
-        self.player.offscreen = Some(offscreen);
+    pub fn offer_program_entries(&mut self, offscreen: impl Into<Arc<AdmittedOffscreen>>) {
+        self.player.offscreen = Some(offscreen.into());
     }
 
     /// The admitted offscreen operations no frame has taken yet.
-    pub(crate) fn take_offscreen(&mut self) -> Option<AdmittedOffscreen> {
+    pub(crate) fn take_offscreen(&mut self) -> Option<Arc<AdmittedOffscreen>> {
         self.player.offscreen.take()
     }
 }

@@ -24,7 +24,7 @@ pub(crate) fn authored_entries<'a>(
 /// operations, each present only when the player admitted any.
 pub(super) struct PlayerWork {
     pub(super) programs: Option<AdmittedPrograms>,
-    pub(super) offscreen: Option<AdmittedOffscreen>,
+    pub(super) offscreen: Option<Arc<AdmittedOffscreen>>,
 }
 
 /// Takes the offscreen operations admitted to `gpu`, for a path that draws no player programs of
@@ -37,7 +37,7 @@ pub(super) struct PlayerWork {
 pub(crate) fn take_offscreen(
     gpu: &mut SceneGpu,
     encoder: &wgpu::CommandEncoder,
-) -> Result<Option<AdmittedOffscreen>, FrameError> {
+) -> Result<Option<Arc<AdmittedOffscreen>>, FrameError> {
     let offscreen = gpu.take_offscreen();
     if let Some(offscreen) = &offscreen {
         retain(offscreen, encoder)?;

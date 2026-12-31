@@ -292,7 +292,7 @@ fn validate_effects(
 ///     device,
 ///     encoder,
 ///     PassPlan { passes: &passes, views: &views },
-///     offscreen.as_ref(),
+///     offscreen.as_deref(),
 ///     &mut [
 ///         BorrowedFeature { declaration, prepared: &mut stock },
 ///         BorrowedFeature { declaration: caller_declaration, prepared: &mut caller },
@@ -306,7 +306,7 @@ pub struct StockSceneFeature<'a> {
     declaration: FeatureDeclaration,
     passes: Vec<PassDeclaration>,
     views: Vec<AttachmentView>,
-    offscreen: Option<worldrunner_render_program::offscreen::AdmittedOffscreen>,
+    offscreen: Option<std::sync::Arc<worldrunner_render_program::offscreen::AdmittedOffscreen>>,
 }
 impl StockSceneFeature<'_> {
     /// The passes the stock scene draws in, with the formats of its attachments.
@@ -333,7 +333,7 @@ impl StockSceneFeature<'_> {
     #[must_use]
     pub fn take_offscreen_operations(
         &mut self,
-    ) -> Option<worldrunner_render_program::offscreen::AdmittedOffscreen> {
+    ) -> Option<std::sync::Arc<worldrunner_render_program::offscreen::AdmittedOffscreen>> {
         self.offscreen.take()
     }
 
@@ -380,7 +380,7 @@ struct SceneDraw<'a, 'b> {
     screen: Option<crate::scene_metadata::Geometry>,
     velocity: Option<AttachmentView>,
     programs: Option<worldrunner_render_program::runtime::AdmittedPrograms>,
-    offscreen: Option<worldrunner_render_program::offscreen::AdmittedOffscreen>,
+    offscreen: Option<std::sync::Arc<worldrunner_render_program::offscreen::AdmittedOffscreen>>,
     depth_mode: crate::renderer::depth::DepthMode,
     lighting_inputs: crate::draw::deferred::lighting_inputs::LightingInputs,
 }

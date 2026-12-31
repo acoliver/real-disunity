@@ -248,7 +248,7 @@ impl FrameEncoding<'_> {
                     passes: &passes,
                     views: &views,
                 },
-                program: offscreen.as_ref(),
+                program: offscreen.as_deref(),
                 features: &mut [BorrowedFeature {
                     declaration,
                     prepared: &mut stock,

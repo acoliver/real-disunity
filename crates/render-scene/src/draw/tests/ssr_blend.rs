@@ -454,7 +454,7 @@ pub(in crate::draw::tests) fn encode_auxiliary_frame(
             passes: &passes,
             views: &views,
         },
-        offscreen.as_ref(),
+        offscreen.as_deref(),
         &mut [
             BorrowedFeature {
                 declaration: stock_declaration,

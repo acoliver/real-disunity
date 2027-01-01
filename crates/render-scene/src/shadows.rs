@@ -251,6 +251,11 @@ pub struct ShadowedScene {
 }
 
 impl ShadowedScene {
+    /// Describes object draws from each cascade's last recorded shadow pass.
+    pub fn shadow_caster_report(&self) -> crate::draw::ShadowCasterReport {
+        self.gpu.shadow_caster_report(&self.object_caster)
+    }
+
     /// Select a live admission's slot; reuse only after that submission completes.
     pub fn select_frame_slot(&mut self, slot: usize) {
         self.frame_slot = slot;

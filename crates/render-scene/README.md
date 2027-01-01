@@ -1,5 +1,11 @@
 # Pathless scene renderer
 
+`ShadowedScene::shadow_caster_report` reports each cascade's last recorded object draws, grouped
+by mesh, LOD and depth-only, fragment or game-program stage. It counts calls, submitted instances
+before GPU culling, and indexed triangles without GPU readback or per-frame reporting work. Rows
+exclude terrain, so terrain draws account for the difference from the cascade draw statistics.
+Cached cascades retain the report from their last recorded draw.
+
 The renderer consumes `RenderScene` and explicit view/device settings. It uploads
 owned meshes and textures, retains material pipeline batches, renders optional
 terrain and directional shadows, and supports tightly packed RGBA offscreen

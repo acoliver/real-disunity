@@ -119,6 +119,21 @@ fn ui_records(world: u64, width: u32, profiled: bool) -> BTreeMap<String, u128> 
         .collect()
 }
 
+fn assert_recorded(records: &BTreeMap<String, u128>, stages: &[&str]) {
+    for stage in stages {
+        assert!(
+            records[&format!("screen_ui_{stage}")] > 0,
+            "{stage}: {records:?}"
+        );
+    }
+}
+
+fn assert_zero(records: &BTreeMap<String, u128>, stages: &[&str]) {
+    for stage in stages {
+        assert_eq!(records[&format!("screen_ui_{stage}")], 0, "{stage}");
+    }
+}
+
 #[test]
 fn a_profiled_screen_refresh_splits_the_ui_time_and_counts_its_work() {
     let world = prepared_canvas_world();
@@ -156,19 +171,23 @@ fn a_profiled_screen_refresh_splits_the_ui_time_and_counts_its_work() {
         ]
     );
     assert_eq!(resized["screen_ui_whole_refreshes"], 1);
-    assert_eq!(resized["screen_ui_leaf_patches"], 0);
     assert_eq!(resized["screen_ui_cause_frame_inputs"], 1);
-    assert!(resized["screen_ui_layout"] > 0);
-    assert!(resized["screen_ui_layout_inputs"] > 0);
-    assert!(resized["screen_ui_layout_resolve"] > 0);
-    assert!(resized["screen_ui_layout_rectangles"] > 0);
-    assert!(resized["screen_ui_layout_sort"] > 0);
-    assert!(resized["screen_ui_counting"] > 0);
-    assert!(resized["screen_ui_rows"] > 0);
-    for count in ["nodes", "rectangles", "changed_rectangles"] {
-        assert!(resized[&format!("screen_ui_{count}")] > 0, "{resized:?}");
-    }
-    assert_eq!(resized["screen_ui_hidden_rectangles"], 0);
+    assert_recorded(
+        &resized,
+        &[
+            "layout",
+            "layout_inputs",
+            "layout_resolve",
+            "layout_rectangles",
+            "layout_sort",
+            "counting",
+            "rows",
+            "nodes",
+            "rectangles",
+            "changed_rectangles",
+        ],
+    );
+    assert_zero(&resized, &["leaf_patches", "hidden_rectangles"]);
     assert!(
         resized["screen_ui_layout"] + resized["screen_ui_rows"] <= resized["screen_ui_refresh"],
         "{resized:?}"
@@ -176,40 +195,33 @@ fn a_profiled_screen_refresh_splits_the_ui_time_and_counts_its_work() {
 
     // Nothing changed since, so the kept UI is returned without refreshing or assembling.
     let unchanged = ui_records(world, 160, true);
-    assert_eq!(unchanged["screen_ui_whole_refreshes"], 0);
-    assert_eq!(unchanged["screen_ui_refresh"], 0);
-    assert_eq!(unchanged["screen_ui_layout"], 0);
-    assert_eq!(unchanged["screen_ui_rows"], 0);
-    for phase in [
-        "layout_inputs",
-        "layout_resolve",
-        "layout_rectangles",
-        "layout_sort",
-        "counting",
-    ] {
-        assert_eq!(unchanged[&format!("screen_ui_{phase}")], 0);
-    }
-    for count in [
-        "nodes",
-        "rectangles",
-        "hidden_rectangles",
-        "changed_rectangles",
-    ] {
-        assert_eq!(unchanged[&format!("screen_ui_{count}")], 0);
-    }
-    assert_eq!(unchanged["screen_ui_assemble"], 0);
-    for cause in [
-        "activity",
-        "discovery",
-        "enabled",
-        "frame_inputs",
-        "hierarchy",
-        "rect",
-        "render",
-        "transform",
-    ] {
-        assert_eq!(unchanged[&format!("screen_ui_cause_{cause}")], 0);
-    }
+    assert_zero(
+        &unchanged,
+        &[
+            "whole_refreshes",
+            "refresh",
+            "layout",
+            "rows",
+            "layout_inputs",
+            "layout_resolve",
+            "layout_rectangles",
+            "layout_sort",
+            "counting",
+            "nodes",
+            "rectangles",
+            "hidden_rectangles",
+            "changed_rectangles",
+            "assemble",
+            "cause_activity",
+            "cause_discovery",
+            "cause_enabled",
+            "cause_frame_inputs",
+            "cause_hierarchy",
+            "cause_rect",
+            "cause_render",
+            "cause_transform",
+        ],
+    );
 
     crate::store::destroy_world(&mut crate::store::lock_store(), world).unwrap();
 }

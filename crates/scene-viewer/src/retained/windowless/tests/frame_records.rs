@@ -232,6 +232,8 @@ fn facts_returned_with_the_installing_frame_replace_the_old_scene_facts() {
         "facts of the new scene did not survive its installation"
     );
     *new_log.with_facts.lock().unwrap() = false;
+    // The frames drawn while installing may still hold both flight slots.
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
     assert!(run.frame_settled().unwrap(), "later frame was drawn");
     assert_eq!(
         run.host().game_facts::<Facts>(),

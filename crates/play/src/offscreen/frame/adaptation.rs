@@ -101,6 +101,7 @@ pub(in crate::offscreen) fn adapt_retained(
     storage: &mut FrameStorage,
     mut materials: Option<&mut MaterialCache>,
 ) -> Adapted {
+    let setup_started = crate::update_timing::Profile::enabled().then(std::time::Instant::now);
     let render_textures = work.render_textures();
     let FrameWork {
         snapshot,
@@ -127,10 +128,17 @@ pub(in crate::offscreen) fn adapt_retained(
     if probe {
         mapper.probe_dispatch_targets();
     }
+    mapper.report.adapt_setup_ns = crate::update_timing::elapsed_ns(setup_started);
+    let records_started = crate::update_timing::Profile::enabled().then(std::time::Instant::now);
     let ui_error = mapper.records(producer, ui, batch).err();
+    mapper.report.adapt_records_ns = crate::update_timing::elapsed_ns(records_started);
+    let renderers_started = crate::update_timing::Profile::enabled().then(std::time::Instant::now);
     mapper.renderers();
     mapper.omitted_renderers();
+    mapper.report.adapt_renderers_ns = crate::update_timing::elapsed_ns(renderers_started);
+    let finish_started = crate::update_timing::Profile::enabled().then(std::time::Instant::now);
     let mut adapted = mapper.finish();
+    adapted.report.adapt_finish_ns = crate::update_timing::elapsed_ns(finish_started);
     adapted.ui_error = ui_error;
     adapted
 }

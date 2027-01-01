@@ -58,15 +58,21 @@ fn record_schedule(
     let stamps = timer
         .filter(|timer| timer.is_active())
         .map(|timer| reserve_stamps(schedule, completed, timer));
+    let mut joins = crate::contracts::PassJoins::default();
     for (index, work) in schedule.ordered().enumerate() {
         let entry = work.entry();
         if completed.contains(&entry) {
+            joins.forget();
             continue;
         }
         let stamp = stamps.as_ref().and_then(|stamps| stamps[index].as_ref());
         match work {
-            crate::AuthoredEntry::Feature(pass) => feature(index, pass, encoder, stamp)?,
+            crate::AuthoredEntry::Feature(pass) => {
+                joins.forget();
+                feature(index, pass, encoder, stamp)?;
+            }
             crate::AuthoredEntry::Program { operation, .. } => {
+                joins.record(operation);
                 raster.encode_program(
                     index,
                     (operation, &crate::DrawContext::new(entry)),

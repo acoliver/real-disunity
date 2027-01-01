@@ -359,6 +359,8 @@ fn identity_errors_keep_slot_rules_and_authored_order() {
     );
 }
 
+mod pass_joins;
+
 mod replayed_lists {
     use super::*;
     use crate::contracts::encode_stats::{self, EncodeStats};
@@ -418,17 +420,20 @@ mod replayed_lists {
                 EncodeStats {
                     draws_recorded: 8 * DRAWS,
                     passes_begun: 8,
+                    passes_joinable: 7,
                     ..EncodeStats::default()
                 },
                 EncodeStats {
                     bundles_built: 8,
                     bundles_executed: 8,
                     passes_begun: 8,
+                    passes_joinable: 7,
                     ..EncodeStats::default()
                 },
                 EncodeStats {
                     bundles_executed: 8,
                     passes_begun: 8,
+                    passes_joinable: 7,
                     ..EncodeStats::default()
                 },
             ],

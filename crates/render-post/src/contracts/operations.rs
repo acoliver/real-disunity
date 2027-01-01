@@ -294,7 +294,7 @@ pub struct CompiledOperations {
     pub(super) reads: Vec<ResourceUse>,
     pub(super) device: wgpu::Device,
     pub(super) census: worldrunner_render_gpu::census::MemoryCensus,
-    pub(super) staging: std::sync::OnceLock<Result<Vec<Option<StagedUpload>>, ContractError>>,
+    pub(super) staging: std::sync::OnceLock<Vec<Option<StagedUpload>>>,
     /// The packet's net effect on a stock timeline, once a stock schedule has asked for it.
     pub(super) run: std::sync::OnceLock<Option<super::run_summary::RunSummary>>,
 }
@@ -343,11 +343,12 @@ impl CompiledOperations {
 
     /// Empty for upload-free packets; otherwise indexed by original operation position.
     pub(super) fn upload_buffers(&self) -> Result<&[Option<StagedUpload>], ContractError> {
-        self.staging
-            .get_or_init(|| stage_uploads(&self.device, &self.census, &self.operations))
-            .as_ref()
-            .map(Vec::as_slice)
-            .map_err(std::clone::Clone::clone)
+        if let Some(buffers) = self.staging.get() {
+            return Ok(buffers);
+        }
+        let buffers = stage_uploads(&self.device, &self.census, &self.operations)?;
+        let _ = self.staging.set(buffers);
+        Ok(self.staging.get().expect("staging set"))
     }
 
     /// Stage the packet once for either authored or standalone recording.

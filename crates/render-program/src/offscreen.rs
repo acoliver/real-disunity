@@ -158,7 +158,12 @@ impl PendingOffscreen {
             pins: Pins::new(&self.authority, self.shares),
             #[cfg(feature = "unity")]
             operation_storage,
-            mesh_writes: Mutex::new(Some(self.mesh_writes)),
+            mesh_writes: self
+                .mesh_writes
+                .into_iter()
+                .map(|(key, hold)| (key, Arc::new(Mutex::new(Some(hold)))))
+                .collect(),
+            mesh_write_transaction: Mutex::new(None),
             #[cfg(feature = "test-support")]
             paired_identity: self.paired_identity,
             #[cfg(feature = "test-support")]
@@ -191,7 +196,10 @@ pub struct AdmittedOffscreen {
     pins: Pins,
     #[cfg(feature = "unity")]
     operation_storage: Option<OperationStorage>,
-    mesh_writes: Mutex<Option<Vec<(AllocationKey, mesh_hold::Hold)>>>,
+    /// Each hold is shared with the publication that submits it and empty once that has run.
+    mesh_writes: Vec<(AllocationKey, Arc<Mutex<Option<mesh_hold::Hold>>>)>,
+    /// The frame the mesh writes were last staged for.
+    mesh_write_transaction: Mutex<Option<Publications>>,
 
     #[cfg(feature = "test-support")]
     paired_identity: Option<paired_identity::IdentityToken>,
@@ -207,6 +215,9 @@ impl std::fmt::Debug for AdmittedOffscreen {
     }
 }
 
+const fn assert_send_sync<T: Send + Sync>() {}
+const _: () = assert_send_sync::<AdmittedOffscreen>();
+
 #[cfg(feature = "unity")]
 impl Drop for AdmittedOffscreen {
     fn drop(&mut self) {
@@ -217,6 +228,14 @@ impl Drop for AdmittedOffscreen {
 }
 
 impl AdmittedOffscreen {
+    /// Whether this packet exports `texture` itself as `resource`.
+    #[must_use]
+    pub fn exports_texture(&self, resource: ResourceRef, texture: &wgpu::Texture) -> bool {
+        self.exports
+            .iter()
+            .any(|export| export.resource == resource && export.texture == *texture)
+    }
+
     /// The final admitted writer named by this exact resource and texture export.
     #[must_use]
     pub fn export_writer(
@@ -305,30 +324,42 @@ impl AdmittedOffscreen {
         &self,
         encoder: &wgpu::CommandEncoder,
     ) -> Result<(), worldrunner_render_post::FrameError> {
-        let mut writes = self
-            .mesh_writes
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if writes.as_ref().is_some_and(Vec::is_empty) {
+        if self.mesh_writes.is_empty() {
             return Ok(());
         }
+        let mut staged = self
+            .mesh_write_transaction
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut publications = Publications::for_encoder(encoder)
             .map_err(worldrunner_render_post::FrameError::from)?;
-        let Some(mesh_writes) = writes.take() else {
+        if staged.as_ref().is_some_and(|previous| {
+            previous.status() != worldrunner_render_gpu::submission::TransactionStatus::Cancelled
+        }) {
             return Err(worldrunner_render_post::FrameError::FeaturePreparation {
                 feature: "offscreen mesh upload",
                 reason: "mesh writes were already staged from this packet".into(),
             });
-        };
-        drop(writes);
-        for (key, hold) in mesh_writes {
+        }
+        // Recorded first, so a failure below leaves the writes to the frame after this one.
+        *staged = Some(publications.clone());
+        for (key, hold) in &self.mesh_writes {
+            let hold = Arc::clone(hold);
             publications
                 .stage_write(
                     worldrunner_render_gpu::submission::capture::WriteKey::Resource {
                         id: key.id(),
                         generation: key.generation(),
                     },
-                    move || hold.submit(),
+                    move || {
+                        if let Some(hold) = hold
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .take()
+                        {
+                            hold.submit();
+                        }
+                    },
                 )
                 .map_err(ContractError::CaptureWrite)?;
         }

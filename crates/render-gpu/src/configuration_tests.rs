@@ -719,3 +719,47 @@ fn storage_counted_at_creation_is_admitted_with_its_generation_but_counted_once(
     assert_eq!(free, Some(32), "room for what the allocator charges itself");
     assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), 48);
 }
+
+#[test]
+fn only_a_kept_backing_is_left_out_of_admission() {
+    use crate::census::ResourceClass;
+    let (device, authority) = fresh_context();
+    let limits = device.limits();
+    let census = authority.census().clone();
+    let inventory = |backing| {
+        let mut charged = AllocationSet::default();
+        charged.shared_buffer("exposure", 32, 1);
+        charged.backing_texture(
+            "target",
+            backing,
+            [2, 2, 1],
+            wgpu::TextureFormat::Rgba8Unorm,
+            [1, 1],
+        );
+        let mut set = bytes(16);
+        set.extend(charged.counted_at_creation());
+        set
+    };
+    let mut config = Configuration::new(
+        &authority,
+        census.track_owned(ResourceClass::RenderTarget, "charged", 48),
+        inventory(1),
+        &limits,
+        AllocationBudget(1 << 20),
+    )
+    .unwrap()
+    .counted(ResourceClass::RenderTarget, &limits);
+    assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), 64);
+    census.set_capacity(64);
+    // The unidentified shared buffer may be new storage, so only the kept texture is left out.
+    for (backing, required) in [(1, 48), (2, 64)] {
+        let refused = config.replace(&limits, inventory(backing), || -> Result<_, ()> {
+            panic!("must not allocate")
+        });
+        assert!(
+            matches!(&refused, Err(ConfigurationError::Memory(refusal))
+                if (refusal.bytes, refusal.free) == (required, 0)),
+            "backing {backing}: {refused:?}"
+        );
+    }
+}

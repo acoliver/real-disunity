@@ -15,6 +15,7 @@ pub(crate) use output::single_fragment;
 pub(crate) use output::{MERGED_MARKER, MetadataOutput};
 #[cfg(test)]
 pub(crate) use test_hooks::record_pass;
+use worldrunner_render_gpu::census::{CensusEntry, MemoryCensus, ResourceClass};
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_plan::SceneSsao;
 use worldrunner_render_post::{FrameError, PrepareContext};
@@ -42,6 +43,8 @@ pub(crate) struct SceneMetadata {
     pub(crate) receiver_backing: Option<receiver::ReceiverBacking>,
     pub passes: crate::ssao::passes::ScreenPasses,
     pub(crate) uniform: wgpu::Buffer,
+    /// The census charge of storage this metadata created for itself.
+    pub(crate) counted: Option<CensusEntry>,
 }
 
 impl Geometry {
@@ -59,6 +62,23 @@ impl SceneMetadata {
         settings: SceneSsao,
     ) -> Result<Self, FrameError> {
         Self::build(device, size, settings, None)
+    }
+
+    /// Builds fallback metadata after admitting its complete backing footprint.
+    pub(crate) fn counted_fallback(
+        device: &wgpu::Device,
+        census: &MemoryCensus,
+        size: [u32; 2],
+    ) -> Result<Self, FrameError> {
+        let bytes = fallback_bytes(size);
+        let reservation = census.reserve(
+            ResourceClass::RenderTarget,
+            "depth fitting fallback metadata",
+            bytes,
+        )?;
+        let mut metadata = Self::new(device, size, crate::ssr::neutral_ao())?;
+        metadata.counted = Some(reservation.count(bytes)?);
+        Ok(metadata)
     }
 
     /// Metadata for a frame whose prepass only shadow depth fitting reads: the prepass and its
@@ -131,6 +151,7 @@ impl SceneMetadata {
             receiver: None,
             receiver_backing: None,
             uniform,
+            counted: None,
         })
     }
 
@@ -215,6 +236,21 @@ impl SceneMetadata {
                 .collect::<Vec<_>>(),
         );
     }
+}
+
+fn fallback_bytes(size: [u32; 2]) -> u64 {
+    let (mut width, mut height) = (u64::from(size[0]), u64::from(size[1]));
+    let pixels = width * height;
+    let mut hierarchy = 0;
+    loop {
+        hierarchy += width * height;
+        if width == 1 && height == 1 {
+            break;
+        }
+        width = width.div_ceil(2);
+        height = height.div_ceil(2);
+    }
+    pixels * 20 + hierarchy * 4 + 224
 }
 
 fn source_textures(

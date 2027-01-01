@@ -15,6 +15,12 @@ pub(super) enum Execution {
         authority: SubmissionAuthority,
     },
 }
+
+pub(super) enum PreparedResize {
+    Surface([u32; 2]),
+    Offscreen(Option<worldrunner_render_gpu::census::Tracked<wgpu::Texture>>),
+}
+
 impl Execution {
     #[cfg(all(test, feature = "test-support", target_os = "linux"))]
     pub(super) fn owns_offscreen_texture(&self, candidate: &wgpu::Texture) -> bool {
@@ -40,24 +46,53 @@ impl Execution {
             flight: FrameAdmission::new(capacity).map_err(|e| ViewerError::Gpu(e.to_string()))?,
         })
     }
-    pub fn resize(&mut self, context: &GpuContext, size: [u32; 2]) -> Result<(), ViewerError> {
+    pub fn prepare_resize(
+        &self,
+        context: &GpuContext,
+        size: [u32; 2],
+    ) -> Result<PreparedResize, ViewerError> {
         match self {
-            Self::Surface(surface) => surface.resize(context.device(), size),
-            Self::Offscreen { output: target, .. } => {
-                if !size.contains(&0) {
-                    let replacement = texture(
+            Self::Surface(_) => Ok(PreparedResize::Surface(size)),
+            Self::Offscreen { output, .. } => {
+                let replacement = if size.contains(&0) {
+                    None
+                } else {
+                    Some(texture(
                         context.submission().census(),
                         context.device(),
                         size,
-                        target.texture.format(),
-                    )?;
-                    let replacement = OutputTexture::new(replacement, context.submission());
-                    let previous = std::mem::replace(target, replacement);
-                    previous.detach();
-                }
-                Ok(())
+                        output.texture.format(),
+                    )?)
+                };
+                Ok(PreparedResize::Offscreen(replacement))
             }
         }
+    }
+
+    pub fn install_resize(
+        &mut self,
+        context: &GpuContext,
+        prepared: PreparedResize,
+    ) -> Result<(), ViewerError> {
+        match (self, prepared) {
+            (Self::Surface(surface), PreparedResize::Surface(size)) => {
+                surface.resize(context.device(), size)
+            }
+            (Self::Offscreen { output, .. }, PreparedResize::Offscreen(Some(texture))) => {
+                let replacement = OutputTexture::new(texture, context.submission());
+                let previous = std::mem::replace(output, replacement);
+                previous.detach();
+                Ok(())
+            }
+            (Self::Offscreen { .. }, PreparedResize::Offscreen(None)) => Ok(()),
+            _ => unreachable!("prepared resize matches execution"),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn resize(&mut self, context: &GpuContext, size: [u32; 2]) -> Result<(), ViewerError> {
+        let prepared = self.prepare_resize(context, size)?;
+        self.install_resize(context, prepared)
     }
     pub fn acquire(
         &mut self,

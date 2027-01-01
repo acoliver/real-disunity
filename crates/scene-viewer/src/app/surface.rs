@@ -35,5 +35,45 @@ pub(super) fn resize(content: &mut dyn Content, size: [u32; 2]) -> Result<(), Vi
     Ok(())
 }
 
+/// The last window size refused for memory, kept until a resize succeeds or a newer size arrives.
+#[derive(Default)]
+pub(super) struct ResizeState {
+    refused: Option<[u32; 2]>,
+}
+
+impl ResizeState {
+    pub(super) fn resize(
+        &mut self,
+        content: &mut dyn Content,
+        size: [u32; 2],
+    ) -> Result<(), ViewerError> {
+        self.refused = None;
+        self.attempt(content, size)
+    }
+
+    /// Tries the refused size again. Returns whether it is still refused.
+    pub(super) fn retry(&mut self, content: &mut dyn Content) -> Result<bool, ViewerError> {
+        let Some(size) = self.refused else {
+            return Ok(false);
+        };
+        self.attempt(content, size)?;
+        Ok(self.refused.is_some())
+    }
+
+    fn attempt(&mut self, content: &mut dyn Content, size: [u32; 2]) -> Result<(), ViewerError> {
+        match resize(content, size) {
+            Ok(()) => {
+                self.refused = None;
+                Ok(())
+            }
+            Err(error) if error.capacity_refusal().is_some() => {
+                self.refused = Some(size);
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

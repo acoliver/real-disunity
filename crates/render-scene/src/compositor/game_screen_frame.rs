@@ -155,7 +155,7 @@ pub(super) fn encode_game_screen(
         device,
         encoder,
         &FramePlan {
-            entries: authored_entries(offscreen.as_ref(), passes),
+            entries: authored_entries(offscreen.as_deref(), passes),
             views: &views,
             requested: &[],
         },

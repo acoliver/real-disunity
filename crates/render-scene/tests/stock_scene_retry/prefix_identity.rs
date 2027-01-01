@@ -103,7 +103,7 @@ fn encode_suffix(
             passes: &passes,
             views: &views,
         },
-        offscreen.as_ref().map(|work| work as _),
+        offscreen.as_deref().map(|work| work as _),
         &mut [BorrowedFeature {
             declaration,
             prepared: &mut stock,

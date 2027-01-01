@@ -12,6 +12,7 @@ mod errors;
 mod frame_records;
 mod frame_reports;
 mod game_screen;
+mod late_refusal;
 mod lifecycle;
 mod local_lights;
 // Uses the display diagnostic, which exists only with test-support; the gate

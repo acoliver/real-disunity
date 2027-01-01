@@ -458,7 +458,11 @@ impl GamePasses {
             .route
             .clone()
             .map(|route| RouteViews::new(move |name: &str| route.view(name)));
-        let store = Arc::new(plan.build(context.device(), source.as_ref()));
+        let store = Arc::new(plan.build(
+            context.device(),
+            context.submission().census(),
+            source.as_ref(),
+        )?);
         let engine = EngineConstants::new(context.device(), context.submission());
         renderer.game.engine = Some(engine.clone());
         let shared = SharedTextures::default();

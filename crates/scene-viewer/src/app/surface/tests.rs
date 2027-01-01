@@ -7,6 +7,7 @@ struct TestSurface {
     extent: [u32; 2],
     platform: [u32; 2],
     reconfigurations: usize,
+    next_error: Option<ViewerError>,
 }
 
 impl Surface for TestSurface {
@@ -17,6 +18,9 @@ impl Surface for TestSurface {
         None
     }
     fn resize(&mut self, size: [u32; 2]) -> Result<(), ViewerError> {
+        if let Some(error) = self.next_error.take() {
+            return Err(error);
+        }
         self.extent = size;
         self.reconfigurations += 1;
         Ok(())
@@ -107,6 +111,7 @@ fn supplied_content(extent: [u32; 2], platform: [u32; 2]) -> TestContent {
             extent,
             platform,
             reconfigurations: 0,
+            next_error: None,
         },
         notifications: Vec::new(),
         inputs: Vec::new(),
@@ -175,4 +180,54 @@ fn resize_inputs(physical_size: [u32; 2]) -> Vec<RetainedInput> {
         },
         RetainedInput::Resized(physical_size),
     ]
+}
+
+fn capacity_error() -> ViewerError {
+    use worldrunner_render_gpu::census::{MemoryRefusal, ResourceClass};
+    ViewerError::Configuration(
+        worldrunner_render_gpu::configuration::ConfigurationError::Memory(MemoryRefusal {
+            owner: "surface test".into(),
+            class: ResourceClass::Texture,
+            bytes: 16,
+            free: 8,
+            cause: None,
+        }),
+    )
+}
+
+#[test]
+fn capacity_refused_resize_retries_without_publishing_until_success() {
+    let mut content = supplied_content([640, 480], [640, 480]);
+    let mut state = ResizeState::default();
+    content.surface.next_error = Some(capacity_error());
+    state.resize(&mut content, [800, 600]).unwrap();
+    assert_eq!(content.surface.extent, [640, 480]);
+    assert!(content.notifications.is_empty());
+    assert!(!state.retry(&mut content).unwrap());
+    assert_eq!(content.surface.extent, [800, 600]);
+    assert_eq!(content.notifications, vec![[800, 600]]);
+}
+
+#[test]
+fn newer_resize_replaces_a_refused_size() {
+    let mut content = supplied_content([640, 480], [640, 480]);
+    let mut state = ResizeState::default();
+    content.surface.next_error = Some(capacity_error());
+    state.resize(&mut content, [800, 600]).unwrap();
+    state.resize(&mut content, [1024, 768]).unwrap();
+    assert_eq!(content.surface.extent, [1024, 768]);
+    assert_eq!(content.notifications, vec![[1024, 768]]);
+    assert!(!state.retry(&mut content).unwrap());
+    assert_eq!(content.surface.reconfigurations, 1);
+}
+
+#[test]
+fn non_capacity_resize_error_is_returned_without_retry_state() {
+    let mut content = supplied_content([640, 480], [640, 480]);
+    let mut state = ResizeState::default();
+    content.surface.next_error = Some(ViewerError::Driver("resize failed".into()));
+    assert!(state.resize(&mut content, [800, 600]).is_err());
+    assert_eq!(content.surface.extent, [640, 480]);
+    assert!(content.notifications.is_empty());
+    assert!(!state.retry(&mut content).unwrap());
 }

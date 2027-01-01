@@ -5,6 +5,7 @@
 //! original and a copy that [`super::RetainedHost::stage_render`] writes here once per update.
 
 use super::game_facts::GameFacts;
+use super::queued_offscreen::QueuedOffscreen;
 use super::readiness::{Preparation, Publication, QueuedUpdate, Readiness};
 use super::replacement::Replacement;
 use super::{
@@ -144,7 +145,9 @@ impl StagePacket {
         }
         render.readiness.queue.extend(self.preparations);
         self.changed.apply(render);
-        let mut offscreen = self.offscreen;
+        let mut offscreen = self
+            .offscreen
+            .map_packet(|packet| QueuedOffscreen::Pending(Box::new(packet)));
         render.offscreen.hand_over(&mut offscreen);
         render.readiness.accepted = self.accepted;
         render.gpu_timing_requested = self.gpu_timing_requested;
@@ -277,7 +280,7 @@ pub(crate) struct RenderHost {
     pub(crate) first_drawable_events: DrawableEvents,
     pub(crate) capture_pool: u64,
     /// The player's queued offscreen work and its observable submission receipt.
-    pub(crate) offscreen: OffscreenSlot<PendingOffscreen, CompletionTicket>,
+    pub(crate) offscreen: OffscreenSlot<QueuedOffscreen, CompletionTicket>,
     /// The game's screen the viewer shows in place of the stock scene, if the player offers one.
     pub(crate) game_screen: Option<crate::GameScreen>,
     pub(crate) world_procedural: Option<std::sync::Arc<WorldProceduralFrame>>,

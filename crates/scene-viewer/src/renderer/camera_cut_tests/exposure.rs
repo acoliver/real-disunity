@@ -87,7 +87,7 @@ fn frame(renderer: &mut Renderer, host: &mut RetainedHost, time: Duration, cut: 
     let prepared = renderer
         .encode_frame(
             &view,
-            None,
+            &mut None,
             super::super::target::FrameTarget {
                 view: &output,
                 lease: None,

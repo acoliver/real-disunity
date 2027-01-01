@@ -92,6 +92,23 @@ fn record_ui(world: u64, timings: &FrameTimings) {
         ("screen_ui_sync", timings.ui_sync),
         ("screen_ui_refresh", timings.ui_refresh),
         ("screen_ui_layout", timings.ui_layout),
+        (
+            "screen_ui_remove_dependencies",
+            timings.ui_remove_dependencies,
+        ),
+        ("screen_ui_add_dependencies", timings.ui_add_dependencies),
+        (
+            "screen_ui_layout_dependencies",
+            timings.ui_layout_dependencies,
+        ),
+        ("screen_ui_owned_components", timings.ui_owned_components),
+        ("screen_ui_ancestry", timings.ui_ancestry),
+        ("screen_ui_refresh_clips", timings.ui_refresh_clips),
+        ("screen_ui_uses_mask", timings.ui_uses_mask),
+        (
+            "screen_ui_drop_previous_layout",
+            timings.ui_drop_previous_layout,
+        ),
         ("screen_ui_layout_inputs", timings.ui_layout_inputs),
         ("screen_ui_layout_resolve", timings.ui_layout_resolve),
         ("screen_ui_layout_rectangles", timings.ui_layout_rectangles),

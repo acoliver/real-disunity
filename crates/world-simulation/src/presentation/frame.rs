@@ -84,6 +84,14 @@ pub struct FrameTimings {
     pub ui_refresh: Duration,
     /// The layout of changed canvases inside `ui_refresh`.
     pub ui_layout: Duration,
+    pub ui_remove_dependencies: Duration,
+    pub ui_add_dependencies: Duration,
+    pub ui_layout_dependencies: Duration,
+    pub ui_owned_components: Duration,
+    pub ui_ancestry: Duration,
+    pub ui_refresh_clips: Duration,
+    pub ui_uses_mask: Duration,
+    pub ui_drop_previous_layout: Duration,
     pub ui_layout_inputs: Duration,
     pub ui_layout_resolve: Duration,
     pub ui_layout_rectangles: Duration,
@@ -210,22 +218,34 @@ fn prepare_ui(
         )
     })?;
     if let (Some(timings), Some(phases)) = (timings, phases) {
-        timings.ui_sync += phases.sync;
-        timings.ui_refresh += phases.refresh;
-        timings.ui_layout += phases.parts.layout;
-        timings.ui_layout_inputs += phases.parts.layout_inputs;
-        timings.ui_layout_resolve += phases.parts.layout_resolve;
-        timings.ui_layout_rectangles += phases.parts.layout_rectangles;
-        timings.ui_layout_sort += phases.parts.layout_sort;
-        timings.ui_counting += phases.parts.counting;
-        timings.ui_rows += phases.parts.rows;
-        timings.ui_counts += phases.counts;
-        timings.ui_assemble += phases.assemble;
-        timings.ui_canvases = phases.canvas_count;
-        timings.ui_draws = phases.draw_count;
-        timings.ui_changed = phases.changed;
+        apply_prepare_times(timings, phases);
     }
     Ok(ui)
+}
+
+fn apply_prepare_times(timings: &mut FrameTimings, phases: PrepareTimes) {
+    timings.ui_sync += phases.sync;
+    timings.ui_refresh += phases.refresh;
+    timings.ui_layout += phases.parts.layout;
+    timings.ui_remove_dependencies += phases.parts.remove_dependencies;
+    timings.ui_add_dependencies += phases.parts.add_dependencies;
+    timings.ui_layout_dependencies += phases.parts.layout_dependencies;
+    timings.ui_owned_components += phases.parts.owned_components;
+    timings.ui_ancestry += phases.parts.ancestry;
+    timings.ui_refresh_clips += phases.parts.refresh_clips;
+    timings.ui_uses_mask += phases.parts.uses_mask;
+    timings.ui_drop_previous_layout += phases.parts.drop_previous_layout;
+    timings.ui_layout_inputs += phases.parts.layout_inputs;
+    timings.ui_layout_resolve += phases.parts.layout_resolve;
+    timings.ui_layout_rectangles += phases.parts.layout_rectangles;
+    timings.ui_layout_sort += phases.parts.layout_sort;
+    timings.ui_counting += phases.parts.counting;
+    timings.ui_rows += phases.parts.rows;
+    timings.ui_counts += phases.counts;
+    timings.ui_assemble += phases.assemble;
+    timings.ui_canvases = phases.canvas_count;
+    timings.ui_draws = phases.draw_count;
+    timings.ui_changed = phases.changed;
 }
 
 #[cfg(test)]

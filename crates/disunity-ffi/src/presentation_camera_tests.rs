@@ -134,15 +134,13 @@ fn assert_zero(records: &BTreeMap<String, u128>, stages: &[&str]) {
     }
 }
 
-#[test]
-fn a_profiled_screen_refresh_splits_the_ui_time_and_counts_its_work() {
-    let world = prepared_canvas_world();
-
-    let resized = ui_records(world, 160, true);
-    let stages: Vec<_> = resized.keys().map(String::as_str).collect();
+fn assert_exact_profile_stages(records: &BTreeMap<String, u128>) {
+    let stages: Vec<_> = records.keys().map(String::as_str).collect();
     assert_eq!(
         stages,
         [
+            "screen_ui_add_dependencies",
+            "screen_ui_ancestry",
             "screen_ui_assemble",
             "screen_ui_cause_activity",
             "screen_ui_cause_discovery",
@@ -154,47 +152,66 @@ fn a_profiled_screen_refresh_splits_the_ui_time_and_counts_its_work() {
             "screen_ui_cause_transform",
             "screen_ui_changed_rectangles",
             "screen_ui_counting",
+            "screen_ui_drop_previous_layout",
             "screen_ui_fallbacks",
             "screen_ui_hidden_rectangles",
             "screen_ui_layout",
+            "screen_ui_layout_dependencies",
             "screen_ui_layout_inputs",
             "screen_ui_layout_rectangles",
             "screen_ui_layout_resolve",
             "screen_ui_layout_sort",
             "screen_ui_leaf_patches",
             "screen_ui_nodes",
+            "screen_ui_owned_components",
             "screen_ui_rectangles",
             "screen_ui_refresh",
+            "screen_ui_refresh_clips",
+            "screen_ui_remove_dependencies",
             "screen_ui_rows",
             "screen_ui_sync",
+            "screen_ui_uses_mask",
             "screen_ui_whole_refreshes",
         ]
     );
+}
+
+#[test]
+fn a_profiled_screen_refresh_splits_the_ui_time_and_counts_its_work() {
+    let world = prepared_canvas_world();
+
+    let resized = ui_records(world, 160, true);
+    assert_exact_profile_stages(&resized);
     assert_eq!(resized["screen_ui_whole_refreshes"], 1);
     assert_eq!(resized["screen_ui_cause_frame_inputs"], 1);
-    assert_recorded(
-        &resized,
-        &[
-            "layout",
-            "layout_inputs",
-            "layout_resolve",
-            "layout_rectangles",
-            "layout_sort",
-            "counting",
-            "rows",
-            "nodes",
-            "rectangles",
-            "changed_rectangles",
-        ],
-    );
+    assert_recorded(&resized, &["nodes", "rectangles", "changed_rectangles"]);
     assert_zero(&resized, &["leaf_patches", "hidden_rectangles"]);
     assert!(
-        resized["screen_ui_layout"] + resized["screen_ui_rows"] <= resized["screen_ui_refresh"],
+        resized["screen_ui_layout_inputs"]
+            + resized["screen_ui_layout_rectangles"]
+            + resized["screen_ui_layout_resolve"]
+            + resized["screen_ui_layout_sort"]
+            <= resized["screen_ui_layout"],
+        "{resized:?}"
+    );
+    assert!(
+        resized["screen_ui_layout"]
+            + resized["screen_ui_layout_dependencies"]
+            + resized["screen_ui_remove_dependencies"]
+            + resized["screen_ui_add_dependencies"]
+            + resized["screen_ui_owned_components"]
+            + resized["screen_ui_ancestry"]
+            + resized["screen_ui_refresh_clips"]
+            + resized["screen_ui_uses_mask"]
+            + resized["screen_ui_drop_previous_layout"]
+            + resized["screen_ui_rows"]
+            <= resized["screen_ui_refresh"],
         "{resized:?}"
     );
 
     // Nothing changed since, so the kept UI is returned without refreshing or assembling.
     let unchanged = ui_records(world, 160, true);
+    assert_exact_profile_stages(&unchanged);
     assert_zero(
         &unchanged,
         &[
@@ -206,6 +223,14 @@ fn a_profiled_screen_refresh_splits_the_ui_time_and_counts_its_work() {
             "layout_resolve",
             "layout_rectangles",
             "layout_sort",
+            "layout_dependencies",
+            "remove_dependencies",
+            "add_dependencies",
+            "owned_components",
+            "ancestry",
+            "refresh_clips",
+            "uses_mask",
+            "drop_previous_layout",
             "counting",
             "nodes",
             "rectangles",

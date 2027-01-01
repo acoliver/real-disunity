@@ -11,6 +11,10 @@ fn convention(handedness: ViewHandedness) -> ViewConvention {
 }
 
 fn scene() -> RenderScene {
+    scene_with_screen_effects(true)
+}
+
+fn scene_with_screen_effects(enabled: bool) -> RenderScene {
     let base = basis_scene();
     let initial = base.effects().unwrap();
     let effects = SceneEffects::new(SceneEffectsParts {
@@ -23,7 +27,7 @@ fn scene() -> RenderScene {
         grading: *initial.grading(),
         post: vec![],
         anti_alias: *initial.anti_alias(),
-        ssao: Some(SceneSsao {
+        ssao: enabled.then_some(SceneSsao {
             receiver: worldrunner_render_plan::SceneSsaoReceiver::Nearest,
             depth_footprint: SceneSsaoDepthFootprint::default(),
             kernel: SceneSsaoKernel::Hemisphere,
@@ -37,7 +41,7 @@ fn scene() -> RenderScene {
     })
     .unwrap()
     .with_ssr(SceneSsr {
-        enabled: true,
+        enabled,
         max_steps: 8,
         ..Default::default()
     })
@@ -77,10 +81,18 @@ fn products(
     run: &mut WindowlessRetained<'_>,
     events: &RefCell<Vec<RetainedEvent>>,
 ) -> RetainedCaptureProducts {
+    products_with_recipe(run, events, recipe())
+}
+
+fn products_with_recipe(
+    run: &mut WindowlessRetained<'_>,
+    events: &RefCell<Vec<RetainedEvent>>,
+    recipe: RetainedCaptureRecipe,
+) -> RetainedCaptureProducts {
     let generation = run.host().accepted_generation();
     let id = run
         .host_mut()
-        .request_capture_recipe(generation, recipe())
+        .request_capture_recipe(generation, recipe)
         .unwrap();
     let mut watchdog =
         CaptureWatchdog::new(run, format!("camera capture {id} generation {generation}"));

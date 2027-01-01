@@ -44,7 +44,8 @@ fn mapped_scene() -> RenderScene {
     sh[1][0] = 500_000;
     sh[2][1] = 500_000;
     sh[3][2] = 250_000;
-    let effects = scene()
+    // The lighting oracle evaluates unoccluded diffuse SH without screen-space reflections.
+    let effects = scene_with_screen_effects(false)
         .effects()
         .unwrap()
         .clone()
@@ -80,7 +81,16 @@ fn derivative_normal_map_has_independent_normal_and_lighting_oracles() {
         (ViewHandedness::DirectXLeftHanded, 31),
     ] {
         set_camera(&mut run, handedness);
-        let captured = products(&mut run, &events);
+        let recipe = RetainedCaptureRecipe::new(
+            1,
+            1,
+            CaptureJitter::None,
+            false,
+            vec![CaptureOutput::Normals, CaptureOutput::LinearHdr],
+            4 * 1024 * 1024,
+        )
+        .unwrap();
+        let captured = products_with_recipe(&mut run, &events, recipe);
         let pixel = 32 * 64 + x;
         for (actual, expected) in captured.normals.unwrap().pixels[pixel]
             .into_iter()

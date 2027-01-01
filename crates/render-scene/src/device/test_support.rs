@@ -79,6 +79,7 @@ impl GpuContext {
             gpu.device.features(),
         );
         Ok(Self {
+            adapter_identity: gpu.adapter.get_info().into(),
             adapter: gpu.adapter,
             device: gpu.device,
             submission,

@@ -1,19 +1,11 @@
-//! The presentation cap counts a scene's textures and meshes the same way whether they were
-//! uploaded with the scene, appended or replaced. The device has room to spare in these tests.
+//! The device census admits scene textures and meshes through append, rebuild and replacement.
 use super::*;
-use worldrunner_render_gpu::configuration::ConfigurationError;
 
 const MIB: u64 = 1024 * 1024;
 
-/// A fixture whose cap leaves `headroom` bytes above its targets and initial scene.
+/// A fixture whose census leaves `headroom` bytes above its live resources.
 fn capped(headroom: u64) -> Budgeted {
-    let held = {
-        let open = Budgeted::new(MIB);
-        open.baseline + open.reserved()
-    };
-    let fixture = Budgeted::with_cap(source(), 0, Some(held + headroom));
-    fixture.context.submission().census().set_capacity(u64::MAX);
-    fixture
+    Budgeted::new(headroom)
 }
 
 fn resident_payload(fixture: &mut Budgeted) -> u64 {
@@ -21,12 +13,12 @@ fn resident_payload(fixture: &mut Budgeted) -> u64 {
     statistics.textures.resident_bytes + statistics.mesh_buffers.resident_bytes
 }
 
-fn assert_over_cap(error: &crate::ViewerError) {
+fn assert_census_refusal(error: &crate::ViewerError) {
     assert!(
         matches!(
             error,
-            crate::ViewerError::Configuration(ConfigurationError::Budget { required, budget })
-                if required > budget
+            crate::ViewerError::Draw(worldrunner_render_scene::draw::DrawError::Memory(refusal))
+                if refusal.bytes > refusal.free
         ),
         "{error}"
     );
@@ -48,7 +40,7 @@ fn assert_edit_pending(fixture: &Budgeted, replacement: bool) {
 }
 
 #[test]
-fn reserved_scene_bytes_equal_the_resident_bytes_through_append_rebuild_append() {
+fn census_scene_bytes_equal_the_resident_bytes_through_append_rebuild_append() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let mut fixture = capped(256 * MIB);
     let initial = resident_payload(&mut fixture);
@@ -80,7 +72,7 @@ fn reserved_scene_bytes_equal_the_resident_bytes_through_append_rebuild_append()
 }
 
 #[test]
-fn appends_after_a_rebuild_are_admitted_against_the_whole_rebuilt_set() {
+fn appends_after_a_rebuild_are_admitted_against_the_whole_census() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let mut fixture = capped(9 * MIB);
     fixture
@@ -93,16 +85,25 @@ fn appends_after_a_rebuild_are_admitted_against_the_whole_rebuilt_set() {
         .unwrap();
     let base = fixture.resident.scene_mut().resource_base();
     let reserved = fixture.reserved();
+    let census = fixture.context.submission().census().clone();
+    let free = census.free().unwrap();
     let error = fixture
         .apply(RetainedUpdate::AppendResources(large_append(3)))
         .unwrap_err();
-    assert_over_cap(&error);
+    assert!(
+        matches!(
+            &error,
+            crate::ViewerError::Draw(worldrunner_render_scene::draw::DrawError::Memory(refusal))
+                if refusal.bytes == 4 * MIB + MATERIAL_UNIFORM_BYTES as u64 && refusal.free == free
+        ),
+        "{error}"
+    );
     assert_eq!(fixture.resident.scene_mut().resource_base(), base);
     assert_eq!(fixture.reserved(), reserved);
 }
 
 #[test]
-fn a_replaced_texture_counts_towards_the_cap() {
+fn a_replaced_texture_counts_towards_the_census() {
     let replace = || RetainedUpdate::ReplaceTexture {
         handle: TextureHandle::from_raw(0),
         texture: large_texture(),
@@ -120,7 +121,7 @@ fn a_replaced_texture_counts_towards_the_cap() {
     let counted = u64::try_from(census.snapshot().total()).unwrap();
     assert!(steady > before);
 
-    assert_over_cap(&fixture.apply(replace()).unwrap_err());
+    assert_census_refusal(&fixture.apply(replace()).unwrap_err());
     assert_edit_pending(&fixture, true);
     assert_eq!(fixture.resident.scene_mut().resource_base(), base);
     assert_eq!(fixture.resident.scene_mut().statistics(), statistics);
@@ -135,7 +136,7 @@ fn a_replaced_texture_counts_towards_the_cap() {
 }
 
 #[test]
-fn a_cap_refusal_keeps_the_edit_pending_without_changing_resident_or_reserved_bytes() {
+fn a_census_refusal_keeps_the_edit_pending_without_changing_resident_or_reserved_bytes() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let mut fixture = capped(1);
     let append = large_append(1);
@@ -148,7 +149,7 @@ fn a_cap_refusal_keeps_the_edit_pending_without_changing_resident_or_reserved_by
     let error = fixture
         .apply(RetainedUpdate::AppendResources(append))
         .unwrap_err();
-    assert_over_cap(&error);
+    assert_census_refusal(&error);
     assert_edit_pending(&fixture, false);
     assert_eq!(fixture.resident.scene_mut().resource_base(), base);
     assert_eq!(fixture.resident.scene_mut().statistics(), statistics);

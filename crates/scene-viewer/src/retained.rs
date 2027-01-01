@@ -215,7 +215,7 @@ pub enum RetainedUpdate {
     },
     /// Gives several textures and meshes new contents as one edit, which takes one preparation
     /// slot. All of them change or, when any is refused, none does. A handle may appear once.
-    /// The new contents are admitted against the presentation budget together, while the old
+    /// The census admits the new contents together while the old
     /// ones still count. An empty batch does nothing.
     ReplaceResources(worldrunner_render_plan::SceneReplacements),
 }

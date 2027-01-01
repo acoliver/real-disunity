@@ -40,7 +40,7 @@ impl std::ops::AddAssign for UiRefreshCounts {
 }
 
 /// Where [`extract_frame_timed`] spent its time, part by part.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FrameTimings {
     /// The world render plan.
     pub world: Duration,
@@ -52,6 +52,10 @@ pub struct FrameTimings {
     pub ui_refresh: Duration,
     /// Work counted inside `ui_refresh`.
     pub ui_counts: UiRefreshCounts,
+    /// UI canvas totals and rows refreshed during the extraction.
+    pub ui_canvases: usize,
+    pub ui_draws: usize,
+    pub ui_changed: Vec<crate::ui::CanvasRefresh>,
     /// The assemble inside `ui`.
     pub ui_assemble: Duration,
     /// The mesh objects.
@@ -169,6 +173,9 @@ fn prepare_ui(
         timings.ui_refresh += phases.refresh;
         timings.ui_counts += phases.counts;
         timings.ui_assemble += phases.assemble;
+        timings.ui_canvases = phases.canvas_count;
+        timings.ui_draws = phases.draw_count;
+        timings.ui_changed = phases.changed;
     }
     Ok(ui)
 }

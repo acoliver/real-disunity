@@ -206,7 +206,6 @@ pub(crate) const START_CAMERA: SceneStartCamera = SceneStartCamera {
 };
 pub(crate) fn options() -> ViewerOptions {
     ViewerOptions {
-        presentation_cap_bytes: None,
         activity_reason: crate::ActivityReason::default(),
         capture_pool: crate::CapturePoolPolicy::default(),
         window_size_unit: crate::WindowSizeUnit::default(),

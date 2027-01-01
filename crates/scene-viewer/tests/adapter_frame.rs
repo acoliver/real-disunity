@@ -128,7 +128,6 @@ fn scene() -> RenderScene {
 
 fn options() -> ViewerOptions {
     ViewerOptions {
-        presentation_cap_bytes: None,
         activity_reason: worldrunner_scene_viewer::ActivityReason::default(),
         capture_pool: worldrunner_scene_viewer::CapturePoolPolicy::default(),
         window_size_unit: worldrunner_scene_viewer::WindowSizeUnit::Physical,

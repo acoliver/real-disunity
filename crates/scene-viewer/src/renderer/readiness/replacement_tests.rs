@@ -12,7 +12,6 @@ use worldrunner_render_scene::draw::DeferredRoute;
 #[test]
 fn replacement_tier_estimate_counts_gpu_bytes_not_capture_host_storage() {
     use crate::renderer::texture_tiers::tests::{prepared, tiers};
-    use worldrunner_render_gpu::configuration::ConfigurationError;
 
     let limits = wgpu::Limits::default();
     let capture = worldrunner_render_scene::Viewport {
@@ -23,28 +22,18 @@ fn replacement_tier_estimate_counts_gpu_bytes_not_capture_host_storage() {
     for recipes in [false, true] {
         // 12 bytes per pixel for attachments and three four-byte GPU readbacks.
         let gpu = 64 * 64 * (12 + 3 * 4);
-        let full = gpu + 65_536 + if recipes { pool } else { 0 };
-        let inventory = |cap| {
-            let policy = crate::presentation::PresentationPolicy {
-                recipes,
-                presentation_cap_bytes: Some(cap),
-                capture_pool: crate::CapturePoolPolicy::Fixed(pool),
-                receiver_gradients: crate::presentation::receiver_reservation(None),
-                game: crate::GameRendering::default(),
-            };
-            let settings = RendererConfiguration::new(
-                [64, 64],
-                wgpu::TextureFormat::Rgba8UnormSrgb,
-                worldrunner_render_post::ToneMap::Clamp,
-            );
-            policy.inventory(settings, capture, &limits, None)
+        let policy = crate::presentation::PresentationPolicy {
+            recipes,
+            capture_pool: crate::CapturePoolPolicy::Fixed(pool),
+            receiver_gradients: crate::presentation::receiver_reservation(None),
+            game: crate::GameRendering::default(),
         };
-        assert!(matches!(
-            inventory(full - 1),
-            Err(crate::ViewerError::Configuration(ConfigurationError::Budget { required, budget }))
-                if required == full && budget == full - 1
-        ));
-        let (settings, _) = inventory(full).unwrap();
+        let settings = RendererConfiguration::new(
+            [64, 64],
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            worldrunner_render_post::ToneMap::Clamp,
+        );
+        let (settings, _) = policy.inventory(settings, capture, &limits, None).unwrap();
         let beside = replacement_beside(&settings, None, &limits);
         assert_eq!(beside, gpu);
 

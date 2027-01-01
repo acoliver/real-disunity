@@ -119,8 +119,7 @@ fn prepare_upload_base(
     pipelines: &ScenePipelines,
 ) -> Result<UploadBase, DrawError> {
     prepared.validate_device(device, pipelines)?;
-    let storage = prepared.resident_allocations().merged();
-    admission::admit(device, authority.census(), &storage)?;
+    admission::admit(device, authority.census(), &prepared.upload_allocations())?;
     let contact_heights = contact::height_buffer(device, authority.census(), &prepared.contact)?;
     let (textures, views) = upload_textures(device, authority, &prepared.textures)?;
     let (placeholder, placeholder_view) = placeholder_with_view(device, authority)?;
@@ -345,6 +344,8 @@ fn build_scene_gpu(
         terrain: parts.terrain,
         terrain_surface_replaced: AtomicCell::new(parts.terrain_surface_replaced),
         indirect_draws: AtomicCell::new(authority.supports_indirect_draws()),
+        #[cfg(test)]
+        cascade_culling: AtomicCell::new(true),
         overlay: previous.and_then(|gpu| gpu.overlay.clone()),
         overlay_lineage: overlay::lineage(device, authority, previous),
         dynamic: crate::dynamic::DynamicGpu::default(),

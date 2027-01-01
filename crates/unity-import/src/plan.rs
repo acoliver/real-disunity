@@ -363,9 +363,9 @@ pub enum PlanAsset {
     PrimitiveMesh {
         shape: crate::player_primitives::PrimitiveShape,
     },
-    /// A cube of six square faces a player scene's render settings name, planned as a 2D texture
-    /// is: `format` is the `TextureFormat` value, and the bytes are the six faces in the order
-    /// +X, -X, +Y, -Y, +Z, -Z, each with its whole mip chain, named in place.
+    /// A cube of six square faces a player scene's render settings or materials name, planned as
+    /// a 2D texture is: `format` is the `TextureFormat` value, and the bytes are the six faces in
+    /// the order +X, -X, +Y, -Y, +Z, -Z, each with its whole mip chain, named in place.
     Cubemap {
         #[serde(flatten)]
         texture: crate::player_sprites::Texture2DAsset,

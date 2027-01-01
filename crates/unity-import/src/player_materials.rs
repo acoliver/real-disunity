@@ -211,13 +211,20 @@ fn plan_slot(
     }
 }
 
+/// The field of a material for which a reference is being resolved.
+#[derive(Clone, Copy)]
+pub(crate) enum MaterialReferenceRole {
+    Shader,
+    Texture,
+}
+
 /// The plan material for a decoded one. `resolve` gives the asset index of the shader or
 /// texture a reference names, or why there is none; a shader it cannot give binds `null`, and a
 /// texture it cannot give plans as unsent. Both are added to `differences`, one line per material
 /// for its textures.
 pub(crate) fn plan_material(
     material: &Material,
-    mut resolve: impl FnMut(PPtr) -> Result<usize, String>,
+    mut resolve: impl FnMut(PPtr, MaterialReferenceRole) -> Result<usize, String>,
     differences: &mut Vec<String>,
 ) -> PlanMaterial {
     let name = &material.name;
@@ -227,7 +234,7 @@ pub(crate) fn plan_material(
         ));
         None
     } else {
-        resolve(material.shader)
+        resolve(material.shader, MaterialReferenceRole::Shader)
             .map_err(|cause| differences.push(format!("material {name}: shader {cause}")))
             .ok()
     };
@@ -236,7 +243,14 @@ pub(crate) fn plan_material(
         .properties
         .textures
         .iter()
-        .map(|(slot, env)| plan_slot(slot, env, &mut resolve, &mut unbuilt))
+        .map(|(slot, env)| {
+            plan_slot(
+                slot,
+                env,
+                &mut |pptr| resolve(pptr, MaterialReferenceRole::Texture),
+                &mut unbuilt,
+            )
+        })
         .collect();
     if !unbuilt.slots.is_empty() {
         differences.push(format!(
@@ -304,7 +318,7 @@ mod tests {
 
     /// Object 1 is the shader, 2 a 2D texture the plan holds as asset 5, 3 a cubemap the plan
     /// does not build; a slot with path id 0 is null in the game's data.
-    fn resolve(reference: PPtr) -> Result<usize, String> {
+    fn resolve(reference: PPtr, _role: MaterialReferenceRole) -> Result<usize, String> {
         match reference.path_id {
             1 => Ok(0),
             2 => Ok(5),

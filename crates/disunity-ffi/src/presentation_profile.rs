@@ -14,7 +14,7 @@ use worldrunner_world_simulation::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DisunityPrepareProfile {
     pub valid: u32,
-    /// 0 full, 1 same, 2 changed (the world picture was extracted again), 3 ui (only the UI was).
+    /// 0 full, 1 same, 2 changed, 3 ui, 4 screen (a screen-only refresh).
     pub decision: u32,
     /// Feed rows since the supplied base, by kind. All zero when the base could not be used.
     pub feed_objects: u32,
@@ -45,12 +45,27 @@ pub struct DisunityPrepareProfile {
 /// that status is 0 for full and 2 for changed.
 pub(crate) const SAME: u32 = 1;
 pub(crate) const UI_ONLY: u32 = 3;
+pub(crate) const SCREEN: u32 = 4;
 
 /// Rust callers receive the work counts with the same prepare's fixed-layout C record.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PrepareProfile {
     pub record: DisunityPrepareProfile,
     pub ui_counts: UiRefreshCounts,
+    pub ui_canvases: u32,
+    pub ui_draws: u32,
+    pub ui_changed: Vec<UiCanvasRefresh>,
+}
+
+/// One canvas partition refreshed or patched by a profiled prepare.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UiCanvasRefresh {
+    pub handle: u64,
+    pub kind: &'static str,
+    pub flags: u8,
+    pub changed_objects: u32,
+    pub draws: u32,
+    pub nodes: u32,
 }
 
 impl PrepareProfile {
@@ -82,8 +97,26 @@ impl PrepareProfile {
     }
 
     /// Adds the work and time of a full or UI-only extraction.
-    pub(crate) fn add_extraction(&mut self, timings: FrameTimings) {
+    pub(crate) fn add_extraction(
+        &mut self,
+        timings: FrameTimings,
+        objects: &crate::object_ids::ObjectIds,
+    ) {
         self.ui_counts += timings.ui_counts;
+        self.ui_canvases = u32::try_from(timings.ui_canvases).unwrap_or(u32::MAX);
+        self.ui_draws = u32::try_from(timings.ui_draws).unwrap_or(u32::MAX);
+        self.ui_changed = timings
+            .ui_changed
+            .into_iter()
+            .map(|row| UiCanvasRefresh {
+                handle: objects.id_of(row.root).unwrap_or(0),
+                kind: row.kind,
+                flags: row.flags,
+                changed_objects: u32::try_from(row.changed_objects).unwrap_or(u32::MAX),
+                draws: u32::try_from(row.draws).unwrap_or(u32::MAX),
+                nodes: u32::try_from(row.nodes).unwrap_or(u32::MAX),
+            })
+            .collect();
         let record = &mut self.record;
         record.world_ns += nanoseconds(timings.world);
         record.ui_orders_ns += nanoseconds(timings.ui);
@@ -112,7 +145,7 @@ pub(crate) fn timed_ns<T>(slot: Option<&mut u64>, work: impl FnOnce() -> T) -> T
 /// Reads the C record and UI counts together under the session lock.
 pub fn read_prepare_profile(world: u64, output: &mut PrepareProfile) -> DisunityResult {
     read(world, |s| {
-        *output = s.prepare_profile.unwrap_or_default();
+        *output = s.prepare_profile.clone().unwrap_or_default();
         Ok(())
     })
 }
@@ -131,7 +164,7 @@ pub unsafe extern "C" fn disunity_presentation_prepare_profile(
     }
     read(world, |s| {
         // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
-        unsafe { *output = s.prepare_profile.unwrap_or_default().record };
+        unsafe { *output = s.prepare_profile.clone().unwrap_or_default().record };
         Ok(())
     })
 }

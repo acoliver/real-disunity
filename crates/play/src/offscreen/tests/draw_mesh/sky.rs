@@ -84,7 +84,7 @@ fn sky_box() -> MeshChannels {
 }
 
 fn projection() -> Mat4 {
-    Mat4::perspective_rh_gl(std::f32::consts::FRAC_PI_2, 1.0, 0.1, 100.0)
+    glam::camera::rh::proj::opengl::perspective(std::f32::consts::FRAC_PI_2, 1.0, 0.1, 100.0)
 }
 
 /// A colour and a depth target bound and cleared, the view of the camera set, and a red mesh ten

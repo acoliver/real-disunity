@@ -53,6 +53,7 @@ mod curved_wind;
 mod decal_mip_bias;
 pub(crate) mod decals;
 mod declared_arena;
+mod derived_tangents;
 mod environment;
 mod fade_coverage;
 mod fade_handoff;

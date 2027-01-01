@@ -111,7 +111,11 @@ fn texel(rgba: [u8; 4]) -> SceneTexture {
     }
 }
 
-fn normal_scene(rgba: [u8; 4], tangent: Option<[i64; 4]>, mat: &SceneMaterial) -> RenderScene {
+pub(super) fn normal_scene(
+    rgba: [u8; 4],
+    tangent: Option<[i64; 4]>,
+    mat: &SceneMaterial,
+) -> RenderScene {
     let mut vertices = quad().lods()[0].vertices().to_vec();
     for vertex in &mut vertices {
         vertex.tangent_micro = tangent;
@@ -139,7 +143,7 @@ fn normal_scene(rgba: [u8; 4], tangent: Option<[i64; 4]>, mat: &SceneMaterial) -
     .unwrap()
 }
 
-fn mapped_material() -> SceneMaterial {
+pub(super) fn mapped_material() -> SceneMaterial {
     SceneMaterial::new(SceneMaterialParts {
         normal: Some(TextureHandle::from_raw(1)),
         ..SceneMaterialParts {

@@ -25,6 +25,7 @@ pub(super) enum Work {
     Layout,
     Rows,
     Arena,
+    Projection,
 }
 
 thread_local! {
@@ -741,3 +742,5 @@ fn camera_canvas_draw(
 
 #[path = "extraction_patch_tests.rs"]
 mod patch_tests;
+#[path = "extraction_camera_tests.rs"]
+mod camera_tests;

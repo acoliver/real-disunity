@@ -480,6 +480,8 @@ impl World {
                 orthographic_size,
                 ..
             } => {
+                #[cfg(test)]
+                super::extraction_tests::count(super::extraction_tests::Work::Projection, None);
                 let inverse = self.ui_camera(camera, canvases)?.inverse();
                 let size = self.camera_plane_size(camera, orthographic_size)?;
                 let pixels_per_unit = viewport.as_vec2().y / (2. * size);

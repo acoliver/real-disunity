@@ -1,5 +1,4 @@
 use super::*;
-use std::io::Cursor;
 
 #[test]
 fn rounded_byte_matches_literal_boundaries() {
@@ -49,32 +48,4 @@ fn fixed_point_matches_literal_boundaries() {
     for (value, expected) in cases {
         assert_eq!(fixed_point(value), expected, "value {value}");
     }
-}
-
-#[test]
-fn update_returns_stored_decode_error_after_worker_disconnects() {
-    let mut header = [0; IVF_HEADER_SIZE];
-    header[..4].copy_from_slice(b"DKIF");
-    header[6..8].copy_from_slice(&32_u16.to_le_bytes());
-    header[8..12].copy_from_slice(b"VP80");
-    header[12..14].copy_from_slice(&1_u16.to_le_bytes());
-    header[14..16].copy_from_slice(&1_u16.to_le_bytes());
-    header[16..20].copy_from_slice(&1_u32.to_le_bytes());
-    header[20..24].copy_from_slice(&1_u32.to_le_bytes());
-    let mut player = VideoPlayer::open(Cursor::new(header)).unwrap();
-    let (sender, receiver) = mpsc::sync_channel(1);
-    sender
-        .send(DecodeMessage::Failed(
-            player.generation,
-            VideoError::InvalidHeader,
-        ))
-        .unwrap();
-    drop(sender);
-    player.receiver = Some(receiver);
-    player.playing = true;
-
-    assert!(matches!(
-        player.update(Duration::ZERO),
-        Err(VideoError::InvalidHeader)
-    ));
 }

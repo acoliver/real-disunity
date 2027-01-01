@@ -175,6 +175,7 @@ pub(crate) struct Instances {
     flushed: flushed_memo::FlushedMemo,
     pub contours: worldrunner_render_plan::SceneContours,
     pub contour_members: BTreeMap<(BatchKey, usize), u8>,
+    pose_members: BTreeMap<u32, BTreeSet<(BatchKey, usize)>>,
     /// Counts the instance buffers; a scene built without a device keeps an unshared tally.
     pub(crate) census: worldrunner_render_gpu::census::MemoryCensus,
     #[cfg(test)]
@@ -241,6 +242,7 @@ impl Instances {
                 .map(|effects| effects.contours().clone())
                 .unwrap_or_default(),
             contour_members: BTreeMap::new(),
+            pose_members: BTreeMap::new(),
             census: worldrunner_render_gpu::census::MemoryCensus::new(),
             #[cfg(test)]
             pose_visits: 0,
@@ -419,9 +421,8 @@ impl Instances {
         }
     }
 
-    /// Takes `pose` as the palettes of `handle` and discards the cached bounds of every batch
-    /// with a placement in that pose, whose reach the pose sets. Returns the pose's palette
-    /// range for the buffer write.
+    /// Takes `pose` as the palettes of `handle` and invalidates bounds for its indexed
+    /// placements. Returns the pose's palette range for the buffer write.
     pub(crate) fn set_skin_pose(
         &mut self,
         handle: worldrunner_render_plan::SkinPoseHandle,
@@ -429,16 +430,16 @@ impl Instances {
     ) -> crate::skinning::PoseRange {
         let range = self.skin.set_pose(handle, pose);
         self.tables += 1;
-        for batch in self.batches.values_mut() {
-            let posed = batch.slots().iter().position(|slot| {
-                slot.is_some_and(|(object, _)| object.skin_pose() == Some(handle))
-            });
+        if let Some(members) = self.pose_members.get(&handle.raw()) {
             #[cfg(test)]
             {
-                self.pose_visits += posed.map_or(batch.slots().len(), |slot| slot + 1);
+                self.pose_visits += members.len();
             }
-            if posed.is_some() {
-                batch.forget_bounds();
+            for &(key, position) in members {
+                self.batches
+                    .get_mut(&key)
+                    .expect("pose index names a live batch")
+                    .invalidate_pose_bounds(position);
             }
         }
         range
@@ -500,6 +501,7 @@ impl Instances {
             self.slots.len() - 1
         });
         self.slots[slot].location = Some((key, position));
+        self.index_pose(object.skin_pose(), key, position);
         self.batches
             .get_mut(&key)
             .expect("live batch")
@@ -509,6 +511,38 @@ impl Instances {
                 .insert((key, position), object.contour_id());
         }
         Ok(self.handle(slot))
+    }
+
+    fn index_pose(
+        &mut self,
+        pose: Option<worldrunner_render_plan::SkinPoseHandle>,
+        key: BatchKey,
+        position: usize,
+    ) {
+        if let Some(pose) = pose {
+            self.pose_members
+                .entry(pose.raw())
+                .or_default()
+                .insert((key, position));
+        }
+    }
+
+    fn unindex_pose(
+        &mut self,
+        pose: Option<worldrunner_render_plan::SkinPoseHandle>,
+        key: BatchKey,
+        position: usize,
+    ) {
+        if let Some(pose) = pose {
+            let index = pose.raw();
+            let empty = self.pose_members.get_mut(&index).is_some_and(|members| {
+                members.remove(&(key, position));
+                members.is_empty()
+            });
+            if empty {
+                self.pose_members.remove(&index);
+            }
+        }
     }
 
     /// The batch at `key`, made and counted in the scene's sums when the key has none.
@@ -591,6 +625,8 @@ impl Instances {
 
     pub fn remove(&mut self, handle: InstanceHandle) -> Result<(), InstanceError> {
         let (key, position) = self.location(handle)?;
+        let pose = self.batches[&key].get(position).0.skin_pose();
+        self.unindex_pose(pose, key, position);
         let slot = &mut self.slots[handle.slot];
         slot.generation = slot
             .generation
@@ -621,11 +657,13 @@ impl Instances {
         object: SceneObject,
     ) -> Result<(), InstanceError> {
         let (key, position) = self.location(handle)?;
+        let old_location = (key, position);
         object.transform().validate()?;
         self.contours.validate_id(object.contour_id())?;
         let batch = self.batches.get_mut(&key).expect("live batch");
         let object_id = batch.object_id_raw(position);
         let (old, visible) = batch.get(position);
+        let old_pose = old.skin_pose();
         if old.mesh() != object.mesh() || old.material() != object.material() {
             return Err(InstanceError::ResourcesChanged);
         }
@@ -646,6 +684,8 @@ impl Instances {
             self.slots[handle.slot].location = Some((new_key, position));
             (new_key, position)
         };
+        self.unindex_pose(old_pose, old_location.0, old_location.1);
+        self.index_pose(object.skin_pose(), key, position);
         if object.contour_id() != 0 {
             self.contour_members
                 .insert((key, position), object.contour_id());

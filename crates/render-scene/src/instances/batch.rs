@@ -245,6 +245,10 @@ impl InstanceBatch {
         self.history.count_in(&totals.history);
         self.totals = totals.clone();
     }
+    pub(super) fn invalidate_pose_bounds(&mut self, position: usize) {
+        self.bounds.get_mut().invalidate(position);
+        self.edited();
+    }
 
     fn edited(&mut self) {
         self.edits += 1;

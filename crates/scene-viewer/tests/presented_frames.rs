@@ -93,7 +93,14 @@ fn main() {
         driver.presented, driver.offscreen
     );
     result.unwrap();
-    assert_eq!(driver.presented, FRAMES);
+    // The other frames in flight may already be presented when the driver asks to exit, and each
+    // presented frame is reported.
+    let most = FRAMES + frames_in_flight as u64 - 1;
+    assert!(
+        (FRAMES..=most).contains(&driver.presented),
+        "{} presented frames, expected {FRAMES} to {most}",
+        driver.presented
+    );
 }
 
 fn scene() -> RenderScene {

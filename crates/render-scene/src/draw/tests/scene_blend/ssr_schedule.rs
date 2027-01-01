@@ -5,7 +5,7 @@ use crate::compositor::{
 use crate::scene_metadata::EXECUTED_PASSES;
 use worldrunner_render_plan::SceneSsr;
 use worldrunner_render_post::{
-    AttachmentLoad, AttachmentView, BorrowedFeature, DrawContext, FeatureDeclaration,
+    AttachmentLoad, AttachmentView, BorrowedFeature, DrawContext, FeatureDeclaration, FrameState,
     PassDeclaration, PassSlot, PreparedFeature, ResourceRef, ToneMap,
 };
 
@@ -224,6 +224,9 @@ fn caller_pass(
 ) -> (PassDeclaration, FeatureDeclaration) {
     let opaque = passes.iter().find(|p| p.slot == PassSlot::Opaque).unwrap();
     let mut caller = PassDeclaration::new(slot);
+    if let Some(game) = &mut caller.game {
+        game.state = Some(FrameState::OverSnapshots);
+    }
     let mut declaration = FeatureDeclaration::new(slot);
     let feature = &mut declaration.passes[0];
     match output {

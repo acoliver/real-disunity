@@ -4,10 +4,9 @@
 //! A render texture holds its rows bottom first, as a texture the player stored does, so a shader
 //! that samples both with one texture coordinate finds the same part of the picture in either:
 //! the top of what a camera drew is in the last rows, and the world counts the rows of a read the
-//! same way. Old World bakes the height of each terrain tile with a camera into a render texture
-//! and displaces the tile's vertices by that texture at their own coordinate, so a bake whose rows
-//! came out top first put the height of the tile's far edge on its near edge, and the edges of
-//! neighbouring tiles no longer met.
+//! same way. Terrain that bakes tile heights with a camera and displaces vertices by that texture
+//! depends on this: with the top row first, the height of a tile's far edge lands on its near edge
+//! and neighbouring tiles no longer meet.
 //!
 //! The shader is synthetic: the data of the player's shaders is not public, so the stage
 //! reproduces the one property that matters, a position output with Y negated. It places a vertex

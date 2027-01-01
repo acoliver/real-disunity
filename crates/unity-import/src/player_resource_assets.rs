@@ -10,6 +10,7 @@ use crate::{
     player_compute::PlanKernel,
     player_materials::PlanMaterial,
     player_meshes::PlanMesh,
+    player_primitives::PrimitiveShape,
     player_render_textures::PlanRenderTexture,
     player_sprites::{self, AssetRef, TextureData},
 };
@@ -149,6 +150,8 @@ pub enum ResourceAsset {
         #[serde(flatten)]
         mesh: PlanMesh,
     },
+    /// A built-in mesh described by its shape; it has no imported resource bytes.
+    PrimitiveMesh { shape: PrimitiveShape },
     /// A texture a camera or script draws into (see [`PlanRenderTexture`]).
     RenderTexture {
         #[serde(flatten)]

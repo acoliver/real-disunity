@@ -7,7 +7,10 @@ use super::contribution::clip::ClipContext;
 use super::contribution::{ExtractionRows, UiRenderPlan};
 use super::presentation::UiPresentation;
 use super::{CanvasGroup, FontBook, UiGraphic, UiLayout};
-use crate::presentation::{Camera, frame::UiRefreshCounts};
+use crate::presentation::{
+    Camera,
+    frame::{UiRefreshCauses, UiRefreshCounts},
+};
 use crate::presentation_revisions::{
     PresentationChanges, PresentationCursor, PresentationKind, PresentationKinds,
 };
@@ -36,6 +39,7 @@ pub struct PreparedUi {
 pub(crate) struct CanvasOrders {
     partitions: BTreeMap<ObjectHandle, Partition>,
     dirty: BTreeMap<ObjectHandle, u8>,
+    dirty_causes: BTreeMap<ObjectHandle, CauseSet>,
     /// Objects whose rows alone are stale, per partition; a partition with flags in
     /// `dirty` rebuilds them anyway.
     dirty_objects: BTreeMap<ObjectHandle, BTreeSet<ObjectHandle>>,
@@ -47,6 +51,51 @@ pub(crate) struct CanvasOrders {
     mask: u32,
     cursor: PresentationCursor,
     snapshot: Option<Arc<PreparedUi>>,
+}
+#[derive(Clone, Copy, Default)]
+struct CauseSet(u8);
+
+impl CauseSet {
+    fn insert(&mut self, cause: Cause) {
+        self.0 |= 1 << cause as u8;
+    }
+
+    fn add_counts(self, counts: &mut UiRefreshCauses) {
+        counts.hierarchy += u64::from(self.0 & (1 << Cause::Hierarchy as u8) != 0);
+        counts.activity += u64::from(self.0 & (1 << Cause::Activity as u8) != 0);
+        counts.enabled += u64::from(self.0 & (1 << Cause::Enabled as u8) != 0);
+        counts.rect += u64::from(self.0 & (1 << Cause::Rect as u8) != 0);
+        counts.transform += u64::from(self.0 & (1 << Cause::Transform as u8) != 0);
+        counts.render += u64::from(self.0 & (1 << Cause::Render as u8) != 0);
+        counts.frame_inputs += u64::from(self.0 & (1 << Cause::FrameInputs as u8) != 0);
+        counts.discovery += u64::from(self.0 & (1 << Cause::Discovery as u8) != 0);
+    }
+}
+
+#[derive(Clone, Copy)]
+#[repr(u8)]
+pub(super) enum Cause {
+    Hierarchy,
+    Activity,
+    Enabled,
+    Rect,
+    Transform,
+    Render,
+    FrameInputs,
+    Discovery,
+}
+
+impl From<PresentationKind> for Cause {
+    fn from(kind: PresentationKind) -> Self {
+        match kind {
+            PresentationKind::Hierarchy => Self::Hierarchy,
+            PresentationKind::Activity => Self::Activity,
+            PresentationKind::Enabled => Self::Enabled,
+            PresentationKind::Rect => Self::Rect,
+            PresentationKind::Transform => Self::Transform,
+            PresentationKind::Render => Self::Render,
+        }
+    }
 }
 
 type Reverse<K> = BTreeMap<K, BTreeSet<ObjectHandle>>;
@@ -162,7 +211,7 @@ impl CanvasOrders {
             PresentationChanges::FullResync { cursor } => {
                 self.cursor = cursor;
                 for root in self.partitions.keys().copied().collect::<Vec<_>>() {
-                    self.mark(root, TOPOLOGY);
+                    self.mark_cause(root, TOPOLOGY, Cause::Discovery);
                 }
                 self.discover.extend(world.ui_partition_handles());
             }
@@ -190,14 +239,15 @@ impl CanvasOrders {
             .cloned()
             .unwrap_or_default();
         for root in old_roots {
-            self.mark_render(root, flags, change.object, patch_root);
+            self.mark_render(root, flags, change.object, patch_root, change.kind.into());
         }
         if !world.object_alive(change.object) {
             self.partitions.remove(&change.object);
             self.dirty.remove(&change.object);
+            self.dirty_causes.remove(&change.object);
             self.dirty_objects.remove(&change.object);
         } else if let Some(root) = world.ui_partition_key(change.object) {
-            self.mark_render(root, flags, change.object, patch_root);
+            self.mark_render(root, flags, change.object, patch_root, change.kind.into());
         }
         if change.kind == PresentationKind::Hierarchy || change.deleted {
             self.discover.insert(change.object);
@@ -212,17 +262,24 @@ impl CanvasOrders {
         // The snapshot's layout carries the old viewport and limits even when no partition is
         // dirtied (no canvas, or none using the mask), so it cannot be reused.
         self.snapshot = None;
-        for (&root, partition) in &self.partitions {
-            let flags = if self.dimensions != viewport {
-                LAYOUT
-            } else if self.font_book != fonts.identity()
-                || (self.mask != mask && partition.uses_mask)
-            {
-                ROWS
-            } else {
-                continue;
-            };
-            *self.dirty.entry(root).or_default() |= flags;
+        let affected: Vec<_> = self
+            .partitions
+            .iter()
+            .filter_map(|(&root, partition)| {
+                let flags = if self.dimensions != viewport {
+                    LAYOUT
+                } else if self.font_book != fonts.identity()
+                    || (self.mask != mask && partition.uses_mask)
+                {
+                    ROWS
+                } else {
+                    return None;
+                };
+                Some((root, flags))
+            })
+            .collect();
+        for (root, flags) in affected {
+            self.mark_cause(root, flags, Cause::FrameInputs);
         }
         self.dimensions = viewport;
         self.font_book = fonts.identity();
@@ -287,6 +344,11 @@ impl CanvasOrders {
 
     fn mark(&mut self, root: ObjectHandle, flags: u8) {
         *self.dirty.entry(root).or_default() |= flags;
+    }
+
+    pub(super) fn mark_cause(&mut self, root: ObjectHandle, flags: u8, cause: Cause) {
+        self.mark(root, flags);
+        self.dirty_causes.entry(root).or_default().insert(cause);
     }
 }
 

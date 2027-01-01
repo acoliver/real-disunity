@@ -26,6 +26,7 @@ pub(super) enum Work {
     Rows,
     Arena,
     Projection,
+    RowComponent,
 }
 
 thread_local! {
@@ -39,6 +40,9 @@ pub(super) fn count(kind: Work, root: Option<ObjectHandle>) {
 fn counts() -> BTreeMap<(Work, Option<ObjectHandle>), usize> {
     WORK.with_borrow_mut(std::mem::take)
 }
+
+#[path = "extraction_rect_tests.rs"]
+mod rect_tests;
 
 fn full(
     world: &World,

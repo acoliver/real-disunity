@@ -200,15 +200,7 @@ impl Partition {
             self.layout = Some(super::timed(layout_time, || {
                 world
                     .layout_partition(root, viewport.into(), &self.nodes)
-                    .map(|mut layout| {
-                        layout
-                            .rects
-                            .sort_unstable_by_key(|rect| self.preorder[&rect.object]);
-                        for (order, rect) in layout.rects.iter_mut().enumerate() {
-                            rect.hierarchy_order = order;
-                        }
-                        layout
-                    })
+                    .map(|mut layout| layout)
             }));
             let layout_dependencies_time = parts
                 .as_deref_mut()

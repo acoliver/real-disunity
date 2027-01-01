@@ -319,27 +319,47 @@ impl World {
         root: ObjectHandle,
         viewport: UVec2,
         nodes: &[ObjectHandle],
+        mut parts: Option<&mut super::extraction_cache::RefreshTimes>,
     ) -> Result<UiLayout, WorldError> {
         #[cfg(test)]
         super::extraction_tests::count(super::extraction_tests::Work::Layout, Some(root));
         let mut chain = self.ancestry(root)?;
         chain.pop();
         chain.extend_from_slice(nodes);
-        let handles = self.owned_components(&chain);
+        let owned_time = parts.as_deref_mut().map(|p| &mut p.layout_inputs);
+        let handles = super::extraction_cache::timed(owned_time, || self.owned_components(&chain));
         let mut rects = BTreeMap::new();
         let mut canvases = BTreeMap::new();
-        self.collect_layout_inputs(
-            handles
-                .into_iter()
-                .filter_map(|handle| self.component_store().get(handle.0)),
-            &mut rects,
-            &mut canvases,
-        );
-        let (mut rects, mut canvases, resolved) =
-            self.resolve_layout_inputs(viewport, &UiLayoutRules::default(), rects, canvases)?;
-        self.add_camera_canvases(&mut canvases)?;
-        rects.retain(|node, _| resolved[node].root_canvas.is_some());
-        let rects = self.ui_rects(&rects, &canvases, &resolved, viewport)?;
+        super::extraction_cache::timed(parts.as_deref_mut().map(|p| &mut p.layout_inputs), || {
+            self.collect_layout_inputs(
+                handles
+                    .into_iter()
+                    .filter_map(|handle| self.component_store().get(handle.0)),
+                &mut rects,
+                &mut canvases,
+            )
+        });
+        let resolved = super::extraction_cache::timed(
+            parts.as_deref_mut().map(|p| &mut p.layout_resolve),
+            || self.resolve_layout_inputs(viewport, &UiLayoutRules::default(), rects, canvases),
+        )?;
+        let (mut rects, mut canvases, resolved) = resolved;
+        let rects = super::extraction_cache::timed(
+            parts.as_deref_mut().map(|p| &mut p.layout_rectangles),
+            || {
+                self.add_camera_canvases(&mut canvases)?;
+                rects.retain(|node, _| resolved[node].root_canvas.is_some());
+                self.ui_rects(&rects, &canvases, &resolved, viewport)
+            },
+        )?;
+        let mut rects = rects;
+        super::extraction_cache::timed(parts.as_deref_mut().map(|p| &mut p.layout_sort), || {
+            let preorder = nodes.iter().copied().zip(0..).collect::<BTreeMap<_, i32>>();
+            rects.sort_unstable_by_key(|rect| preorder[&rect.object]);
+            for (order, rect) in rects.iter_mut().enumerate() {
+                rect.hierarchy_order = order;
+            }
+        });
         Ok(UiLayout { viewport, rects })
     }
 

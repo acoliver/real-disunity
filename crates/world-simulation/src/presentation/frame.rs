@@ -45,6 +45,10 @@ pub struct UiRefreshCounts {
     /// Each cause is counted once per refreshed partition. Multiple causes can be counted for one
     /// refresh, so their sum can exceed `whole_refreshes`.
     pub causes: UiRefreshCauses,
+    pub nodes: u64,
+    pub rectangles: u64,
+    pub hidden_rectangles: u64,
+    pub changed_rectangles: u64,
 }
 
 impl std::ops::AddAssign for UiRefreshCounts {
@@ -60,6 +64,10 @@ impl std::ops::AddAssign for UiRefreshCounts {
         self.causes.render += other.causes.render;
         self.causes.frame_inputs += other.causes.frame_inputs;
         self.causes.discovery += other.causes.discovery;
+        self.nodes += other.nodes;
+        self.rectangles += other.rectangles;
+        self.hidden_rectangles += other.hidden_rectangles;
+        self.changed_rectangles += other.changed_rectangles;
     }
 }
 
@@ -76,6 +84,10 @@ pub struct FrameTimings {
     pub ui_refresh: Duration,
     /// The layout of changed canvases inside `ui_refresh`.
     pub ui_layout: Duration,
+    pub ui_layout_inputs: Duration,
+    pub ui_layout_resolve: Duration,
+    pub ui_layout_rectangles: Duration,
+    pub ui_layout_sort: Duration,
     /// The building of text and graphic rows inside `ui_refresh`.
     pub ui_rows: Duration,
     /// Work counted inside `ui_refresh`.
@@ -200,6 +212,10 @@ fn prepare_ui(
         timings.ui_sync += phases.sync;
         timings.ui_refresh += phases.refresh;
         timings.ui_layout += phases.parts.layout;
+        timings.ui_layout_inputs += phases.parts.layout_inputs;
+        timings.ui_layout_resolve += phases.parts.layout_resolve;
+        timings.ui_layout_rectangles += phases.parts.layout_rectangles;
+        timings.ui_layout_sort += phases.parts.layout_sort;
         timings.ui_rows += phases.parts.rows;
         timings.ui_counts += phases.counts;
         timings.ui_assemble += phases.assemble;

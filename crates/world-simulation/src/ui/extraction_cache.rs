@@ -133,6 +133,10 @@ pub(crate) struct RefreshTimes {
     pub(crate) refresh_clips: Duration,
     pub(crate) uses_mask: Duration,
     pub(crate) drop_previous_layout: Duration,
+    pub(crate) layout_inputs: Duration,
+    pub(crate) layout_resolve: Duration,
+    pub(crate) layout_rectangles: Duration,
+    pub(crate) layout_sort: Duration,
     pub(crate) layout_dependencies: Duration,
     pub(crate) layout: Duration,
     pub(crate) rows: Duration,
@@ -163,7 +167,7 @@ pub struct CanvasRefresh {
 }
 
 /// An unprofiled prepare reads no clock.
-fn timed<T>(phase: Option<&mut Duration>, work: impl FnOnce() -> T) -> T {
+pub(super) fn timed<T>(phase: Option<&mut Duration>, work: impl FnOnce() -> T) -> T {
     let Some(phase) = phase else { return work() };
     let started = Instant::now();
     let result = work();

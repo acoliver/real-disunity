@@ -138,7 +138,15 @@ fn a_profiled_screen_refresh_splits_the_ui_time_and_counts_its_work() {
             "screen_ui_cause_render",
             "screen_ui_cause_transform",
             "screen_ui_fallbacks",
+            "screen_ui_changed_rectangles",
+            "screen_ui_hidden_rectangles",
+            "screen_ui_nodes",
+            "screen_ui_rectangles",
             "screen_ui_layout",
+            "screen_ui_layout_inputs",
+            "screen_ui_layout_resolve",
+            "screen_ui_layout_rectangles",
+            "screen_ui_layout_sort",
             "screen_ui_leaf_patches",
             "screen_ui_refresh",
             "screen_ui_rows",
@@ -150,7 +158,15 @@ fn a_profiled_screen_refresh_splits_the_ui_time_and_counts_its_work() {
     assert_eq!(resized["screen_ui_leaf_patches"], 0);
     assert_eq!(resized["screen_ui_cause_frame_inputs"], 1);
     assert!(resized["screen_ui_layout"] > 0);
+    assert!(resized["screen_ui_layout_inputs"] > 0);
+    assert!(resized["screen_ui_layout_resolve"] > 0);
+    assert!(resized["screen_ui_layout_rectangles"] > 0);
+    assert!(resized["screen_ui_layout_sort"] > 0);
     assert!(resized["screen_ui_rows"] > 0);
+    for count in ["nodes", "rectangles", "changed_rectangles"] {
+        assert!(resized[&format!("screen_ui_{count}")] > 0, "{resized:?}");
+    }
+    assert_eq!(resized["screen_ui_hidden_rectangles"], 0);
     assert!(
         resized["screen_ui_layout"] + resized["screen_ui_rows"] <= resized["screen_ui_refresh"],
         "{resized:?}"
@@ -162,6 +178,22 @@ fn a_profiled_screen_refresh_splits_the_ui_time_and_counts_its_work() {
     assert_eq!(unchanged["screen_ui_refresh"], 0);
     assert_eq!(unchanged["screen_ui_layout"], 0);
     assert_eq!(unchanged["screen_ui_rows"], 0);
+    for phase in [
+        "layout_inputs",
+        "layout_resolve",
+        "layout_rectangles",
+        "layout_sort",
+    ] {
+        assert_eq!(unchanged[&format!("screen_ui_{phase}")], 0);
+    }
+    for count in [
+        "nodes",
+        "rectangles",
+        "hidden_rectangles",
+        "changed_rectangles",
+    ] {
+        assert_eq!(unchanged[&format!("screen_ui_{count}")], 0);
+    }
     assert_eq!(unchanged["screen_ui_assemble"], 0);
     for cause in [
         "activity",

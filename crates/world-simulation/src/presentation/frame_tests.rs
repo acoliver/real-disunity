@@ -276,7 +276,31 @@ fn a_timed_extraction_times_the_ui_prepare_phases() {
     let split = timings.ui_sync + timings.ui_refresh + timings.ui_assemble;
     assert!(split <= timings.ui, "{timings:?}");
     assert!(timings.ui_layout > Duration::ZERO, "{timings:?}");
+    assert!(timings.ui_layout_inputs > Duration::ZERO, "{timings:?}");
+    assert!(timings.ui_layout_resolve > Duration::ZERO, "{timings:?}");
+    assert!(timings.ui_layout_rectangles > Duration::ZERO, "{timings:?}");
+    assert!(timings.ui_layout_sort > Duration::ZERO, "{timings:?}");
+    assert!(
+        timings.ui_counts.nodes > 0 && timings.ui_counts.rectangles > 0,
+        "{timings:?}"
+    );
+    assert!(
+        timings.ui_counts.hidden_rectangles <= timings.ui_counts.rectangles,
+        "{timings:?}"
+    );
+    assert!(
+        timings.ui_counts.changed_rectangles <= timings.ui_counts.rectangles,
+        "{timings:?}"
+    );
     assert!(timings.ui_rows > Duration::ZERO, "{timings:?}");
+    assert!(
+        timings.ui_layout_inputs
+            + timings.ui_layout_resolve
+            + timings.ui_layout_rectangles
+            + timings.ui_layout_sort
+            <= timings.ui_layout,
+        "{timings:?}"
+    );
     assert!(
         timings.ui_layout + timings.ui_rows <= timings.ui_refresh,
         "{timings:?}"

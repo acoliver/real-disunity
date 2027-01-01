@@ -58,8 +58,18 @@ impl CanvasOrders {
             let causes = self.dirty_causes.remove(&root).unwrap_or_default();
             if let Some(counts) = counts.as_deref_mut() {
                 counts.whole_refreshes += 1;
-                if self.partitions.contains_key(&root) {
+                if let Some(partition) = self.partitions.get(&root) {
                     causes.add_counts(&mut counts.causes);
+                    counts.nodes += partition.nodes.len() as u64;
+                    let rectangles = partition
+                        .layout
+                        .as_ref()
+                        .and_then(|layout| layout.as_ref().ok())
+                        .map_or(0, |layout| layout.rects.len());
+                    counts.rectangles += rectangles as u64;
+                    counts.hidden_rectangles +=
+                        partition.nodes.len().saturating_sub(rectangles) as u64;
+                    counts.changed_rectangles += rectangles as u64;
                 }
             }
             if let Some(changed) = changed.as_deref_mut() {

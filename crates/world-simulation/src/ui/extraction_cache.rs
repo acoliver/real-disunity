@@ -123,9 +123,17 @@ struct Dependencies {
     cameras: BTreeSet<ComponentHandle>,
 }
 
-/// The time a refresh spends on its two largest parts.
+/// Timings for the work performed by one partition refresh.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RefreshTimes {
+    pub(crate) remove_dependencies: Duration,
+    pub(crate) add_dependencies: Duration,
+    pub(crate) owned_components: Duration,
+    pub(crate) ancestry: Duration,
+    pub(crate) refresh_clips: Duration,
+    pub(crate) uses_mask: Duration,
+    pub(crate) drop_previous_layout: Duration,
+    pub(crate) layout_dependencies: Duration,
     pub(crate) layout: Duration,
     pub(crate) rows: Duration,
 }
@@ -310,16 +318,18 @@ impl CanvasOrders {
         inputs: &inputs::RefreshInputs<'_>,
         root: ObjectHandle,
         edited: &BTreeSet<ObjectHandle>,
-        parts: Option<&mut RefreshTimes>,
+        mut parts: Option<&mut RefreshTimes>,
     ) -> Result<(), WorldError> {
         let flags = self.dirty.remove(&root).unwrap_or_default();
         let mut partition = self.partitions.remove(&root).unwrap_or_default();
-        self.remove_dependencies(root, &partition.dependencies);
+        let remove_dependencies = parts.as_deref_mut().map(|parts| &mut parts.remove_dependencies);
+        timed(remove_dependencies, || self.remove_dependencies(root, &partition.dependencies));
         if !inputs.world.ui_is_partition(root) {
             return Ok(());
         }
-        let result = partition.refresh(inputs, root, flags, edited, parts);
-        self.add_dependencies(root, &partition.dependencies);
+        let result = partition.refresh(inputs, root, flags, edited, parts.as_deref_mut());
+        let add_dependencies = parts.as_deref_mut().map(|parts| &mut parts.add_dependencies);
+        timed(add_dependencies, || self.add_dependencies(root, &partition.dependencies));
         self.partitions.insert(root, partition);
         if result.is_err() {
             // The edited objects are not kept, so the retry rebuilds what they affect.

@@ -161,11 +161,10 @@ impl Partition {
         root: ObjectHandle,
         flags: u8,
         edited: &BTreeSet<ObjectHandle>,
-        parts: Option<&mut super::RefreshTimes>,
+        mut parts: Option<&mut super::RefreshTimes>,
     ) -> Result<(), WorldError> {
-        let (layout_time, rows_time) = parts
-            .map(|parts| (&mut parts.layout, &mut parts.rows))
-            .unzip();
+        let layout_time = parts.as_deref_mut().map(|parts| &mut parts.layout);
+        let rows_time = parts.as_deref_mut().map(|parts| &mut parts.rows);
         let RefreshInputs {
             world, viewport, ..
         } = *inputs;
@@ -173,20 +172,29 @@ impl Partition {
         if self.nodes.is_empty() || flags & 16 != 0 {
             self.build_topology(world, root)?;
         }
-        self.path = world.ancestry(root)?;
+        let ancestry_time = parts.as_deref_mut().map(|parts| &mut parts.ancestry);
+        self.path = super::timed(ancestry_time, || world.ancestry(root))?;
         self.legacy_order = !world.is_unpublished(self.path[0]);
-        let components = world.owned_components(&self.nodes);
-        let components: Vec<_> = components
-            .into_iter()
-            .filter_map(|handle| world.component_store().get(handle.0))
-            .collect();
+        let owned_components_time = parts
+            .as_deref_mut()
+            .map(|parts| &mut parts.owned_components);
+        let components = super::timed(owned_components_time, || {
+            world
+                .owned_components(&self.nodes)
+                .into_iter()
+                .filter_map(|handle| world.component_store().get(handle.0))
+                .collect::<Vec<_>>()
+        });
         if cold || flags & 4 != 0 {
             self.build_groups(world, &components);
         }
         if cold || flags & 8 != 0 || self.clips.is_none() {
             self.build_clips(world, &components);
         } else {
-            self.refresh_clips(world, edited);
+            let refresh_clips_time = parts
+                .as_deref_mut()
+                .map(|parts| &mut parts.refresh_clips);
+            super::timed(refresh_clips_time, || self.refresh_clips(world, edited));
         }
         let mut previous = None;
         if cold || flags & 2 != 0 {
@@ -204,7 +212,12 @@ impl Partition {
                         layout
                     })
             }));
-            self.layout_dependencies(world, &components);
+            let layout_dependencies_time = parts
+                .as_deref_mut()
+                .map(|parts| &mut parts.layout_dependencies);
+            super::timed(layout_dependencies_time, || {
+                self.layout_dependencies(world, &components)
+            });
         }
         super::timed(rows_time, || {
             let stale = (!cold && flags == LAYOUT)
@@ -212,12 +225,19 @@ impl Partition {
                 .flatten();
             self.build_rows(inputs, &components, stale.as_ref());
         });
-        if let Some(Ok(layout)) = &self.layout {
-            self.uses_mask = layout
-                .rects
-                .iter()
-                .any(|rect| rect.mode != crate::ui::CanvasMode::ScreenSpaceOverlay);
-        }
+        let drop_previous_layout_time = parts
+            .as_deref_mut()
+            .map(|parts| &mut parts.drop_previous_layout);
+        super::timed(drop_previous_layout_time, || drop(previous));
+        let uses_mask_time = parts.as_deref_mut().map(|parts| &mut parts.uses_mask);
+        super::timed(uses_mask_time, || {
+            if let Some(Ok(layout)) = &self.layout {
+                self.uses_mask = layout
+                    .rects
+                    .iter()
+                    .any(|rect| rect.mode != crate::ui::CanvasMode::ScreenSpaceOverlay);
+            }
+        });
         Ok(())
     }
 

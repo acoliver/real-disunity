@@ -214,7 +214,7 @@ impl Partition {
                 .as_deref_mut()
                 .map(|parts| &mut parts.layout_dependencies);
             super::timed(layout_dependencies_time, || {
-                self.layout_dependencies(world, &components)
+                self.layout_dependencies(world, &components);
             });
         }
         let rows_time = parts.as_deref_mut().map(|parts| &mut parts.rows);
@@ -228,7 +228,7 @@ impl Partition {
             .as_deref_mut()
             .map(|parts| &mut parts.drop_previous_layout);
         super::timed(drop_previous_layout_time, || drop(previous));
-        let uses_mask_time = parts.as_deref_mut().map(|parts| &mut parts.uses_mask);
+        let uses_mask_time = parts.map(|parts| &mut parts.uses_mask);
         super::timed(uses_mask_time, || {
             if let Some(Ok(layout)) = &self.layout {
                 self.uses_mask = layout

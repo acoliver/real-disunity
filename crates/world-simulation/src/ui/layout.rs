@@ -338,7 +338,7 @@ impl World {
                     .filter_map(|handle| self.component_store().get(handle.0)),
                 &mut rects,
                 &mut canvases,
-            )
+            );
         });
         let resolved = super::extraction_cache::timed(
             parts.as_deref_mut().map(|p| &mut p.layout_resolve),
@@ -354,7 +354,7 @@ impl World {
             },
         )?;
         let mut rects = rects;
-        super::extraction_cache::timed(parts.as_deref_mut().map(|p| &mut p.layout_sort), || {
+        super::extraction_cache::timed(parts.map(|p| &mut p.layout_sort), || {
             rects.sort_unstable_by_key(|rect| preorder[&rect.object]);
             for (order, rect) in rects.iter_mut().enumerate() {
                 rect.hierarchy_order = order;

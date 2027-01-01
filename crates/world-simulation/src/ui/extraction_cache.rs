@@ -334,17 +334,15 @@ impl CanvasOrders {
             .as_deref_mut()
             .map(|parts| &mut parts.remove_dependencies);
         timed(remove_dependencies, || {
-            self.remove_dependencies(root, &partition.dependencies)
+            self.remove_dependencies(root, &partition.dependencies);
         });
         if !inputs.world.ui_is_partition(root) {
             return Ok(());
         }
         let result = partition.refresh(inputs, root, flags, edited, parts.as_deref_mut());
-        let add_dependencies = parts
-            .as_deref_mut()
-            .map(|parts| &mut parts.add_dependencies);
+        let add_dependencies = parts.map(|parts| &mut parts.add_dependencies);
         timed(add_dependencies, || {
-            self.add_dependencies(root, &partition.dependencies)
+            self.add_dependencies(root, &partition.dependencies);
         });
         self.partitions.insert(root, partition);
         if result.is_err() {

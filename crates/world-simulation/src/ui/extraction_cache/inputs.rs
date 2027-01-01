@@ -191,9 +191,7 @@ impl Partition {
         if cold || flags & 8 != 0 || self.clips.is_none() {
             self.build_clips(world, &components);
         } else {
-            let refresh_clips_time = parts
-                .as_deref_mut()
-                .map(|parts| &mut parts.refresh_clips);
+            let refresh_clips_time = parts.as_deref_mut().map(|parts| &mut parts.refresh_clips);
             super::timed(refresh_clips_time, || self.refresh_clips(world, edited));
         }
         let mut previous = None;

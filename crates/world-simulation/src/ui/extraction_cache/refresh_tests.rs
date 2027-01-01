@@ -508,9 +508,9 @@ fn refresh_phase_timing() {
             .owned_components(&[leaf])
             .into_iter()
             .find(|handle| {
-                world
-                    .component(*handle)
-                    .is_ok_and(|component| matches!(component.desc, ComponentDesc::RectTransform(_)))
+                world.component(*handle).is_ok_and(|component| {
+                    matches!(component.desc, ComponentDesc::RectTransform(_))
+                })
             })
             .unwrap();
         let fonts = FontBook::new(UiLimits::default()).unwrap();
@@ -521,7 +521,8 @@ fn refresh_phase_timing() {
         let mut totals = Vec::with_capacity(SAMPLES);
         let mut parts = Vec::with_capacity(SAMPLES);
         for iteration in 0..(WARMUP + SAMPLES) {
-            let ComponentDesc::RectTransform(mut value) = world.component(rect).unwrap().desc.clone()
+            let ComponentDesc::RectTransform(mut value) =
+                world.component(rect).unwrap().desc.clone()
             else {
                 unreachable!()
             };
@@ -545,10 +546,11 @@ fn refresh_phase_timing() {
             std::hint::black_box(prepared);
         }
         let (median, p95) = duration_samples(&totals);
-        println!("refresh nodes={node_count} samples={SAMPLES} total median={median:?} p95={p95:?}");
-        let field_samples = |get: fn(RefreshTimes) -> Duration| {
-            parts.iter().copied().map(get).collect::<Vec<_>>()
-        };
+        println!(
+            "refresh nodes={node_count} samples={SAMPLES} total median={median:?} p95={p95:?}"
+        );
+        let field_samples =
+            |get: fn(RefreshTimes) -> Duration| parts.iter().copied().map(get).collect::<Vec<_>>();
         let fields: [(&str, fn(RefreshTimes) -> Duration); 10] = [
             ("remove_dependencies", |p| p.remove_dependencies),
             ("add_dependencies", |p| p.add_dependencies),

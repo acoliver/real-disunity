@@ -294,6 +294,9 @@ public static partial class DisunityHost
             try { DisposeAllRoutines(); }
             finally
             {
+                Exception? textureReclaimFailure = null;
+                try { Texture2D.ReclaimReleasedTexturesBeforeWorldUnload(); }
+                catch (Exception error) { textureReclaimFailure = error; }
                 DisposeRenderPipeline();
                 foreach (var value in Tracked) value.MarkDestroyed();
                 CurrentScene = null; LoadedScenes.Clear(); UnloadingScenes.Clear(); AxisDefinitions.Clear(); Tracked.Clear(); TrackedByHandle.Clear(); Scripts.Clear(); RectDimensionMessages.Reset(); CanvasMessages.Reset(); ChildDestroyMessages.Reset(); PendingComponents.Clear(); Pending.Clear(); NativeComponents.Clear(); Fonts.Clear(); Assets.Clear(); PhysicsMaterial2D.Clear(); ClearChangedMeshes();
@@ -302,6 +305,7 @@ public static partial class DisunityHost
                 AnimatorWorld.ClearRegistrations();
                 AnimatorBehaviours.Clear();
                 Shader.ForgetWorldTextures();
+                NativeTextureHoldings.Clear();
                 _listenerDiagnostic = null;
                 UndrawnCalls.Reset();
                 UnityEngine.Rendering.ShadowCasterCache.Reset();
@@ -310,7 +314,18 @@ public static partial class DisunityHost
                 global::UnityEngine.LowLevel.PlayerLoop.Reset();
                 RemoveMainThreadContext();
                 Resources?.Clear();
-                ThrowIfError(NativeBindings.disunity_world_destroy(world));
+                var destroyed = NativeBindings.disunity_world_destroy(world);
+                if (textureReclaimFailure is not null && destroyed.code != 0)
+                {
+                    try { ThrowIfError(destroyed); }
+                    catch (Exception nativeFailure)
+                    {
+                        throw new AggregateException("texture reclamation and native world teardown failed", textureReclaimFailure, nativeFailure);
+                    }
+                }
+                if (textureReclaimFailure is not null)
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(textureReclaimFailure).Throw();
+                ThrowIfError(destroyed);
             }
         }
     }

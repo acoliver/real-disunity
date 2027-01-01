@@ -58,7 +58,7 @@ internal static class ManagedTestCatalogTests
     {
         var expected = new[]
         {
-            "<library>", "<library> object-liveness", "<library> shadow-casters",
+            "<library>", "<library> object-liveness", "<library> shadow-casters", "<library> native-texture-holdings",
             "compression-reads", "screen-identity",
             "player-scene-sprites <library>", "<library> brg-split-visibility",
             "<library> camera-registry", "<library> render-object-roster", "<library> canvas-raycast-inputs",

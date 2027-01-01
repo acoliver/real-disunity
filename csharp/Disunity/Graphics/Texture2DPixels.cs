@@ -146,7 +146,12 @@ public sealed partial class Texture2D
         RequireReadable(nameof(Apply));
         if (updateMipmaps && TexelFormats.HasCodec(_format)) RequestMips("texture_apply_mips");
         if (StoredIdentity != 0 && (_pixelsDirty || _viewed)) StoreForRenderer();
-        if (makeNoLongerReadable) _readable = false;
+        if (makeNoLongerReadable)
+        {
+            _readable = false;
+            MarkUnreadable();
+            ReleasePixelsIfEligible();
+        }
         IncrementUpdateCount();
     }
 

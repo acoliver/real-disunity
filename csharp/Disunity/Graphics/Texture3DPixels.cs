@@ -91,7 +91,11 @@ public sealed partial class Texture3D
         if (updateMipmaps && _format is { } laid && TexelFormats.HasCodec(laid))
             for (var level = 1; level < _mipCount; level++) Downsample(level);
         if (StoredIdentity != 0) StoreForRenderer();
-        if (makeNoLongerReadable) _readable = false;
+        if (makeNoLongerReadable)
+        {
+            _readable = false;
+            MarkUnreadable();
+        }
         IncrementUpdateCount();
     }
 

@@ -1,7 +1,7 @@
 //! Maps material-owned layers once per dependency revision. Draw-owned values remain per frame.
 
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use worldrunner_render_program::ids::MaterialId;
 use worldrunner_render_program::runtime::BufferHandle;
@@ -44,6 +44,9 @@ impl MaterialCache {
 }
 
 pub(super) struct Mapped {
+    // IDs and generations can repeat in a replacement world. Snapshots share an unchanged
+    // material's allocation. Keep its identity without extending the payload's lifetime.
+    source: Weak<WorldMaterial>,
     generation: u64,
     shader: ShaderId,
     shader_revision: u64,
@@ -81,7 +84,7 @@ impl TextureRevision {
 }
 
 struct Source<'a> {
-    material: &'a WorldMaterial,
+    material: &'a Arc<WorldMaterial>,
     info: &'a ShaderInfo,
     available: &'a Available,
     stored: TextureLookup<'a>,
@@ -160,6 +163,7 @@ impl Source<'_> {
 impl Mapped {
     fn matches(&self, source: &Source<'_>) -> bool {
         self.generation == source.material.generation
+            && std::ptr::eq(self.source.as_ptr(), Arc::as_ptr(source.material))
             && self.shader == source.material.shader
             && self.shader_revision == source.shader_revision()
             && source.texture_revisions().eq(self.textures.iter().copied())
@@ -176,6 +180,7 @@ impl Mapped {
         let mut material = source.build(&mut local, host_names);
         material.revision = revision;
         Self {
+            source: Arc::downgrade(source.material),
             generation: source.material.generation,
             shader: source.material.shader,
             shader_revision: source.shader_revision(),
@@ -244,7 +249,8 @@ impl<'a> Mapper<'a> {
             .available
             .shaders
             .get(&material.shader)
-            .ok_or(Skip::ShaderUnavailable)?;
+            .ok_or(Skip::ShaderUnavailable)?
+            .as_ref();
         let named = match queue {
             Some(queue) => self.storage.kept.queued_id((id, queue)),
             None => ids::material(id),

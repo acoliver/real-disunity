@@ -9,6 +9,7 @@ internal static class CameraDataTests
         DisunityHost.LoadWorld();
         var owner = DisunityHost.CreateGameObject();
         var data = owner.AddComponent<UniversalAdditionalCameraData>();
+        BehaviourTypeTests.ActiveState(data);
         data.renderPostProcessing = false;
         data.requiresDepthOption = CameraOverrideOption.Off;
         data.requiresColorOption = CameraOverrideOption.UsePipelineSettings;

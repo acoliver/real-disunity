@@ -19,8 +19,16 @@ public sealed class Light : Behaviour
     private static readonly object CookieLock = new();
     private static readonly Dictionary<int, WeakReference<Texture>> Cookies = new();
 
-    private unsafe DisunityLight Read()
+#if DEBUG
+    [ThreadStatic] internal static Action? OnNativeRead;
+#endif
+
+    /// <summary>Every setting in one native read, for a caller that needs several of them.</summary>
+    internal unsafe DisunityLight Read()
     {
+#if DEBUG
+        OnNativeRead?.Invoke();
+#endif
         DisunityLight value;
         DisunityHost.ThrowIfError(NativeBindings.disunity_light_read(DisunityHost.WorldHandle, Handle, &value));
         return value;

@@ -90,7 +90,7 @@ public sealed class SpriteRenderer : Renderer
         set
         {
             var current = Read();
-            var content = value?.Description ?? default;
+            var content = value?.DescriptionForRenderer() ?? default;
             current.present = value == null ? 0u : 1u;
             current.identity = content.identity;
             current.texture = content.texture; current.width = content.width; current.height = content.height;

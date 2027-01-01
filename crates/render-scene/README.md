@@ -668,27 +668,43 @@ that state and restore it through ordinary adds or updates.
 
 ```rust,no_run
 # use worldrunner_render_scene::{draw::SceneGpu, device::GpuContext};
-# fn move_one(gpu: &mut SceneGpu, context: &GpuContext) -> Result<(), worldrunner_render_scene::draw::InstanceError> {
+# fn move_one(gpu: &mut SceneGpu, context: &GpuContext) -> Result<(), Box<dyn std::error::Error>> {
 let handle = gpu.instance_handles().next().expect("one resident object");
 let (object, _) = gpu.instance(handle)?;
 let mut transform = *object.transform();
 transform.position_millimeters[0] += 100;
 gpu.set_instance_transform(handle, transform)?;
-let writes = gpu.flush_instances(context.device(), context.submission());
+gpu.flush_instances(context.device(), context.submission())?;
 // Record the next draw using the existing scene and pipelines.
 # Ok(())
 # }
 ```
 
-Edits coalesce until `flush_instances`, which reports exactly the contiguous
-instance ranges written. Unchanged packed data is not rewritten, including
-edits reverted before their first flush. Repeated encoded flushes in one
-transaction compare against the latest staged placement and skin bytes, so
-reverting an already-staged edit records the restoring upload. Visibility and
-removal only change draw ranges. Call flush before recording draws; pending
-instance bytes cause a panic rather than drawing stale data. Buffer growth
-copies old GPU bytes and uploads only changed slots. Meshes, materials,
-textures and pipelines remain shared.
+Edits coalesce until a flush. `InstanceWrite` reports contiguous ranges of
+changed slots. Reverting an edit before its first flush leaves no change to
+upload. Repeated encoded flushes in one transaction compare against the latest
+staged placement and skin bytes, so reverting a staged edit records the
+restoring upload. Visibility and removal only change draw ranges.
+
+Flush before drawing. Drawing with pending instance bytes panics. Growth can
+require a full upload even when the reported edit ranges are sparse. If a
+frame that initialized a replacement is cancelled, the next flush must
+initialize it again. Meshes, materials, textures and pipelines remain shared.
+
+If the census refuses a larger instance buffer, the refused batch keeps its
+buffers and pending edits. Scene upload and `flush_instances` report
+`DrawError::Memory`. `flush_instances` owns its transaction and submits
+nothing on refusal. `flush_instances_encoded` returns `FrameError::Memory`
+with earlier batches already encoded. Submitting that encoder publishes their
+writes. Cancelling it leaves those edits pending too.
+
+Stock and shadow frames prepare all larger buffers alongside the live ones.
+If a batch cannot grow, preparation returns `FrameError::Memory`. If any
+preparation fails, the frame drops its replacements and leaves every batch's
+edits pending, including edits that fit the old buffers. After preparation
+succeeds, the frame installs the buffers and stages writes before compaction.
+If a later command fails during recording, cancel the encoder before retrying.
+If a view's gather buffers do not fit, the renderer draws each selected range.
 
 `SceneGpu::draw` consumes a `render_gpu::submission::RecordingRenderPass` opened
 with `RecordingRenderPass::begin(encoder, descriptor)`. The constructor validates

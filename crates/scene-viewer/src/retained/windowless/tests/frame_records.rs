@@ -138,6 +138,8 @@ fn capture_record_returns_with_its_capture_and_wrong_or_second_id_returns_nothin
         "second image is pending after its frame"
     );
     *log.marker.lock().unwrap() = 73;
+    // Both flight slots stay taken until the GPU finishes the first two frames.
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
     assert!(
         run.frame_settled().unwrap(),
         "later frame drew before readbacks were released"

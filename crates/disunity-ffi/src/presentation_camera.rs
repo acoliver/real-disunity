@@ -91,6 +91,8 @@ fn record_ui(world: u64, timings: &FrameTimings) {
     for (stage, time) in [
         ("screen_ui_sync", timings.ui_sync),
         ("screen_ui_refresh", timings.ui_refresh),
+        ("screen_ui_layout", timings.ui_layout),
+        ("screen_ui_rows", timings.ui_rows),
         ("screen_ui_assemble", timings.ui_assemble),
     ] {
         record_profile(world, "phase", stage, time.as_nanos());

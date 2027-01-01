@@ -46,17 +46,15 @@ impl CanvasOrders {
     /// changes. A patch that cannot be applied refreshes its partition in full.
     pub(super) fn refresh_dirty(
         &mut self,
-        world: &World,
-        fonts: &FontBook,
-        viewport: [u32; 2],
-        camera: Option<&Camera>,
+        inputs: &super::inputs::RefreshInputs<'_>,
         mut counts: Option<&mut UiRefreshCounts>,
+        mut parts: Option<&mut super::RefreshTimes>,
         mut changed: Option<&mut Vec<super::CanvasRefresh>>,
     ) -> Result<(), crate::WorldError> {
         for root in self.dirty.keys().copied().collect::<Vec<_>>() {
             let flags = self.dirty.get(&root).copied().unwrap_or_default();
-            self.dirty_objects.remove(&root);
-            self.refresh(world, fonts, viewport, camera, root)?;
+            let edited = self.dirty_objects.remove(&root).unwrap_or_default();
+            self.refresh(inputs, root, &edited, parts.as_deref_mut())?;
             let causes = self.dirty_causes.remove(&root).unwrap_or_default();
             if let Some(counts) = counts.as_deref_mut() {
                 counts.whole_refreshes += 1;
@@ -70,10 +68,12 @@ impl CanvasOrders {
         }
         while let Some(root) = self.dirty_objects.keys().next().copied() {
             let objects = self.dirty_objects.remove(&root).unwrap_or_default();
-            let patched = self
-                .partitions
-                .get_mut(&root)
-                .is_some_and(|partition| partition.refresh_objects(world, fonts, camera, &objects));
+            let rows = parts.as_deref_mut().map(|parts| &mut parts.rows);
+            let patched = super::timed(rows, || {
+                self.partitions.get_mut(&root).is_some_and(|partition| {
+                    partition.refresh_objects(inputs.world, inputs.fonts, inputs.camera, &objects)
+                })
+            });
             if patched {
                 if let Some(counts) = counts.as_deref_mut() {
                     counts.leaf_patches += objects.len() as u64;
@@ -83,7 +83,7 @@ impl CanvasOrders {
                 }
             } else {
                 self.mark(root, super::GROUPS | super::CLIPS);
-                self.refresh(world, fonts, viewport, camera, root)?;
+                self.refresh(inputs, root, &objects, parts.as_deref_mut())?;
                 if let Some(counts) = counts.as_deref_mut() {
                     counts.whole_refreshes += 1;
                     counts.fallbacks += 1;
@@ -179,7 +179,11 @@ impl Partition {
 
 /// Replaces the rows of the components in the sorted `handles`, keeping the handle order the
 /// rows of a whole partition have. The sorts are stable, so a mask stays before its pop.
-fn replace_rows(rows: &mut ExtractionRows, handles: &[ComponentHandle], fresh: ExtractionRows) {
+pub(super) fn replace_rows(
+    rows: &mut ExtractionRows,
+    handles: &[ComponentHandle],
+    fresh: ExtractionRows,
+) {
     let kept = |handle: &ComponentHandle| handles.binary_search(handle).is_err();
     rows.texts.retain(|(handle, _)| kept(handle));
     rows.graphics.retain(|(handle, _)| kept(handle));

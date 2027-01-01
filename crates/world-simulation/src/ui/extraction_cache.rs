@@ -2,6 +2,7 @@
 mod inputs;
 mod output;
 mod patch;
+mod rows;
 
 use super::contribution::clip::ClipContext;
 use super::contribution::{ExtractionRows, UiRenderPlan};
@@ -25,6 +26,8 @@ pub(crate) const GROUPS: u8 = ROWS | 4;
 pub(crate) const CLIPS: u8 = 8;
 pub(crate) const CONTEXT: u8 = GROUPS | LAYOUT | CLIPS;
 pub(crate) const TOPOLOGY: u8 = CONTEXT | 16;
+/// An input that no rectangle records changed, so no row can be kept.
+const EVERY_ROW: u8 = 32;
 
 /// A completed native UI observation. The detached presentation and the legacy inputs share
 /// extraction; legacy camera projection and texture allocation are still frame-local.
@@ -120,11 +123,20 @@ struct Dependencies {
     cameras: BTreeSet<ComponentHandle>,
 }
 
+/// The time a refresh spends on its two largest parts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RefreshTimes {
+    pub(crate) layout: Duration,
+    pub(crate) rows: Duration,
+}
+
 /// The time one prepare spends in each phase, for the profile record.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PrepareTimes {
     pub(crate) sync: Duration,
     pub(crate) refresh: Duration,
+    /// Parts of `refresh`.
+    pub(crate) parts: RefreshTimes,
     pub(crate) counts: UiRefreshCounts,
     pub(crate) assemble: Duration,
     pub(crate) canvas_count: usize,
@@ -176,16 +188,23 @@ impl CanvasOrders {
             return Ok(snapshot.clone());
         }
         self.snapshot = None;
-        let (refresh, counts, changed) = match times.as_deref_mut() {
-            Some(times) => (
-                Some(&mut times.refresh),
-                Some(&mut times.counts),
-                Some(&mut times.changed),
+        let frame = inputs::RefreshInputs {
+            world,
+            fonts,
+            viewport,
+            camera,
+        };
+        let (refresh, counts, parts, changed) = match times.as_deref_mut() {
+            Some(t) => (
+                Some(&mut t.refresh),
+                Some(&mut t.counts),
+                Some(&mut t.parts),
+                Some(&mut t.changed),
             ),
-            None => (None, None, None),
+            None => (None, None, None, None),
         };
         timed(refresh, || {
-            self.refresh_dirty(world, fonts, viewport, camera, counts, changed)
+            self.refresh_dirty(&frame, counts, parts, changed)
         })?;
         if let Some(times) = times.as_deref_mut() {
             self.count_canvases(times);
@@ -267,11 +286,11 @@ impl CanvasOrders {
             .iter()
             .filter_map(|(&root, partition)| {
                 let flags = if self.dimensions != viewport {
-                    LAYOUT
+                    LAYOUT | EVERY_ROW
                 } else if self.font_book != fonts.identity()
                     || (self.mask != mask && partition.uses_mask)
                 {
-                    ROWS
+                    ROWS | EVERY_ROW
                 } else {
                     return None;
                 };
@@ -288,32 +307,23 @@ impl CanvasOrders {
 
     fn refresh(
         &mut self,
-        world: &World,
-        fonts: &FontBook,
-        viewport: [u32; 2],
-        camera: Option<&Camera>,
+        inputs: &inputs::RefreshInputs<'_>,
         root: ObjectHandle,
+        edited: &BTreeSet<ObjectHandle>,
+        parts: Option<&mut RefreshTimes>,
     ) -> Result<(), WorldError> {
         let flags = self.dirty.remove(&root).unwrap_or_default();
         let mut partition = self.partitions.remove(&root).unwrap_or_default();
         self.remove_dependencies(root, &partition.dependencies);
-        if !world.ui_is_partition(root) {
+        if !inputs.world.ui_is_partition(root) {
             return Ok(());
         }
-        let result = partition.refresh(
-            &inputs::RefreshInputs {
-                world,
-                fonts,
-                viewport,
-                camera,
-            },
-            root,
-            flags,
-        );
+        let result = partition.refresh(inputs, root, flags, edited, parts);
         self.add_dependencies(root, &partition.dependencies);
         self.partitions.insert(root, partition);
         if result.is_err() {
-            self.mark(root, flags);
+            // The edited objects are not kept, so the retry rebuilds what they affect.
+            self.mark(root, flags | CLIPS | EVERY_ROW);
         }
         result
     }
@@ -357,6 +367,8 @@ fn change_flags(world: &World, change: &crate::presentation_revisions::Presentat
         PresentationKind::Hierarchy => TOPOLOGY,
         PresentationKind::Activity | PresentationKind::Enabled => CONTEXT,
         PresentationKind::Rect if world.ui_has_canvas(change.object) => TOPOLOGY,
+        // Text without a rectangle depends on whether its canvas's camera still exists.
+        PresentationKind::Rect if change.deleted => LAYOUT | EVERY_ROW,
         PresentationKind::Rect | PresentationKind::Transform => LAYOUT,
         PresentationKind::Render if change.deleted => CONTEXT,
         PresentationKind::Render => GROUPS | ROWS | CLIPS,

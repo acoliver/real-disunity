@@ -131,7 +131,7 @@ impl OffscreenHost {
             assets,
             &mut gpu,
             AdaptInputs {
-                probe: true,
+                probe: self.dispatch_probe,
                 buffers: &uploaded.handles,
                 settling: Settling::Wait,
                 producer: None,
@@ -263,10 +263,14 @@ impl OffscreenHost {
             let prepared = work.and_then(|work| {
                 self.prepare(snapshot, render_textures, work, &mut adapted.report)
             });
-            let probe = prepared.as_ref().and_then(|_| {
-                let trace = adapted.report.traces.last()?;
-                Some(Probe::plan(trace, &self.state, operations.as_mut()))
-            });
+            let probe = if self.dispatch_probe {
+                prepared.as_ref().and_then(|_| {
+                    let trace = adapted.report.traces.last()?;
+                    Some(Probe::plan(trace, &self.state, operations.as_mut()))
+                })
+            } else {
+                None
+            };
             let wanted = work.and_then(|work| Wanted::of(&snapshot.work[work]));
             self.reserve_read(wanted, &mut adapted.report);
             let submitted = Instant::now();

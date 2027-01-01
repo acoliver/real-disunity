@@ -15,8 +15,8 @@ use crate::shadows::sdsm::{AdoptionPolicy, SdsmSettings};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PlanningViews, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -30,7 +30,11 @@ use worldrunner_render_program::runtime::{
 };
 use worldrunner_render_program::state::RasterState;
 
-const TERRAIN: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0);
+const TERRAIN: PassEntry = PassEntry::new(PassSlot::Game(GamePassId {
+    feature: GameFeatureId::new("game-terrain-shadows"),
+    pass: "terrain-shadow",
+    index: 0,
+}));
 
 /// Streaming refines over several frames, so the scene is compared after the last of them.
 const FRAMES: u64 = 4;
@@ -201,9 +205,14 @@ impl FrameFeature for Feature {
         passes: &mut Vec<PassDeclaration>,
         views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
-        let spec = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
-            .writing([ColorOutput::Frame])
-            .with_depth(DepthAccess::ReadWrite);
+        let spec = GamePassSpec::new(GamePassId {
+            feature: GameFeatureId::new("game-terrain-shadows"),
+            pass: "terrain-shadow",
+            index: 0,
+        })
+        .at(FrameState::UnderOpaque)
+        .writing([ColorOutput::Frame])
+        .with_depth(DepthAccess::ReadWrite);
         Ok(FeatureDeclaration {
             passes: vec![self.targets.plan_pass(&spec, passes, views)?],
             effects: Vec::new(),

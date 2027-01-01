@@ -1,7 +1,7 @@
-//! A game compute pass between the game's render passes: a render pass at `BeforeOpaque` writes a
-//! seed target, a compute pass at `AfterOpaque` reads it and builds a three-level chain in another
+//! A game compute pass between the game's render passes: a render pass at `UnderOpaque` writes a
+//! seed target, a compute pass at `OverOpaque` reads it and builds a three-level chain in another
 //! target, one dispatch per level (each reading level n-1 and writing level n of the same texture
-//! through one-level imports), and a render pass at `AfterOpaqueSnapshots` samples every level.
+//! through one-level imports), and a render pass at `OverSnapshots` samples every level.
 //! A second compute pass writes seven levels of a texture in one dispatch through seven storage
 //! images. A third writes two levels of layer 1 of a two-layer target through images the kernel
 //! declares as arrays of 2D images, each a one-layer array import, beside a 2D import of layer 0.
@@ -11,8 +11,9 @@ use super::fixture::{Rig, SIZE, quad_scene};
 use super::pyramid_model::read_mip;
 use std::sync::Arc;
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassSlot, PlanningViews, PrepareContext, PreparedAccess, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PassSlot, PlanningViews, PrepareContext,
+    PreparedAccess, PreparedFeature,
 };
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -33,6 +34,16 @@ use worldrunner_render_scene::{
     },
     wgpu,
 };
+
+const FEATURE: GameFeatureId = GameFeatureId::new("compute");
+
+const fn game_id(pass: &'static str, index: u32) -> GamePassId {
+    GamePassId {
+        feature: FEATURE,
+        pass,
+        index,
+    }
+}
 
 const FLOAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const SEED: &str = "compute.seed";
@@ -166,31 +177,39 @@ fn array() -> TargetDeclaration {
 const ARRAY_LEVELS: [(u32, u32); 3] = [(1, 0), (1, 1), (0, 0)];
 
 fn writer() -> GamePassSpec {
-    GamePassSpec::new(GamePlace::BeforeOpaque, 0).writing([ColorOutput::Target(seed().layer(0))])
+    GamePassSpec::new(game_id("compute-scene-input", 0))
+        .at(FrameState::UnderOpaque)
+        .writing([ColorOutput::Target(seed().layer(0))])
 }
 
 fn chain_pass() -> GameComputeSpec {
-    GameComputeSpec::new(GamePlace::AfterOpaque, 0)
+    GameComputeSpec::new(game_id("chain", 0))
+        .at(FrameState::OverOpaque)
         .reading([seed().layer(0)])
         .writing_mips(chain().layer_mips(0))
 }
 
 fn wide_pass() -> GameComputeSpec {
-    GameComputeSpec::new(GamePlace::AfterOpaque, 1).writing_mips(wide().layer_mips(0))
+    GameComputeSpec::new(game_id("wide", 0))
+        .at(FrameState::OverOpaque)
+        .writing_mips(wide().layer_mips(0))
 }
 
 fn array_pass() -> GameComputeSpec {
     let array = array();
-    GameComputeSpec::new(GamePlace::AfterOpaque, 2).writing_mips(
-        ARRAY_LEVELS
-            .iter()
-            .map(|&(layer, mip)| array.mip(layer, mip))
-            .collect::<Vec<_>>(),
-    )
+    GameComputeSpec::new(game_id("array", 0))
+        .at(FrameState::OverOpaque)
+        .writing_mips(
+            ARRAY_LEVELS
+                .iter()
+                .map(|&(layer, mip)| array.mip(layer, mip))
+                .collect::<Vec<_>>(),
+        )
 }
 
 fn reader() -> GamePassSpec {
-    GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
+    GamePassSpec::new(game_id("compute-snapshot-consumer", 0))
+        .at(FrameState::OverSnapshots)
         .writing([ColorOutput::Target(digest().layer(0))])
         .reading([chain().layer(0)])
 }
@@ -319,7 +338,7 @@ struct Parts {
     programs: Programs,
     /// The compute pass the frame also runs.
     extra: Extra,
-    draws: parking_lot::RwLock<Vec<(GamePlace, PreparedProgramDraw)>>,
+    draws: parking_lot::RwLock<Vec<(GamePassId, PreparedProgramDraw)>>,
 }
 
 #[derive(Clone)]
@@ -417,7 +436,7 @@ impl Game {
             )
             .map_err(|error| refused(&error))?;
         target.admit("compute", &draw)?;
-        self.0.draws.write().push((spec.place, draw));
+        self.0.draws.write().push((spec.id, draw));
         Ok(())
     }
 
@@ -563,12 +582,12 @@ impl PreparedFeature for Game {
         pass: &mut wgpu::RenderPass<'_>,
     ) -> worldrunner_render_post::DrawRecord {
         let draws = self.0.draws.read();
-        let place = match context.slot {
-            PassSlot::Game(place) => place,
+        let id = match context.slot {
+            PassSlot::Game(id) => id,
             other => panic!("the game draws only in its own passes, not {other:?}"),
         };
         for (at, draw) in draws.iter() {
-            if *at == place {
+            if *at == id {
                 worldrunner_render_program::record::ProgramPass::new(pass)
                     .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
             }

@@ -8,8 +8,15 @@ use worldrunner_render_gpu::census::ResourceClass;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::{SceneSsr, SceneWaterBody, SceneWaterSettings, SceneWaterSurface};
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PlanningViews, PrepareContext, PreparedFeature, ToneMap,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PlanningViews, PrepareContext, PreparedFeature,
+    ToneMap,
+};
+
+const STOCK_RELEASE_READER: GamePassId = GamePassId {
+    feature: GameFeatureId::new("stock_release"),
+    pass: "stock-release-reader",
+    index: 0,
 };
 
 const NO_READS: SnapshotReads = SnapshotReads::NONE;
@@ -101,7 +108,8 @@ impl FrameFeature for ReaderFeature {
         passes: &mut Vec<PassDeclaration>,
         views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
-        let spec = GamePassSpec::new(GamePlace::AfterTransparent, 0)
+        let spec = GamePassSpec::new(STOCK_RELEASE_READER)
+            .at(FrameState::OverTransparency)
             .writing([ColorOutput::Frame])
             .reading_snapshots(self.0);
         Ok(FeatureDeclaration {
@@ -179,7 +187,6 @@ fn render_target_bytes(context: &GpuContext, configuration: RendererConfiguratio
     drop(renderer);
     bytes
 }
-
 #[test]
 fn a_replaced_water_counts_no_receivers_and_no_depth_snapshot_nobody_reads() {
     let _session = crate::test_support::SceneTestSession::acquire();
@@ -198,7 +205,6 @@ fn a_replaced_water_counts_no_receivers_and_no_depth_snapshot_nobody_reads() {
     let depths = 6 * 15 * 4;
     assert_eq!(stock - replaced, receivers + depths);
 }
-
 #[test]
 fn a_replaced_water_keeps_the_depth_snapshot_a_game_reads_and_no_other() {
     let _session = crate::test_support::SceneTestSession::acquire();
@@ -219,7 +225,6 @@ fn a_replaced_water_keeps_the_depth_snapshot_a_game_reads_and_no_other() {
     let linear_and_device = 3 * 15 * 4 + 3 * 15 * 4;
     assert_eq!(read - unread, linear_and_device);
 }
-
 #[test]
 fn a_replaced_reflection_counts_no_stock_reflection_bytes() {
     let _session = crate::test_support::SceneTestSession::acquire();
@@ -278,7 +283,6 @@ fn a_replaced_water_allocates_the_depths_its_frames_write_when_configured() {
         "the linear depth a game reads, and no post-water depth nobody reads"
     );
 }
-
 #[test]
 fn raw_ssr_capture_lists_only_the_depths_its_stock_passes_write() {
     let _session = crate::test_support::SceneTestSession::acquire();
@@ -307,7 +311,6 @@ fn raw_ssr_capture_lists_only_the_depths_its_stock_passes_write() {
         assert_eq!(effects.iter().filter(|write| **write == key).count(), 1);
     }
 }
-
 #[test]
 fn fixed_reader_capture_uses_only_its_declared_depth_products() {
     let _session = crate::test_support::SceneTestSession::acquire();
@@ -359,7 +362,6 @@ fn fixed_reader_capture_uses_only_its_declared_depth_products() {
         assert_eq!(count, usize::from(index == 1 || index == 2));
     }
 }
-
 #[test]
 fn conditional_capture_uses_the_slot_read_selection() {
     let _session = crate::test_support::SceneTestSession::acquire();
@@ -387,7 +389,6 @@ fn conditional_capture_uses_the_slot_read_selection() {
     let key = frame.capture_texture_keys(&[&color]).unwrap()[0];
     assert_eq!(effects.iter().filter(|write| **write == key).count(), 0);
 }
-
 #[test]
 fn capture_snapshot_reads_defaults_to_the_generation_reservation() {
     let reserved = SnapshotReads {
@@ -404,7 +405,6 @@ fn capture_snapshot_reads_defaults_to_the_generation_reservation() {
     };
     assert_eq!(reader.capture_snapshot_reads(2).unwrap(), reserved);
 }
-
 #[test]
 fn conditional_capture_lists_selected_colour_once() {
     let _session = crate::test_support::SceneTestSession::acquire();

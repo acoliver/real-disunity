@@ -14,7 +14,7 @@ use worldrunner_render_post::{
 /// Declares and prepares the game's passes for each frame. `plan` runs before preparation;
 /// `prepare` returns draws grouped in the source's declaration order. `finish` runs after this
 /// feature's segment records and lists its recorded raster passes in declaration order. The
-/// renderer schedules passes by place and occurrence. A depth-prefix source
+/// renderer orders passes by what they declare. A depth-prefix source
 /// plans passes only after the depth prepass, while its ordinary source handles frame passes.
 /// `PrepareContext::publish` is refused inside a capture. A source that needs submission status
 /// keeps `context.publications()` and reads its status.
@@ -37,7 +37,7 @@ pub trait GamePassSource: Send + 'static {
     /// The source's own refusal. The frame then records none of its draws.
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<Vec<ReadyDraw>, FrameError>;
     /// Receives the raster passes this source's segment recorded, in declaration order. Compute
-    /// passes are not listed. The renderer schedules passes by place and occurrence.
+    /// passes are not listed. The renderer orders passes by what they declare.
     ///
     /// The callback runs before submission. Its fresh context has no pass declarations.
     /// Resolve any required target during preparation. For streamed terrain, forward both
@@ -70,8 +70,8 @@ impl GamePlanView<'_> {
 #[derive(Clone, Debug, Default)]
 pub struct GameFramePlan {
     /// The passes, in the order this source declares them. `prepare` returns draws grouped in
-    /// this order and `finish` lists recorded raster passes in this order. The renderer schedules
-    /// them by place and occurrence.
+    /// this order and `finish` lists recorded raster passes in this order. The renderer orders
+    /// them by what they declare.
     pub passes: Vec<GamePlannedPass>,
     /// Resources the work staged in `prepare` reads.
     pub prepared_reads: Vec<ResourceRef>,

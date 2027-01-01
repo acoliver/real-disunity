@@ -7,8 +7,8 @@ use crate::{
 };
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    AttachmentLoad, DrawContext, FeatureDeclaration, FrameFeature, GamePlace, PassDeclaration,
-    PrepareContext, PreparedFeature, ResourceRef, ToneMap,
+    AttachmentLoad, DrawContext, FeatureDeclaration, FrameFeature, FrameState, GameFeatureId,
+    GamePassId, PassDeclaration, PrepareContext, PreparedFeature, ResourceRef, ToneMap,
 };
 
 struct Idle;
@@ -77,7 +77,8 @@ impl FrameFeature for EmptyFactoryFeature {
         passes: &mut Vec<PassDeclaration>,
         views: &mut worldrunner_render_post::PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
-        let spec = GamePassSpec::new(GamePlace::AfterTransparent, 0)
+        let spec = GamePassSpec::new(SNAPSHOT_READER)
+            .at(FrameState::OverTransparency)
             .writing([ColorOutput::Frame])
             .reading_snapshots(self.0);
         Ok(FeatureDeclaration {
@@ -93,6 +94,13 @@ impl FrameFeature for EmptyFactoryFeature {
         Ok(Box::new(Idle))
     }
 }
+
+const FEATURE: GameFeatureId = GameFeatureId::new("snapshot_exact");
+const SNAPSHOT_READER: GamePassId = GamePassId {
+    feature: FEATURE,
+    pass: "snapshot-reader",
+    index: 0,
+};
 
 fn fixture() -> Fixture {
     fixture_with(GamePasses::new())

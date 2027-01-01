@@ -9,8 +9,8 @@ use super::shadowed::{capture_fit, effects_with, shadowed};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration,
+    PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::StageDeclarations;
@@ -37,9 +37,21 @@ use worldrunner_render_scene::{
 use worldrunner_render_shadow::{MinimumSpanPolicy, SplitPolicy};
 
 const KEPT: &str = "prefix kept";
-const RAISE: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterDepthPrepass), 0);
-const FILL: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterDepthPrepass), 1);
-const READER: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0);
+const RAISE: PassEntry = PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+    feature: worldrunner_render_post::GameFeatureId::new("prefix-state"),
+    pass: "raise",
+    index: 0,
+}));
+const FILL: PassEntry = PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+    feature: worldrunner_render_post::GameFeatureId::new("prefix-state"),
+    pass: "fill",
+    index: 0,
+}));
+const READER: PassEntry = PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+    feature: worldrunner_render_post::GameFeatureId::new("prefix-state-reader"),
+    pass: "reader",
+    index: 0,
+}));
 
 /// Two metres above the stock quad for the straight-down orthographic camera.
 const ORTHOGRAPHIC_BLOCK: f32 = 0.29;
@@ -254,9 +266,14 @@ impl FrameFeature for Reader {
         if !self.seen.lock().unwrap().read {
             return Ok(empty());
         }
-        let spec = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
-            .writing([ColorOutput::Frame])
-            .reading([kept().layer(0)]);
+        let spec = GamePassSpec::new(worldrunner_render_post::GamePassId {
+            feature: worldrunner_render_post::GameFeatureId::new("prefix-state-reader"),
+            pass: "reader",
+            index: 0,
+        })
+        .at(worldrunner_render_post::FrameState::UnderOpaque)
+        .writing([ColorOutput::Frame])
+        .reading([kept().layer(0)]);
         Ok(FeatureDeclaration {
             passes: vec![self.targets.plan_pass(&spec, passes, views)?],
             effects: Vec::new(),
@@ -331,14 +348,22 @@ impl FrameFeature for Prefix {
         };
         let mut declared = Vec::new();
         if raise {
-            let spec = GamePassSpec::new(GamePlace::AfterDepthPrepass, 0)
-                .writing([ColorOutput::Prepass(FrameProduct::normals().resource())])
-                .with_depth(DepthAccess::ReadWrite);
+            let spec = GamePassSpec::new(worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("prefix-state"),
+                pass: "raise",
+                index: 0,
+            })
+            .writing([ColorOutput::Prepass(FrameProduct::normals().resource())])
+            .with_depth(DepthAccess::ReadWrite);
             declared.push(self.targets.plan_pass(&spec, passes, views)?);
         }
         if fill {
-            let spec = GamePassSpec::new(GamePlace::AfterDepthPrepass, 1)
-                .writing([ColorOutput::Target(kept().layer(0))]);
+            let spec = GamePassSpec::new(worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("prefix-state"),
+                pass: "fill",
+                index: 0,
+            })
+            .writing([ColorOutput::Target(kept().layer(0))]);
             declared.push(self.targets.plan_pass(&spec, passes, views)?);
         }
         Ok(FeatureDeclaration {

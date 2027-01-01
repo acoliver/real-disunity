@@ -138,7 +138,7 @@ fn a_light_draw_that_cannot_sample_the_targets_is_refused_before_anything_record
     };
     assert_eq!(feature, "light");
     assert!(
-        reason.contains("Game(AfterOpaque)"),
+        reason.contains("Game(strip/lighting-after-opaque)"),
         "names the pass: {reason}"
     );
     assert!(

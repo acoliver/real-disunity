@@ -1,6 +1,6 @@
 //! The opaque colour snapshot reduced by a 2x2 box mean.
 //!
-//! A game pass placed at `GamePlace::AfterOpaqueSnapshots` declares one colour-snapshot read
+//! A game pass placed at `FrameState::OverSnapshots` declares one colour-snapshot read
 //! and one `Rgba16Float` destination. The producer reads the frame's resolved snapshot once,
 //! sums its four texels in top-left, top-right, bottom-left, bottom-right order, clamping each
 //! coordinate to the last source texel, multiplies by 0.25 and writes alpha 1. Every output
@@ -16,7 +16,7 @@ use super::snapshots::{FrameSnapshotHandle, SnapshotImage, SnapshotReads};
 use super::targets::{TargetDeclaration, TargetExtent};
 use crate::shader::rewrite::ShaderRewrite;
 use std::sync::Arc;
-use worldrunner_render_post::{FrameError, GamePlace, PassEntry, PrepareContext};
+use worldrunner_render_post::{FrameError, FrameState, PassEntry, PrepareContext};
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
 };
@@ -401,10 +401,11 @@ fn validate(
     spec: &GamePassSpec,
     declaration: &TargetDeclaration,
 ) -> Result<[u32; 2], FrameError> {
-    if spec.place != GamePlace::AfterOpaqueSnapshots {
-        return Err(refuse(
-            "the pass must sit at AfterOpaqueSnapshots, after the snapshot writers",
-        ));
+    if spec
+        .state
+        .is_some_and(|state| state != FrameState::OverSnapshots)
+    {
+        return Err(refuse("state must be absent or OverSnapshots"));
     }
     if spec.snapshots
         != (SnapshotReads {

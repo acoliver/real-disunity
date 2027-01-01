@@ -2,7 +2,7 @@
 use super::draw_admission as shared;
 use super::fixture::{Rig, SIZE, quad_scene};
 use std::sync::{Arc, Mutex};
-use worldrunner_render_post::{FrameConfig, FrameError, FrameFeature, GamePlace, PrepareContext};
+use worldrunner_render_post::{FrameConfig, FrameError, FrameFeature, PrepareContext};
 use worldrunner_render_scene::compositor::GameDraw;
 use worldrunner_render_scene::compositor::{
     ColorOutput, GameBuild, GameFeatureFactory, GameFramePlan, GamePassSource, GamePassSpec,
@@ -56,11 +56,22 @@ impl GamePassSource for Source {
     }
 }
 
-fn planned(occurrence: u32, allow_empty: bool) -> GamePlannedPass {
-    GamePlannedPass::Draw {
-        spec: GamePassSpec::new(GamePlace::BeforePost, occurrence).writing([ColorOutput::Frame]),
-        allow_empty,
-    }
+fn planned(feature: &'static str, occurrence: u32, allow_empty: bool) -> GamePlannedPass {
+    let spec = GamePassSpec::new(worldrunner_render_post::GamePassId {
+        feature: worldrunner_render_post::GameFeatureId::new(feature),
+        pass: "draw",
+        index: occurrence,
+    })
+    .at(worldrunner_render_post::FrameState::Final)
+    .writing([ColorOutput::Frame]);
+    let spec = if feature == "source.entries.second" {
+        spec.over(worldrunner_render_post::GameFeatureId::new(
+            "source.entries.first",
+        ))
+    } else {
+        spec
+    };
+    GamePlannedPass::Draw { spec, allow_empty }
 }
 
 fn rig(sources: &[Arc<Mutex<Seen>>]) -> Rig {
@@ -89,7 +100,7 @@ fn rig(sources: &[Arc<Mutex<Seen>>]) -> Rig {
 fn missing_entry_is_refused_before_finish_and_the_next_frame_runs() {
     let _session = SceneTestSession::acquire();
     let state = Arc::new(Mutex::new(Seen::default()));
-    state.lock().unwrap().plan.passes = vec![planned(0, false)];
+    state.lock().unwrap().plan.passes = vec![planned("source.entries.first", 0, false)];
     let mut rig = rig(std::slice::from_ref(&state));
     assert_eq!(
         rig.render().unwrap_err(),
@@ -97,10 +108,15 @@ fn missing_entry_is_refused_before_finish_and_the_next_frame_runs() {
             feature: "game pass source",
             reason: format!(
                 "pass {}: a planned draw pass returned no draws",
-                worldrunner_render_post::PassEntry::nth(
-                    worldrunner_render_post::PassSlot::Game(GamePlace::BeforePost),
-                    0
-                )
+                worldrunner_render_post::PassEntry::new(worldrunner_render_post::PassSlot::Game(
+                    worldrunner_render_post::GamePassId {
+                        feature: worldrunner_render_post::GameFeatureId::new(
+                            "source.entries.first"
+                        ),
+                        pass: "draw",
+                        index: 0
+                    }
+                ))
             ),
         }
     );
@@ -118,8 +134,8 @@ fn second_source_plans_after_first_source_in_registration_order() {
     let calls = Arc::new(Mutex::new(Vec::new()));
     first.lock().unwrap().calls = Some(calls.clone());
     second.lock().unwrap().calls = Some(calls.clone());
-    first.lock().unwrap().plan.passes = vec![planned(0, true)];
-    second.lock().unwrap().plan.passes = vec![planned(1, true)];
+    first.lock().unwrap().plan.passes = vec![planned("source.entries.first", 0, true)];
+    second.lock().unwrap().plan.passes = vec![planned("source.entries.second", 1, true)];
     let mut rig = rig(&[first.clone(), second.clone()]);
     rig.render().unwrap();
     assert_eq!(
@@ -129,9 +145,16 @@ fn second_source_plans_after_first_source_in_registration_order() {
     assert_eq!(first.lock().unwrap().prepares, 1);
     assert_eq!(second.lock().unwrap().prepares, 1);
     for (occurrence, source) in [(0, first), (1, second)] {
-        let entry = worldrunner_render_post::PassEntry::nth(
-            worldrunner_render_post::PassSlot::Game(GamePlace::BeforePost),
-            occurrence,
+        let entry = worldrunner_render_post::PassEntry::new(
+            worldrunner_render_post::PassSlot::Game(worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new(if occurrence == 0 {
+                    "source.entries.first"
+                } else {
+                    "source.entries.second"
+                }),
+                pass: "draw",
+                index: occurrence,
+            }),
         );
         assert_eq!(
             source.lock().unwrap().finishes,
@@ -144,7 +167,7 @@ fn second_source_plans_after_first_source_in_registration_order() {
 fn an_empty_source_cannot_return_another_sources_draw() {
     let _session = SceneTestSession::acquire();
     let declared = Arc::new(Mutex::new(Seen::default()));
-    declared.lock().unwrap().plan.passes = vec![planned(0, true)];
+    declared.lock().unwrap().plan.passes = vec![planned("source.entries.first", 0, true)];
     let return_draw = Arc::new(Mutex::new(true));
     let extra_finishes = Arc::new(Mutex::new(0));
     let factories: Vec<Arc<dyn GameFeatureFactory>> = vec![
@@ -159,10 +182,13 @@ fn an_empty_source_cannot_return_another_sources_draw() {
             .into_iter()
             .fold(GamePasses::new(), GamePasses::with);
     });
-    let entry = worldrunner_render_post::PassEntry::nth(
-        worldrunner_render_post::PassSlot::Game(GamePlace::BeforePost),
-        0,
-    );
+    let entry = worldrunner_render_post::PassEntry::new(worldrunner_render_post::PassSlot::Game(
+        worldrunner_render_post::GamePassId {
+            feature: worldrunner_render_post::GameFeatureId::new("source.entries.first"),
+            pass: "draw",
+            index: 0,
+        },
+    ));
     let submitted = rig.context.submission().submitted_serial();
     assert_eq!(
         rig.render().unwrap_err(),
@@ -216,9 +242,12 @@ impl GamePassSource for ExtraSource {
         if !*self.return_draw.lock().unwrap() {
             return Ok(Vec::new());
         }
-        let entry = worldrunner_render_post::PassEntry::nth(
-            worldrunner_render_post::PassSlot::Game(GamePlace::BeforePost),
-            0,
+        let entry = worldrunner_render_post::PassEntry::new(
+            worldrunner_render_post::PassSlot::Game(worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("source.entries.first"),
+                pass: "draw",
+                index: 0,
+            }),
         );
         let ready = shared::prepare_at(context, &mut self.draw, entry, &[])?;
         Ok(vec![ready])

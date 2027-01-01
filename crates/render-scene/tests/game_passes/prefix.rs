@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::SceneCamera;
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration,
+    PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_program::module::StageDeclarations;
 use worldrunner_render_program::runtime::{
@@ -49,7 +49,11 @@ const ORTHOGRAPHIC_BLOCK: f32 = 0.29;
 /// How much nearer the camera the block is than the quad at the screen's centre, in metres.
 const PERSPECTIVE_LIFT_METERS: f32 = 0.8;
 
-const RAISE: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterDepthPrepass), 0);
+const RAISE: PassEntry = PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+    feature: worldrunner_render_post::GameFeatureId::new("prefix"),
+    pass: "draw",
+    index: 0,
+}));
 
 /// A pixel of the stock quad just outside the block, and the block's centre.
 const BESIDE: (usize, usize) = (22, 24);
@@ -203,9 +207,13 @@ impl FrameFeature for Prefix {
         {
             return Ok(self.declare());
         }
-        let spec = GamePassSpec::new(GamePlace::AfterDepthPrepass, 0)
-            .writing([ColorOutput::Prepass(FrameProduct::normals().resource())])
-            .with_depth(DepthAccess::ReadWrite);
+        let spec = GamePassSpec::new(worldrunner_render_post::GamePassId {
+            feature: worldrunner_render_post::GameFeatureId::new("prefix"),
+            pass: "draw",
+            index: 0,
+        })
+        .writing([ColorOutput::Prepass(FrameProduct::normals().resource())])
+        .with_depth(DepthAccess::ReadWrite);
         Ok(FeatureDeclaration {
             passes: vec![self.targets.plan_pass(&spec, passes, views)?],
             effects: Vec::new(),

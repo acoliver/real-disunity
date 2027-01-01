@@ -18,12 +18,24 @@ use std::sync::{
 };
 use worldrunner_render_post::{
     BuildContext, DrawContext, DrawRecord, FeatureDeclaration, FrameEntries, FrameError,
-    FrameFeature, FramePlan, GamePlace, PassDeclaration, PlanningViews, PrepareContext,
-    PreparedFeature,
+    FrameFeature, FramePlan, FrameState, GameFeatureId, GamePassId, PassDeclaration, PlanningViews,
+    PrepareContext, PreparedFeature,
 };
 
 mod cached_clear_colour;
 
+const fn pass_id(feature: &'static str, pass: &'static str, index: u32) -> GamePassId {
+    GamePassId {
+        feature: GameFeatureId::new(feature),
+        pass,
+        index,
+    }
+}
+
+const PREFIX_COLOUR: GamePassId = pass_id("prefix-writer", "prefix-colour", 0);
+const TARGET_OUTPUT: GamePassId = pass_id("frame-colour", "target-output", 0);
+const FRAME_OUTPUT: GamePassId = pass_id("frame-colour", "frame-output", 0);
+const SECOND_FRAME_OUTPUT: GamePassId = pass_id("frame-colour", "frame-output", 1);
 const TARGET: &str = "albedo";
 /// The game's own target, which its pass before Opaque writes while it reads the route's.
 const LIT: &str = "game lit";
@@ -130,21 +142,21 @@ impl Writer {
     /// a pass that reads the target into the prepass normals. Only the first one draws.
     fn specs(&self) -> Vec<GamePassSpec> {
         let target = ResourceRef::new(TARGET);
-        let after_prepass =
-            |occurrence| GamePassSpec::new(GamePlace::AfterDepthPrepass, occurrence);
+        let prefix_pass = |pass| GamePassSpec::new(pass_id("prefix-writer", pass, 0));
         if !self.prefix {
             return vec![
-                GamePassSpec::new(GamePlace::BeforeOpaque, 0)
+                GamePassSpec::new(pass_id("prefix-writer", "target-output", 0))
+                    .at(FrameState::UnderOpaque)
                     .writing([ColorOutput::Target(ResourceRef::new(LIT))])
                     .reading([target]),
             ];
         }
         vec![
-            after_prepass(0).writing([ColorOutput::Target(target)]),
-            after_prepass(1)
+            GamePassSpec::new(PREFIX_COLOUR).writing([ColorOutput::Target(target)]),
+            prefix_pass("prefix-depth")
                 .writing([ColorOutput::Target(target)])
                 .with_depth(DepthAccess::ReadWrite),
-            after_prepass(2)
+            prefix_pass("prefix-normals")
                 .writing([ColorOutput::Prepass(FrameProduct::normals().resource())])
                 .reading([target]),
         ]
@@ -190,7 +202,7 @@ impl PreparedFeature for Writer {
     }
 
     fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) -> DrawRecord {
-        if self.prefix && context.entry.occurrence() == 0 {
+        if self.prefix && context.slot == PassSlot::Game(PREFIX_COLOUR) {
             let side = self.side.load(Ordering::SeqCst);
             pass.set_pipeline(&self.pipeline);
             pass.draw(0..6, side..side + 1);
@@ -265,13 +277,20 @@ impl FrameFeature for FrameColorFeature {
         let mut declaration = self.declare();
         let specs = match self.kind {
             FrameWriters::TargetThenFrame | FrameWriters::Empty => vec![
-                GamePassSpec::new(GamePlace::BeforeOpaque, 0)
+                GamePassSpec::new(TARGET_OUTPUT)
+                    .at(FrameState::UnderOpaque)
                     .writing([ColorOutput::Target(ResourceRef::new(LIT))]),
-                GamePassSpec::new(GamePlace::BeforeOpaque, 1).writing([ColorOutput::Frame]),
+                GamePassSpec::new(FRAME_OUTPUT)
+                    .at(FrameState::UnderOpaque)
+                    .writing([ColorOutput::Frame]),
             ],
             FrameWriters::Two => vec![
-                GamePassSpec::new(GamePlace::BeforeOpaque, 0).writing([ColorOutput::Frame]),
-                GamePassSpec::new(GamePlace::BeforeOpaque, 1).writing([ColorOutput::Frame]),
+                GamePassSpec::new(FRAME_OUTPUT)
+                    .at(FrameState::UnderOpaque)
+                    .writing([ColorOutput::Frame]),
+                GamePassSpec::new(SECOND_FRAME_OUTPUT)
+                    .at(FrameState::UnderOpaque)
+                    .writing([ColorOutput::Frame]),
             ],
         };
         for spec in specs {
@@ -293,18 +312,20 @@ impl PreparedFeature for FrameColorFeature {
     }
 
     fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) -> DrawRecord {
-        let index = match self.kind {
-            FrameWriters::TargetThenFrame | FrameWriters::Empty
-                if context.entry.occurrence() == 0 =>
-            {
-                0
-            }
-            FrameWriters::Two if context.entry.occurrence() == 0 => 2,
-            FrameWriters::TargetThenFrame | FrameWriters::Two => 1,
-            FrameWriters::Empty => return DrawRecord::none(),
+        let index = match (self.kind, context.slot) {
+            (
+                FrameWriters::TargetThenFrame | FrameWriters::Empty,
+                PassSlot::Game(TARGET_OUTPUT),
+            ) => 0,
+            (FrameWriters::TargetThenFrame, PassSlot::Game(FRAME_OUTPUT))
+            | (FrameWriters::Two, PassSlot::Game(SECOND_FRAME_OUTPUT)) => 1,
+            (FrameWriters::Two, PassSlot::Game(FRAME_OUTPUT)) => 2,
+            _ => return DrawRecord::none(),
         };
         pass.set_pipeline(&self.pipelines[index]);
-        if matches!(self.kind, FrameWriters::Two) && context.entry.occurrence() == 1 {
+        if matches!(self.kind, FrameWriters::Two)
+            && context.slot == PassSlot::Game(SECOND_FRAME_OUTPUT)
+        {
             pass.set_scissor_rect(0, 0, 64, 120);
         }
         pass.draw(0..3, 0..1);

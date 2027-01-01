@@ -326,7 +326,7 @@ const REFUSED_COPIES: [(CopyKind, &str); 10] = [
     ),
     (
         CopyKind::EarlyReader,
-        "the pass must sit at AfterOpaqueSnapshots, after the snapshot writers",
+        "state must be absent or OverSnapshots",
     ),
     (
         CopyKind::WrongFormat,

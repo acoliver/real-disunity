@@ -2,15 +2,27 @@
 //! the frames and combinations that refuse them.
 use super::super::{ColorOutput, DepthAccess, GamePassSpec, GameTargets, TargetStore};
 use super::{
-    AttachmentLoad, COLOR, GamePlace, PassDeclaration, PassEntry, PassSlot, ResourceRef,
-    attachment, opaque, prepass, raster, reconcile_loads, target,
+    AttachmentLoad, COLOR, PassDeclaration, PassEntry, PassSlot, ResourceRef, attachment, opaque,
+    prepass, raster, reconcile_loads, target,
 };
 use crate::compositor::forward_order::forward_order;
 use std::sync::Arc;
 use wgpu::CompareFunction;
-use worldrunner_render_post::{FeatureDeclaration, FrameError, PlanningViews, validate_frame};
+use worldrunner_render_post::{
+    FeatureDeclaration, FrameError, FrameState, GameFeatureId, GamePassId, PlanningViews,
+    validate_frame,
+};
 
-const BEFORE_POST: GamePlace = GamePlace::BeforePost;
+const FEATURE: GameFeatureId = GameFeatureId::new("particles");
+const REFLECTIONS: GameFeatureId = GameFeatureId::new("reflections");
+const fn game_id(pass: &'static str, index: u32) -> GamePassId {
+    GamePassId {
+        feature: FEATURE,
+        pass,
+        index,
+    }
+}
+const BEFORE_POST: GamePassId = game_id("frame particles", 0);
 const SCENE_DEPTH: ResourceRef = ResourceRef::new("scene depth");
 
 fn ordinary_targets() -> GameTargets {
@@ -31,7 +43,8 @@ fn screen_space() -> PassDeclaration {
 }
 
 fn particles() -> GamePassSpec {
-    GamePassSpec::new(BEFORE_POST, 0)
+    GamePassSpec::new(BEFORE_POST)
+        .at(FrameState::Final)
         .writing([ColorOutput::Frame])
         .with_depth(DepthAccess::ReadOnlySampled)
 }
@@ -42,8 +55,13 @@ fn a_pass_before_post_draws_over_every_colour_writer_and_tests_and_samples_the_d
     let mut passes = vec![opaque(AttachmentLoad::ClearDepth(1.0)), screen_space()];
     let mut ordered = Vec::new();
     let mut views = PlanningViews::new(&mut ordered);
-    let reflections =
-        GamePassSpec::new(GamePlace::AfterTransparent, 0).writing([ColorOutput::Frame]);
+    let reflections = GamePassSpec::new(GamePassId {
+        feature: REFLECTIONS,
+        pass: "frame composite",
+        index: 0,
+    })
+    .at(FrameState::OverTransparency)
+    .writing([ColorOutput::Frame]);
     let declared = [
         targets
             .plan_pass(&particles(), &mut passes, &mut views)
@@ -58,7 +76,7 @@ fn a_pass_before_post_draws_over_every_colour_writer_and_tests_and_samples_the_d
         [SCENE_DEPTH],
         "the sampled depth is a read"
     );
-    forward_order(&mut passes);
+    forward_order(&mut passes, &[], &ordered, None).unwrap();
     reconcile_loads(&mut passes);
 
     assert_eq!(
@@ -138,7 +156,8 @@ fn the_depth_prefix_feature_cannot_plan_before_post() {
 #[test]
 fn a_pass_that_writes_the_frame_depth_cannot_sample_it() {
     let targets = ordinary_targets();
-    let writer = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
+    let writer = GamePassSpec::new(game_id("depth writer", 0))
+        .at(FrameState::UnderOpaque)
         .writing([ColorOutput::Frame])
         .with_depth(DepthAccess::ReadWrite)
         .sampling_frame([SCENE_DEPTH]);
@@ -176,7 +195,8 @@ fn a_pass_that_writes_the_frame_depth_cannot_sample_it() {
 fn only_a_pass_planned_to_sample_the_depth_reads_it() {
     let targets = ordinary_targets();
     let mut passes = vec![opaque(AttachmentLoad::ClearDepth(1.0))];
-    let tester = GamePassSpec::new(BEFORE_POST, 0)
+    let tester = GamePassSpec::new(BEFORE_POST)
+        .at(FrameState::Final)
         .writing([ColorOutput::Frame])
         .with_depth(DepthAccess::ReadOnly);
     let planned = targets

@@ -4,7 +4,7 @@ use super::draw_admission as shared;
 use super::fixture::{self, Rig};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{
-    FrameError, FrameFeature, GamePlace, PassEntry, PassSlot, PrepareContext, ResourceRef,
+    FrameError, FrameFeature, PassEntry, PassSlot, PrepareContext, ResourceRef,
 };
 use worldrunner_render_program::binding::EngineSemantic;
 use worldrunner_render_program::binding::{
@@ -216,37 +216,82 @@ fn storage_binding() -> ResourceBinding {
 fn pass_specs(case: Case) -> Vec<GamePassSpec> {
     match case {
         Case::FirstColor => vec![
-            GamePassSpec::new(GamePlace::BeforePost, 0)
-                .writing([ColorOutput::Target(shared::target_cell(0, 0))]),
+            GamePassSpec::new(worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("draw-import-refusals"),
+                pass: "draw",
+                index: 0,
+            })
+            .at(worldrunner_render_post::FrameState::Final)
+            .writing([ColorOutput::Target(shared::target_cell(0, 0))]),
         ],
-        Case::SecondColor => vec![GamePassSpec::new(GamePlace::BeforePost, 0).writing([
-            ColorOutput::Target(shared::target_cell(1, 0)),
-            ColorOutput::Target(shared::target_cell(0, 0)),
-        ])],
+        Case::SecondColor => vec![
+            GamePassSpec::new(worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("draw-import-refusals"),
+                pass: "draw",
+                index: 0,
+            })
+            .at(worldrunner_render_post::FrameState::Final)
+            .writing([
+                ColorOutput::Target(shared::target_cell(1, 0)),
+                ColorOutput::Target(shared::target_cell(0, 0)),
+            ]),
+        ],
         Case::WritableDepth => vec![
-            GamePassSpec::new(GamePlace::BeforePost, 0)
-                .writing([ColorOutput::Frame])
-                .with_depth(DepthAccess::ReadWrite),
+            GamePassSpec::new(worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("draw-import-refusals"),
+                pass: "draw",
+                index: 0,
+            })
+            .at(worldrunner_render_post::FrameState::Final)
+            .writing([ColorOutput::Frame])
+            .with_depth(DepthAccess::ReadWrite),
         ],
         Case::ReadOnlyDepth | Case::UnmappedDepth => vec![
-            GamePassSpec::new(GamePlace::BeforePost, 0)
-                .writing([ColorOutput::Frame])
-                .with_depth(DepthAccess::ReadOnlySampled),
+            GamePassSpec::new(worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("draw-import-refusals"),
+                pass: "draw",
+                index: 0,
+            })
+            .at(worldrunner_render_post::FrameState::Final)
+            .writing([ColorOutput::Frame])
+            .with_depth(DepthAccess::ReadOnlySampled),
         ],
         Case::Cached => vec![
-            GamePassSpec::new(GamePlace::BeforePost, 0)
-                .writing([ColorOutput::Target(shared::target_cell(0, 0))]),
-            GamePassSpec::new(GamePlace::BeforePost, 1)
-                .writing([ColorOutput::Frame])
-                .reading_mips([shared::target_cell(0, 0)]),
+            GamePassSpec::new(worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("draw-import-refusals"),
+                pass: "draw",
+                index: 0,
+            })
+            .at(worldrunner_render_post::FrameState::Final)
+            .writing([ColorOutput::Target(shared::target_cell(0, 0))]),
+            GamePassSpec::new(worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("draw-import-refusals"),
+                pass: "draw",
+                index: 1,
+            })
+            .at(worldrunner_render_post::FrameState::Final)
+            .writing([ColorOutput::Frame])
+            .reading_mips([shared::target_cell(0, 0)]),
         ],
         Case::Storage => {
-            vec![GamePassSpec::new(GamePlace::BeforePost, 0).writing([ColorOutput::Frame])]
+            vec![
+                GamePassSpec::new(worldrunner_render_post::GamePassId {
+                    feature: worldrunner_render_post::GameFeatureId::new("draw-import-refusals"),
+                    pass: "draw",
+                    index: 0,
+                })
+                .at(worldrunner_render_post::FrameState::Final)
+                .writing([ColorOutput::Frame]),
+            ]
         }
     }
 }
 fn entry(occurrence: u32) -> PassEntry {
-    PassEntry::nth(PassSlot::Game(GamePlace::BeforePost), occurrence)
+    PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+        feature: worldrunner_render_post::GameFeatureId::new("draw-import-refusals"),
+        pass: "draw",
+        index: occurrence,
+    }))
 }
 fn depth_import(context: &PrepareContext<'_>, entry: PassEntry) -> Result<Import, FrameError> {
     let attachment =

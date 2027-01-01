@@ -1,12 +1,13 @@
-//! A test game that samples the frame's opaque snapshots at `GamePlace::AfterOpaqueSnapshots`,
+//! A test game that samples the frame's opaque snapshots at `FrameState::OverSnapshots`,
 //! and the readbacks its tests share.
 use super::common::{self, texture_binding};
 use super::fixture::{Rig, SIZE};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext,
+    PreparedFeature,
 };
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::StageDeclarations;
@@ -22,6 +23,16 @@ use worldrunner_render_scene::{
     },
     wgpu,
 };
+
+const FEATURE: GameFeatureId = GameFeatureId::new("snapshot-game");
+
+const fn game_id(pass: &'static str) -> GamePassId {
+    GamePassId {
+        feature: FEATURE,
+        pass,
+        index: 0,
+    }
+}
 
 const VERTEX: &str = "
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -70,24 +81,18 @@ pub const COLOR_COPY: &str = "snapshot game colour copy";
 /// The game target the depth snapshots are written to.
 pub const DEPTH_PROBE: &str = "snapshot game depth probe";
 
-pub const COLOR_PASS: PassEntry =
-    PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaqueSnapshots), 0);
-pub const DEPTH_PASS: PassEntry =
-    PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaqueSnapshots), 1);
-pub const FRAME_PASS: PassEntry =
-    PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaqueSnapshots), 2);
+pub const COLOR_PASS: PassEntry = PassEntry::new(PassSlot::Game(game_id("color-copy")));
+pub const DEPTH_PASS: PassEntry = PassEntry::new(PassSlot::Game(game_id("depth-probe")));
+pub const FRAME_PASS: PassEntry = PassEntry::new(PassSlot::Game(game_id("depth-to-frame")));
 /// Reads only the linear depth snapshot.
-pub const LINEAR_PASS: PassEntry =
-    PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaqueSnapshots), 5);
-pub const TRANSPARENT_PASS: PassEntry =
-    PassEntry::nth(PassSlot::Game(GamePlace::AfterTransparent), 0);
+pub const LINEAR_PASS: PassEntry = PassEntry::new(PassSlot::Game(game_id("linear-probe")));
+pub const TRANSPARENT_PASS: PassEntry = PassEntry::new(PassSlot::Game(game_id("transparent-fill")));
 /// A fill drawn into the frame after the snapshots, ahead of [`LATE_COLOR_PASS`].
-pub const FILL_PASS: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaqueSnapshots), 3);
+pub const FILL_PASS: PassEntry = PassEntry::new(PassSlot::Game(game_id("frame-fill")));
 /// A colour copy that runs after [`FILL_PASS`].
-pub const LATE_COLOR_PASS: PassEntry =
-    PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaqueSnapshots), 4);
+pub const LATE_COLOR_PASS: PassEntry = PassEntry::new(PassSlot::Game(game_id("late-color-copy")));
 /// A fill drawn into the frame before the snapshots are taken.
-pub const OPAQUE_FILL_PASS: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaque), 0);
+pub const OPAQUE_FILL_PASS: PassEntry = PassEntry::new(PassSlot::Game(game_id("opaque-fill")));
 
 thread_local! {
     static BUILT: std::cell::RefCell<Option<FrameSnapshotHandle>> = const { std::cell::RefCell::new(None) };
@@ -319,38 +324,49 @@ impl FrameFeature for SnapFeature {
             linear_depth: true,
             ..SnapshotReads::NONE
         };
-        let after = GamePlace::AfterOpaqueSnapshots;
+        let after = FrameState::OverSnapshots;
         if plan.copy_color {
-            add(GamePassSpec::new(after, 0)
+            add(GamePassSpec::new(game_id("color-copy"))
+                .at(after)
                 .writing([ColorOutput::Target(copy.layer(0))])
                 .reading_snapshots(color))?;
         }
         if plan.probe_depth {
-            add(GamePassSpec::new(after, 1)
+            add(GamePassSpec::new(game_id("depth-probe"))
+                .at(after)
                 .writing([ColorOutput::Target(probe.layer(0))])
                 .reading_snapshots(depths))?;
         }
         if plan.probe_linear {
-            add(GamePassSpec::new(after, 5)
+            add(GamePassSpec::new(game_id("linear-probe"))
+                .at(after)
                 .writing([ColorOutput::Target(probe.layer(0))])
                 .reading_snapshots(linear))?;
         }
         if plan.depth_to_frame {
-            add(GamePassSpec::new(after, 2)
+            add(GamePassSpec::new(game_id("depth-to-frame"))
+                .at(after)
                 .writing([ColorOutput::Frame])
                 .reading_snapshots(depths))?;
         }
         if plan.fill == Fill::AfterOpaque {
-            add(GamePassSpec::new(GamePlace::AfterOpaque, 0).writing([ColorOutput::Frame]))?;
+            add(GamePassSpec::new(game_id("opaque-fill"))
+                .at(FrameState::OverOpaque)
+                .writing([ColorOutput::Frame]))?;
         }
         if plan.fill == Fill::ThenCopyColor {
-            add(GamePassSpec::new(after, 3).writing([ColorOutput::Frame]))?;
-            add(GamePassSpec::new(after, 4)
+            add(GamePassSpec::new(game_id("frame-fill"))
+                .at(after)
+                .writing([ColorOutput::Frame]))?;
+            add(GamePassSpec::new(game_id("late-color-copy"))
+                .at(after)
                 .writing([ColorOutput::Target(copy.layer(0))])
                 .reading_snapshots(color))?;
         }
         if plan.fill == Fill::AfterTransparent {
-            add(GamePassSpec::new(GamePlace::AfterTransparent, 0).writing([ColorOutput::Frame]))?;
+            add(GamePassSpec::new(game_id("transparent-fill"))
+                .at(FrameState::OverTransparency)
+                .writing([ColorOutput::Frame]))?;
         }
         Ok(FeatureDeclaration {
             passes: declared,

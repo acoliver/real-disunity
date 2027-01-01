@@ -2,6 +2,8 @@
 use super::*;
 use crate::frame::validate_stock_order;
 
+use crate::game_pass_test_support::{declaration, game_slot};
+
 fn contour_plan(position: usize, prepass: bool) -> (Vec<PassDeclaration>, FeatureDeclaration) {
     let color = attachment(
         AttachmentLoad::ClearColor(wgpu::Color::TRANSPARENT),
@@ -166,8 +168,8 @@ fn alpha_declaration(passes: &[PassDeclaration]) -> FeatureDeclaration {
             PassSlot::ReflectionResolve if pass.occurrence == 0 => "before alpha depth",
             PassSlot::ReflectionResolve
             | PassSlot::ReflectionMip(_)
-            | PassSlot::ScreenSpaceAfterTransparent
-            | PassSlot::Game(GamePlace::AfterTransparent) => crate::REFLECTION_RADIANCE,
+            | PassSlot::ScreenSpaceAfterTransparent => crate::REFLECTION_RADIANCE,
+            PassSlot::Game(id) if id.pass == "over-transparency" => crate::REFLECTION_RADIANCE,
             _ => continue,
         };
         pass.reads.push(ResourceRef::new(resource));
@@ -246,7 +248,11 @@ fn frozen_stock_alpha_disallows_late_game_raster_composition() {
     let mut compose = passes.remove(6);
     let trace = reflection_trace(compose.color.as_ref().unwrap());
     passes.insert(6, trace);
-    compose.slot = PassSlot::Game(GamePlace::AfterTransparent);
+    compose.slot = game_slot("over-transparency", 0);
+    compose.game = Some(crate::GameOrder {
+        state: Some(crate::FrameState::OverTransparency),
+        ..crate::GameOrder::default()
+    });
     passes.push(compose);
     assert_late_composition_refused(&passes);
 }
@@ -257,9 +263,11 @@ fn frozen_stock_alpha_disallows_late_game_storage_composition() {
     let color = passes[6].color.as_ref().unwrap();
     let trace = reflection_trace(color);
     let write = crate::StorageWrite::new(color.resource, color.format, color.size);
-    let slot = PassSlot::Game(GamePlace::AfterTransparent);
+    let slot = game_slot("over-transparency", 0);
+    let mut compose = PassDeclaration::compute_pass(slot, 0, vec![write]);
+    compose.game.as_mut().unwrap().state = Some(FrameState::OverTransparency);
     passes.insert(6, trace);
-    passes.push(PassDeclaration::compute_pass(slot, 0, vec![write]));
+    passes.push(compose);
     assert_late_composition_refused(&passes);
 }
 
@@ -304,7 +312,7 @@ fn frozen_stock_alpha_allows_caller_reading_radiance() {
 fn frozen_stock_alpha_allows_caller_depth_writes_on_either_side_of_snapshot() {
     let mut passes = alpha_plan();
     let depth = passes[2].depth.clone().unwrap();
-    let mut writer = PassDeclaration::new(PassSlot::Game(GamePlace::AfterOpaqueSnapshots));
+    let mut writer = declaration("over-snapshots", 0, FrameState::OverSnapshots);
     writer.depth = Some(depth);
     passes.insert(4, writer);
     assert_eq!(alpha_order(&passes), Ok(()));
@@ -401,7 +409,7 @@ fn frozen_stock_alpha_allows_later_caller_depth_writer_with_water_reflections() 
     let mut passes = alpha_plan();
     let trace = reflection_trace(passes[6].color.as_ref().unwrap());
     passes.insert(6, trace);
-    let mut writer = PassDeclaration::new(PassSlot::Game(GamePlace::AfterOpaqueSnapshots));
+    let mut writer = declaration("over-snapshots", 0, FrameState::OverSnapshots);
     writer.depth = passes.last().unwrap().depth.clone();
     passes.push(writer);
     let mut feature = alpha_declaration(&passes);

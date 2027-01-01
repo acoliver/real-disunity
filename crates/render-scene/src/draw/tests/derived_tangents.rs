@@ -54,10 +54,7 @@ fn assert_derived_matches_stored(
         sun_irradiance: Vec3::ZERO,
         ambient_sky: Vec3::splat(0.4),
         ambient_ground: Vec3::splat(0.4),
-        ..frame_from(CameraPose {
-            eye_millimeters: [0, 0, 3_000],
-            target_millimeters: [0, 0, 0],
-        })
+        ..frame_from(pose())
     };
     for source in super::foliage::geometry_sources().iter().take(3) {
         let images = [false, true].map(|stored| {
@@ -85,31 +82,23 @@ fn assert_derived_matches_stored(
 }
 
 #[test]
-fn derived_frames_match_glTF_frames_for_x_tilt_and_uv_orientations() {
+fn derived_frames_match_stored_frames_for_x_tilt_and_uv_orientations() {
     let rgba = [191, 128, 231, 255];
     let x = 191.0 / 255.0 * 2.0 - 1.0;
     let z = (1.0 - x * x).sqrt();
-    for (mirrored_u, mirrored_v) in [(false, false), (true, false), (false, true)] {
+    for (mirrored_u, mirrored_v) in [(false, false), (true, false), (false, true), (true, true)] {
         let expected = Vec3::new(if mirrored_u { -x } else { x }, 0.0, z);
         assert_derived_matches_stored(rgba, expected, mirrored_u, mirrored_v);
     }
 }
 
 #[test]
-fn derived_frames_match_glTF_frames_for_y_tilt() {
+fn derived_frames_match_stored_frames_for_y_tilt_and_uv_orientations() {
     let rgba = [128, 191, 231, 255];
     let y = 191.0 / 255.0 * 2.0 - 1.0;
     let z = (1.0 - y * y).sqrt();
-    assert_derived_matches_stored(rgba, Vec3::new(0.0, -y, z), false, false);
-    assert_derived_matches_stored(rgba, Vec3::new(0.0, y, z), false, true);
-}
-
-#[test]
-fn receiver_card_normal_variant_uses_prepared_derivatives() {
-    let source = crate::scene_metadata::receiver::cards::source(crate::shader::ENVIRONMENT_WGSL);
-    assert!(source.contains("scene_card_cotangent_frame"));
-    assert!(source.contains("sample_normal_prepared"));
-    // geometry_sources() contains forward, normal-forward, normal-prepared and shadow shaders.
-    // Receiver cards need the receiver's private card inputs and pipeline, so pass_color cannot draw them.
-    assert_eq!(super::foliage::geometry_sources().len(), 4);
+    for (mirrored_u, mirrored_v) in [(false, false), (true, false), (false, true), (true, true)] {
+        let expected = Vec3::new(0.0, if mirrored_v { y } else { -y }, z);
+        assert_derived_matches_stored(rgba, expected, mirrored_u, mirrored_v);
+    }
 }

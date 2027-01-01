@@ -231,7 +231,7 @@ fn graphic(
         quads,
         triangles: found
             .triangles
-            .into_iter()
+            .iter()
             .map(|vertices| {
                 vertices.map(|mut v| {
                     v.position = rect.drawn_point(glam::Vec3::from(v.position)).to_array();

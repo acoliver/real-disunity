@@ -59,11 +59,17 @@ pub(super) fn segments(text: &TextLayout, shift: Vec2) -> Vec<LinkSegment> {
     result
 }
 
+/// The canvas on `object`, or the default when it has none or is not published yet.
 pub(super) fn canvas(world: &crate::World, object: crate::ObjectHandle) -> Canvas {
+    if world.is_unpublished(object) {
+        return Canvas::default();
+    }
     world
-        .published_components()
+        .owned_components(&[object])
+        .into_iter()
+        .filter_map(|handle| world.component_store().get(handle.0))
         .find_map(|c| match c.desc {
-            crate::ComponentDesc::Canvas(canvas) if c.object == object => Some(canvas),
+            crate::ComponentDesc::Canvas(canvas) => Some(canvas),
             _ => None,
         })
         .unwrap_or_default()

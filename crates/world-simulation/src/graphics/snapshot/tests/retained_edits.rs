@@ -715,6 +715,23 @@ mod canvas {
     }
 
     #[test]
+    fn a_moved_leaf_re_reads_the_whole_canvas_after_a_merge() {
+        use super::super::super::renderers::{renderer_view_reads, reset_renderer_view_reads};
+
+        let mut table = canvas_table();
+        let scene = &mut table.pair.scene;
+        let added = object(&mut scene.world);
+        mesh_object(&mut scene.world, added, scene.material);
+        scene.frame();
+        assert_eq!(renderer_work(scene), ["renderer merge"]);
+        reset_renderer_view_reads();
+        move_to(&mut scene.world, table.leaves[0].0, Vec3::X);
+        scene.frame();
+        assert_eq!(renderer_work(scene), ["renderer entries"]);
+        assert_eq!(renderer_view_reads(), 2, "both leaves and no mesh renderer");
+    }
+
+    #[test]
     fn a_group_edit_reaches_the_views_of_canvas_leaves_below_it() {
         let mut table = canvas_table();
         let handles = table.leaves.map(|(_, handle)| handle);

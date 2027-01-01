@@ -157,6 +157,8 @@ impl RendererLinks {
         };
         let mut pending = vec![linked];
         while let Some(linked) = pending.pop() {
+            #[cfg(test)]
+            super::renderers::BELOW_WALKS.with(|walks| walks.set(walks.get() + 1));
             found.extend(&linked.renderers);
             pending.extend(
                 linked

@@ -443,3 +443,14 @@ pub(super) fn reset_renderer_link_visits() {
 pub(super) fn renderer_link_visits() -> usize {
     LINK_VISITS.with(std::cell::Cell::get)
 }
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static BELOW_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The linked objects walked for the renderers below a change since the last call.
+#[cfg(test)]
+pub(super) fn take_renderer_below_walks() -> usize {
+    BELOW_WALKS.with(std::cell::Cell::take)
+}

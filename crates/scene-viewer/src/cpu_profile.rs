@@ -808,7 +808,10 @@ mod tests {
                 "operations_validated=1 operations_reused=2 draws_validated=3 ",
                 "draws_fresh_checked=4 draws_packet_reused=5 draws_recorded=6 ",
                 "bundles_built=7 bundles_executed=8 passes_begun=9 ",
-                "draw_ops_fresh=10 draw_ops_unremembered=11 draw_ops_changed=12"
+                "draw_ops_fresh=10 draw_ops_unremembered=11 draw_ops_changed=12 ",
+                "encode_inputs_ns=0 encode_admit_ns=0 encode_prepare_ns=0 ",
+                "encode_record_ns=0 encode_finish_ns=0 encode_pass_begin_ns=0 ",
+                "encode_pass_draws_ns=0 encode_pass_end_ns=0"
             ))
         );
         assert_eq!(

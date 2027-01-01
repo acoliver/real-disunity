@@ -74,6 +74,10 @@ pub struct FrameTimings {
     pub ui_sync: Duration,
     /// The partition refresh inside `ui`.
     pub ui_refresh: Duration,
+    /// The layout of changed canvases inside `ui_refresh`.
+    pub ui_layout: Duration,
+    /// The building of text and graphic rows inside `ui_refresh`.
+    pub ui_rows: Duration,
     /// Work counted inside `ui_refresh`.
     pub ui_counts: UiRefreshCounts,
     /// The assemble inside `ui`.
@@ -191,6 +195,8 @@ fn prepare_ui(
     if let (Some(timings), Some(phases)) = (timings, phases) {
         timings.ui_sync += phases.sync;
         timings.ui_refresh += phases.refresh;
+        timings.ui_layout += phases.parts.layout;
+        timings.ui_rows += phases.parts.rows;
         timings.ui_counts += phases.counts;
         timings.ui_assemble += phases.assemble;
     }

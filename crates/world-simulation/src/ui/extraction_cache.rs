@@ -123,11 +123,20 @@ struct Dependencies {
     cameras: BTreeSet<ComponentHandle>,
 }
 
+/// The time a refresh spends on its two largest parts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RefreshTimes {
+    pub(crate) layout: Duration,
+    pub(crate) rows: Duration,
+}
+
 /// The time one prepare spends in each phase, for the profile record.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PrepareTimes {
     pub(crate) sync: Duration,
     pub(crate) refresh: Duration,
+    /// Parts of `refresh`.
+    pub(crate) parts: RefreshTimes,
     pub(crate) counts: UiRefreshCounts,
     pub(crate) assemble: Duration,
 }
@@ -163,13 +172,21 @@ impl CanvasOrders {
             return Ok(snapshot.clone());
         }
         self.snapshot = None;
-        let (refresh, counts) = times
-            .as_deref_mut()
-            .map(|t| (&mut t.refresh, &mut t.counts))
-            .unzip();
-        timed(refresh, || {
-            self.refresh_dirty(world, fonts, viewport, camera, counts)
-        })?;
+        let frame = inputs::RefreshInputs {
+            world,
+            fonts,
+            viewport,
+            camera,
+        };
+        let (refresh, counts, parts) = match times.as_deref_mut() {
+            Some(t) => (
+                Some(&mut t.refresh),
+                Some(&mut t.counts),
+                Some(&mut t.parts),
+            ),
+            None => (None, None, None),
+        };
+        timed(refresh, || self.refresh_dirty(&frame, counts, parts))?;
         let snapshot = Arc::new(timed(times.map(|t| &mut t.assemble), || {
             output::assemble(&self.partitions, viewport, fonts.limits())
         })?);
@@ -259,30 +276,18 @@ impl CanvasOrders {
 
     fn refresh(
         &mut self,
-        world: &World,
-        fonts: &FontBook,
-        viewport: [u32; 2],
-        camera: Option<&Camera>,
+        inputs: &inputs::RefreshInputs<'_>,
         root: ObjectHandle,
         edited: &BTreeSet<ObjectHandle>,
+        parts: Option<&mut RefreshTimes>,
     ) -> Result<(), WorldError> {
         let flags = self.dirty.remove(&root).unwrap_or_default();
         let mut partition = self.partitions.remove(&root).unwrap_or_default();
         self.remove_dependencies(root, &partition.dependencies);
-        if !world.ui_is_partition(root) {
+        if !inputs.world.ui_is_partition(root) {
             return Ok(());
         }
-        let result = partition.refresh(
-            &inputs::RefreshInputs {
-                world,
-                fonts,
-                viewport,
-                camera,
-            },
-            root,
-            flags,
-            edited,
-        );
+        let result = partition.refresh(inputs, root, flags, edited, parts);
         self.add_dependencies(root, &partition.dependencies);
         self.partitions.insert(root, partition);
         if result.is_err() {

@@ -46,15 +46,13 @@ impl CanvasOrders {
     /// changes. A patch that cannot be applied refreshes its partition in full.
     pub(super) fn refresh_dirty(
         &mut self,
-        world: &World,
-        fonts: &FontBook,
-        viewport: [u32; 2],
-        camera: Option<&Camera>,
+        inputs: &super::inputs::RefreshInputs<'_>,
         mut counts: Option<&mut UiRefreshCounts>,
+        mut parts: Option<&mut super::RefreshTimes>,
     ) -> Result<(), crate::WorldError> {
         for root in self.dirty.keys().copied().collect::<Vec<_>>() {
             let edited = self.dirty_objects.remove(&root).unwrap_or_default();
-            self.refresh(world, fonts, viewport, camera, root, &edited)?;
+            self.refresh(inputs, root, &edited, parts.as_deref_mut())?;
             let causes = self.dirty_causes.remove(&root).unwrap_or_default();
             if let Some(counts) = counts.as_deref_mut() {
                 counts.whole_refreshes += 1;
@@ -65,17 +63,19 @@ impl CanvasOrders {
         }
         while let Some(root) = self.dirty_objects.keys().next().copied() {
             let objects = self.dirty_objects.remove(&root).unwrap_or_default();
-            let patched = self
-                .partitions
-                .get_mut(&root)
-                .is_some_and(|partition| partition.refresh_objects(world, fonts, camera, &objects));
+            let rows = parts.as_deref_mut().map(|parts| &mut parts.rows);
+            let patched = super::timed(rows, || {
+                self.partitions.get_mut(&root).is_some_and(|partition| {
+                    partition.refresh_objects(inputs.world, inputs.fonts, inputs.camera, &objects)
+                })
+            });
             if patched {
                 if let Some(counts) = counts.as_deref_mut() {
                     counts.leaf_patches += objects.len() as u64;
                 }
             } else {
                 self.mark(root, super::GROUPS | super::CLIPS);
-                self.refresh(world, fonts, viewport, camera, root, &objects)?;
+                self.refresh(inputs, root, &objects, parts.as_deref_mut())?;
                 if let Some(counts) = counts.as_deref_mut() {
                     counts.whole_refreshes += 1;
                     counts.fallbacks += 1;

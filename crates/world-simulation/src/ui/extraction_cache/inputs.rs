@@ -161,7 +161,11 @@ impl Partition {
         root: ObjectHandle,
         flags: u8,
         edited: &BTreeSet<ObjectHandle>,
+        parts: Option<&mut super::RefreshTimes>,
     ) -> Result<(), WorldError> {
+        let (layout_time, rows_time) = parts
+            .map(|parts| (&mut parts.layout, &mut parts.rows))
+            .unzip();
         let RefreshInputs {
             world, viewport, ..
         } = *inputs;
@@ -187,7 +191,7 @@ impl Partition {
         let mut previous = None;
         if cold || flags & 2 != 0 {
             previous = self.layout.take();
-            self.layout = Some(
+            self.layout = Some(super::timed(layout_time, || {
                 world
                     .layout_partition(root, viewport.into(), &self.nodes)
                     .map(|mut layout| {
@@ -198,14 +202,16 @@ impl Partition {
                             rect.hierarchy_order = order;
                         }
                         layout
-                    }),
-            );
+                    })
+            }));
             self.layout_dependencies(world, &components);
         }
-        let stale = (!cold && flags == LAYOUT)
-            .then(|| self.stale_objects(previous.as_ref(), edited))
-            .flatten();
-        self.build_rows(inputs, &components, stale.as_ref());
+        super::timed(rows_time, || {
+            let stale = (!cold && flags == LAYOUT)
+                .then(|| self.stale_objects(previous.as_ref(), edited))
+                .flatten();
+            self.build_rows(inputs, &components, stale.as_ref());
+        });
         if let Some(Ok(layout)) = &self.layout {
             self.uses_mask = layout
                 .rects

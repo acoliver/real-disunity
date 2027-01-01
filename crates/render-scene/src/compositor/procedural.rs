@@ -436,7 +436,7 @@ mod tests {
         let (procedural, _) = schedule(&OpaqueRouting::new(&with_stock, None)).unwrap();
         assert_eq!(procedural.entry(), pass.entry());
         with_stock.push(procedural);
-        super::super::forward_order::forward_order(&mut with_stock);
+        super::super::forward_order::forward_order(&mut with_stock, &[], &[], None).unwrap();
         assert_eq!(with_stock[2].entry(), pass.entry());
         assert_eq!(with_stock[3].entry(), stock);
         with_stock.push(PassDeclaration::nth(stock.slot(), stock.occurrence() - 1));
@@ -453,7 +453,7 @@ mod tests {
         assert_eq!(depth.load, AttachmentLoad::Load);
         assert_eq!(feature.passes[0].reads, [depth.resource]);
         passes.push(pass);
-        super::super::forward_order::forward_order(&mut passes);
+        super::super::forward_order::forward_order(&mut passes, &[], &[], None).unwrap();
         assert_eq!(passes[0].slot, PassSlot::Opaque);
         assert_eq!(passes[1].occurrence, 5);
         assert_eq!(passes[2].occurrence, 6);

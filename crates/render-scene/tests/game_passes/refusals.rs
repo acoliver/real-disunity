@@ -25,7 +25,7 @@ fn a_program_for_other_attachments_than_its_pass_is_refused_by_name_before_anyth
     };
     assert_eq!(feature, "strip");
     assert!(
-        reason.contains("Game(BeforeOpaque)"),
+        reason.contains("Game(strip/gbuffer)"),
         "names the pass: {reason}"
     );
     assert!(

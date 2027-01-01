@@ -3,7 +3,7 @@ use super::draw_admission as shared;
 use super::fixture::{Rig, SIZE, quad_scene};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{
-    FrameConfig, FrameError, FrameFeature, GamePlace, PrepareContext, PreparedAccess,
+    FrameConfig, FrameError, FrameFeature, PrepareContext, PreparedAccess,
 };
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -39,13 +39,24 @@ fn image() -> TargetDeclaration {
 }
 
 fn fill() -> GameComputeSpec {
-    GameComputeSpec::new(GamePlace::AfterOpaque, 0).writing_mips([image().mip(0, 0)])
+    GameComputeSpec::new(worldrunner_render_post::GamePassId {
+        feature: worldrunner_render_post::GameFeatureId::new("source-compute"),
+        pass: "storage",
+        index: 0,
+    })
+    .at(worldrunner_render_post::FrameState::OverOpaque)
+    .writing_mips([image().mip(0, 0)])
 }
 
 fn show() -> GamePassSpec {
-    GamePassSpec::new(GamePlace::BeforePost, 0)
-        .writing([ColorOutput::Frame])
-        .reading([image().layer(0)])
+    GamePassSpec::new(worldrunner_render_post::GamePassId {
+        feature: worldrunner_render_post::GameFeatureId::new("source-compute"),
+        pass: "draw",
+        index: 0,
+    })
+    .at(worldrunner_render_post::FrameState::Final)
+    .writing([ColorOutput::Frame])
+    .reading([image().layer(0)])
 }
 
 fn refused(error: impl std::fmt::Display) -> FrameError {

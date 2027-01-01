@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::contracts::TextureRange;
 use worldrunner_render_post::{
-    FrameError, FrameFeature, GamePlace, PassEntry, PassSlot, PrepareContext, ResourceRef,
+    FrameError, FrameFeature, PassEntry, PassSlot, PrepareContext, ResourceRef,
 };
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::{
@@ -153,7 +153,11 @@ impl AdmissionFrame {
                 for mip in 0..3 {
                     let index = (layer * 3 + mip) as usize;
                     let entry =
-                        PassEntry::nth(PassSlot::Game(GamePlace::BeforePost), layer * 3 + mip);
+                        PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+                            feature: worldrunner_render_post::GameFeatureId::new("draw-admission"),
+                            pass: "draw",
+                            index: layer * 3 + mip,
+                        }));
                     ready.push(prepare_at(
                         context,
                         &mut self.producer,
@@ -164,10 +168,11 @@ impl AdmissionFrame {
             }
         }
         let imports = self.imports(&lending)?;
-        let entry = PassEntry::nth(
-            PassSlot::Game(GamePlace::BeforePost),
-            self.reader_occurrence,
-        );
+        let entry = PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+            feature: worldrunner_render_post::GameFeatureId::new("draw-admission"),
+            pass: "draw",
+            index: self.reader_occurrence,
+        }));
         ready.push(prepare_at(context, &mut self.reader, entry, &imports)?);
         Ok(ready)
     }
@@ -322,8 +327,13 @@ fn producer_specs() -> Vec<GamePassSpec> {
     (0..2)
         .flat_map(|layer| (0..3).map(move |mip| (layer, mip)))
         .map(|(layer, mip)| {
-            GamePassSpec::new(GamePlace::BeforePost, layer * 3 + mip)
-                .writing([ColorOutput::Target(target_cell(layer, mip))])
+            GamePassSpec::new(worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("draw-admission"),
+                pass: "draw",
+                index: layer * 3 + mip,
+            })
+            .at(worldrunner_render_post::FrameState::Final)
+            .writing([ColorOutput::Target(target_cell(layer, mip))])
         })
         .collect()
 }
@@ -337,8 +347,13 @@ fn producer_specs_if(lending: &Lending) -> Vec<GamePassSpec> {
 }
 
 fn reader_spec(lending: &Lending) -> GamePassSpec {
-    let mut pass = GamePassSpec::new(GamePlace::BeforePost, reader_occurrence(lending))
-        .writing([ColorOutput::Frame]);
+    let mut pass = GamePassSpec::new(worldrunner_render_post::GamePassId {
+        feature: worldrunner_render_post::GameFeatureId::new("draw-admission"),
+        pass: "draw",
+        index: reader_occurrence(lending),
+    })
+    .at(worldrunner_render_post::FrameState::Final)
+    .writing([ColorOutput::Frame]);
     if let Lending::Range(RangeLending {
         reads,
         read_all_mips,
@@ -419,7 +434,11 @@ fn render(lending: Lending) -> Result<Vec<[u8; 4]>, FrameError> {
 }
 
 fn reader_entry(occurrence: u32) -> PassEntry {
-    PassEntry::nth(PassSlot::Game(GamePlace::BeforePost), occurrence)
+    PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+        feature: worldrunner_render_post::GameFeatureId::new("draw-admission"),
+        pass: "draw",
+        index: occurrence,
+    }))
 }
 
 pub(super) fn target_cell(layer: u32, mip: u32) -> ResourceRef {

@@ -8,8 +8,9 @@ use crate::compositor::{
 use std::sync::Arc;
 use worldrunner_render_plan::MeshHandle;
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PlanningViews, PrepareContext, PreparedFeature, ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PlanningViews, PrepareContext, PreparedFeature,
+    ResourceRef,
 };
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -26,7 +27,11 @@ use worldrunner_render_program::state::RasterState;
 
 const TARGET: &str = "borrowed.skinned";
 const ENTRY: worldrunner_render_post::PassEntry = worldrunner_render_post::PassEntry::nth(
-    worldrunner_render_post::PassSlot::Game(GamePlace::BeforeOpaque),
+    worldrunner_render_post::PassSlot::Game(GamePassId {
+        feature: GameFeatureId::new("borrowed"),
+        pass: "borrowed-skinned",
+        index: 0,
+    }),
     0,
 );
 const WGSL: &str = "
@@ -155,8 +160,13 @@ impl FrameFeature for BorrowedFeature {
         passes: &mut Vec<PassDeclaration>,
         views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
-        let spec = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
-            .writing([ColorOutput::Target(ResourceRef::new(TARGET))]);
+        let spec = GamePassSpec::new(GamePassId {
+            feature: GameFeatureId::new("borrowed"),
+            pass: "borrowed-skinned",
+            index: 0,
+        })
+        .at(FrameState::UnderOpaque)
+        .writing([ColorOutput::Target(ResourceRef::new(TARGET))]);
         Ok(FeatureDeclaration {
             passes: vec![self.targets.plan_pass(&spec, passes, views)?],
             effects: Vec::new(),

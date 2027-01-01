@@ -8,9 +8,7 @@ use super::draw_admission as shared;
 use super::fixture::{self, Rig};
 use super::strip::{self, StripGame, knobs};
 use std::sync::{Arc, Mutex};
-use worldrunner_render_post::{
-    FrameError, FrameFeature, GamePlace, PassEntry, PassSlot, PrepareContext,
-};
+use worldrunner_render_post::{FrameError, FrameFeature, PassEntry, PassSlot, PrepareContext};
 use worldrunner_render_scene::compositor::{
     ColorOutput, GameBuild, GameDraw, GameFeatureFactory, GamePassSpec, GamePasses, ReadyDraw,
 };
@@ -40,13 +38,29 @@ enum Mode {
 }
 
 fn entry(occurrence: u32) -> PassEntry {
-    PassEntry::nth(PassSlot::Game(GamePlace::BeforePost), occurrence)
+    PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+        feature: worldrunner_render_post::GameFeatureId::new("draw-entry-refusals"),
+        pass: "draw",
+        index: occurrence,
+    }))
 }
 
 fn specs() -> Vec<GamePassSpec> {
     vec![
-        GamePassSpec::new(GamePlace::BeforePost, A).writing([ColorOutput::Frame]),
-        GamePassSpec::new(GamePlace::BeforePost, B).writing([ColorOutput::Frame]),
+        GamePassSpec::new(worldrunner_render_post::GamePassId {
+            feature: worldrunner_render_post::GameFeatureId::new("draw-entry-refusals"),
+            pass: "draw",
+            index: A,
+        })
+        .at(worldrunner_render_post::FrameState::Final)
+        .writing([ColorOutput::Frame]),
+        GamePassSpec::new(worldrunner_render_post::GamePassId {
+            feature: worldrunner_render_post::GameFeatureId::new("draw-entry-refusals"),
+            pass: "draw",
+            index: B,
+        })
+        .at(worldrunner_render_post::FrameState::Final)
+        .writing([ColorOutput::Frame]),
     ]
 }
 
@@ -79,8 +93,13 @@ impl GameFeatureFactory for ForeignGame {
     fn build(&self, build: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
         let draw = Arc::new(Mutex::new(resident_draw(build)?));
         *self.slot.lock().unwrap() = Some(draw.clone());
-        let spec =
-            GamePassSpec::new(GamePlace::BeforePost, FOREIGN_ENTRY).writing([ColorOutput::Frame]);
+        let spec = GamePassSpec::new(worldrunner_render_post::GamePassId {
+            feature: worldrunner_render_post::GameFeatureId::new("draw-entry-refusals"),
+            pass: "draw",
+            index: FOREIGN_ENTRY,
+        })
+        .at(worldrunner_render_post::FrameState::Final)
+        .writing([ColorOutput::Frame]);
         Ok(build.fixed_game_pass_source(vec![spec], move |context| {
             let ready = prepare_entry(context, &mut draw.lock().unwrap(), FOREIGN_ENTRY)?;
             Ok(vec![ready])

@@ -13,8 +13,7 @@ use worldrunner_render_plan::{
 };
 use worldrunner_render_post::{
     BuildContext, DrawContext, FeatureDeclaration, FrameConfig, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext,
-    PreparedFeature, Readback,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature, Readback,
 };
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::StageDeclarations;
@@ -45,7 +44,11 @@ const OCCLUSION_WGSL: &str = "
     return vec4<f32>(0.0, select(0.0, 1.0, visibility > 0.9), 1.0, 1.0);
 }";
 
-const SAMPLER: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0);
+const SAMPLER: PassEntry = PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+    feature: worldrunner_render_post::GameFeatureId::new("lighting"),
+    pass: "draw",
+    index: 0,
+}));
 
 /// What the game saw of its frame's inputs, in `plan`.
 #[derive(Default)]
@@ -156,9 +159,14 @@ impl FrameFeature for SamplerFeature {
             seen.environment.push(self.environment.current());
         }
         self.lent()?;
-        let spec = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
-            .writing([ColorOutput::Frame])
-            .sampling_frame([FrameOcclusion::read()]);
+        let spec = GamePassSpec::new(worldrunner_render_post::GamePassId {
+            feature: worldrunner_render_post::GameFeatureId::new("lighting"),
+            pass: "draw",
+            index: 0,
+        })
+        .at(worldrunner_render_post::FrameState::UnderOpaque)
+        .writing([ColorOutput::Frame])
+        .sampling_frame([FrameOcclusion::read()]);
         Ok(FeatureDeclaration {
             passes: vec![self.targets.plan_pass(&spec, passes, views)?],
             effects: Vec::new(),

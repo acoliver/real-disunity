@@ -206,20 +206,15 @@ pub trait GameFeatureFactory: Send + Sync {
     /// Whatever refuses the feature; the renderer is not built.
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError>;
 
-    /// Builds the feature that adds the game's passes after the depth prepass
-    /// ([`GamePlace::AfterDepthPrepass`](worldrunner_render_post::GamePlace::AfterDepthPrepass))
-    /// and after the deferred G-buffer
-    /// ([`GamePlace::AfterDeferredGbuffer`](worldrunner_render_post::GamePlace::AfterDeferredGbuffer)),
-    /// or `None`, the default, for a game that adds none.
+    /// Builds the feature that plans depth-prefix passes, or `None` when there are none.
     ///
-    /// These passes complete the depth prefix that the depth pyramid, the occlusion metadata,
-    /// SSAO and shadow depth fitting read, so a route that submits that prefix ahead of the frame
-    /// runs them inside it. That is why they belong to a feature of their own: the renderer plans
-    /// and prepares it once for the prefix, with only the prefix's passes in the list, and does
-    /// not prepare or draw it again in the rest of the frame. In a frame drawn whole it plans,
-    /// prepares and draws like the ordinary feature. It is built before the ordinary feature of
-    /// the same generation, from the same `context` except that `context.targets` plans only
-    /// this place, and it is prepared before it in a frame drawn whole.
+    /// These passes complete the depth prefix read by the depth pyramid, occlusion metadata,
+    /// SSAO and shadow depth fitting. A route that submits the prefix ahead of the frame runs
+    /// them inside it. The renderer plans and prepares this feature once for the prefix and does
+    /// not prepare or draw it again in the rest of the frame. A whole-frame route plans, prepares
+    /// and draws it like the ordinary feature. It is built before the ordinary feature of the
+    /// same generation with targets that plan only prefix passes, and it is prepared first in a
+    /// whole-frame route.
     ///
     /// A depth-prefix feature reads the lent terrain only; shadow, occlusion and environment
     /// inputs are `NotPrepared` there. A route that submits the prefix ahead of the frame lends
@@ -233,8 +228,8 @@ pub trait GameFeatureFactory: Send + Sync {
     /// A shared deferred G-buffer and its game writer are planned into the depth prefix; private
     /// deferred routes remain in the suffix. Their declarations and target views must agree across
     /// the split frame. The feature plans nothing in a frame without a depth prepass (no SSAO,
-    /// reflections or depth fitting), where [`GameTargets::plan_pass`] refuses the place with
-    /// `FrameError::MissingPass`; check the pass list for `PassSlot::DepthNormalPrepass` first.
+    /// reflections or depth fitting), where [`GameTargets::plan_pass`] returns
+    /// [`FrameError::MissingPass`]; check for `PassSlot::DepthNormalPrepass` first.
     /// Whenever it plans no pass, the frame prepares, commits and finishes it as an ordinary
     /// feature without passes (a prefix encoded separately leaves it to the rest of the frame),
     /// so its `prepare` must accept a frame that lists none of its entries.

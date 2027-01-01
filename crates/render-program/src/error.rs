@@ -14,7 +14,7 @@ pub enum ProgramError {
     #[error("dynamic offsets are not supported yet ({offsets} supplied)")]
     DynamicOffsetsUnsupported { offsets: usize },
     #[error("authored program segment refused: {0}")]
-    AuthoredFrame(#[from] worldrunner_render_post::FrameError),
+    AuthoredFrame(#[source] Box<worldrunner_render_post::FrameError>),
     #[error(transparent)]
     Memory(MemoryRefusal),
     #[error(transparent)]
@@ -254,6 +254,12 @@ pub enum ProgramError {
     OutOfDeviceMemory(String),
     #[error("reading back from the GPU failed: {0}")]
     Readback(String),
+}
+
+impl From<worldrunner_render_post::FrameError> for ProgramError {
+    fn from(error: worldrunner_render_post::FrameError) -> Self {
+        Self::AuthoredFrame(Box::new(error))
+    }
 }
 
 /// Why a texture does not suit the storage image a shader declares.

@@ -10,9 +10,9 @@ use worldrunner_render_plan::{
     SceneVertex, SkeletonHandle, SkinPoseHandle, TexelFormat, TextureColorSpace,
 };
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
-    ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext,
+    PreparedFeature, ResourceRef,
 };
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -33,8 +33,18 @@ use worldrunner_render_scene::{
     wgpu,
 };
 
+const FEATURE: GameFeatureId = GameFeatureId::new("lent-skinned");
+
+const fn game_id(pass: &'static str, index: u32) -> GamePassId {
+    GamePassId {
+        feature: FEATURE,
+        pass,
+        index,
+    }
+}
+
 const TARGET: &str = "lent.skinned";
-const ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0);
+const ENTRY: PassEntry = PassEntry::new(PassSlot::Game(game_id("lent-skinned-scene-input", 0)));
 const PACKED_SHADER: &str = "
 struct Out { @builtin(position) position: vec4<f32> }
 @vertex fn vs(@location(0) position: vec3<f32>) -> Out {
@@ -140,7 +150,8 @@ impl FrameFeature for LentFeature {
         passes: &mut Vec<PassDeclaration>,
         views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
-        let spec = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
+        let spec = GamePassSpec::new(game_id("lent-skinned-scene-input", 0))
+            .at(FrameState::UnderOpaque)
             .writing([ColorOutput::Target(ResourceRef::new(TARGET))]);
         Ok(FeatureDeclaration {
             passes: vec![self.targets.plan_pass(&spec, passes, views)?],

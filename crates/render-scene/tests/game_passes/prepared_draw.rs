@@ -3,7 +3,8 @@ use super::common::FixedPassSourceExt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use worldrunner_render_post::{
-    FrameError, FrameFeature, GamePlace, PassEntry, PassSlot, PrepareContext,
+    FrameError, FrameFeature, FrameState, GameFeatureId, GamePassId, PassEntry, PassSlot,
+    PrepareContext,
 };
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -17,6 +18,16 @@ use worldrunner_render_scene::compositor::{
     ColorOutput, DepthAccess, GameBuild, GameDraw, GameFeatureFactory, GamePassSpec, GamePasses,
     IndexDeclaration, IndexedGeometry, PassTarget, VertexInputDeclaration,
 };
+
+const FEATURE: GameFeatureId = GameFeatureId::new("prepared-draw");
+
+const fn game_id(pass: &'static str, index: u32) -> GamePassId {
+    GamePassId {
+        feature: FEATURE,
+        pass,
+        index,
+    }
+}
 
 /// One frame-covering triangle in declared vertex and index buffers.
 fn triangle_geometry(build: &GameBuild<'_>) -> Result<IndexedGeometry, FrameError> {
@@ -89,7 +100,9 @@ impl GameFeatureFactory for IndexedGame {
             layout,
             Vec::new(),
         )?;
-        let spec = GamePassSpec::new(GamePlace::BeforePost, 0).writing([ColorOutput::Frame]);
+        let spec = GamePassSpec::new(game_id("prepared-draw-final-composite", 0))
+            .at(FrameState::Final)
+            .writing([ColorOutput::Frame]);
         Ok(
             build.fixed_game_pass_source(vec![spec], move |context: &mut PrepareContext<'_>| {
                 let import = resources
@@ -98,7 +111,8 @@ impl GameFeatureFactory for IndexedGame {
                         feature: "indexed public draw",
                         reason: error.to_string(),
                     })?;
-                let entry = PassEntry::new(PassSlot::Game(GamePlace::BeforePost));
+                let entry =
+                    PassEntry::new(PassSlot::Game(game_id("prepared-draw-final-composite", 0)));
                 let state = PassTarget::of(context, entry)?.render_state(RasterState {
                     cull: None,
                     front_face: wgpu::FrontFace::Ccw,
@@ -137,7 +151,9 @@ impl GameFeatureFactory for PreparationFailure {
     }
 
     fn build(&self, build: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
-        let spec = GamePassSpec::new(GamePlace::BeforePost, 0).writing([ColorOutput::Frame]);
+        let spec = GamePassSpec::new(game_id("prepared-draw-final-composite", 0))
+            .at(FrameState::Final)
+            .writing([ColorOutput::Frame]);
         Ok(
             build.fixed_game_pass_source(vec![spec], |_context: &mut PrepareContext<'_>| {
                 Err(FrameError::FeaturePreparation {
@@ -186,7 +202,9 @@ impl GameFeatureFactory for ColorGame {
         *self.resources.lock().unwrap() = Some(build.resources.clone());
         let resources = build.resources.clone();
         let next_group = self.next_group.clone();
-        let spec = GamePassSpec::new(GamePlace::BeforePost, 0).writing([ColorOutput::Frame]);
+        let spec = GamePassSpec::new(game_id("prepared-draw-final-composite", 0))
+            .at(FrameState::Final)
+            .writing([ColorOutput::Frame]);
         Ok(
             build.fixed_game_pass_source(vec![spec], move |context: &mut PrepareContext<'_>| {
                 let frame_index = next_group.fetch_add(1, Ordering::Relaxed);
@@ -197,7 +215,8 @@ impl GameFeatureFactory for ColorGame {
                         feature: "prepared external color",
                         reason: error.to_string(),
                     })?;
-                let entry = PassEntry::new(PassSlot::Game(GamePlace::BeforePost));
+                let entry =
+                    PassEntry::new(PassSlot::Game(game_id("prepared-draw-final-composite", 0)));
                 let target = PassTarget::of(context, entry)?;
                 let state = target.render_state(RasterState {
                     cull: None,
@@ -361,7 +380,9 @@ impl GameFeatureFactory for ZeroUniformGame {
             Vec::new(),
         )?;
         let resources = build.resources.clone();
-        let spec = GamePassSpec::new(GamePlace::BeforePost, 0).writing([ColorOutput::Frame]);
+        let spec = GamePassSpec::new(game_id("prepared-draw-final-composite", 0))
+            .at(FrameState::Final)
+            .writing([ColorOutput::Frame]);
         Ok(
             build.fixed_game_pass_source(vec![spec], move |context: &mut PrepareContext<'_>| {
                 let import = resources
@@ -370,7 +391,8 @@ impl GameFeatureFactory for ZeroUniformGame {
                         feature: "zero uniform",
                         reason: error.to_string(),
                     })?;
-                let entry = PassEntry::new(PassSlot::Game(GamePlace::BeforePost));
+                let entry =
+                    PassEntry::new(PassSlot::Game(game_id("prepared-draw-final-composite", 0)));
                 let state = PassTarget::of(context, entry)?.render_state(RasterState {
                     cull: None,
                     front_face: wgpu::FrontFace::Ccw,
@@ -412,12 +434,14 @@ impl GameFeatureFactory for StencilWriteGame {
             external,
             Vec::new(),
         )?;
-        let spec = GamePassSpec::new(GamePlace::BeforePost, 0)
+        let spec = GamePassSpec::new(game_id("prepared-draw-final-composite", 0))
+            .at(FrameState::Final)
             .writing([ColorOutput::Frame])
             .with_depth(DepthAccess::ReadOnly);
         Ok(
             build.fixed_game_pass_source(vec![spec], move |context: &mut PrepareContext<'_>| {
-                let entry = PassEntry::new(PassSlot::Game(GamePlace::BeforePost));
+                let entry =
+                    PassEntry::new(PassSlot::Game(game_id("prepared-draw-final-composite", 0)));
                 let mut state = PassTarget::of(context, entry)?.render_state(RasterState {
                     cull: None,
                     front_face: wgpu::FrontFace::Ccw,
@@ -447,7 +471,7 @@ fn stencil_write_without_stencil_attachment_is_refused() {
     let error = rig.render().unwrap_err();
     assert!(
         matches!(error, FrameError::FeaturePreparation { ref reason, .. }
-        if reason == "pass Game(BeforePost): the draw writes stencil the pass attaches no stencil for"),
+        if reason == "pass Game(prepared-draw/prepared-draw-final-composite): the draw writes stencil the pass attaches no stencil for"),
         "{error:?}"
     );
 }

@@ -3,6 +3,8 @@ use super::*;
 use crate::{AttachmentDeclaration, AttachmentLoad, ComputeDeclaration, StorageWrite};
 use wgpu::TextureAspect::All;
 
+use crate::game_pass_test_support::game_slot;
+
 const COLOR: ResourceRef = ResourceRef::new("lit colour");
 const AUX: ResourceRef = ResourceRef::new("auxiliary");
 const KEY: AllocationKey = AllocationKey {
@@ -15,11 +17,17 @@ const OTHER: AllocationKey = AllocationKey {
 };
 const CELL: TextureRange = TextureRange::single(0, 0, All);
 const PROGRAM: PassEntry = PassEntry::nth(PassSlot::GameProgram, 9);
-const FINAL: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforePost), 2);
+const FINAL: PassEntry = PassEntry::new(game_slot("final-output", 2));
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 fn raster(entry: PassEntry, resource: ResourceRef) -> PassDeclaration {
-    let mut pass = PassDeclaration::nth(entry.slot(), entry.occurrence());
+    let mut pass = match entry.slot() {
+        PassSlot::Game(id) => PassDeclaration::new(PassSlot::Game(id)),
+        slot => PassDeclaration::nth(slot, entry.occurrence()),
+    };
+    if let Some(game) = &mut pass.game {
+        game.state = Some(crate::FrameState::Final);
+    }
     pass.color = Some(AttachmentDeclaration {
         resource,
         format: FORMAT,
@@ -88,7 +96,8 @@ fn stock_alpha_selects_the_scene_colour_among_multiple_outputs() {
 
 #[test]
 fn a_storage_output_can_finish_the_scene_colour_under_another_name() {
-    let mut last = PassDeclaration::nth(FINAL.slot(), FINAL.occurrence());
+    let mut last = PassDeclaration::new(FINAL.slot());
+    last.game.as_mut().unwrap().state = Some(crate::FrameState::Final);
     last.compute = Some(ComputeDeclaration {
         writes: vec![StorageWrite::new(ResourceRef::new("alias"), FORMAT, [4, 4])],
     });
@@ -160,4 +169,50 @@ fn depth_only_stock_opaque_does_not_promote_an_auxiliary_colour() {
         raster(FINAL, AUX),
     ];
     resolve(&passes).check(3, PROGRAM, OTHER, &CELL).unwrap();
+}
+
+#[test]
+fn the_last_final_writer_allows_native_writes_between_finals_and_refuses_afterward() {
+    let first = PassEntry::new(game_slot("final-output", 7));
+    let last = PassEntry::new(game_slot("final-output", 1));
+    let passes = [
+        raster(PassEntry::new(PassSlot::Opaque), COLOR),
+        raster(first, COLOR),
+        raster(last, COLOR),
+    ];
+    let order = resolve(&passes);
+    order.check(2, PROGRAM, KEY, &CELL).unwrap();
+    assert_eq!(
+        order.check(3, PROGRAM, KEY, &CELL),
+        Err(FrameError::StockOrder {
+            pass: last,
+            needs: PROGRAM,
+        })
+    );
+}
+
+#[test]
+fn native_write_position_counts_preceding_features_not_interleaved_programs() {
+    let final_pass = PassEntry::new(game_slot("final-output", 1));
+    let passes = [
+        raster(PassEntry::new(PassSlot::Opaque), COLOR),
+        raster(final_pass, COLOR),
+    ];
+    let order = resolve(&passes);
+
+    // NativeBeforePost receives the count of preceding features. The program entry is not a feature.
+    order.check(1, PROGRAM, KEY, &CELL).unwrap();
+    assert_eq!(
+        order.check(2, PROGRAM, KEY, &CELL),
+        Err(FrameError::StockOrder {
+            pass: final_pass,
+            needs: PROGRAM,
+        })
+    );
+    order
+        .check(2, PROGRAM, KEY, &TextureRange::single(1, 0, All))
+        .unwrap();
+    order
+        .check(2, PROGRAM, KEY, &TextureRange::single(0, 1, All))
+        .unwrap();
 }

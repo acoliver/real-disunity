@@ -14,8 +14,8 @@ use std::sync::{
 };
 use worldrunner_render_gpu::submission::capture::WriteKey;
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PlanningViews, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PlanningViews, PrepareContext, PreparedFeature,
 };
 
 const SCRATCH: &str = "game scratch";
@@ -80,11 +80,15 @@ impl FrameFeature for ClearsFeature {
     ) -> Result<FeatureDeclaration, FrameError> {
         let mut declared = Vec::new();
         for (occurrence, target) in (0..).zip(&self.writes) {
-            let spec = GamePassSpec::new(GamePlace::BeforeOpaque, occurrence).writing([
-                ColorOutput::Target(
-                    target.layer(self.layer.load(Ordering::SeqCst).min(target.layers - 1)),
-                ),
-            ]);
+            let spec = GamePassSpec::new(GamePassId {
+                feature: GameFeatureId::new("game-targets"),
+                pass: "target-clear",
+                index: occurrence,
+            })
+            .at(FrameState::UnderOpaque)
+            .writing([ColorOutput::Target(
+                target.layer(self.layer.load(Ordering::SeqCst).min(target.layers - 1)),
+            )]);
             declared.push(self.targets.plan_pass(&spec, passes, views)?);
         }
         Ok(FeatureDeclaration {
@@ -325,13 +329,23 @@ impl FrameFeature for SamplesFeature {
         views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let (scratch, kept) = (scratch(), kept());
-        let write = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
-            .writing([ColorOutput::Target(kept.layer(0))]);
+        let write = GamePassSpec::new(GamePassId {
+            feature: GameFeatureId::new("game-targets"),
+            pass: "write-kept",
+            index: 0,
+        })
+        .at(FrameState::UnderOpaque)
+        .writing([ColorOutput::Target(kept.layer(0))]);
         let mut declared = vec![self.targets.plan_pass(&write, passes, views)?];
         if self.targets.is_written(KEPT, 0) {
-            let sample = GamePassSpec::new(GamePlace::BeforeOpaque, 1)
-                .writing([ColorOutput::Target(scratch.layer(0))])
-                .reading([kept.layer(0)]);
+            let sample = GamePassSpec::new(GamePassId {
+                feature: GameFeatureId::new("game-targets"),
+                pass: "sample-kept",
+                index: 0,
+            })
+            .at(FrameState::UnderOpaque)
+            .writing([ColorOutput::Target(scratch.layer(0))])
+            .reading([kept.layer(0)]);
             declared.push(self.targets.plan_pass(&sample, passes, views)?);
         }
         self.planned.lock().unwrap().push(declared.len());

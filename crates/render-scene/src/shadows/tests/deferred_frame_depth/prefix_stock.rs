@@ -16,8 +16,8 @@ use std::sync::{
 };
 use worldrunner_render_post::{
     BuildContext, DrawContext, DrawRecord, FeatureDeclaration, FrameEntries, FrameError,
-    FrameFeature, FramePlan, GamePlace, PassDeclaration, PassEntry, PlanningViews, PrepareContext,
-    PreparedFeature,
+    FrameFeature, FramePlan, GameFeatureId, GamePassId, PassDeclaration, PassEntry, PlanningViews,
+    PrepareContext, PreparedFeature,
 };
 
 const REFUSING_TARGET: &str = "refusing target";
@@ -463,8 +463,12 @@ impl FrameFeature for RefusingFeature {
             .iter()
             .any(|pass| pass.slot == PassSlot::DepthNormalPrepass);
         if self.refuse.is_some() && prepass {
-            let spec = GamePassSpec::new(GamePlace::AfterDepthPrepass, 0)
-                .writing([ColorOutput::Target(ResourceRef::new(REFUSING_TARGET))]);
+            let spec = GamePassSpec::new(GamePassId {
+                feature: GameFeatureId::new("prefix-stock"),
+                pass: "refusing-prefix-write",
+                index: 0,
+            })
+            .writing([ColorOutput::Target(ResourceRef::new(REFUSING_TARGET))]);
             declaration
                 .passes
                 .push(self.targets.plan_pass(&spec, passes, views)?);

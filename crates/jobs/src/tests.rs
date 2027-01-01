@@ -794,25 +794,35 @@ fn background_work_leaves_one_of_several_workers_free() {
 
 #[test]
 fn one_worker_frame_runs_on_caller_while_background_job_waits_for_it() {
-    let jobs = JobSystem::new(1);
-    let (entered_tx, entered_rx) = mpsc::channel();
-    let (frame_tx, frame_rx) = mpsc::channel();
-    let (release_tx, release_rx) = mpsc::channel();
-    let background = jobs.background(move || {
-        entered_tx.send(()).unwrap();
-        frame_rx
-            .recv_timeout(WAIT)
-            .expect("frame work returns while background job waits");
-        release_rx.recv_timeout(WAIT).unwrap();
-    });
-    entered_rx.recv_timeout(WAIT).unwrap();
-    let caller = std::thread::current().id();
-    let frame = jobs.run_indexed(1, 1, |_| {
-        assert_eq!(std::thread::current().id(), caller);
-        assert!(!on_worker_thread());
-        frame_tx.send(()).unwrap();
-    });
-    release_tx.send(()).unwrap();
-    assert_eq!(frame, vec![()]);
-    assert_eq!(wait_ticket(background), Ok(()));
+    for streams in [1, 2] {
+        let jobs = JobSystem::new(1);
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (frame_tx, frame_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (order_tx, order_rx) = mpsc::channel();
+        let background = jobs.background(move || {
+            entered_tx.send(()).unwrap();
+            frame_rx
+                .recv_timeout(WAIT)
+                .expect("frame work returns while background job waits");
+            release_rx.recv_timeout(WAIT).unwrap();
+        });
+        entered_rx.recv_timeout(WAIT).unwrap();
+        let queued_order_tx = order_tx.clone();
+        let queued = jobs.background(move || queued_order_tx.send("background").unwrap());
+        let caller = std::thread::current().id();
+        let frame = jobs.run_indexed(streams, streams, |_| {
+            assert_eq!(std::thread::current().id(), caller);
+            assert!(!on_worker_thread());
+            order_tx.send("frame").unwrap();
+            frame_tx.send(()).unwrap();
+        });
+        release_tx.send(()).unwrap();
+        assert_eq!(frame, vec![(); streams]);
+        assert_eq!(wait_ticket(background), Ok(()));
+        assert_eq!(wait_ticket(queued), Ok(()));
+        let mut expected = vec!["frame"; streams];
+        expected.push("background");
+        assert_eq!(order_rx.try_iter().collect::<Vec<_>>(), expected);
+    }
 }

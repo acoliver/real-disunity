@@ -100,9 +100,8 @@ fn assert_lit_matches_stored(rgba: [u8; 4], left_handed: bool) {
     ] {
         for mirrored_u in [false, true] {
             for mirrored_v in [false, true] {
-                let scene_pair =
-                    [false, true].map(|stored| tilted_scene(rgba, stored, mirrored_u, mirrored_v));
-                let gpu_pair = scene_pair.map(|scene| {
+                let gpu_pair = [true, false].map(|stored| {
+                    let scene = tilted_scene(rgba, stored, mirrored_u, mirrored_v);
                     upload_scene(context.device(), context.submission(), &scene, &layouts).unwrap()
                 });
                 let x = f32::from(rgba[if tilt == "x" { 0 } else { 1 }]) / 255.0 * 2.0 - 1.0;
@@ -175,7 +174,7 @@ fn assert_derived_matches_stored(
     let layouts =
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     for source in super::foliage::geometry_sources().iter().take(3) {
-        let images = [false, true].map(|stored| {
+        let images = [true, false].map(|stored| {
             let scene = tilted_scene(rgba, stored, mirrored_u, mirrored_v);
             let gpu =
                 upload_scene(context.device(), context.submission(), &scene, &layouts).unwrap();

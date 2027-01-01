@@ -471,3 +471,107 @@ fn canvas_rows_are_scoped_and_totals_include_both_canvases_and_removal() {
     f.prepare(Some(&mut removed));
     assert_eq!((removed.canvas_count, removed.draw_count), (1, 2));
 }
+
+fn duration_samples(samples: &[Duration]) -> (Duration, Duration) {
+    let mut sorted = samples.to_vec();
+    sorted.sort_unstable();
+    let median = sorted[sorted.len() / 2];
+    let p95 = sorted[(sorted.len() * 95 / 100).min(sorted.len() - 1)];
+    (median, p95)
+}
+
+fn refresh_part_sum(parts: RefreshTimes) -> Duration {
+    parts.remove_dependencies
+        + parts.add_dependencies
+        + parts.owned_components
+        + parts.ancestry
+        + parts.refresh_clips
+        + parts.uses_mask
+        + parts.drop_previous_layout
+        + parts.layout_dependencies
+        + parts.layout
+        + parts.rows
+}
+
+#[test]
+#[ignore = "release-mode synthetic refresh timing"]
+fn refresh_phase_timing() {
+    use crate::ui::contribution::extract_ui;
+
+    const WARMUP: usize = 20;
+    const SAMPLES: usize = 240;
+    for node_count in [1_000, 4_000, 16_000] {
+        let mut world = World::new(WorldSettings::default()).unwrap();
+        let (root, leaves) = add_canvas(&mut world, node_count - 1);
+        let leaf = leaves[0];
+        let rect = world
+            .owned_components(&[leaf])
+            .into_iter()
+            .find(|handle| {
+                world
+                    .component(*handle)
+                    .is_ok_and(|component| matches!(component.desc, ComponentDesc::RectTransform(_)))
+            })
+            .unwrap();
+        let fonts = FontBook::new(UiLimits::default()).unwrap();
+        let mut orders = CanvasOrders::default();
+        orders
+            .prepare(&world, None, &fonts, [640, 480], None)
+            .unwrap();
+        let mut totals = Vec::with_capacity(SAMPLES);
+        let mut parts = Vec::with_capacity(SAMPLES);
+        for iteration in 0..(WARMUP + SAMPLES) {
+            let ComponentDesc::RectTransform(mut value) = world.component(rect).unwrap().desc.clone()
+            else {
+                unreachable!()
+            };
+            value.size_delta.x = if iteration % 2 == 0 { 1.0 } else { 2.0 };
+            world
+                .set_component(rect, ComponentDesc::RectTransform(value))
+                .unwrap();
+            let mut times = PrepareTimes::default();
+            let prepared = orders
+                .prepare(&world, Some(&mut times), &fonts, [640, 480], None)
+                .unwrap();
+            assert!(refresh_part_sum(times.parts) <= times.refresh);
+            if iteration + 1 == WARMUP + SAMPLES {
+                let fresh = extract_ui(&world, &fonts, [640, 480]).unwrap();
+                assert_eq!(prepared.plan, fresh);
+            }
+            if iteration >= WARMUP {
+                totals.push(times.refresh);
+                parts.push(times.parts);
+            }
+            std::hint::black_box(prepared);
+        }
+        let (median, p95) = duration_samples(&totals);
+        println!("refresh nodes={node_count} samples={SAMPLES} total median={median:?} p95={p95:?}");
+        let field_samples = |get: fn(RefreshTimes) -> Duration| {
+            parts.iter().copied().map(get).collect::<Vec<_>>()
+        };
+        let fields: [(&str, fn(RefreshTimes) -> Duration); 10] = [
+            ("remove_dependencies", |p| p.remove_dependencies),
+            ("add_dependencies", |p| p.add_dependencies),
+            ("layout_dependencies", |p| p.layout_dependencies),
+            ("owned_components", |p| p.owned_components),
+            ("ancestry", |p| p.ancestry),
+            ("refresh_clips", |p| p.refresh_clips),
+            ("uses_mask", |p| p.uses_mask),
+            ("drop_previous_layout", |p| p.drop_previous_layout),
+            ("layout", |p| p.layout),
+            ("rows", |p| p.rows),
+        ];
+        for (name, get) in fields {
+            let (median, p95) = duration_samples(&field_samples(get));
+            println!("refresh nodes={node_count} {name} median={median:?} p95={p95:?}");
+        }
+        let unaccounted: Vec<_> = totals
+            .iter()
+            .zip(&parts)
+            .map(|(total, parts)| *total - refresh_part_sum(*parts))
+            .collect();
+        let (median, p95) = duration_samples(&unaccounted);
+        println!("refresh nodes={node_count} unaccounted median={median:?} p95={p95:?}");
+        assert_eq!(world.subtree(root).unwrap().len(), node_count);
+    }
+}

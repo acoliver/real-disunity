@@ -171,13 +171,13 @@ impl Shared {
         crate::compositor::publication::key(&self.mirror.committed)
     }
 
-    /// Stages one dispatch that writes every run into the view buffers. A grown run list is
-    /// created through `census`.
+    /// Stages one dispatch that writes every run into the view buffers. `list` is what
+    /// [`Scratch::runs_holding`] returned for these runs.
     pub(super) fn dispatch(
         &self,
         context: &mut PrepareContext<'_>,
         scratch: &parking_lot::RwLock<Scratch>,
-        census: &MemoryCensus,
+        list: &Buffer,
         runs: &[Run],
         bindings: &Bindings<'_>,
     ) {
@@ -187,11 +187,10 @@ impl Shared {
         let mut scratch = scratch.write();
         let mut bytes = std::mem::take(&mut scratch.bytes);
         write_run_bytes(runs, &mut bytes);
-        let list = scratch.runs_holding(&device, census, bytes.len() as u64);
         // The upload copies the bytes, so the buffer holds the next list once this returns.
-        context.upload_buffer(&list, 0, &bytes);
+        context.upload_buffer(list, 0, &bytes);
         scratch.bytes = bytes;
-        let group = scratch.group(&device, &pipeline.layout, &list, bindings);
+        let group = scratch.group(&device, &pipeline.layout, list, bindings);
         let limit = device.limits().max_compute_workgroups_per_dimension;
         let count = u32::try_from(runs.len()).expect("gather runs fit u32");
         context.dispatch(
@@ -204,9 +203,17 @@ impl Shared {
 }
 
 impl Scratch {
-    fn runs_holding(&mut self, device: &wgpu::Device, census: &MemoryCensus, bytes: u64) -> Buffer {
+    /// The run list buffer, grown to hold `runs` runs, or `None` when `census` refuses the
+    /// growth.
+    pub(super) fn runs_holding(
+        &mut self,
+        device: &wgpu::Device,
+        census: &MemoryCensus,
+        runs: usize,
+    ) -> Option<Buffer> {
+        let bytes = (HEADER_BYTES + RUN_BYTES * runs) as u64;
         if let Some(buffer) = self.runs.as_deref().filter(|buffer| buffer.size() >= bytes) {
-            return buffer.clone();
+            return Some(buffer.clone());
         }
         let size = bytes
             .checked_next_power_of_two()
@@ -228,10 +235,10 @@ impl Scratch {
                     mapped_at_creation: false,
                 },
             )
-            .expect("gather run list fits the device memory");
+            .ok()?;
         let list = Buffer::clone(&buffer);
         self.runs = Some(buffer);
-        list
+        Some(list)
     }
 
     /// The bind group of the last gather when it bound the same buffers, otherwise a new one.

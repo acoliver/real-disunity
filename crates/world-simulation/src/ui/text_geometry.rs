@@ -62,9 +62,13 @@ pub(super) fn segments(text: &TextLayout, shift: Vec2) -> Vec<LinkSegment> {
 pub(super) fn canvas(world: &crate::World, object: crate::ObjectHandle) -> Canvas {
     world
         .published_components()
-        .find_map(|c| match c.desc {
-            crate::ComponentDesc::Canvas(canvas) if c.object == object => Some(canvas),
-            _ => None,
+        .find_map(|c| {
+            #[cfg(test)]
+            super::extraction_tests::count(super::extraction_tests::Work::Arena, None);
+            match c.desc {
+                crate::ComponentDesc::Canvas(canvas) if c.object == object => Some(canvas),
+                _ => None,
+            }
         })
         .unwrap_or_default()
 }

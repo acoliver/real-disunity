@@ -1,6 +1,5 @@
 //! Builds and submits synchronous segments and resolves their dispatches and reads.
 
-use std::ops::Range;
 use std::time::Instant;
 
 use crate::offscreen::render_textures::RenderTextures;
@@ -29,18 +28,6 @@ struct Produced {
 /// Whether `record` only sets the state the records after it draw with.
 fn is_state(record: &Record) -> bool {
     matches!(record, Record::Globals(_))
-}
-
-/// `segment` with the last globals record before it in front, unless it starts with one: a
-/// segment is built alone, and the globals in force at its start are set by an earlier segment.
-fn with_globals(before: &[Record], segment: &[Record], offset: usize) -> (Vec<Record>, usize) {
-    let mut records = Vec::with_capacity(segment.len() + 1);
-    let prefix = !segment.first().is_some_and(is_state) && before.iter().rev().any(is_state);
-    if prefix {
-        records.extend(before.iter().rev().find(|record| is_state(record)).cloned());
-    }
-    records.extend_from_slice(segment);
-    (records, offset.saturating_sub(usize::from(prefix)))
 }
 
 /// A flush adapted on the caller's thread, before its build: what the build thread needs to
@@ -264,12 +251,13 @@ impl OffscreenHost {
             // The parts before the last are built and submitted now, so their planned draws are
             // dropped before the next part plans its own.
             let mut parts = parts::split(&adapted.frame, records, from..until, self.draw_budget);
-            let last = parts.pop().unwrap_or(from..until);
+            let last = parts.pop().unwrap_or_else(|| parts::Part::new(from..until));
             built += self.submit_parts(records, &parts, adapted)?;
             from = until;
             // The first build also creates the render textures the dispatches bind.
             let skippable = index > 0 || placements.is_empty();
-            let (mut operations, kept) = self.build_last_part(records, last, skippable, adapted)?;
+            let (mut operations, kept) =
+                self.build_last_part(records, &last, skippable, adapted)?;
             built += kept;
             let work = placements.get(index).map(|placed| placed.work);
             let prepared = work.and_then(|work| {
@@ -309,12 +297,11 @@ impl OffscreenHost {
     fn build_last_part(
         &mut self,
         records: &[Record],
-        part: Range<usize>,
+        part: &parts::Part<'_>,
         skippable: bool,
         adapted: &mut Adapted,
     ) -> Result<(Option<OffscreenOperations>, usize), FlushError> {
-        let (segment, record_offset) =
-            with_globals(&records[..part.start], &records[part.clone()], part.start);
+        let (segment, record_offset) = part.segment(records);
         if skippable && segment.iter().all(is_state) {
             return Ok((None, 0));
         }
@@ -332,13 +319,12 @@ impl OffscreenHost {
     fn submit_parts(
         &mut self,
         records: &[Record],
-        parts: &[Range<usize>],
+        parts: &[parts::Part<'_>],
         adapted: &mut Adapted,
     ) -> Result<usize, FlushError> {
         let mut built = 0;
         for part in parts {
-            let (segment, record_offset) =
-                with_globals(&records[..part.start], &records[part.clone()], part.start);
+            let (segment, record_offset) = part.segment(records);
             let (operations, kept) = self.build_segment(
                 &mut adapted.frame,
                 segment,

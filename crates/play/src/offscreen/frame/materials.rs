@@ -249,7 +249,8 @@ impl<'a> Mapper<'a> {
             .available
             .shaders
             .get(&material.shader)
-            .ok_or(Skip::ShaderUnavailable)?;
+            .ok_or(Skip::ShaderUnavailable)?
+            .as_ref();
         let named = match queue {
             Some(queue) => self.storage.kept.queued_id((id, queue)),
             None => ids::material(id),

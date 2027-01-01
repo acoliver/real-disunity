@@ -19,7 +19,8 @@ internal static class RectMatrixReadTests
             var leaf = new GameObject().transform;
             leaf.SetParent(child, false);
             leaf.localPosition = new(1, 2, 3);
-            AssertPose(leaf, new(106, 78, 3), new(2, 3, 1), 2);
+            // Attaching the leaf checked the child's ancestors for a cycle, so only the leaf's own new link is still unread.
+            AssertPose(leaf, new(106, 78, 3), new(2, 3, 1), 1);
             root.sizeDelta = new(200, 40);
             root.localScale = new(4, 2, 1);
             AssertPose(leaf, new(412, 52, 3), new(4, 2, 1), 0);

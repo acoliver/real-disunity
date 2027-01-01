@@ -1,6 +1,7 @@
 //! Builds the worlds, snapshots and resources the tests map.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use glam::{Quat, Vec3};
 use worldrunner_world_simulation::graphics::{
@@ -177,14 +178,14 @@ pub fn available(snapshot: &GraphicsSnapshot, passes: usize, textures: &[u64]) -
             .map(|id| {
                 (
                     *id,
-                    ShaderInfo {
+                    Arc::new(ShaderInfo {
                         passes,
                         light_modes: Vec::new(),
                         has_untagged: false,
                         queue: 2000,
                         texture_defaults: Vec::new(),
                         fill: ShaderFill::default(),
-                    },
+                    }),
                 )
             })
             .collect(),

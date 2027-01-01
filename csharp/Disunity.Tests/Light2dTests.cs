@@ -8,6 +8,7 @@ internal static class Light2dTests
     {
         DisunityHost.LoadWorld();
         var light = DisunityHost.CreateGameObject().AddComponent<Light2D>();
+        BehaviourTypeTests.ActiveState(light);
         light.color = new Color(0.25f, 0.5f, 0.75f, 1);
         light.intensity = 2;
         light.enabled = false;

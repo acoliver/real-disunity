@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use worldrunner_render_program::ids::{MaterialId as FrameMaterialId, TextureId};
 use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
 use worldrunner_world_simulation::World;
@@ -129,7 +131,7 @@ fn offered(snapshot: &GraphicsSnapshot) -> Available {
         let revision = if revised { 2 } else { 1 };
         let value = if revised { 3.0 } else { 1.0 };
         offered.shader_revisions.insert(*id, revision);
-        info.fill.values.push((
+        Arc::make_mut(info).fill.values.push((
             "_Default".into(),
             worldrunner_render_program::properties::PropertyValue::Float(value),
         ));

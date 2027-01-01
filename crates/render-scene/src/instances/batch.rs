@@ -25,6 +25,8 @@ pub(crate) struct InstanceBatch {
     placements: Vec<Option<(SceneObject, bool)>>,
     /// Draw eligibility for each allocated slot.
     pub(crate) draw_flags: Vec<u8>,
+    /// Number of slots with each draw eligibility bit set.
+    flag_counts: [usize; 2],
     /// Union of the allocated slots' draw eligibility.
     pub(crate) view_flags: u8,
     object_ids: Vec<u32>,
@@ -58,7 +60,33 @@ pub(crate) struct InstanceBatch {
     totals: Totals,
 }
 
+/// A slot's flag when a camera view may draw it: it is visible and not shadow-only.
+pub(crate) const CAMERA: u8 = 1;
+/// A slot's flag when a view of casters may draw it: it is visible and casts a shadow.
+pub(crate) const CASTER: u8 = 2;
+
+/// The flags of a placement. A view tests one byte of a dense list per slot instead of reading
+/// each placement, which is far larger and lies in memory of its own.
+fn placement_flags(object: &SceneObject, visible: bool) -> u8 {
+    #[cfg(test)]
+    ROW_WORK.with(|work| work.set([work.get()[0] + 1, work.get()[1]]));
+    (u8::from(visible && !object.shadow_only()) * CAMERA)
+        | (u8::from(visible && object.casts_shadow()) * CASTER)
+}
+
 impl InstanceBatch {
+    /// Makes `flags` those of the slot at `position` and keeps the union current.
+    fn update_draw_flags(&mut self, position: usize, flags: u8) {
+        let previous = std::mem::replace(&mut self.draw_flags[position], flags);
+        self.view_flags = 0;
+        for (count, bit) in self.flag_counts.iter_mut().zip([CAMERA, CASTER]) {
+            *count = *count + usize::from(flags & bit != 0) - usize::from(previous & bit != 0);
+            if *count != 0 {
+                self.view_flags |= bit;
+            }
+        }
+    }
+
     /// A batch of a skinned mesh, which keeps a skin descriptor for each slot.
     pub fn skinned() -> Self {
         Self {
@@ -125,6 +153,7 @@ impl InstanceBatch {
             position
         });
         self.placements[position] = Some((object, visible));
+        self.update_draw_flags(position, placement_flags(&object, visible));
         self.banded += usize::from(object.fade().is_some());
         self.edited();
         self.bounds.get_mut().invalidate(position);
@@ -204,6 +233,7 @@ impl InstanceBatch {
             self.banded -= usize::from(object.fade().is_some());
         }
         self.placements[position] = None;
+        self.update_draw_flags(position, 0);
         self.edited();
         self.bounds.get_mut().invalidate(position);
         self.free.insert(position);
@@ -218,11 +248,15 @@ impl InstanceBatch {
     }
 
     pub fn set_object(&mut self, position: usize, object: SceneObject) {
-        let placement = self.placements[position].as_mut().expect("live instance");
-        let previous = placement.0;
+        let (previous, visible) = {
+            let placement = self.placements[position].as_mut().expect("live instance");
+            let previous = placement.0;
+            placement.0 = object;
+            (previous, placement.1)
+        };
         let was = previous.fade().is_some();
-        placement.0 = object;
         self.banded = self.banded + usize::from(object.fade().is_some()) - usize::from(was);
+        self.update_draw_flags(position, placement_flags(&object, visible));
         self.edited();
         self.bounds.get_mut().invalidate(position);
         self.pack(position, Some(previous));
@@ -242,7 +276,9 @@ impl InstanceBatch {
     }
 
     pub fn set_visible(&mut self, position: usize, visible: bool) {
+        let object = self.get(position).0;
         self.placements[position].as_mut().expect("live instance").1 = visible;
+        self.update_draw_flags(position, placement_flags(&object, visible));
         self.edited();
     }
 

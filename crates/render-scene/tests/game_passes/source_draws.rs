@@ -2,7 +2,7 @@
 use super::draw_admission as shared;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{
-    FrameConfig, FrameError, FrameFeature, GamePlace, PassEntry, PassSlot, PrepareContext,
+    FrameConfig, FrameError, FrameFeature, PassEntry, PassSlot, PrepareContext,
 };
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind,
@@ -16,7 +16,11 @@ use worldrunner_render_scene::test_support::SceneTestSession;
 use worldrunner_render_scene::wgpu;
 
 const NAME: &str = "source.draws";
-const ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforePost), 0);
+const ENTRY: PassEntry = PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+    feature: worldrunner_render_post::GameFeatureId::new("source-draws"),
+    pass: "draw",
+    index: 0,
+}));
 const WGSL: &str = "
 @group(0) @binding(0) var<uniform> params: vec4<f32>;
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -87,7 +91,13 @@ impl GamePassSource for DrawSource {
     fn plan(&mut self, _: &GamePlanView<'_>) -> Result<GameFramePlan, FrameError> {
         Ok(GameFramePlan {
             passes: vec![GamePlannedPass::Draw {
-                spec: GamePassSpec::new(GamePlace::BeforePost, 0).writing([ColorOutput::Frame]),
+                spec: GamePassSpec::new(worldrunner_render_post::GamePassId {
+                    feature: worldrunner_render_post::GameFeatureId::new("source-draws"),
+                    pass: "draw",
+                    index: 0,
+                })
+                .at(worldrunner_render_post::FrameState::Final)
+                .writing([ColorOutput::Frame]),
                 allow_empty: false,
             }],
             ..GameFramePlan::default()

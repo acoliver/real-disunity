@@ -2,7 +2,9 @@
 use super::*;
 use crate::frame::validate_stock_order;
 
-const AFTER_PREPASS: PassSlot = PassSlot::Game(GamePlace::AfterDepthPrepass);
+use crate::game_pass_test_support::{game_slot, gbuffer_prefix_declaration, prefix_declaration};
+
+const AFTER_PREPASS: PassSlot = game_slot("depth-writer", 0);
 
 fn depth(load: AttachmentLoad, read_only: bool) -> AttachmentDeclaration {
     AttachmentDeclaration {
@@ -33,15 +35,24 @@ fn prepass() -> PassDeclaration {
 
 /// A game pass after the prepass that loads and writes the prepass's normals and depth.
 fn game_writer(occurrence: u32) -> PassDeclaration {
-    let mut pass = PassDeclaration::nth(AFTER_PREPASS, occurrence);
+    let mut pass = prefix_declaration("depth-writer", occurrence);
     pass.color = Some(normals(AttachmentLoad::Load));
     pass.depth = Some(depth(AttachmentLoad::Load, false));
     pass
 }
 
+/// `like` as a pass declared over the stock G-buffer pass, with the same attachments.
+fn over_gbuffer(pass: &'static str, index: u32, like: PassDeclaration) -> PassDeclaration {
+    PassDeclaration {
+        color: like.color,
+        depth: like.depth,
+        ..gbuffer_prefix_declaration(pass, index)
+    }
+}
+
 /// A game pass after the prepass that tests the depth without writing it.
 fn game_tester(occurrence: u32) -> PassDeclaration {
-    let mut pass = PassDeclaration::nth(AFTER_PREPASS, occurrence);
+    let mut pass = prefix_declaration("depth-reader", occurrence);
     pass.color = Some(AttachmentDeclaration {
         resource: ResourceRef::new("game target"),
         ..attachment(
@@ -82,7 +93,7 @@ fn a_game_pass_after_the_prepass_completes_the_depth_it_writes() {
     assert_eq!(
         validate_stock_order(&early, &[]),
         Err(FrameError::IncompleteDepth {
-            pass: PassEntry::nth(AFTER_PREPASS, 0),
+            pass: PassEntry::new(game_slot("depth-reader", 0)),
             resource: ResourceRef::new("scene depth"),
         })
     );
@@ -142,10 +153,7 @@ fn lighting() -> PassDeclaration {
 fn the_deferred_gbuffer_is_part_of_the_depth_prefix() {
     assert_eq!(
         validate_stock_order(&[prepass(), gbuffer(), game_writer(0), opaque()], &[]),
-        Err(FrameError::StockOrder {
-            pass: PassEntry::new(PassSlot::DeferredGbuffer),
-            needs: PassEntry::nth(AFTER_PREPASS, 0),
-        })
+        Ok(())
     );
     assert_eq!(
         validate_stock_order(&[prepass(), pyramid(), gbuffer(), opaque()], &[]),
@@ -165,19 +173,13 @@ fn the_deferred_gbuffer_is_part_of_the_depth_prefix() {
         ),
         Ok(())
     );
-    let after = PassDeclaration {
-        slot: PassSlot::Game(GamePlace::AfterDeferredGbuffer),
-        ..game_writer(0)
-    };
+    let after = over_gbuffer("gbuffer-writer", 0, game_writer(0));
     assert_eq!(
         validate_stock_order(&[prepass(), gbuffer(), after, pyramid(), opaque()], &[]),
         Ok(())
     );
 
-    let late_writer = PassDeclaration {
-        slot: PassSlot::Game(GamePlace::AfterDeferredGbuffer),
-        ..game_writer(0)
-    };
+    let late_writer = over_gbuffer("gbuffer-writer", 0, game_writer(0));
     assert_eq!(
         validate_stock_order(
             &[prepass(), gbuffer(), pyramid(), late_writer, opaque()],
@@ -185,14 +187,13 @@ fn the_deferred_gbuffer_is_part_of_the_depth_prefix() {
         ),
         Err(FrameError::StockOrder {
             pass: PassEntry::new(PassSlot::DepthPyramid(0)),
-            needs: PassEntry::nth(PassSlot::Game(GamePlace::AfterDeferredGbuffer), 0),
+            needs: PassEntry::new(game_slot("gbuffer-writer", 0)),
         })
     );
 
-    let mut last_depth_writer =
-        PassDeclaration::nth(PassSlot::Game(GamePlace::AfterDeferredGbuffer), 0);
+    let mut last_depth_writer = gbuffer_prefix_declaration("gbuffer-writer", 0);
     last_depth_writer.depth = Some(depth(AttachmentLoad::Load, false));
-    let mut depth_reader = PassDeclaration::nth(PassSlot::Game(GamePlace::AfterDeferredGbuffer), 1);
+    let mut depth_reader = gbuffer_prefix_declaration("gbuffer-reader", 1);
     depth_reader.depth = Some(depth(AttachmentLoad::Load, true));
     assert_eq!(
         validate_stock_order(
@@ -235,60 +236,68 @@ fn opaque_follows_the_deferred_lighting() {
 
 #[test]
 fn after_deferred_gbuffer_precedes_every_depth_reader() {
-    let place = PassSlot::Game(GamePlace::AfterDeferredGbuffer);
-    assert_eq!(place.forward_position(), (1, 3));
-    let after = PassDeclaration {
-        slot: place,
-        ..game_writer(0)
-    };
+    assert_eq!(game_slot("gbuffer-writer", 0).forward_position(), None);
+    let after = over_gbuffer("gbuffer-writer", 0, game_writer(0));
     assert_eq!(
         validate_stock_order(&[prepass(), gbuffer(), pyramid(), after, opaque()], &[]),
         Err(FrameError::StockOrder {
             pass: PassEntry::new(PassSlot::DepthPyramid(0)),
-            needs: PassEntry::nth(place, 0),
+            needs: PassEntry::new(game_slot("gbuffer-writer", 0)),
         })
     );
 }
 #[test]
 fn after_deferred_gbuffer_requires_prepass_order_and_completed_depth() {
-    let place = PassSlot::Game(GamePlace::AfterDeferredGbuffer);
-    let tester = PassDeclaration {
-        slot: place,
-        ..game_tester(0)
-    };
-    let writer = PassDeclaration {
-        slot: place,
-        ..game_writer(1)
-    };
+    let tester = over_gbuffer("gbuffer-reader", 0, game_tester(0));
+    let writer = over_gbuffer("gbuffer-writer", 1, game_writer(1));
     assert_eq!(
         validate_stock_order(&[prepass(), gbuffer(), tester, writer, opaque()], &[]),
         Err(FrameError::IncompleteDepth {
-            pass: PassEntry::nth(place, 0),
+            pass: PassEntry::new(game_slot("gbuffer-reader", 0)),
             resource: ResourceRef::new("scene depth"),
         })
     );
 
-    let writer = PassDeclaration {
-        slot: place,
-        ..game_writer(0)
-    };
+    let writer = over_gbuffer("gbuffer-writer", 0, game_writer(0));
     assert_eq!(
-        validate_stock_order(&[writer, prepass(), opaque()], &[]),
+        validate_stock_order(&[writer.clone(), prepass(), opaque()], &[]),
         Err(FrameError::StockOrder {
-            pass: PassEntry::nth(place, 0),
+            pass: PassEntry::new(game_slot("gbuffer-writer", 0)),
             needs: PassEntry::new(PassSlot::DepthNormalPrepass),
         })
     );
 
-    let writer = PassDeclaration {
-        slot: place,
-        ..game_writer(0)
-    };
+    let writer = over_gbuffer("gbuffer-writer", 0, game_writer(0));
+    let before_gbuffer = game_writer(0);
     assert_eq!(
-        validate_stock_order(&[prepass(), writer, game_writer(0), opaque()], &[]),
+        validate_stock_order(
+            &[prepass(), writer.clone(), before_gbuffer.clone(), opaque()],
+            &[],
+        ),
+        Ok(()),
+        "prefix roles do not order game passes among themselves"
+    );
+    assert_eq!(
+        validate_stock_order(&[prepass(), writer.clone(), gbuffer(), opaque()], &[]),
         Err(FrameError::StockOrder {
-            pass: PassEntry::nth(place, 0),
-            needs: PassEntry::nth(AFTER_PREPASS, 0),
+            pass: PassEntry::new(game_slot("gbuffer-writer", 0)),
+            needs: PassEntry::new(PassSlot::DeferredGbuffer),
         })
+    );
+    assert_eq!(
+        validate_stock_order(
+            &[prepass(), before_gbuffer.clone(), gbuffer(), opaque()],
+            &[],
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        validate_stock_order(&[prepass(), gbuffer(), writer, opaque()], &[]),
+        Ok(()),
+        "an over_stock_gbuffer pass listed after the stock G-buffer is admitted"
+    );
+    assert_eq!(
+        validate_stock_order(&[prepass(), gbuffer(), before_gbuffer, opaque()], &[]),
+        Ok(())
     );
 }

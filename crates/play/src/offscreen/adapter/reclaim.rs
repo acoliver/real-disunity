@@ -8,6 +8,7 @@
 //! stays, so the room is never taken from the work being mapped.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use worldrunner_disunity_runtime::is_mesh_version_identity;
 use worldrunner_render_program::error::ProgramError;
@@ -22,7 +23,7 @@ use worldrunner_world_simulation::graphics::{
 use super::super::frame::{Reclaimed, Report};
 use super::super::ids;
 use super::super::settle::wait_and_collect;
-use super::texture_refs::{SectionNames, SectionReferences};
+use super::texture_refs::{SectionNames, SectionReferences, add_name};
 use super::{OffscreenAdapter, Stored};
 
 /// The bytes by which the budget refused an allocation, when that is why `error` is.
@@ -80,16 +81,16 @@ enum Holding {
 
 /// Stored assets and render targets have separate identity spaces.
 pub(super) struct TextureReferences {
-    pub(super) stored: BTreeSet<u64>,
+    pub(super) stored: Arc<BTreeSet<u64>>,
     pub(super) targets: BTreeSet<TextureId>,
     pub(super) temporaries: BTreeSet<TextureId>,
     pub(super) draw_meshes: Vec<u64>,
 }
 
-fn note_work_assets(work: &OffscreenWork, stored: &mut BTreeSet<u64>) {
+fn note_work_assets(work: &OffscreenWork, stored: &mut Arc<BTreeSet<u64>>) {
     let mut note = |texture: &TextureRef| {
         if let TextureRef::Asset(identity) = texture {
-            stored.insert(*identity);
+            add_name(stored, *identity);
         }
     };
     match work {
@@ -141,7 +142,8 @@ pub(super) fn texture_references(
         format!("{} {inspections}", snapshot.work.len())
     });
     let targets = targets
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|id| work.render_textures().get(*id).is_some())
         .map(ids::render_texture)
         .collect();
@@ -155,8 +157,8 @@ pub(super) fn texture_references(
 
 fn visit_texture_references(
     work: &[OffscreenWork],
-    stored: &mut BTreeSet<u64>,
-    targets: &mut BTreeSet<RenderTextureId>,
+    stored: &mut Arc<BTreeSet<u64>>,
+    targets: &mut Arc<BTreeSet<RenderTextureId>>,
 ) -> (BTreeSet<TextureId>, Vec<u64>, usize) {
     let mut temporaries = BTreeSet::new();
     let mut draw_meshes = Vec::new();
@@ -165,7 +167,7 @@ fn visit_texture_references(
     visit_work(work, |record| {
         inspections += 1;
         record.visit_render_textures(|id| {
-            targets.insert(id);
+            add_name(targets, id);
         });
         note_work_assets(record, stored);
         match record {

@@ -90,13 +90,13 @@ pub struct FrameShadows {
 /// feature reads them in `prepare` and `draw` of the same frame. A route without shadows
 /// publishes nothing.
 ///
-/// A game pass that samples [`FrameShadows::depth`] declares no read of it. Every game place
-/// whose feature may read the cascades sits after the shadow casters in the forward frame (a
-/// depth-prefix feature reads the lent terrain only; shadow, occlusion and environment inputs
-/// are `NotPrepared` there, see
-/// [`GameFeatureFactory::build_depth_prefix`](super::GameFeatureFactory::build_depth_prefix)),
-/// and the device orders the casters' writes before the pass's samples within the frame's
-/// encoder.
+/// A game pass that samples [`FrameShadows::depth`] declares a
+/// [`FrameState`](worldrunner_render_post::FrameState) and no read of the cascades: every state
+/// comes after the shadow casters, and the device orders the casters' writes before the pass's
+/// samples within the frame's encoder. A pass without a state is ordered only by the reads and
+/// writes it declares, so nothing would keep it after the casters. A depth-prefix feature cannot
+/// read the cascades: shadow, occlusion and environment inputs are `NotPrepared` there, see
+/// [`GameFeatureFactory::build_depth_prefix`](super::GameFeatureFactory::build_depth_prefix).
 /// [`GamePassSpec::reading`](super::GamePassSpec::reading) resolves names against the game's own
 /// targets and refuses a stock resource.
 #[derive(Clone, Debug, Default)]

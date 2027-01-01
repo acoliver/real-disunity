@@ -1,6 +1,6 @@
-//! A game pass placed at `GamePlace::AfterTransparent` samples the post-water depth: the frame's
+//! A game pass placed at `FrameState::OverTransparency` samples the post-water depth: the frame's
 //! depth after every pass before the transparent ones, which includes the depth a game pass wrote
-//! at `AfterOpaqueSnapshots`. The frames are real: a configured renderer over the synthetic quad
+//! at `OverSnapshots`. The frames are real: a configured renderer over the synthetic quad
 //! scene on lavapipe, with the water drawn by the stock passes and by the game.
 use super::declaring::declaring;
 use super::fixture::{Rig, SIZE, quad_scene};
@@ -10,7 +10,9 @@ use super::post_water_game::{
 use super::shadowed::{capture, effects, shadowed};
 use super::snapshot_game::{read_texels, texel};
 use worldrunner_render_plan::{RenderScene, SceneWaterBody, SceneWaterSettings, SceneWaterSurface};
-use worldrunner_render_post::{FrameConfig, FrameError};
+use worldrunner_render_post::{
+    FrameConfig, FrameError, GameFeatureId, GamePassId, GraphError, GraphPass, PassEntry, PassSlot,
+};
 use worldrunner_render_scene::compositor::{
     FrameSnapshotError, PostWaterDepth, SnapshotReads, SnapshotStatistics, StockReplacement,
 };
@@ -425,9 +427,16 @@ fn a_pass_before_the_transparent_passes_cannot_read_the_post_water_depth() {
     };
     let (mut rig, seen) = build(Reading::All.reads(), plan, None);
     let error = rig.render().unwrap_err();
-    assert!(
-        matches!(error, FrameError::MissingProducer(resource) if resource.name == "post-water depth"),
-        "{error:?}"
+    assert_eq!(
+        error,
+        FrameError::from(GraphError::ReadBeforeWriter {
+            reader: GraphPass::Game(GamePassId {
+                feature: GameFeatureId::new("post-water-game"),
+                pass: "early-reader",
+                index: 0,
+            }),
+            writer: GraphPass::Stock(PassEntry::new(PassSlot::AfterWaterDepth)),
+        })
     );
     assert!(!seen.lock().unwrap().recorded.contains(&EARLY_READER));
 }

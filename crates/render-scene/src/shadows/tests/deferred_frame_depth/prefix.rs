@@ -5,7 +5,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use worldrunner_render_post::{AttachmentView, GamePlace, ResourceRef};
+use worldrunner_render_post::{AttachmentView, GameFeatureId, GamePassId, ResourceRef};
 
 pub(super) fn fitted_settings() -> SdsmSettings {
     SdsmSettings {
@@ -91,8 +91,8 @@ fn split_plans() -> (Vec<String>, Vec<String>) {
             .iter()
             .filter(|pass| {
                 pass.starts_with("DeferredGbuffer#0 ")
-                    || pass.starts_with("Game(AfterDepthPrepass)#0 ")
-                    || pass.starts_with("Game(AfterDeferredGbuffer)#0 ")
+                    || pass.starts_with("Game(normals/prepass-depth)#0 ")
+                    || pass.starts_with("Game(normals/post-gbuffer-normals)#0 ")
             })
             .cloned()
             .collect::<Vec<_>>()
@@ -111,9 +111,17 @@ fn assert_draws() {
     let executed = crate::scene_metadata::EXECUTED_PASSES.with_borrow_mut(std::mem::take);
     let order = [
         PassSlot::DepthNormalPrepass,
-        PassSlot::Game(GamePlace::AfterDepthPrepass),
+        PassSlot::Game(GamePassId {
+            feature: GameFeatureId::new("normals"),
+            pass: "prepass-depth",
+            index: 0,
+        }),
         PassSlot::DeferredGbuffer,
-        PassSlot::Game(GamePlace::AfterDeferredGbuffer),
+        PassSlot::Game(GamePassId {
+            feature: GameFeatureId::new("normals"),
+            pass: "post-gbuffer-normals",
+            index: 0,
+        }),
         PassSlot::DepthPyramid(0),
     ];
     let drawn: Vec<_> = executed
@@ -140,13 +148,13 @@ fn assert_draws() {
         plan_entry(&full, "DeferredGbuffer#0 "),
         "prefix and full G-buffer declarations and loads must match"
     );
-    for place in [
-        "Game(AfterDepthPrepass)#0 ",
-        "Game(AfterDeferredGbuffer)#0 ",
+    for pass in [
+        "Game(normals/prepass-depth)#0 ",
+        "Game(normals/post-gbuffer-normals)#0 ",
     ] {
         assert_eq!(
-            plan_entry(&prefix, place),
-            plan_entry(&full, place),
+            plan_entry(&prefix, pass),
+            plan_entry(&full, pass),
             "prefix and full game declarations and loads must match"
         );
     }

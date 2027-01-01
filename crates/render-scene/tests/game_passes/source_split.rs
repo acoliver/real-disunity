@@ -6,8 +6,8 @@ use super::shadowed::{capture_fit, effects_with, shadowed};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::submission::{Publications, TransactionStatus};
 use worldrunner_render_post::{
-    FrameConfig, FrameError, FrameFeature, GamePlace, PrepareContext, PreparedAccess,
-    PreparedCommands, PreparedRefusal, PreparedWrite, ResourceRef,
+    FrameConfig, FrameError, FrameFeature, GameFeatureId, GamePassId, GraphError, PrepareContext,
+    PreparedAccess, PreparedCommands, PreparedRefusal, PreparedWrite, ResourceRef,
 };
 use worldrunner_render_scene::compositor::{
     ColorDepth, ColorOutput, GameBuild, GameFeatureFactory, GameFramePlan, GamePassSource,
@@ -20,13 +20,19 @@ use worldrunner_render_scene::test_support::SceneTestSession;
 use worldrunner_render_scene::wgpu;
 
 const NAME: &str = "source.split";
-const PREFIX_ENTRY: worldrunner_render_post::PassEntry = worldrunner_render_post::PassEntry::nth(
-    worldrunner_render_post::PassSlot::Game(GamePlace::AfterDepthPrepass),
-    0,
-);
-const FRAME_ENTRY: worldrunner_render_post::PassEntry = worldrunner_render_post::PassEntry::nth(
-    worldrunner_render_post::PassSlot::Game(GamePlace::BeforePost),
-    0,
+const PREFIX_ID: GamePassId = GamePassId {
+    feature: GameFeatureId::new("source-split"),
+    pass: "prefix",
+    index: 0,
+};
+const PREFIX_ENTRY: worldrunner_render_post::PassEntry =
+    worldrunner_render_post::PassEntry::new(worldrunner_render_post::PassSlot::Game(PREFIX_ID));
+const FRAME_ENTRY: worldrunner_render_post::PassEntry = worldrunner_render_post::PassEntry::new(
+    worldrunner_render_post::PassSlot::Game(worldrunner_render_post::GamePassId {
+        feature: worldrunner_render_post::GameFeatureId::new("source-split"),
+        pass: "frame",
+        index: 0,
+    }),
 );
 
 type Shared = Arc<Mutex<Seen>>;
@@ -72,14 +78,19 @@ struct PrefixSource(Shared);
 impl GamePassSource for PrefixSource {
     fn plan(&mut self, _: &GamePlanView<'_>) -> Result<GameFramePlan, FrameError> {
         let mut seen = self.0.lock().unwrap();
-        let place = if seen.invalid_prefix {
-            GamePlace::BeforePost
-        } else {
-            GamePlace::AfterDepthPrepass
+        let id = worldrunner_render_post::GamePassId {
+            feature: worldrunner_render_post::GameFeatureId::new("source-split"),
+            pass: "prefix",
+            index: 0,
         };
         let plan = GameFramePlan {
             passes: vec![GamePlannedPass::Draw {
-                spec: GamePassSpec::new(place, 0).writing([ColorOutput::Prepass(
+                spec: (if seen.invalid_prefix {
+                    GamePassSpec::new(id).at(worldrunner_render_post::FrameState::Final)
+                } else {
+                    GamePassSpec::new(id)
+                })
+                .writing([ColorOutput::Prepass(
                     worldrunner_render_scene::frame::metadata::FrameProduct::normals().resource(),
                 )]),
                 allow_empty: true,
@@ -109,7 +120,13 @@ impl GamePassSource for FrameSource {
         self.0.lock().unwrap().frame_plans += 1;
         Ok(GameFramePlan {
             passes: vec![GamePlannedPass::Draw {
-                spec: GamePassSpec::new(GamePlace::BeforePost, 0).writing([ColorOutput::Frame]),
+                spec: GamePassSpec::new(worldrunner_render_post::GamePassId {
+                    feature: worldrunner_render_post::GameFeatureId::new("source-split"),
+                    pass: "frame",
+                    index: 0,
+                })
+                .at(worldrunner_render_post::FrameState::Final)
+                .writing([ColorOutput::Frame]),
                 allow_empty: true,
             }],
             ..GameFramePlan::default()
@@ -230,14 +247,13 @@ fn a_prefix_source_cannot_plan_a_frame_pass_and_the_next_frame_runs() {
     let mut rig = rig(seen.clone());
     assert_eq!(
         rig.render().unwrap_err(),
-        FrameError::UnsupportedEffect(
-            "a game's depth-prefix feature plans passes only after the depth prepass"
-        )
+        FrameError::from(GraphError::StateInPrefix(PREFIX_ID))
     );
     {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.prefix_plans.len(), 1);
         assert_eq!(seen.prefix_prepares, 0);
+        assert_eq!(seen.frame_plans, 1);
         assert!(seen.prefix_finishes.is_empty());
         assert_eq!(submitted_count(&seen.prefix_publications), 0);
         assert_eq!(seen.frame_prepares, 0);
@@ -253,7 +269,7 @@ fn a_prefix_source_cannot_plan_a_frame_pass_and_the_next_frame_runs() {
         2,
         "one plan on refusal and one on the successful whole-frame retry"
     );
-    assert_eq!(seen.frame_plans, 1);
+    assert_eq!(seen.frame_plans, 2);
     assert_eq!(
         (seen.prefix_finishes.len(), seen.frame_finishes.len()),
         (1, 1)
@@ -335,8 +351,7 @@ impl GamePassSource for PreparedSource {
         Ok(GameFramePlan {
             passes: if seen.participating {
                 vec![GamePlannedPass::Draw {
-                    spec: GamePassSpec::new(GamePlace::AfterDepthPrepass, 0)
-                        .writing([ColorOutput::Target(b)]),
+                    spec: GamePassSpec::new(PREFIX_ID).writing([ColorOutput::Target(b)]),
                     allow_empty: true,
                 }]
             } else {

@@ -193,6 +193,16 @@ pub(super) struct Mirror {
     checked: crossbeam_utils::atomic::AtomicCell<usize>,
 }
 
+/// A mirror state with a range for every key of one gather, before any copy is staged.
+#[derive(Debug)]
+pub(super) struct LaidOut {
+    pub state: Arc<State>,
+    /// The gather's keys whose content the state is not known to hold.
+    unchecked: Vec<BatchKey>,
+    halves: Halves,
+    generation: u64,
+}
+
 /// Records a batch's buffer can hold.
 fn reserved(buffer: &Buffer) -> u32 {
     u32::try_from(buffer.size() / STRIDE).expect("instance batch records fit u32")
@@ -210,43 +220,60 @@ impl Mirror {
             )
     }
 
-    /// Brings the ranges of `keys`, which the caller lists in ascending order, up to their
-    /// batches' content, staging the copies in `context`, and returns the mirror state the
-    /// gather reads. Every key must name a batch with a flushed buffer, with a previous buffer
-    /// when `halves.previous`, and with a flushed skin stream when the batch is skinned.
+    /// Finds or makes a range for each of `keys`, which the caller lists in ascending order.
+    /// Stages and publishes nothing, so a caller may drop the result; [`Self::refresh`] does
+    /// both. `None` when the census refuses a larger mirror. Every key must name a batch with a
+    /// flushed buffer, with a previous buffer when `halves.previous`, and with a flushed skin
+    /// stream when the batch is skinned.
     /// `generation` is `instances.content_generation()`. A state that already passed these keys at
     /// that generation is returned without checking any batch, and one that passed all but a few
     /// of them is checked for those few.
-    pub fn prepare(
+    pub fn lay_out(
         &self,
-        context: &mut PrepareContext<'_>,
+        context: &PrepareContext<'_>,
         instances: &Instances,
         keys: &[BatchKey],
         halves: Halves,
         generation: u64,
-    ) -> Arc<State> {
+    ) -> Option<LaidOut> {
         debug_assert_eq!(generation, instances.content_generation());
-        let owner = context.publications();
-        let found = self.state_in(&owner);
+        let found = self.state_in(&context.publications());
         let unremembered = found.verified.missing(generation, halves, keys);
-        let state = if unremembered.is_empty() {
-            found
+        let (state, unchecked) = if unremembered.is_empty() {
+            (found, unremembered)
         } else {
             #[cfg(test)]
             {
                 self.scans.store(self.scans.load() + 1);
                 self.checked.store(self.checked.load() + unremembered.len());
             }
-            Self::brought_up_to_date(
-                context,
-                found,
-                instances,
-                keys,
-                &unremembered,
-                halves,
-                generation,
-            )
+            let device = context.device();
+            let state = Self::laid_out(device, found, instances, keys, &unremembered, halves)?;
+            let unchecked = state.verified.missing(generation, halves, keys);
+            (state, unchecked)
         };
+        Some(LaidOut {
+            state,
+            unchecked,
+            halves,
+            generation,
+        })
+    }
+
+    /// Stages the copies that bring `laid` up to its batches' content, publishes it with
+    /// `context`'s transaction and returns the state the gather reads.
+    pub fn refresh(
+        &self,
+        context: &mut PrepareContext<'_>,
+        instances: &Instances,
+        laid: LaidOut,
+    ) -> Arc<State> {
+        let state = if laid.unchecked.is_empty() {
+            laid.state
+        } else {
+            Self::brought_up_to_date(context, instances, laid)
+        };
+        let owner = context.publications();
         *self.drawing.write() = Some((owner, Arc::clone(&state)));
         let committed = self.committed.clone();
         let published = Arc::clone(&state);
@@ -256,26 +283,19 @@ impl Mirror {
         state
     }
 
-    /// `found` with the ranges of `keys` copied up to their batches' content. `unremembered` are
-    /// the keys `found` was not known to hold; a relayout leaves it holding none of them.
+    /// The state of `laid` with the ranges of its unchecked keys copied up to their batches'
+    /// content.
     fn brought_up_to_date(
         context: &mut PrepareContext<'_>,
-        found: Arc<State>,
         instances: &Instances,
-        keys: &[BatchKey],
-        unremembered: &[BatchKey],
-        halves: Halves,
-        generation: u64,
+        laid: LaidOut,
     ) -> Arc<State> {
-        let mut state = Self::laid_out(
-            context.device(),
-            found,
-            instances,
-            keys,
-            unremembered,
+        let LaidOut {
+            mut state,
+            unchecked,
             halves,
-        );
-        let unchecked = state.verified.missing(generation, halves, keys);
+            generation,
+        } = laid;
         let outdated: Vec<(BatchKey, &InstanceBatch, Held)> = {
             let mut batches = Ascending::new(&instances.batches, unchecked.len());
             let mut held = Ascending::new(&state.held, unchecked.len());
@@ -291,14 +311,15 @@ impl Mirror {
             // The state is shared with the committed one and with earlier publications, so
             // the first edit of a transaction copies it.
             let editable = Arc::make_mut(&mut state);
-            Self::refresh(context, editable, key, batch, wanted);
+            Self::copy_batch(context, editable, key, batch, wanted);
         }
         state.verified.remember(generation, halves, &unchecked);
         state
     }
 
     /// `state` when its ranges already hold `unremembered`, otherwise a copy with them appended
-    /// or, when the mirror is full or lacks a half, a packed relayout in new buffers.
+    /// or, when the mirror is full or lacks a half, a packed relayout in new buffers. `None` when
+    /// the census refuses those buffers.
     fn laid_out(
         device: &wgpu::Device,
         state: Arc<State>,
@@ -306,7 +327,7 @@ impl Mirror {
         keys: &[BatchKey],
         unremembered: &[BatchKey],
         halves: Halves,
-    ) -> Arc<State> {
+    ) -> Option<Arc<State>> {
         let batches = &instances.batches;
         let halves_exist = state.buffers.as_ref().is_some_and(|buffers| {
             (!halves.previous || buffers.previous.is_some())
@@ -331,7 +352,7 @@ impl Mirror {
                 .collect()
         };
         if halves_exist && outgrown.is_empty() {
-            return state;
+            return Some(state);
         }
         let needed: u64 = outgrown
             .iter()
@@ -339,7 +360,7 @@ impl Mirror {
             .sum();
         let room = u64::from(state.layout.capacity - state.layout.end);
         if !halves_exist || needed > room {
-            return Arc::new(Self::allocate(device, &state, instances, keys, halves));
+            return Self::allocate(device, &state, instances, keys, halves).map(Arc::new);
         }
         let mut state = state;
         let editable = Arc::make_mut(&mut state);
@@ -354,18 +375,19 @@ impl Mirror {
                 "the room was checked"
             );
         }
-        state
+        Some(state)
     }
 
     /// A packed layout of every batch the mirror held and `keys`, in new buffers that hold
-    /// nothing yet. A replaced buffer is never an in-place copy target.
+    /// nothing yet. A replaced buffer is never an in-place copy target. `None` when the census
+    /// refuses one of them.
     fn allocate(
         device: &wgpu::Device,
         state: &State,
         instances: &Instances,
         keys: &[BatchKey],
         halves: Halves,
-    ) -> State {
+    ) -> Option<State> {
         let batches = &instances.batches;
         let sizes: BTreeMap<BatchKey, u32> = state
             .layout
@@ -382,42 +404,52 @@ impl Mirror {
             "gather mirror of {bytes} bytes exceeds the device's storage buffer limits"
         );
         let create = |label, size| {
-            Arc::new(
-                instances
-                    .census
-                    .create_buffer(
-                        device,
-                        label,
-                        ResourceClass::Instance,
-                        &wgpu::BufferDescriptor {
-                            label: Some(label),
-                            size,
-                            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                            mapped_at_creation: false,
-                        },
-                    )
-                    .expect("gather mirror fits the device memory"),
-            )
+            instances
+                .census
+                .create_buffer(
+                    device,
+                    label,
+                    ResourceClass::Instance,
+                    &wgpu::BufferDescriptor {
+                        label: Some(label),
+                        size,
+                        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    },
+                )
+                .ok()
+                .map(Arc::new)
         };
         let kept = |half: fn(&Buffers) -> bool| state.buffers.as_ref().is_some_and(half);
         let previous = halves.previous || kept(|buffers| buffers.previous.is_some());
         let skin = halves.skin || kept(|buffers| buffers.skin.is_some());
         let skin_bytes =
             (u64::from(layout.capacity) * SKIN_STRIDE).max(wgpu::COPY_BUFFER_ALIGNMENT);
-        State {
+        let current = create("gather mirror", bytes)?;
+        let previous = if previous {
+            Some(create("gather previous mirror", bytes)?)
+        } else {
+            None
+        };
+        let skin = if skin {
+            Some(create("gather skin mirror", skin_bytes)?)
+        } else {
+            None
+        };
+        Some(State {
             layout,
             buffers: Some(Buffers {
-                current: create("gather mirror", bytes),
-                previous: previous.then(|| create("gather previous mirror", bytes)),
-                skin: skin.then(|| create("gather skin mirror", skin_bytes)),
+                current,
+                previous,
+                skin,
             }),
             held: BTreeMap::new(),
             verified: Verified::default(),
-        }
+        })
     }
 
     /// Copies a batch into its range, which [`State::stale`] found to lack `held`.
-    fn refresh(
+    fn copy_batch(
         context: &mut PrepareContext<'_>,
         state: &mut State,
         key: BatchKey,

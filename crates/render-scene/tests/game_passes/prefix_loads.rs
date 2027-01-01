@@ -9,8 +9,8 @@ use super::shadowed::{capture, capture_fit, effects_with, fitted, shadowed};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration,
+    PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::StageDeclarations;
@@ -77,19 +77,29 @@ struct Band {
 }
 
 impl Band {
-    fn filling(place: GamePlace, occurrence: u32, x: [f32; 2], colour: [f32; 3]) -> Self {
+    fn filling(
+        id: worldrunner_render_post::GamePassId,
+        state: Option<worldrunner_render_post::FrameState>,
+        x: [f32; 2],
+        colour: [f32; 3],
+    ) -> Self {
+        let spec = GamePassSpec::new(id).writing([ColorOutput::Target(STACK.layer(0))]);
         Self {
-            spec: GamePassSpec::new(place, occurrence)
-                .writing([ColorOutput::Target(STACK.layer(0))]),
+            spec: state.map_or(spec.clone(), |state| spec.at(state)),
             wgsl: band_wgsl(x[0], x[1], colour),
         }
     }
 
     fn reading() -> Self {
         Self {
-            spec: GamePassSpec::new(GamePlace::BeforeOpaque, 10)
-                .writing([ColorOutput::Frame])
-                .reading([STACK.layer(0)]),
+            spec: GamePassSpec::new(worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("prefix-loads"),
+                pass: "draw",
+                index: 10,
+            })
+            .at(worldrunner_render_post::FrameState::UnderOpaque)
+            .writing([ColorOutput::Frame])
+            .reading([STACK.layer(0)]),
             wgsl: STACK_READ_WGSL.to_owned(),
         }
     }
@@ -97,10 +107,27 @@ impl Band {
 
 /// The prefix's passes: the whole stack red, then, with `second`, its left half green.
 fn prefix_bands(second: bool) -> Vec<Band> {
-    let place = GamePlace::AfterDepthPrepass;
-    let mut bands = vec![Band::filling(place, 0, [-1.0, 1.0], [1.0, 0.0, 0.0])];
+    let mut bands = vec![Band::filling(
+        worldrunner_render_post::GamePassId {
+            feature: worldrunner_render_post::GameFeatureId::new("prefix-loads"),
+            pass: "prefix",
+            index: 0,
+        },
+        None,
+        [-1.0, 1.0],
+        [1.0, 0.0, 0.0],
+    )];
     if second {
-        bands.push(Band::filling(place, 1, [-1.0, 0.0], [0.0, 1.0, 0.0]));
+        bands.push(Band::filling(
+            worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("prefix-loads"),
+                pass: "prefix",
+                index: 1,
+            },
+            None,
+            [-1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ));
     }
     bands
 }
@@ -108,7 +135,16 @@ fn prefix_bands(second: bool) -> Vec<Band> {
 /// The frame's passes: the stack's last column blue, then the frame colour from the stack.
 fn frame_bands() -> Vec<Band> {
     vec![
-        Band::filling(GamePlace::BeforeOpaque, 0, [0.5, 1.0], [0.0, 0.0, 1.0]),
+        Band::filling(
+            worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("prefix-loads"),
+                pass: "frame-fill",
+                index: 0,
+            },
+            Some(worldrunner_render_post::FrameState::UnderOpaque),
+            [0.5, 1.0],
+            [0.0, 0.0, 1.0],
+        ),
         Band::reading(),
     ]
 }

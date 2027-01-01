@@ -2,7 +2,7 @@
 use super::fixture::{Rig, SIZE, streamed_terrain_scene};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::submission::{Publications, TransactionStatus};
-use worldrunner_render_post::{FrameConfig, FrameError, FrameFeature, GamePlace, PrepareContext};
+use worldrunner_render_post::{FrameConfig, FrameError, FrameFeature, PrepareContext};
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
 };
@@ -21,10 +21,13 @@ use worldrunner_render_scene::wgpu;
 pub(super) const NAME: &str = "source.chunk-draws";
 pub(super) const SEMANTIC: &str = "chunk colour";
 pub(super) const ENTRY: worldrunner_render_post::PassEntry =
-    worldrunner_render_post::PassEntry::nth(
-        worldrunner_render_post::PassSlot::Game(GamePlace::BeforeOpaque),
-        0,
-    );
+    worldrunner_render_post::PassEntry::new(worldrunner_render_post::PassSlot::Game(
+        worldrunner_render_post::GamePassId {
+            feature: worldrunner_render_post::GameFeatureId::new("source-chunk-draws"),
+            pass: "draw",
+            index: 0,
+        },
+    ));
 const WGSL: &str = "\n@group(0) @binding(0) var<uniform> colour: vec4<f32>;\nstruct In { @location(0) position: vec2<f32> };\n@vertex fn vs(v: In) -> @builtin(position) vec4<f32> { return vec4<f32>(v.position, 0.0, 1.0); }\n@fragment fn fs() -> @location(0) vec4<f32> { return colour; }";
 
 #[derive(Default)]
@@ -157,7 +160,13 @@ impl GamePassSource for ChunkSource {
     fn plan(&mut self, _: &GamePlanView<'_>) -> Result<GameFramePlan, FrameError> {
         Ok(GameFramePlan {
             passes: vec![GamePlannedPass::Draw {
-                spec: GamePassSpec::new(GamePlace::BeforeOpaque, 0).writing([ColorOutput::Frame]),
+                spec: GamePassSpec::new(worldrunner_render_post::GamePassId {
+                    feature: worldrunner_render_post::GameFeatureId::new("source-chunk-draws"),
+                    pass: "draw",
+                    index: 0,
+                })
+                .at(worldrunner_render_post::FrameState::UnderOpaque)
+                .writing([ColorOutput::Frame]),
                 allow_empty: true,
             }],
             ..GameFramePlan::default()

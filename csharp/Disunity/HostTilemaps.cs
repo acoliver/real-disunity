@@ -66,7 +66,7 @@ public static partial class DisunityHost
         var slot = checked((uint)index);
         if (tile.Sprite is { } sprite)
         {
-            var description = sprite.Description;
+            var description = sprite.DescriptionForRenderer();
             ThrowIfError(NativeBindings.disunity_tilemap_set_tile(WorldHandle, tilemap.Handle, slot, &record, &description));
         }
         else

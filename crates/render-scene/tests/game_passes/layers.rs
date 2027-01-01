@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex};
 use wgpu::TextureFormat;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
-    ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext,
+    PreparedFeature, ResourceRef,
 };
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::StageDeclarations;
@@ -46,12 +46,22 @@ const READ_WGSL: &str = "
     return vec4<f32>(a.r, b.g, c.b, 1.0);
 }";
 
+const FEATURE: GameFeatureId = GameFeatureId::new("layers");
+
+const fn game_id(pass: &'static str, index: u32) -> GamePassId {
+    GamePassId {
+        feature: FEATURE,
+        pass,
+        index,
+    }
+}
+
 pub const ARRAY: &str = "layers";
 /// A persistent target that follows the frame's size, for the resize case.
 pub const HISTORY: &str = "history";
 pub const FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 pub const LAYERS: u32 = 3;
-pub const READER: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 10);
+pub const READER: PassEntry = PassEntry::new(PassSlot::Game(game_id("draw", 10)));
 /// The producer of the history target's only layer, listed in `Knobs::produce` like the array's.
 pub const HISTORY_PRODUCER: u32 = 20;
 
@@ -83,7 +93,7 @@ fn constants_slot(producer: u32) -> usize {
 }
 
 fn producer(layer: u32) -> PassEntry {
-    PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), layer)
+    PassEntry::new(PassSlot::Game(game_id("draw", layer)))
 }
 
 #[derive(Default)]
@@ -228,7 +238,8 @@ impl FrameFeature for Layers {
         let knobs = self.knobs.lock().unwrap();
         let mut declared = Vec::new();
         for (producer, _) in &knobs.produce {
-            let spec = GamePassSpec::new(GamePlace::BeforeOpaque, *producer)
+            let spec = GamePassSpec::new(game_id("draw", *producer))
+                .at(FrameState::UnderOpaque)
                 .writing([ColorOutput::Target(produced(*producer))]);
             declared.push(self.targets.plan_pass(&spec, passes, views)?);
         }
@@ -239,7 +250,8 @@ impl FrameFeature for Layers {
                 mip: 0,
                 layer,
             });
-            let spec = GamePassSpec::new(GamePlace::BeforeOpaque, 10)
+            let spec = GamePassSpec::new(game_id("draw", 10))
+                .at(FrameState::UnderOpaque)
                 .writing([ColorOutput::Frame])
                 .reading(all);
             declared.push(self.targets.plan_pass(&spec, passes, views)?);
@@ -383,7 +395,10 @@ impl PreparedFeature for LayersFrame {
                 &worldrunner_render_program::record::DrawOffsets::NONE,
             );
         } else {
-            let layer = context.entry.occurrence();
+            let PassSlot::Game(id) = context.slot else {
+                unreachable!()
+            };
+            let layer = id.index;
             let (_, draw) = parts
                 .fills
                 .iter()

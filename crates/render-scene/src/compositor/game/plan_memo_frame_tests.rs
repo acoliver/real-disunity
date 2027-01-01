@@ -1,7 +1,7 @@
 //! A memoized plan places a pass exactly as the planning walk does, across frames whose
 //! producers change: the declaration, the feature pass and the views it adds to the frame's
 //! binding table. A game fills a persistent target in the frames before a submitted frame has
-//! written it, and samples it in every frame, as the Stranded terrain fills its index texture
+//! written it, and samples it in every frame, as a terrain feature fills its index texture
 //! once and draws with it every frame. The frames are encoded on wgpu's no-op device, so each one
 //! is also scheduled by the post chain that runs the game's frames.
 use super::{
@@ -14,13 +14,21 @@ use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_post::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, BorrowedFeature, CopyOutput,
     DrawContext, FeatureDeclaration, FeaturePass, FrameConfig, FrameEntries, FrameError, FramePlan,
-    GamePlace, PassDeclaration, PassSlot, PlanningViews, PostChain, PrepareContext,
-    PreparedFeature, ResourceRef, Resources, SceneDepth,
+    FrameState, GameFeatureId, GamePassId, PassDeclaration, PassSlot, PlanningViews, PostChain,
+    PrepareContext, PreparedFeature, ResourceRef, Resources, SceneDepth,
 };
 
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SIZE: [u32; 2] = [8, 8];
+const FEATURE: GameFeatureId = GameFeatureId::new("memo frame");
+const fn game_id(pass: &'static str, index: u32) -> GamePassId {
+    GamePassId {
+        feature: FEATURE,
+        pass,
+        index,
+    }
+}
 const INDEX: ResourceRef = ResourceRef::new("memo index");
 const SCENE_COLOR: ResourceRef = ResourceRef::new("scene color");
 const SCENE_DEPTH: ResourceRef = ResourceRef::new("scene depth");
@@ -116,7 +124,7 @@ fn lit_frame(rig: &Rig, specs: &[GamePassSpec], clear: wgpu::Color) -> Planned {
     passes.push(lighting);
     let mut views = rig.stock.clone();
     let mut table = PlanningViews::new(&mut views);
-    let features = specs
+    let features: Vec<_> = specs
         .iter()
         .map(|spec| {
             rig.targets
@@ -124,7 +132,11 @@ fn lit_frame(rig: &Rig, specs: &[GamePassSpec], clear: wgpu::Color) -> Planned {
                 .unwrap()
         })
         .collect();
-    forward_order(&mut passes);
+    let feature = FeatureDeclaration {
+        passes: features.clone(),
+        effects: Vec::new(),
+    };
+    forward_order(&mut passes, &[&feature], &views, None).unwrap();
     reconcile_loads(&mut passes);
     Planned {
         passes,
@@ -149,12 +161,15 @@ pub(super) fn rows(views: &[AttachmentView]) -> Vec<(ResourceRef, bool, bool, wg
 
 /// The producer: fills the index, planned only while no submitted frame has written it.
 fn fill() -> GamePassSpec {
-    GamePassSpec::new(GamePlace::BeforeOpaque, 0).writing([ColorOutput::Target(INDEX)])
+    GamePassSpec::new(game_id("index fill", 0))
+        .at(FrameState::UnderOpaque)
+        .writing([ColorOutput::Target(INDEX)])
 }
 
 /// The reader: draws the frame's colour with the index sampled, every frame.
 fn draw() -> GamePassSpec {
-    GamePassSpec::new(GamePlace::BeforeOpaque, 1)
+    GamePassSpec::new(game_id("index draw", 0))
+        .at(FrameState::UnderOpaque)
         .writing([ColorOutput::Frame])
         .with_depth(DepthAccess::ReadWrite)
         .reading([INDEX])
@@ -190,11 +205,15 @@ fn plan_frame(
     let mut passes = vec![opaque()];
     let mut views = rig.stock.clone();
     let mut table = PlanningViews::new(&mut views);
-    let features = specs
+    let features: Vec<_> = specs
         .iter()
         .map(|spec| place(&rig.targets, spec, &mut passes, &mut table).unwrap())
         .collect();
-    forward_order(&mut passes);
+    let feature = FeatureDeclaration {
+        passes: features.clone(),
+        effects: Vec::new(),
+    };
+    forward_order(&mut passes, &[&feature], &views, None).unwrap();
     reconcile_loads(&mut passes);
     Planned {
         passes,
@@ -289,19 +308,23 @@ fn frame(rig: &Rig, specs: &[GamePassSpec], name: &str) -> u64 {
 #[test]
 fn lit_route_frame_writer_starts_with_the_frame_colour_clear() {
     let rig = Rig::new();
-    let writer = GamePassSpec::new(GamePlace::BeforeOpaque, 0).writing([ColorOutput::Frame]);
+    let writer = GamePassSpec::new(game_id("index fill", 0))
+        .at(FrameState::UnderOpaque)
+        .writing([ColorOutput::Frame]);
     let planned = lit_frame(&rig, &[writer], wgpu::Color::RED);
     assert_eq!(schedule(&rig, &planned), Ok(()));
 }
 #[test]
 fn an_empty_game_frame_writer_preserves_the_stock_clear() {
     let rig = Rig::new();
-    let writer = GamePassSpec::new(GamePlace::BeforeOpaque, 0).writing([ColorOutput::Frame]);
+    let writer = GamePassSpec::new(game_id("index fill", 0))
+        .at(FrameState::UnderOpaque)
+        .writing([ColorOutput::Frame]);
     let planned = lit_frame(&rig, &[writer], wgpu::Color::RED);
     let first = planned
         .passes
         .iter()
-        .find(|pass| pass.slot == PassSlot::Game(GamePlace::BeforeOpaque))
+        .find(|pass| pass.slot == PassSlot::Game(game_id("index fill", 0)))
         .unwrap();
     assert_eq!(
         first.color.as_ref().unwrap().load,
@@ -314,14 +337,18 @@ fn an_empty_game_frame_writer_preserves_the_stock_clear() {
 fn a_second_game_frame_writer_loads_the_first_writer() {
     let rig = Rig::new();
     let writers = [
-        GamePassSpec::new(GamePlace::BeforeOpaque, 0).writing([ColorOutput::Frame]),
-        GamePassSpec::new(GamePlace::BeforeOpaque, 1).writing([ColorOutput::Frame]),
+        GamePassSpec::new(game_id("index fill", 0))
+            .at(FrameState::UnderOpaque)
+            .writing([ColorOutput::Frame]),
+        GamePassSpec::new(game_id("index draw", 0))
+            .at(FrameState::UnderOpaque)
+            .writing([ColorOutput::Frame]),
     ];
     let planned = lit_frame(&rig, &writers, wgpu::Color::RED);
     let mut game_writers = planned
         .passes
         .iter()
-        .filter(|pass| pass.slot == PassSlot::Game(GamePlace::BeforeOpaque));
+        .filter(|pass| matches!(pass.slot, PassSlot::Game(id) if id.feature == FEATURE));
     assert_eq!(
         game_writers.next().unwrap().color.as_ref().unwrap().load,
         AttachmentLoad::ClearColor(wgpu::Color::RED)
@@ -344,13 +371,15 @@ fn a_second_game_frame_writer_loads_the_first_writer() {
 #[test]
 fn a_replanned_frame_writer_keeps_the_current_route_clear() {
     let rig = Rig::new();
-    let writer = GamePassSpec::new(GamePlace::BeforeOpaque, 0).writing([ColorOutput::Frame]);
+    let writer = GamePassSpec::new(game_id("index fill", 0))
+        .at(FrameState::UnderOpaque)
+        .writing([ColorOutput::Frame]);
     for clear in [wgpu::Color::BLACK, wgpu::Color::RED] {
         let planned = lit_frame(&rig, std::slice::from_ref(&writer), clear);
         let first = planned
             .passes
             .iter()
-            .find(|pass| pass.slot == PassSlot::Game(GamePlace::BeforeOpaque))
+            .find(|pass| pass.slot == PassSlot::Game(game_id("index fill", 0)))
             .unwrap();
         assert_eq!(
             first.color.as_ref().unwrap().load,
@@ -364,7 +393,8 @@ fn a_replanned_frame_writer_keeps_the_current_route_clear() {
 fn a_cached_draw_loads_only_when_an_earlier_pass_writes_the_frame() {
     let rig = Rig::new();
     rig.submit_index_write();
-    let earlier = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
+    let earlier = GamePassSpec::new(game_id("index fill", 0))
+        .at(FrameState::UnderOpaque)
         .writing([ColorOutput::Frame])
         .with_depth(DepthAccess::ReadWrite);
     // Only the preceding writer changes. Reconciliation must not modify the cached declaration.

@@ -5,8 +5,9 @@ use super::pyramid_model::read_mip;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PassSlot, PlanningViews, PrepareContext,
+    PreparedFeature,
 };
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -28,6 +29,17 @@ use worldrunner_render_scene::{
     wgpu,
 };
 
+const FEATURE: GameFeatureId = GameFeatureId::new("ordered");
+const FILL: GamePassId = GamePassId {
+    feature: FEATURE,
+    pass: "fill",
+    index: 0,
+};
+const COMPUTE: GamePassId = GamePassId {
+    feature: FEATURE,
+    pass: "compute",
+    index: 0,
+};
 const SCRATCH: &str = "ordered.scratch";
 const FIRST: &str = "ordered.first";
 const SECOND: &str = "ordered.second";
@@ -65,7 +77,7 @@ const COMPUTE_C: &str = "
  textureStore(output, vec2<i32>(id.xy), vec4<f32>(value.x, 0.0, 0.0, 0.0));
 }";
 const VERTEX: &str = "@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> { let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u)); return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0); }";
-const FILL: &str =
+const FILL_SHADER: &str =
     "@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(0.25, 0.5, 0.75, 1.0); }";
 
 fn target(name: &'static str) -> TargetDeclaration {
@@ -186,7 +198,9 @@ struct Parts {
 struct Game(Arc<Parts>);
 
 fn fill_spec() -> GamePassSpec {
-    GamePassSpec::new(GamePlace::AfterOpaque, 0).writing([ColorOutput::Frame])
+    GamePassSpec::new(FILL)
+        .at(FrameState::OverOpaque)
+        .writing([ColorOutput::Frame])
 }
 
 impl FrameFeature for Game {
@@ -285,7 +299,7 @@ impl PreparedFeature for Game {
         context: &DrawContext,
         pass: &mut wgpu::RenderPass<'_>,
     ) -> worldrunner_render_post::DrawRecord {
-        if context.slot == PassSlot::Game(GamePlace::AfterOpaque) {
+        if context.slot == PassSlot::Game(FILL) {
             for draw in self.0.draws.read().iter() {
                 worldrunner_render_program::record::ProgramPass::new(pass)
                     .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
@@ -383,8 +397,9 @@ fn sequence(
     } else {
         ordered_dispatches(build)?
     };
-    let spec =
-        GameComputeSpec::new(GamePlace::AfterOpaqueSnapshots, 0).reading_snapshots(SnapshotReads {
+    let spec = GameComputeSpec::new(COMPUTE)
+        .at(FrameState::OverSnapshots)
+        .reading_snapshots(SnapshotReads {
             color: true,
             ..SnapshotReads::NONE
         });
@@ -444,7 +459,7 @@ impl GameFeatureFactory for Factory {
         ];
         let seed = common::graphics(
             &build.resources.runtime(),
-            &format!("{VERTEX}{FILL}"),
+            &format!("{VERTEX}{FILL_SHADER}"),
             "vs",
             "fs",
             StageDeclarations::default(),

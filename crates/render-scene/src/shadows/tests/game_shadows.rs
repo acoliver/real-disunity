@@ -12,8 +12,8 @@ use crate::offscreen::OffscreenTarget;
 use crate::shadows::sdsm::{AdoptionPolicy, SdsmSettings};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PlanningViews, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PlanningViews, PrepareContext, PreparedFeature,
 };
 
 const SAMPLED: &str = "sampled cascades";
@@ -156,8 +156,13 @@ impl FrameFeature for ProbeFeature {
                 TargetExtent::Fixed([4, 4]),
             )
             .layer(0);
-            let spec =
-                GamePassSpec::new(GamePlace::BeforeOpaque, 0).writing([ColorOutput::Target(layer)]);
+            let spec = GamePassSpec::new(GamePassId {
+                feature: GameFeatureId::new("game-shadows"),
+                pass: "cascade-sampling",
+                index: 0,
+            })
+            .at(FrameState::UnderOpaque)
+            .writing([ColorOutput::Target(layer)]);
             declared.push(self.targets.plan_pass(&spec, passes, views)?);
         }
         Ok(FeatureDeclaration {

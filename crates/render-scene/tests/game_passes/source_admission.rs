@@ -2,7 +2,8 @@
 use super::fixture::{Rig, SIZE, quad_scene};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{
-    FrameConfig, FrameError, FrameFeature, GamePlace, PrepareContext, ResourceRef,
+    FrameConfig, FrameError, FrameFeature, FrameState, GameFeatureId, GamePassId, PrepareContext,
+    ResourceRef,
 };
 use worldrunner_render_scene::compositor::{
     ColorOutput, GameBuild, GameFeatureFactory, GameFramePlan, GamePassSource, GamePassSpec,
@@ -11,6 +12,16 @@ use worldrunner_render_scene::compositor::{
 };
 use worldrunner_render_scene::test_support::SceneTestSession;
 use worldrunner_render_scene::wgpu;
+
+const FEATURE: GameFeatureId = GameFeatureId::new("source-admission");
+
+const fn game_id(pass: &'static str, index: u32) -> GamePassId {
+    GamePassId {
+        feature: FEATURE,
+        pass,
+        index,
+    }
+}
 
 const NAME: &str = "source.admission";
 const IMAGE: ResourceRef = ResourceRef::new(NAME);
@@ -107,7 +118,9 @@ fn an_empty_plan_and_an_empty_raster_pass_have_different_records() {
     let _session = SceneTestSession::acquire();
     let (mut rig, state) = rig();
     rig.render().unwrap();
-    let spec = GamePassSpec::new(GamePlace::BeforePost, 0).writing([ColorOutput::Frame]);
+    let spec = GamePassSpec::new(game_id("source-admission-final-composite", 0))
+        .at(FrameState::Final)
+        .writing([ColorOutput::Frame]);
     let entry = spec.entry();
     state
         .lock()

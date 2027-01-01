@@ -27,7 +27,8 @@ impl<F: StageFactory> PostChain<F> {
     /// by the stock builder satisfies by construction and a caller's plan can break: contours,
     /// reflection tracing and scene-color reflection resolves follow every Opaque entry, and a
     /// depth read follows the entry that completes the depth. Native operations must also
-    /// respect depth completion and leave the scene colour written by `BeforePost` intact.
+    /// respect depth completion and leave the scene colour written by the game's
+    /// [`FrameState::Final`](crate::FrameState::Final) passes intact.
     ///
     /// # Errors
     /// [`crate::FrameError::StockOrder`] or [`crate::FrameError::IncompleteDepth`] for those

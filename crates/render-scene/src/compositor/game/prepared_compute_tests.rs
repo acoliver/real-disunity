@@ -1,8 +1,13 @@
 use super::{ComputeDispatch, GameComputeSequence};
 use crate::compositor::game::compute::GameComputeSpec;
-use worldrunner_render_post::{FrameError, GamePlace, ResourceRef};
+use worldrunner_render_post::{FrameError, GameFeatureId, GamePassId, ResourceRef};
 
 const IMAGE: ResourceRef = ResourceRef::new("ordered.image");
+const PASS: GamePassId = GamePassId {
+    feature: GameFeatureId::new("ordered"),
+    pass: "compute",
+    index: 0,
+};
 
 fn dispatch(read: ResourceRef) -> [ComputeDispatch; 1] {
     [ComputeDispatch::new(0, "consumer", [1, 1, 1]).reading([read])]
@@ -13,13 +18,13 @@ fn whole_layer_read_covers_all_mips_but_mip_read_covers_only_its_mip() {
     let mip_zero = ResourceRef { mip: 0, ..IMAGE };
     let mip_one = ResourceRef { mip: 1, ..IMAGE };
     let dispatches = dispatch(mip_one);
-    let exact_mip = GameComputeSpec::new(GamePlace::AfterOpaque, 0).reading_mips([mip_zero]);
+    let exact_mip = GameComputeSpec::new(PASS).reading_mips([mip_zero]);
     assert_eq!(
         GameComputeSequence::validate_order(&dispatches, &exact_mip.reads, &exact_mip.mip_reads),
         Err(FrameError::MissingProducer(mip_one))
     );
 
-    let whole_layer = GameComputeSpec::new(GamePlace::AfterOpaque, 0).reading([IMAGE]);
+    let whole_layer = GameComputeSpec::new(PASS).reading([IMAGE]);
     assert_eq!(
         GameComputeSequence::validate_order(
             &dispatches,

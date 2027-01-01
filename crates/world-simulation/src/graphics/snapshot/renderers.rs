@@ -85,6 +85,8 @@ impl RendererDependencies {
     fn add(&mut self, world: &World, handle: ComponentHandle, object: ObjectHandle) {
         let mut node = Some(object);
         while let Some(object) = node {
+            #[cfg(test)]
+            LINK_VISITS.with(|visits| visits.set(visits.get() + 1));
             let handles = self.by_object.entry(object).or_default();
             if handles.last() == Some(&handle) {
                 break;
@@ -109,6 +111,8 @@ impl RendererDependencies {
         };
         let mut node = Some(root.bone);
         while let Some(object) = node {
+            #[cfg(test)]
+            LINK_VISITS.with(|visits| visits.set(visits.get() + 1));
             let handles = self.by_object.entry(object).or_default();
             if handles.contains(&handle) {
                 break;
@@ -491,4 +495,19 @@ pub(super) fn reset_renderer_view_reads() {
 #[cfg(test)]
 pub(super) fn renderer_view_reads() -> usize {
     VIEW_READS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static LINK_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn reset_renderer_link_visits() {
+    LINK_VISITS.with(|visits| visits.set(0));
+}
+
+#[cfg(test)]
+pub(super) fn renderer_link_visits() -> usize {
+    LINK_VISITS.with(std::cell::Cell::get)
 }

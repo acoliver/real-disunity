@@ -8,26 +8,75 @@ internal static class Texture2DNativeBackingTests
     [ManagedTest("Texture2DNativeBackingTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 35)]
     public static void Run()
     {
-        DisunityHost.LoadWorld();
-        try
+        InWorld(() =>
         {
-            UnreadablePlanReleasesOnFirstStore();
-            ApplyReleasesOnlyWhenStored();
-            ReadableAndViewedTexturesKeepTheirArrays();
-            CloneReadsReleasedPixels();
-            DistanceFieldRestoresReleasedPixels();
-            PendingMipsAreStoredBeforeRelease();
-            ReinitializeAndResizeDoNotReadReleasedPixels();
-            ReleasedTextureSurvivesWorldReload();
-            ReleasedTrackingIsWeak();
-        }
-        finally
-        {
-            if (DisunityHost.IsLoaded) DisunityHost.UnloadWorld();
-        }
+            UnreadablePlanReleasesOnFirstStore(); ApplyReleasesOnlyWhenStored(); ReadableAndViewedTexturesKeepTheirArrays();
+            CloneReadsReleasedPixels(); DistanceFieldRestoresReleasedPixels(); PendingMipsAreStoredBeforeRelease();
+            ReinitializeAndResizeDoNotReadReleasedPixels(); ReleasedTextureSurvivesWorldReload(); ReleasedTrackingIsWeak();
+        });
     }
 
-    private static void UnreadablePlanReleasesOnFirstStore()
+    [ManagedTest("Texture2DNativeBackingTests.EmptyTextures", Library = LibraryUse.Before, InFullRun = true, Order = 35)]
+    public static void EmptyTextures() => InWorld(EmptyTextureCases);
+
+    [ManagedTest("Texture2DNativeBackingTests.TrackingDoesNotGrow", Library = LibraryUse.Before, InFullRun = true, Order = 35)]
+    public static void TrackingDoesNotGrow() => InWorld(TrackingDoesNotGrowCase);
+
+    [ManagedTest("Texture2DNativeBackingTests.MultipleReclaimsContinue", Library = LibraryUse.Before, InFullRun = true, Order = 35)]
+    public static void MultipleReclaimsContinue() => InWorld(MultipleReclaimsContinueCase);
+
+    internal static void InWorld(Action test)
+    {
+        DisunityHost.LoadWorld();
+        try { test(); }
+        finally { if (DisunityHost.IsLoaded) DisunityHost.UnloadWorld(); }
+    }
+
+    private static void EmptyTextureCases()
+    {
+        var texture = new Texture2D(0, 0, TextureFormat.RGBA32, false, true);
+        _ = texture.CloneAsset();
+        texture.LoadRawTextureData(Array.Empty<byte>());
+        Expect.Equal(0, texture.PixelBytes.Length, "empty texture pixel bytes");
+        var emptyUnreadable = new Texture2D(0, 0, TextureFormat.RGBA32, false, true);
+        emptyUnreadable.Apply(false, true);
+        _ = emptyUnreadable.CloneAsset();
+        Expect.Equal(0, emptyUnreadable.PixelBytes.Length, "empty unreadable pixel bytes");
+        var unreadable = new Texture2D(2, 0, TextureFormat.RGBA32, false, true);
+        unreadable.Apply(false, true);
+        _ = unreadable.CloneAsset();
+        unreadable.Reinitialize(0, 0);
+        _ = unreadable.CloneAsset();
+        var alive = new Texture2D(0, 0, TextureFormat.RGBA32, false, true);
+        _ = alive.RendererIdentity;
+        DisunityHost.UnloadWorld();
+        DisunityHost.LoadWorld();
+        _ = alive.RendererIdentity;
+        Expect.That(alive.HasManagedPixelData, "empty texture stays managed over world unload and load");
+    }
+
+    private static void TrackingDoesNotGrowCase()
+    {
+        for (var index = 0; index < 96; index++)
+        {
+            MakeReleasedWeakReference();
+            if (index % 16 == 15) { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); }
+        }
+        var field = typeof(Texture2D).GetField("ReleasedTextures", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        var entries = (System.Collections.ICollection)field.GetValue(null)!;
+        Expect.That(entries.Count < 96, $"collected released textures leave fewer than 96 tracking entries, got {entries.Count}");
+    }
+
+    private static void MultipleReclaimsContinueCase()
+    {
+        var textures = Enumerable.Range(0, 3).Select(_ => TextureWithPixels()).ToArray();
+        foreach (var texture in textures) { _ = texture.RendererIdentity; texture.Apply(false, true); }
+        DisunityHost.UnloadWorld();
+        Expect.That(textures.All(HasArray), "world unload reclaims every released texture");
+        DisunityHost.LoadWorld();
+    }
+
+    internal static void UnreadablePlanReleasesOnFirstStore()
     {
         var texture = Texture2D.FromPlayer("plan", new PlayerTexture(2, 1, (int)TextureFormat.RGBA32, 1, true, false, 8));
         var expected = new byte[] { 11, 22, 33, 44, 55, 66, 77, 88 };
@@ -37,7 +86,7 @@ internal static class Texture2DNativeBackingTests
         Expect.Sequence(expected, Read(identity).Bytes, "the first native store keeps the original plan pixels");
     }
 
-    private static void ApplyReleasesOnlyWhenStored()
+    internal static void ApplyReleasesOnlyWhenStored()
     {
         var stored = TextureWithPixels();
         var identity = stored.RendererIdentity;
@@ -52,7 +101,7 @@ internal static class Texture2DNativeBackingTests
         Expect.Sequence(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 }, Read(waitingIdentity).Bytes, "first store preserves the waiting bytes");
     }
 
-    private static void ReadableAndViewedTexturesKeepTheirArrays()
+    internal static void ReadableAndViewedTexturesKeepTheirArrays()
     {
         var readable = TextureWithPixels();
         _ = readable.RendererIdentity;
@@ -71,7 +120,7 @@ internal static class Texture2DNativeBackingTests
         Expect.That(HasArray(retiredViewTexture) && retiredView[0] == 1, "a view into a retired array prevents release and remains valid");
     }
 
-    private static void CloneReadsReleasedPixels()
+    internal static void CloneReadsReleasedPixels()
     {
         var texture = TextureWithPixels();
         texture.wrapModeU = TextureWrapMode.Clamp;
@@ -85,7 +134,7 @@ internal static class Texture2DNativeBackingTests
             "clone preserves sampler and readability");
     }
 
-    private static void DistanceFieldRestoresReleasedPixels()
+    internal static void DistanceFieldRestoresReleasedPixels()
     {
         var texture = TextureWithPixels();
         var identity = texture.RendererIdentity;
@@ -96,7 +145,7 @@ internal static class Texture2DNativeBackingTests
         Expect.Sequence(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 }, Read(identity).Bytes, "distance-field restorage preserves pixels");
     }
 
-    private static void PendingMipsAreStoredBeforeRelease()
+    internal static void PendingMipsAreStoredBeforeRelease()
     {
         var texture = new Texture2D(4, 4, TextureFormat.RGBA32, 3, true);
         texture.SetPixels32(Enumerable.Range(0, 16).Select(i => new Color32((byte)i, 0, 0, 255)).ToArray());
@@ -108,7 +157,7 @@ internal static class Texture2DNativeBackingTests
         Expect.That(stored.Bytes[64] == 2 && stored.Bytes[68] == 4, $"generated mip bytes are stored after the base level: {stored.Bytes[64]}, {stored.Bytes[68]}");
     }
 
-    private static void ReinitializeAndResizeDoNotReadReleasedPixels()
+    internal static void ReinitializeAndResizeDoNotReadReleasedPixels()
     {
         var reinitialized = TextureWithPixels();
         _ = reinitialized.RendererIdentity;
@@ -122,7 +171,7 @@ internal static class Texture2DNativeBackingTests
         Expect.Sequence(new byte[4], resized.PixelBytes.ToArray(), "resizing a released texture allocates fresh zeroed pixels");
     }
 
-    private static void ReleasedTextureSurvivesWorldReload()
+    internal static void ReleasedTextureSurvivesWorldReload()
     {
         var texture = TextureWithPixels();
         texture.wrapModeV = TextureWrapMode.Mirror;
@@ -137,7 +186,7 @@ internal static class Texture2DNativeBackingTests
         Expect.That(stored.Sampler.wrap_v == (uint)TextureWrapMode.Mirror, "world reload restores the sampler");
     }
 
-    private static void ReleasedTrackingIsWeak()
+    internal static void ReleasedTrackingIsWeak()
     {
         var weak = MakeReleasedWeakReference();
         for (var attempt = 0; attempt < 3 && weak.IsAlive; attempt++)

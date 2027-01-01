@@ -36,10 +36,11 @@ public sealed partial class Texture2D : Texture
     private bool _readable = true;
     private string _limitGroup = "";
     private int _requestedMip = -1, _minimumMip;
+    private bool _trackedForReclaim;
     private static readonly List<WeakReference<Texture2D>> ReleasedTextures = new();
     private static readonly object ReleasedTexturesLock = new();
 
-    internal bool HasManagedPixelData => _data.Length != 0;
+    internal bool HasManagedPixelData => ExpectedByteLength == 0 || _data.Length != 0;
 
     private Texture2D(int width, int height, TextureFormat format, GraphicsFormat graphics, int mipCount, string? limitGroup, bool ignoreLimit)
     {
@@ -215,7 +216,7 @@ public sealed partial class Texture2D : Texture
 
     private void ReclaimPixels()
     {
-        if (_data.Length != 0) return;
+        if (_data.Length != 0 || ExpectedByteLength == 0) return;
         if (!IsStoredInCurrentWorld) throw new InvalidOperationException($"Texture2D '{name}' has no managed or current native pixels");
         var bytes = GC.AllocateArray<byte>(ExpectedByteLength, pinned: true);
         DisunityTextureInfo info = new();
@@ -231,24 +232,33 @@ public sealed partial class Texture2D : Texture
 
     private void ReleasePixelsIfEligible()
     {
-        if (_readable || !IsStoredInCurrentWorld || _pixelsDirty || _pendingMips is not null || _viewed || _retired is { Count: > 0 } || _data.Length == 0) return;
+        if (_readable || !IsStoredInCurrentWorld || _pixelsDirty || _pendingMips is not null || _viewed || _retired is { Count: > 0 } || ExpectedByteLength == 0) return;
         _data = [];
+        if (_trackedForReclaim) return;
         lock (ReleasedTexturesLock)
-            if (!ReleasedTextures.Any(reference => reference.TryGetTarget(out var texture) && ReferenceEquals(texture, this)))
-                ReleasedTextures.Add(new WeakReference<Texture2D>(this));
+        {
+            if (ReleasedTextures.Count >= 32) ReleasedTextures.RemoveAll(reference => !reference.TryGetTarget(out _));
+            ReleasedTextures.Add(new WeakReference<Texture2D>(this));
+            _trackedForReclaim = true;
+        }
     }
 
     internal static void ReclaimReleasedTexturesBeforeWorldUnload()
     {
         WeakReference<Texture2D>[] tracked;
         lock (ReleasedTexturesLock) tracked = ReleasedTextures.ToArray();
-        Exception? failure = null;
+        List<Exception> failures = [];
         foreach (var reference in tracked)
             if (reference.TryGetTarget(out var texture) && !texture.HasManagedPixelData)
                 try { texture.ReclaimPixels(); }
-                catch (Exception error) { failure ??= error; }
-        if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
-        lock (ReleasedTexturesLock) ReleasedTextures.RemoveAll(reference => !reference.TryGetTarget(out var texture) || texture.HasManagedPixelData);
+                catch (Exception error) { failures.Add(error); }
+        lock (ReleasedTexturesLock)
+        {
+            foreach (var reference in ReleasedTextures)
+                if (reference.TryGetTarget(out var texture)) texture._trackedForReclaim = false;
+            ReleasedTextures.Clear();
+        }
+        if (failures.Count != 0) throw new AggregateException("one or more Texture2D pixel arrays could not be reclaimed", failures);
     }
 
     public bool Reinitialize(int width, int height) => Reinitialize(width, height, _format, _mipCount > 1);

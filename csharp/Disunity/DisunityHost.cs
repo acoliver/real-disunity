@@ -314,11 +314,16 @@ public static partial class DisunityHost
                 RemoveMainThreadContext();
                 Resources?.Clear();
                 var destroyed = NativeBindings.disunity_world_destroy(world);
-                if (textureReclaimFailure is not null)
+                if (textureReclaimFailure is not null && destroyed.code != 0)
                 {
-                    if (destroyed.code != 0) throw new AggregateException("texture reclamation and native world teardown failed", textureReclaimFailure);
-                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(textureReclaimFailure).Throw();
+                    try { ThrowIfError(destroyed); }
+                    catch (Exception nativeFailure)
+                    {
+                        throw new AggregateException("texture reclamation and native world teardown failed", textureReclaimFailure, nativeFailure);
+                    }
                 }
+                if (textureReclaimFailure is not null)
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(textureReclaimFailure).Throw();
                 ThrowIfError(destroyed);
             }
         }

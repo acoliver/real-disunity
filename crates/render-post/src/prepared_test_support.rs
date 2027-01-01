@@ -69,18 +69,18 @@ impl PreparedCommands for PassDispatch {
 }
 
 impl PreparedCompute for PassDispatch {
-    fn record_in_pass(
-        &self,
-        pass: &mut wgpu::ComputePass<'_>,
-        label: &str,
-    ) -> Result<(), PreparedRefusal> {
+    fn check(&self) -> Result<(), PreparedRefusal> {
         if self.refuse {
-            return Err(PreparedRefusal::new(Refused));
+            Err(PreparedRefusal::new(Refused))
+        } else {
+            Ok(())
         }
+    }
+
+    fn record_in_pass(&self, pass: &mut wgpu::ComputePass<'_>, label: &str) {
         pass.push_debug_group(label);
         self.encode(pass);
         pass.pop_debug_group();
-        Ok(())
     }
 }
 

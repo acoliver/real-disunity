@@ -150,6 +150,56 @@ fn refused_renderer_resize_keeps_old_presentation_drawable_and_releases_candidat
         renderer.context.submission().census().snapshot().total(),
         before
     );
+    assert_resize_peak(&mut renderer, &mut host);
+}
+
+fn assert_resize_peak(renderer: &mut Renderer, host: &mut crate::RetainedHost) {
+    let census = renderer.census_for_test().clone();
+    let before = census.snapshot();
+    let generation = renderer.presentation.scheduler.generation();
+    let viewport = renderer.viewport;
+    // Only the surface grows. Both widths use eight rows padded to 256 bytes for
+    // capture. The host images and recipe pool do not take device capacity.
+    let fresh = renderer
+        .presentation
+        .scheduler
+        .configuration()
+        .allocations()
+        .gpu_bytes(&renderer.context.device().limits())
+        .unwrap();
+    let output = 16 * 8 * 4;
+    let peak = u64::try_from(before.total()).unwrap() + fresh + output;
+    census.set_capacity(peak - 1);
+    assert_eq!(census.free(), Some(fresh + output - 1));
+
+    let result = renderer.resize([16, 8]);
+
+    let refusal = result
+        .as_ref()
+        .err()
+        .and_then(ViewerError::capacity_refusal);
+    assert!(
+        matches!(refusal, Some((required, free)) if required == free + 1),
+        "the replacement and its output together are one byte short: {result:?}"
+    );
+    assert_eq!(renderer.presentation.scheduler.generation(), generation);
+    assert_eq!(renderer.viewport, viewport);
+    assert_eq!(retained_output_bytes(&census), 8 * 8 * 4);
+    assert_eq!(census.snapshot(), before);
+    assert_eq!(census.free(), Some(fresh + output - 1));
+    assert!(renderer.render_retained(host).unwrap().is_some());
+    renderer.drain().unwrap();
+
+    census.set_capacity(peak);
+    assert_eq!(census.free(), Some(fresh + output));
+    renderer.resize([16, 8]).unwrap();
+    assert_eq!(renderer.presentation.scheduler.generation(), generation + 1);
+    assert_eq!(retained_output_bytes(&census), output);
+    // The next frame grows the scene to the new surface, which replaces the generation again.
+    census.set_capacity(u64::MAX);
+    host.input(crate::RetainedInput::Resized([16, 8]));
+    assert!(renderer.render_retained(host).unwrap().is_some());
+    renderer.drain().unwrap();
 }
 
 #[test]

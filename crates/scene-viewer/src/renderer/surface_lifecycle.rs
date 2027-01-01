@@ -51,6 +51,10 @@ impl Renderer {
 
     pub fn resize(&mut self, size: [u32; 2]) -> Result<(), ViewerError> {
         let extents = Extents::for_device(size, self.context.device())?;
+        if extents.map(|extents| extents.surface) == self.viewport {
+            return Ok(());
+        }
+        let prepared = self.execution.prepare_resize(&self.context, size)?;
         if let Some(extents) = extents {
             let [width, height] = self
                 .presentation
@@ -61,7 +65,8 @@ impl Renderer {
             self.presentation
                 .resize(&self.context, Viewport { width, height }, extents.surface)?;
         }
-        self.execution.resize(&self.context, size)?;
+        // Extents::for_device checks the same device limit that the presenter checks.
+        self.execution.install_resize(&self.context, prepared)?;
         self.viewport = extents.map(|extents| extents.surface);
         Ok(())
     }

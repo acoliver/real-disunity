@@ -7,7 +7,7 @@ mod ssr_census_tests;
 pub use scene_install::{EnvironmentBindings, SceneFrameConfiguration};
 use scene_install::{FrameContinuity, Replacement};
 mod encoding;
-use build::{Carried, allocate};
+use build::{Carried, allocate, initial_configuration_error};
 mod retained;
 pub(crate) mod snapshots;
 use super::FrameRenderer;
@@ -952,28 +952,6 @@ impl ConfiguredFrameRenderer {
         self.state.current_mut().select_frame_slot(slot);
     }
 }
-fn initial_configuration_error(
-    error: ConfigurationError<std::convert::Infallible>,
-) -> ConfigurationError<PostError> {
-    match error {
-        ConfigurationError::Budget { required, budget } => {
-            ConfigurationError::Budget { required, budget }
-        }
-        ConfigurationError::Invalid(message) => ConfigurationError::Invalid(message),
-        ConfigurationError::TextureArrayLayers {
-            required,
-            available,
-        } => ConfigurationError::TextureArrayLayers {
-            required,
-            available,
-        },
-        ConfigurationError::ForeignDevice => ConfigurationError::ForeignDevice,
-        ConfigurationError::Submission(error) => ConfigurationError::Submission(error),
-        ConfigurationError::Memory(refusal) => ConfigurationError::Memory(refusal),
-        ConfigurationError::Allocation(never) => match never {},
-    }
-}
-
 // Only a successful installation gives the factories their generation. Neither another
 // configuration on the same queue nor a rejected replacement can change it.
 fn install_game_generation(state: &Configuration<FrameRenderer>) {
@@ -984,14 +962,6 @@ fn install_game_generation(state: &Configuration<FrameRenderer>) {
 
 fn history_output(renderer: &FrameRenderer) -> ToneMapOutput {
     renderer.chain.factory().clone()
-}
-/// Selects the jitter the settings imply: the default sequence under native TAA, the sequence
-/// derived from both extents under reduced temporal reconstruction, none otherwise.
-fn install_jitter(
-    renderer: &mut FrameRenderer,
-    settings: &RendererConfiguration,
-) -> Result<(), PostError> {
-    renderer.set_projection_jitter(crate::post::jitter(&settings.post, settings.frame)?)
 }
 #[cfg(test)]
 mod test_hooks;

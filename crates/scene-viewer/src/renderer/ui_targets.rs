@@ -35,8 +35,9 @@ impl UiStaging {
         targets: &[UiTarget],
         overlay: Option<&Arc<UiOverlay>>,
     ) -> Result<(), ViewerError> {
-        let before = std::mem::replace(&mut self.offered, targets.to_vec());
+        let before = &self.offered;
         let Some(overlay) = overlay else {
+            self.offered = targets.to_vec();
             return Ok(());
         };
         let read = |offered: &[UiTarget]| -> Vec<Option<UiTarget>> {
@@ -46,10 +47,10 @@ impl UiStaging {
                 .map(|id| offered.iter().find(|target| target.id() == *id).cloned())
                 .collect()
         };
-        if read(&before) == read(targets) {
-            return Ok(());
+        if read(before) != read(targets) {
+            super::retained::apply_ui(context, resident, presentation, overlay, targets)?;
         }
-        super::retained::apply_ui(context, resident, presentation, overlay, &self.offered)?;
+        self.offered = targets.to_vec();
         Ok(())
     }
 }

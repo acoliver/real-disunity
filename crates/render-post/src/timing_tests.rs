@@ -123,6 +123,40 @@ fn exclusive_time_is_converted_once_from_exact_ticks() {
 }
 
 #[test]
+fn a_refused_frame_releases_its_timing_slot_and_reports_no_timing() {
+    let (device, queue) = device(wgpu::Features::TIMESTAMP_QUERY);
+    let authority = crate::test_authority(&queue);
+    let mut timer = PassTimer::new(&device, &authority, TimingMode::Optional).unwrap();
+    if timer.support() == TimingSupport::Unsupported {
+        return;
+    }
+    let refused = authority.prepare(&device, |_, _| {
+        timer.begin_frame(1);
+        assert!(timer.stamp(PassId::Resolve).is_some());
+        Err::<(), _>("refused")
+    });
+    assert!(refused.is_err());
+    drop(refused);
+    let slot = timer.active;
+    assert!(
+        slot.is_some(),
+        "the refused frame never finished its timing"
+    );
+
+    let retried = authority
+        .prepare(&device, |encoder, _| {
+            timer.begin_frame(2);
+            assert_eq!(timer.active, slot);
+            timer.finish_frame(encoder);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    retried.cancel();
+    assert!(timer.take_ready().unwrap().is_empty());
+    assert_eq!(timer.dropped_frames(), 0);
+}
+
+#[test]
 fn gpu_overfull_pass_lists_drop_whole_samples_and_release_timing_admission() {
     let (device, queue) = device(wgpu::Features::TIMESTAMP_QUERY);
     let mut timer = PassTimer::new(

@@ -28,6 +28,20 @@ impl RefusedSettings {
 }
 
 impl Session<'_> {
+    pub(super) fn frame_refused(&mut self, refused: Option<(u64, u64)>) -> Result<(), ViewerError> {
+        if let Some((required, available)) = refused
+            && !self.refused_frames
+        {
+            self.notify(&RetainedEvent::FrameRefused {
+                required,
+                available,
+            })
+            .map_err(ViewerError::Driver)?;
+            self.refused_frames = true;
+        }
+        Ok(())
+    }
+
     pub(super) fn frame_output(
         &mut self,
         result: Result<Option<FrameOutput>, ViewerError>,

@@ -455,6 +455,45 @@ fn ordered_upload_staging_counts_while_the_packet_lives() {
     );
 }
 
+#[test]
+fn upload_staging_refused_for_memory_succeeds_on_the_same_packet_once_memory_is_free() {
+    use worldrunner_render_gpu::census::ResourceClass;
+    let (device, queue) = crate::gpu_tests::gpu();
+    let authority = crate::test_authority(&queue);
+    let census = authority.census().clone();
+    let mut registry = ResourceRegistry::default();
+    let destination = buffer(&device, 8, wgpu::BufferUsages::COPY_DST);
+    let key = registry
+        .import_buffer(&destination, ResourceLifetime::FrameLocal, None)
+        .unwrap();
+    let mut second =
+        crate::operations_tests::upload(registry.buffer_view(key, 4..8, 2).unwrap(), &[5, 6, 7, 8]);
+    second.id.occurrence = 1;
+    let operations = vec![
+        crate::operations_tests::upload(registry.buffer_view(key, 0..4, 1).unwrap(), &[1, 2, 3, 4]),
+        second,
+    ];
+    let packet = registry
+        .compile_operations_with_census(&device, &census, operations)
+        .unwrap();
+    let before = census.snapshot();
+    // The first upload fits and the second does not.
+    census.set_capacity(u64::try_from(before.total()).unwrap() + 4);
+
+    assert!(matches!(
+        packet.upload_buffers(),
+        Err(crate::contracts::ContractError::Memory(_))
+    ));
+    assert_eq!(census.snapshot(), before);
+
+    census.set_capacity(u64::MAX);
+    assert_eq!(packet.upload_buffers().unwrap().iter().flatten().count(), 2);
+    assert_eq!(
+        census.snapshot().get(ResourceClass::Staging),
+        before.get(ResourceClass::Staging) + 8
+    );
+}
+
 /// Records one four byte upload with `record`, which drops the packet, and returns the staging
 /// bytes counted before the frame ends and after it is cancelled.
 fn staging_after_packet_drop(

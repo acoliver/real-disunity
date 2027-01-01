@@ -75,14 +75,20 @@ fn refused_capture(output: CaptureOutput) -> ViewerError {
     let (mut host, mut renderer, census) = drawn();
     census.set_capacity(u64::try_from(census.snapshot().total()).unwrap() + 1);
     request(&mut host, vec![output]);
-    let result = renderer.render_retained(&mut host);
-    match result {
-        Err(error) => error,
-        Ok(frame) => panic!(
-            "{output:?} capture without room was drawn: {}",
-            frame.is_some()
-        ),
-    }
+    host.stage_render();
+    let view = host.render.view().unwrap().unwrap();
+    let shape = OutputShape {
+        size: [32, 32],
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::COPY_SRC,
+    };
+    let Err(error) = renderer.prepare_host_capture(Some(&mut host.render), &view, shape) else {
+        panic!("{output:?} capture without room was prepared")
+    };
+    assert!(matches!(renderer.render_retained(&mut host), Ok(None)));
+    assert_eq!(renderer.frame_refusal, error.capacity_refusal());
+    assert_eq!(host.render.captures.waiting.len(), 1);
+    error
 }
 
 #[test]

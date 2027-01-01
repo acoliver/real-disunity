@@ -25,7 +25,7 @@ struct ShadowFrameResources<'a> {
     settings: DirectionalShadowSettings,
     shadows_enabled: bool,
     /// Player offscreen work the frame admitted, run before its first pass.
-    offscreen: Option<worldrunner_render_program::offscreen::AdmittedOffscreen>,
+    offscreen: Option<std::sync::Arc<worldrunner_render_program::offscreen::AdmittedOffscreen>>,
 }
 
 /// The renderer a frame schedules through, and the depth range and fit to cascade by, when
@@ -310,7 +310,7 @@ impl ShadowFrameResources<'_> {
                     passes: &schedule.passes,
                     views: &schedule.views,
                 },
-                program: offscreen.as_ref(),
+                program: offscreen.as_deref(),
                 features: &mut [BorrowedFeature {
                     declaration: schedule.declaration,
                     prepared: &mut feature,

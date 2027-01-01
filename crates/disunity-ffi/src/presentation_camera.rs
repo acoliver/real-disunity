@@ -5,9 +5,16 @@
 //! those four from the live world and stores them where the usual reads look,
 //! without extracting quads, coverage, mesh objects or a world picture.
 
-use crate::{DisunityResult, callbacks::mutate, presentation::DisunityPresentation};
+use crate::{
+    DisunityResult,
+    callbacks::mutate,
+    graphics_snapshot::{measure_phase, profile_active},
+    presentation::DisunityPresentation,
+    profile::record_profile,
+};
 use worldrunner_world_simulation::presentation::{
-    camera_data::presented_render_shadows, frame::extract_ui_frame_timed,
+    camera_data::presented_render_shadows,
+    frame::{FrameTimings, extract_ui_frame_timed},
     light_views::extract_lights,
 };
 
@@ -29,9 +36,16 @@ pub unsafe extern "C" fn disunity_presentation_screen(
         return DisunityResult::invalid_argument();
     }
     mutate(world, |s| {
-        let ui = extract_ui_frame_timed(&mut s.native, &s.fonts, [width, height], None)
-            .map_err(crate::errors::AbiError::from)?;
-        let mut plan = s.world_plan.clone().ok_or("no prepared frame to reuse")?;
+        let mut timings = profile_active().then(FrameTimings::default);
+        let ui = measure_phase("screen_extract_ui", || {
+            extract_ui_frame_timed(&mut s.native, &s.fonts, [width, height], timings.as_mut())
+        })
+        .map_err(crate::errors::AbiError::from)?;
+        if let Some(timings) = timings {
+            record_ui(world, &timings);
+        }
+        let mut plan = measure_phase("screen_clone_plan", || s.world_plan.clone())
+            .ok_or("no prepared frame to reuse")?;
         // The stored plan was extracted at the size of its last full
         // extraction; a resize since then leaves its camera at the old
         // viewport while the UI above was prepared at the new one, and the
@@ -42,19 +56,42 @@ pub unsafe extern "C" fn disunity_presentation_screen(
             [width, height],
         )
         .map_err(crate::errors::AbiError::from)?;
-        crate::presentation::compose_ui(&mut plan, &ui, glyph_floor)?;
+        measure_phase("screen_compose_ui", || {
+            crate::presentation::compose_ui(&mut plan, &ui, glyph_floor)
+        })?;
         let lights = extract_lights(&s.native).map_err(crate::errors::AbiError::from)?;
         let render_shadows =
             presented_render_shadows(&s.native).map_err(crate::errors::AbiError::from)?;
         let header = camera_header(&s.native, width, height)?;
-        s.presentation = Some(plan);
-        s.ui_presentation = Some(ui.presentation.clone());
+        measure_phase("screen_store", || {
+            s.presentation = Some(plan);
+            s.ui_presentation = Some(ui.presentation.clone());
+        });
         s.lights = lights;
         s.render_shadows = render_shadows;
         // SAFETY: `output` is writable for one presentation header, as checked above.
         unsafe { *output = header };
         Ok(())
     })
+}
+
+/// Records where the UI extraction spent its time and how much of the UI it rebuilt.
+fn record_ui(world: u64, timings: &FrameTimings) {
+    for (stage, time) in [
+        ("screen_ui_sync", timings.ui_sync),
+        ("screen_ui_refresh", timings.ui_refresh),
+        ("screen_ui_assemble", timings.ui_assemble),
+    ] {
+        record_profile(world, "phase", stage, time.as_nanos());
+    }
+    let counts = timings.ui_counts;
+    for (name, count) in [
+        ("screen_ui_whole_refreshes", counts.whole_refreshes),
+        ("screen_ui_leaf_patches", counts.leaf_patches),
+        ("screen_ui_fallbacks", counts.fallbacks),
+    ] {
+        record_profile(world, "count", name, u128::from(count));
+    }
 }
 
 #[cfg(test)]

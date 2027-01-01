@@ -515,7 +515,13 @@ impl<'a> Mapper<'a> {
         desc: &RendererListDesc,
         main: &MainLight,
     ) -> Vec<ListDraw> {
-        let RendererListDesc::Shadow { planes, sphere, .. } = desc else {
+        let RendererListDesc::Shadow {
+            planes,
+            sphere,
+            light_rendering_layers,
+            ..
+        } = desc
+        else {
             return Vec::new();
         };
         let selector = shadow_selector();
@@ -527,6 +533,13 @@ impl<'a> Mapper<'a> {
             .map(|&index| (index, false))
             .chain(unseen)
         {
+            let rendering_layer_mask = self.snapshot.renderers[index].rendering_layer_mask;
+            if light_rendering_layers
+                .is_some_and(|light_mask| rendering_layer_mask & light_mask == 0)
+            {
+                self.left_out(RENDERING_LAYER_MASK, 1);
+                continue;
+            }
             if !self.caster_in_split(index, planes, *sphere) || !self.usable_renderer(index) {
                 continue;
             }

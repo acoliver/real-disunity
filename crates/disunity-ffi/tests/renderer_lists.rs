@@ -84,7 +84,7 @@ fn shadow_desc(plane_count: u32) -> DisunityShadowRendererList {
         objects_filter: 1,
         projection: 2,
         rendering_layer_test: 1,
-        padding: 0,
+        light_rendering_layers: 0,
         cull: 1,
     }
 }
@@ -182,7 +182,7 @@ fn a_shadow_list_round_trips_with_its_planes_and_sphere() {
                 sphere: [1.0, 2.0, 3.0, 40.0],
                 objects_filter: 1,
                 projection: 2,
-                use_rendering_layer_mask_test: true,
+                light_rendering_layers: Some(0),
             },
         }
     );
@@ -190,7 +190,7 @@ fn a_shadow_list_round_trips_with_its_planes_and_sphere() {
         desc:
             RendererListDesc::Shadow {
                 planes,
-                use_rendering_layer_mask_test,
+                light_rendering_layers,
                 ..
             },
         ..
@@ -198,7 +198,7 @@ fn a_shadow_list_round_trips_with_its_planes_and_sphere() {
     else {
         panic!("expected a shadow list, got {:?}", taken[2]);
     };
-    assert!(planes.is_empty() && !use_rendering_layer_mask_test);
+    assert!(planes.is_empty() && light_rendering_layers.is_none());
     assert_eq!(taken.len(), 3, "the refused list recorded nothing");
 }
 
@@ -310,4 +310,32 @@ fn ui_overlay_item_is_recorded_in_command_order() {
         snapshot(world).work.as_slice(),
         [OffscreenWork::DrawUiOverlay]
     );
+}
+
+#[test]
+fn shadow_layer_test_carries_the_light_mask_only_when_enabled() {
+    let world = new_world();
+    for (enabled, mask, expected) in [(1, 0x6, Some(6)), (1, 0, Some(0)), (0, 0x6, None)] {
+        // Each snapshot below ends the frame, and its culling result with it.
+        cull(world, 1);
+        let desc = DisunityShadowRendererList {
+            rendering_layer_test: enabled,
+            light_rendering_layers: mask,
+            ..shadow_desc(0)
+        };
+        create_shadow(world, &desc, &[]).unwrap();
+        let work = snapshot(world).work;
+        let OffscreenWork::CreateRendererList {
+            desc:
+                RendererListDesc::Shadow {
+                    light_rendering_layers,
+                    ..
+                },
+            ..
+        } = work.last().unwrap()
+        else {
+            panic!("expected a shadow list");
+        };
+        assert_eq!(*light_rendering_layers, expected);
+    }
 }

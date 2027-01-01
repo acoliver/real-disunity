@@ -33,24 +33,25 @@ internal static unsafe partial class WorldGraphics
     }
 
     /// <summary>Makes a list of the shadow casters a culling result kept for one light. <paramref name="planes"/> holds four floats
-    /// per split culling plane: the normal, then the distance. With <paramref name="layerTest"/> a caster draws only when its rendering
+    /// per split culling plane: the normal, then the distance. With <paramref name="lightRenderingLayers"/> a caster draws only when its rendering
     /// layer mask shares a bit with the light's.</summary>
-    internal static ulong CreateShadowList(ulong cull, int lightIndex, float[] planes, Vector4 sphere, uint objectsFilter, uint projection,
-        bool layerTest)
+    internal static ulong CreateShadowList(ulong cull, Rendering.ShadowDrawingSettings settings, Rendering.ShadowSplitData split,
+        float[] planes, uint? lightRenderingLayers)
     {
         var world = World;
         var desc = new DisunityShadowRendererList
         {
             cull = cull,
-            light_index = lightIndex,
+            light_index = settings.lightIndex,
             plane_count = (uint)(planes.Length / 4),
-            sphere_x = sphere.x,
-            sphere_y = sphere.y,
-            sphere_z = sphere.z,
-            sphere_radius = sphere.w,
-            objects_filter = objectsFilter,
-            projection = projection,
-            rendering_layer_test = layerTest ? 1u : 0u,
+            sphere_x = split.cullingSphere.x,
+            sphere_y = split.cullingSphere.y,
+            sphere_z = split.cullingSphere.z,
+            sphere_radius = split.cullingSphere.w,
+            objects_filter = (uint)settings.objectsFilter,
+            projection = (uint)settings.projectionType,
+            rendering_layer_test = lightRenderingLayers.HasValue ? 1u : 0u,
+            light_rendering_layers = lightRenderingLayers.GetValueOrDefault(),
         };
         ulong list;
         fixed (float* pointer = planes) Check(NativeBindings.disunity_renderer_list_create_shadow(world, &desc, planes.Length == 0 ? null : pointer, &list));

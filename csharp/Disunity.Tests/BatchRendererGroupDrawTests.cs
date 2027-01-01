@@ -137,6 +137,8 @@ internal static unsafe class BatchRendererGroupDrawTests
             Console.WriteLine("PASS: each shadow batch callback receives its light's next split and draws only its own callback result");
             EachListTakesTheDrawsItsFilterAccepts();
             Console.WriteLine("PASS: each renderer list of a camera takes the batch draws whose material is in its queue range and whose range shares a rendering layer");
+            ShadowListsFilterBatchRenderingLayers();
+            Console.WriteLine("PASS: shadow lists filter batch ranges by the captured light rendering layer mask");
             ASetCanReleaseAfterRemovingItsBatchTwice();
             Console.WriteLine("PASS: a callback can release an empty set after removing its batch twice while another set keeps drawing");
             ACallbackMayRemoveTheEmptyBatchBeforeEmitting();
@@ -509,6 +511,43 @@ internal static unsafe class BatchRendererGroupDrawTests
         }
         Expect.That(failures.Count == 0, $"the callback completed without batch failures: {string.Join(" | ", failures)}");
         Expect.That(dropped && group.Emitter.Calls == 2, "the empty set was dropped once and both culling passes completed");
+    }
+
+
+    private static void ShadowListsFilterBatchRenderingLayers()
+    {
+        using var disjoint = new Group(2000);
+        using var shared = new Group(2000);
+        disjoint.Emitter.Runs = [(0, 1)];
+        disjoint.Emitter.Visible = [4];
+        disjoint.Emitter.RangeLayers = 0b01;
+        shared.Emitter.Runs = [(0, 1)];
+        shared.Emitter.Visible = [5];
+        shared.Emitter.RangeLayers = 0b10;
+        var light = DisunityHost.CreateGameObject().AddComponent<Light>();
+        light.type = LightType.Directional;
+        light.renderingLayerMask = 0b10;
+        GraphicsProbe.Take();
+        Expect.Sequence(new[] { shared.Line(0, "5", "ShadowCaster") }, DrawShadows(light, true), "only a range with a shared bit draws");
+        Expect.Sequence(new[] { disjoint.Line(0, "4", "ShadowCaster"), shared.Line(0, "5", "ShadowCaster") }, DrawShadows(light, false),
+            "the disabled test keeps both ranges");
+        UnityEngine.Object.DestroyImmediate(light.gameObject);
+    }
+
+    /// <summary>Culls for itself, because reading the records ends the frame that holds the culling result.</summary>
+    private static string[] DrawShadows(Light light, bool layerTest)
+    {
+        var context = default(ScriptableRenderContext);
+        var parameters = CameraParameters();
+        var culling = context.Cull(ref parameters);
+        var lightIndex = Array.FindIndex(culling.visibleLights.ToArray(), visible => visible.light == light);
+        Expect.That(lightIndex >= 0, "the directional light is visible");
+        var settings = new ShadowDrawingSettings(culling, lightIndex)
+        {
+            splitData = new ShadowSplitData { cullingSphere = new Vector4(0f, 0f, 0f, 40f) },
+            useRenderingLayerMaskTest = layerTest,
+        };
+        return DrawAll(context, context.CreateShadowRendererList(ref settings));
     }
 
     private static void ACallbackMayRemoveTheEmptyBatchBeforeEmitting()

@@ -359,7 +359,7 @@ fn shadow_frame() -> GraphicsSnapshot {
                 sphere: [0.0, 0.0, 0.0, 0.75],
                 objects_filter: 0,
                 projection: 2,
-                use_rendering_layer_mask_test: false,
+                light_rendering_layers: None,
             };
         }
     }
@@ -453,7 +453,7 @@ fn two_shadow_lists() -> GraphicsSnapshot {
                 sphere: [0.0, 0.0, 0.0, 0.75],
                 objects_filter: 0,
                 projection: 2,
-                use_rendering_layer_mask_test: false,
+                light_rendering_layers: None,
             },
         );
     }

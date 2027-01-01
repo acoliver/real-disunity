@@ -87,7 +87,7 @@ row!(ReadPixels {
     height: u32
 });
 row!(DrawList { id: u64, cull: u64, tags: View<View<u8>>, material: u64, queue_min: i32, queue_max: i32, layers: u32, rendering_layers: u32, sorting: u32, per_object: u32, pass: i32 });
-row!(ShadowList { id: u64, cull: u64, planes: View<[f32; 4]>, sphere: [f32; 4], light: i32, filter: u32, projection: u32, layer_test: u32 });
+row!(ShadowList { id: u64, cull: u64, planes: View<[f32; 4]>, sphere: [f32; 4], light: i32, filter: u32, projection: u32, layer_test: u32, light_rendering_layers: u32 });
 row!(Mesh {
     mesh: u64,
     material: u64,
@@ -490,7 +490,7 @@ fn renderer_list(sink: &Sink, id: u64, desc: &RendererListDesc) -> Outcome {
             sphere,
             objects_filter,
             projection,
-            use_rendering_layer_mask_test,
+            light_rendering_layers,
         } => sink.emit(
             24,
             &ShadowList {
@@ -501,7 +501,8 @@ fn renderer_list(sink: &Sink, id: u64, desc: &RendererListDesc) -> Outcome {
                 light: *light_index,
                 filter: *objects_filter,
                 projection: *projection,
-                layer_test: u32::from(*use_rendering_layer_mask_test),
+                layer_test: u32::from(light_rendering_layers.is_some()),
+                light_rendering_layers: light_rendering_layers.unwrap_or_default(),
             },
         ),
     }

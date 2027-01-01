@@ -2,13 +2,18 @@
 //! ones the cameras map.
 
 use glam::{Mat4, Vec3};
-use worldrunner_world_simulation::graphics::{GraphicsSnapshot, PropertyValue};
+use worldrunner_world_simulation::graphics::{
+    GraphicsSnapshot, OffscreenWork, PropertyValue, RendererListDesc,
+};
 
 use super::super::super::frame::{
     Adapted, FrameStorage, MaterialCache, Report, Settings, adapt_retained,
 };
 use super::super::stable_ids::reordered;
-use super::{FORWARD, draw, drawing, placed, scene, shaders, snapshot, with_modes, world};
+use super::{
+    FORWARD, draw, drawing, lists, meshes, placed, placed_with_rendering_mask, scene, shaders,
+    snapshot, with_modes, world,
+};
 
 const RENDERERS: u8 = 6;
 
@@ -364,4 +369,72 @@ fn replacement_world_draws_with_its_own_material_values() {
         "material rebuilds: {}",
         recycled.report.material_rebuilds
     );
+}
+
+fn shadow_listed(light_mask: u32, renderer_mask: u32) -> GraphicsSnapshot {
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    placed_with_rendering_mask(&mut world, (0, 0, Vec3::ZERO), &[lit], None, renderer_mask);
+    scene(&mut world, Mat4::IDENTITY, u32::MAX);
+    draw(
+        &mut world,
+        RendererListDesc::Shadow {
+            cull: 5,
+            light_index: 0,
+            planes: Vec::new(),
+            sphere: [0.0, 0.0, 0.0, 10.0],
+            objects_filter: 0,
+            projection: 2,
+            light_rendering_layers: Some(light_mask),
+        },
+    );
+    snapshot(&mut world)
+}
+
+fn shadow_step(storage: &mut FrameStorage, current: &GraphicsSnapshot, expected: &[(u64, usize)]) {
+    let fresh = adapt_with(current, &mut FrameStorage::uncached());
+    let retained = adapt_with(current, storage);
+    assert_eq!(
+        crate::offscreen::frame::canonical(&retained.frame),
+        crate::offscreen::frame::canonical(&fresh.frame)
+    );
+    let listed = lists(&retained);
+    if expected.is_empty() {
+        assert!(listed.is_empty());
+    } else {
+        assert_eq!(meshes(&retained, listed[0]), expected);
+    }
+    storage.recycle(retained.frame, retained.placements);
+}
+
+#[test]
+fn changing_shadow_light_and_renderer_masks_rebuilds_retained_lists() {
+    let initial = shadow_listed(0b01, 0b01);
+    let mut storage = FrameStorage::default();
+    shadow_step(&mut storage, &initial, &[(0, 0)]);
+
+    let mut changed_light = initial.clone();
+    let work = changed_light.work.make_mut();
+    let mask = work
+        .iter_mut()
+        .rev()
+        .find_map(|entry| match entry {
+            OffscreenWork::CreateRendererList {
+                desc:
+                    RendererListDesc::Shadow {
+                        light_rendering_layers,
+                        ..
+                    },
+                ..
+            } => Some(light_rendering_layers),
+            _ => None,
+        })
+        .expect("a shadow renderer list");
+    *mask = Some(0b10);
+    shadow_step(&mut storage, &changed_light, &[]);
+
+    let mut changed_renderer = changed_light;
+    changed_renderer.renderers.make_mut()[0].rendering_layer_mask = 0b10;
+    bump_renderer_revision(&mut changed_renderer, 0);
+    shadow_step(&mut storage, &changed_renderer, &[(0, 0)]);
 }

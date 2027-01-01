@@ -673,8 +673,8 @@ namespace Disunity.Native
     ///  is the centre in `sphere_x`, `sphere_y` and `sphere_z` and the radius in `sphere_radius`.
     ///  `objects_filter` is 0 for all objects, 1 for dynamic ones and 2 for static ones; `projection`
     ///  is 0 for unknown, 1 for perspective and 2 for orthographic. `rendering_layer_test` is 1 when a
-    ///  caster draws only if its rendering layer mask shares a bit with the light's, else 0; `padding`
-    ///  keeps `cull` 8-byte aligned and is ignored.
+    ///  caster draws only if its rendering layer mask shares a bit with the light's, else 0;
+    ///  `light_rendering_layers` is the light's mask when the test is enabled and is ignored otherwise.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     internal unsafe partial struct DisunityShadowRendererList
@@ -688,7 +688,7 @@ namespace Disunity.Native
         public uint objects_filter;
         public uint projection;
         public uint rendering_layer_test;
-        public uint padding;
+        public uint light_rendering_layers;
         public ulong cull;
     }
 

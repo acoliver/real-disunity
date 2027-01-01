@@ -300,6 +300,7 @@ public static partial class DisunityHost
                 var world = WorldHandle;
                 WorldHandle = 0;
                 AnimatorWorld.ClearRegistrations();
+                AnimatorBehaviours.Clear();
                 Shader.ForgetWorldTextures();
                 _listenerDiagnostic = null;
                 UndrawnCalls.Reset();

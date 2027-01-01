@@ -153,9 +153,30 @@ public partial class Animator : Behaviour
         clips.AddRange(GetCurrentAnimatorClipInfo(layerIndex));
     }
     public void GetNextAnimatorClipInfo(int layerIndex, List<AnimatorClipInfo> clips) => Empty(clips);
-    public T? GetBehaviour<T>() where T : StateMachineBehaviour => null;
-    public T[] GetBehaviours<T>() where T : StateMachineBehaviour => [];
-    public StateMachineBehaviour[] GetBehaviours(int fullPathHash, int layerIndex) => [];
+    public T? GetBehaviour<T>() where T : StateMachineBehaviour =>
+        _behaviourStates.SelectMany(state => state.Items).OfType<T>().FirstOrDefault();
+    public T[] GetBehaviours<T>() where T : StateMachineBehaviour =>
+        _behaviourStates.SelectMany(state => state.Items).OfType<T>().ToArray();
+    public StateMachineBehaviour[] GetBehaviours(int fullPathHash, int layerIndex) =>
+        layerIndex == 0 ? _behaviourStates.FirstOrDefault(state => state.Hash == fullPathHash).Items ?? [] : [];
+
+    private AnimatorBehaviours.StateCopies[] _behaviourStates = [];
+    private AnimatorStateInfo _previousBehaviourInfo;
+    private int _previousBehaviourState;
+    internal AnimatorBehaviours.StateCopies[] BehaviourStates => _behaviourStates;
+    internal int PreviousBehaviourState => _previousBehaviourState;
+    internal AnimatorStateInfo PreviousBehaviourInfo => _previousBehaviourInfo;
+    internal void SetBehaviourStates(AnimatorBehaviours.StateCopies[] states)
+    {
+        _behaviourStates = states;
+        ResetBehaviourState();
+    }
+    internal void ResetBehaviourState() => _previousBehaviourState = 0;
+    internal void SetBehaviourState(AnimatorStateInfo info)
+    {
+        _previousBehaviourInfo = info;
+        _previousBehaviourState = info.fullPathHash;
+    }
 
     private static void Empty(List<AnimatorClipInfo> clips)
     {

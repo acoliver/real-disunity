@@ -280,18 +280,10 @@ fn a_timed_extraction_times_the_ui_prepare_phases() {
     assert!(timings.ui_layout_resolve > Duration::ZERO, "{timings:?}");
     assert!(timings.ui_layout_rectangles > Duration::ZERO, "{timings:?}");
     assert!(timings.ui_layout_sort > Duration::ZERO, "{timings:?}");
-    assert!(
-        timings.ui_counts.nodes > 0 && timings.ui_counts.rectangles > 0,
-        "{timings:?}"
-    );
-    assert!(
-        timings.ui_counts.hidden_rectangles <= timings.ui_counts.rectangles,
-        "{timings:?}"
-    );
-    assert!(
-        timings.ui_counts.changed_rectangles <= timings.ui_counts.rectangles,
-        "{timings:?}"
-    );
+    assert_eq!(timings.ui_counts.nodes, 1, "{timings:?}");
+    assert_eq!(timings.ui_counts.rectangles, 1, "{timings:?}");
+    assert_eq!(timings.ui_counts.hidden_rectangles, 0, "{timings:?}");
+    assert_eq!(timings.ui_counts.changed_rectangles, 1, "{timings:?}");
     assert!(timings.ui_rows > Duration::ZERO, "{timings:?}");
     assert!(
         timings.ui_layout_inputs

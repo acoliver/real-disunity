@@ -570,8 +570,7 @@ canvas rectangle, viewport, font book or culling mask, a removed rectangle or ca
 group or canvas change, and an earlier layout or graphic error rebuild every row. A profiled screen refresh reports `screen_ui_layout` and `screen_ui_rows` inside
 `screen_ui_refresh`. Layout is split into `screen_ui_layout_inputs`,
 `screen_ui_layout_resolve`, `screen_ui_layout_rectangles` and `screen_ui_layout_sort`,
-which are parts of `screen_ui_layout`. Profiled refresh counts report nodes, visible and hidden
-rectangles, and rectangles rebuilt; an unprofiled refresh performs no counting or clock reads.
+which are parts of `screen_ui_layout`. Profiled refresh counts report nodes, resolved rectangles, RectTransforms without a resolved rectangle, and rectangles whose complete layout differs from the prior layout (including additions and removals). An unprofiled refresh performs no counting or clock reads.
 
 Retained 3D hosts accept overlay text and screen-space graphics through
 `render_scene::simulation::UiOverlay` and `scene_viewer::RetainedUpdate::Ui`.

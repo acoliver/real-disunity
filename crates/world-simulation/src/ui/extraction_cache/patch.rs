@@ -54,6 +54,17 @@ impl CanvasOrders {
         for root in self.dirty.keys().copied().collect::<Vec<_>>() {
             let flags = self.dirty.get(&root).copied().unwrap_or_default();
             let edited = self.dirty_objects.remove(&root).unwrap_or_default();
+            let previous_rects = counts.as_ref().and_then(|_| {
+                self.partitions.get(&root).and_then(|partition| {
+                    partition.layout.as_ref()?.as_ref().ok().map(|layout| {
+                        layout
+                            .rects
+                            .iter()
+                            .map(|rect| (rect.object, rect.clone()))
+                            .collect::<std::collections::BTreeMap<_, _>>()
+                    })
+                })
+            });
             self.refresh(inputs, root, &edited, parts.as_deref_mut())?;
             let causes = self.dirty_causes.remove(&root).unwrap_or_default();
             if let Some(counts) = counts.as_deref_mut() {
@@ -61,15 +72,39 @@ impl CanvasOrders {
                 if let Some(partition) = self.partitions.get(&root) {
                     causes.add_counts(&mut counts.causes);
                     counts.nodes += partition.nodes.len() as u64;
-                    let rectangles = partition
+                    let layout = partition
                         .layout
                         .as_ref()
-                        .and_then(|layout| layout.as_ref().ok())
-                        .map_or(0, |layout| layout.rects.len());
+                        .and_then(|layout| layout.as_ref().ok());
+                    let rectangles = layout.map_or(0, |layout| layout.rects.len());
+                    let candidates = inputs
+                        .world
+                        .owned_components(&partition.nodes)
+                        .into_iter()
+                        .filter(|handle| {
+                            inputs.world.component(*handle).is_ok_and(|component| {
+                                matches!(component.desc, crate::ComponentDesc::RectTransform(_))
+                            })
+                        })
+                        .count();
                     counts.rectangles += rectangles as u64;
-                    counts.hidden_rectangles +=
-                        partition.nodes.len().saturating_sub(rectangles) as u64;
-                    counts.changed_rectangles += rectangles as u64;
+                    counts.hidden_rectangles += candidates.saturating_sub(rectangles) as u64;
+                    if let (Some(previous), Some(current)) = (previous_rects.as_ref(), layout) {
+                        let current = current
+                            .rects
+                            .iter()
+                            .map(|rect| (rect.object, rect.clone()))
+                            .collect::<std::collections::BTreeMap<_, _>>();
+                        counts.changed_rectangles += previous
+                            .keys()
+                            .chain(current.keys())
+                            .collect::<BTreeSet<_>>()
+                            .into_iter()
+                            .filter(|object| previous.get(*object) != current.get(*object))
+                            .count() as u64;
+                    } else if layout.is_some() {
+                        counts.changed_rectangles += rectangles as u64;
+                    }
                 }
             }
             if let Some(changed) = changed.as_deref_mut() {

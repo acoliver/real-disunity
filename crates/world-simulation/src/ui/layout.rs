@@ -319,6 +319,7 @@ impl World {
         root: ObjectHandle,
         viewport: UVec2,
         nodes: &[ObjectHandle],
+        preorder: &BTreeMap<ObjectHandle, i32>,
         mut parts: Option<&mut super::extraction_cache::RefreshTimes>,
     ) -> Result<UiLayout, WorldError> {
         #[cfg(test)]
@@ -354,7 +355,6 @@ impl World {
         )?;
         let mut rects = rects;
         super::extraction_cache::timed(parts.as_deref_mut().map(|p| &mut p.layout_sort), || {
-            let preorder = nodes.iter().copied().zip(0..).collect::<BTreeMap<_, i32>>();
             rects.sort_unstable_by_key(|rect| preorder[&rect.object]);
             for (order, rect) in rects.iter_mut().enumerate() {
                 rect.hierarchy_order = order;

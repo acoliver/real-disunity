@@ -163,7 +163,6 @@ impl Partition {
         edited: &BTreeSet<ObjectHandle>,
         mut parts: Option<&mut super::RefreshTimes>,
     ) -> Result<(), WorldError> {
-        let layout_time = parts.as_deref_mut().map(|parts| &mut parts.layout);
         let rows_time = parts.as_deref_mut().map(|parts| &mut parts.rows);
         let RefreshInputs {
             world, viewport, ..
@@ -197,11 +196,21 @@ impl Partition {
         let mut previous = None;
         if cold || flags & 2 != 0 {
             previous = self.layout.take();
-            self.layout = Some(super::timed(layout_time, || {
-                world
-                    .layout_partition(root, viewport.into(), &self.nodes)
-                    .map(|mut layout| layout)
-            }));
+            let result = if let Some(parts) = parts.as_deref_mut() {
+                let started = std::time::Instant::now();
+                let result = world.layout_partition(
+                    root,
+                    viewport.into(),
+                    &self.nodes,
+                    &self.preorder,
+                    Some(parts),
+                );
+                parts.layout += started.elapsed();
+                result
+            } else {
+                world.layout_partition(root, viewport.into(), &self.nodes, &self.preorder, None)
+            };
+            self.layout = Some(result);
             let layout_dependencies_time = parts
                 .as_deref_mut()
                 .map(|parts| &mut parts.layout_dependencies);

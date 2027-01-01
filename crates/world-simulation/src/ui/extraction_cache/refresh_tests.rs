@@ -590,6 +590,7 @@ fn refresh_phase_timing() {
                 .unwrap();
             let mut totals = Vec::with_capacity(SAMPLES);
             let mut parts = Vec::with_capacity(SAMPLES);
+            let mut measured_counts = crate::presentation::UiRefreshCounts::default();
             for iteration in 0..(WARMUP + SAMPLES) {
                 let ComponentDesc::RectTransform(mut value) =
                     world.component(rect).unwrap().desc.clone()
@@ -605,6 +606,7 @@ fn refresh_phase_timing() {
                     .prepare(&world, Some(&mut times), &fonts, [640, 480], None)
                     .unwrap();
                 assert!(refresh_part_sum(times.parts) <= times.refresh);
+                measured_counts = times.counts.clone();
                 if iteration + 1 == WARMUP + SAMPLES {
                     let fresh = extract_ui(&world, &fonts, [640, 480]).unwrap();
                     assert_eq!(prepared.plan, fresh);
@@ -616,8 +618,19 @@ fn refresh_phase_timing() {
                 std::hint::black_box(prepared);
             }
             let (median, p95) = duration_samples(&totals);
+            assert_eq!(measured_counts.nodes, node_count as u64, "{shape}");
+            if shape == "nested_parent" {
+                assert!(
+                    measured_counts.changed_rectangles > 1,
+                    "{measured_counts:?}"
+                );
+            }
             println!(
-                "refresh shape={shape} nodes={node_count} samples={SAMPLES} total median={median:?} p95={p95:?}"
+                "refresh shape={shape} requested_nodes={node_count} nodes={} rectangles={} hidden_rectangles={} changed_rectangles={} samples={SAMPLES} total median={median:?} p95={p95:?}",
+                measured_counts.nodes,
+                measured_counts.rectangles,
+                measured_counts.hidden_rectangles,
+                measured_counts.changed_rectangles,
             );
             let field_samples = |get: fn(RefreshTimes) -> Duration| {
                 parts.iter().copied().map(get).collect::<Vec<_>>()

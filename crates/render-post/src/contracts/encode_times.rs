@@ -51,11 +51,29 @@ mod tests {
     #[test]
     fn enabled_step_records_and_take_resets() {
         set_enabled(true);
-        let _guard = measure(Step::Inputs);
-        drop(_guard);
+        let guard = measure(Step::Inputs);
+        drop(guard);
         let first = take();
         assert!(first.inputs > 0);
         assert_eq!(take(), EncodeTimes::default());
+        set_enabled(false);
+    }
+
+    #[test]
+    fn enabling_again_clears_previous_totals() {
+        set_enabled(true);
+        drop(measure(Step::Inputs));
+        set_enabled(true);
+        assert_eq!(take(), EncodeTimes::default());
+        set_enabled(false);
+    }
+
+    #[test]
+    fn pass_step_without_record_is_zero_while_enabled() {
+        set_enabled(true);
+        drop(measure(Step::PassBegin));
+        let times = take();
+        assert_eq!(times.pass_begin + times.pass_draws + times.pass_end, 0);
         set_enabled(false);
     }
 

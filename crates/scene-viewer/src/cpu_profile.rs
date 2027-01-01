@@ -539,6 +539,10 @@ impl Drop for Span {
 }
 
 #[cfg(test)]
+#[path = "cpu_profile_timing_tests.rs"]
+mod timing_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::RefCell;

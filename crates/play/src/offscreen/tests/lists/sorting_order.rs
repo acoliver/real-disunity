@@ -99,6 +99,89 @@ fn listed(world: &mut World, sorting: u32) -> Vec<u64> {
         .collect()
 }
 
+/// Changes the settings of the mesh renderer on `object`.
+fn edit_renderer(world: &mut World, object: ObjectHandle, edit: impl FnOnce(&mut MeshRenderer)) {
+    let (handle, mut settings) = world
+        .published_components()
+        .find_map(|component| match &component.desc {
+            ComponentDesc::MeshRenderer(settings) if component.object == object => {
+                Some((component.handle, settings.clone()))
+            }
+            _ => None,
+        })
+        .unwrap();
+    edit(&mut settings);
+    world
+        .set_component(handle, ComponentDesc::MeshRenderer(settings))
+        .unwrap();
+}
+
+fn set_fudge(world: &mut World, object: ObjectHandle, fudge: f32) {
+    edit_renderer(world, object, |settings| settings.sorting_fudge = fudge);
+}
+
+/// The draw order of renderers given as `(distance, fudge)`, all in one queue, layer and order.
+fn fudged_order(sorting: u32, renderers: &[(f32, f32)]) -> Vec<u64> {
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    for (number, &(z, fudge)) in (0..).zip(renderers) {
+        let object = sorted_renderer(&mut world, number, z, lit, 3000, (0, 0));
+        set_fudge(&mut world, object, fudge);
+    }
+    listed(&mut world, sorting)
+}
+
+#[test]
+fn sorting_fudge_offsets_the_distance_in_world_units() {
+    // The keys are 4, -2 and 2. Squared distances would tie at 4.
+    let renderers = [(1.0, 3.0), (3.0, -5.0), (2.0, 0.0)];
+    assert_eq!(fudged_order(COMMON_TRANSPARENT, &renderers), [0, 2, 1]);
+    assert_eq!(fudged_order(COMMON_FRONT_TO_BACK, &renderers), [1, 2, 0]);
+}
+
+#[test]
+fn sorting_layer_and_order_take_precedence_over_fudge() {
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    let first = sorted_renderer(&mut world, 0, 1.0, lit, 3000, (0, 0));
+    let second = sorted_renderer(&mut world, 1, 1.0, lit, 3000, (0, 1));
+    let third = sorted_renderer(&mut world, 2, 1.0, lit, 3000, (1, -10));
+    // By distance alone the order would be reversed.
+    set_fudge(&mut world, first, -100.0);
+    set_fudge(&mut world, second, 0.0);
+    set_fudge(&mut world, third, 100.0);
+    assert_eq!(listed(&mut world, COMMON_TRANSPARENT), [0, 1, 2]);
+}
+
+#[test]
+fn a_kept_list_reorders_after_only_the_fudge_changes_like_a_cold_list() {
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    let near = sorted_renderer(&mut world, 0, 1.0, lit, 3000, (0, 0));
+    sorted_renderer(&mut world, 1, 2.0, lit, 3000, (0, 0));
+    let mut stage = Stage::new(&mut world);
+    assert_eq!(stage.frame(&mut world).0, [1, 0]);
+    let (held_order, held, _) = stage.frame(&mut world);
+    assert_eq!(held_order, [1, 0]);
+    set_fudge(&mut world, near, 3.0);
+    let (retained_order, retained, _) = stage.frame(&mut world);
+    assert_eq!(retained_order, [0, 1]);
+    assert!(!Arc::ptr_eq(&held, &retained));
+    let mut cold = Stage::new(&mut world);
+    assert_eq!(cold.frame(&mut world).0, retained_order);
+}
+
+#[test]
+fn a_group_member_uses_its_group_origin_without_its_own_fudge() {
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    let group = group_at(&mut world, None, 4.0, false);
+    let member = member_at(&mut world, group, 0, 0.0, lit);
+    sorted_renderer(&mut world, 1, 2.0, lit, 3000, (0, TIED));
+    set_fudge(&mut world, member, -10.0);
+    assert_eq!(listed(&mut world, COMMON_TRANSPARENT), [0, 1]);
+}
+
 fn group_order_drawn() -> Vec<u64> {
     let mut world = world();
     let [lit, ..] = shaders(&mut world);

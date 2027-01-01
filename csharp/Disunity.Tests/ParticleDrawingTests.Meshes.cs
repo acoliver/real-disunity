@@ -151,8 +151,10 @@ internal static partial class ParticleDrawingTests
         var sheet = other.textureSheetAnimation;
         sheet.enabled = true;
         var warnings = FrameWarnings();
-        foreach (var what in new[] { "sort mode", "sorting fudge", "vertex stream", "texture sheet" })
+        foreach (var what in new[] { "sort mode", "vertex stream" })
             Expect.Equal(1, warnings.Count(w => w.Contains(what)), $"{what} is logged once");
+        Expect.Equal(0, warnings.Count(w => w.Contains("texture sheet") || w.Contains("sorting fudge")),
+            "supported texture sheets and sorting fudge log nothing");
         renderer.renderMode = ParticleSystemRenderMode.Stretch;
         Expect.Equal(1, FrameWarnings().Count(w => w.Contains("render mode")), "a mode that is not drawn is logged once");
         Expect.That(renderer.DrawnMesh is null, "and draws nothing");

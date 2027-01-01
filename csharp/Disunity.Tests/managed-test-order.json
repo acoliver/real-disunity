@@ -208,6 +208,7 @@
     {"entry":"BehaviourTypeTests.Run","arguments":""},
     {"entry":"AdaptivePerformanceTests.Run","arguments":""},
     {"entry":"CanvasRendererTests.Run","arguments":""},
+    {"entry":"ParticleDrawingTests.Sheets","arguments":""},
     {"entry":"CanvasRaycastInputTests.Run","arguments":"args[0]"},
     {"entry":"CanvasRendererGraphicsTests.Run","arguments":""},
     {"entry":"SpriteMaterialTests.Run","arguments":""},
@@ -312,7 +313,8 @@
     {"entry":"PlayerSceneAnimatorTests.Run","arguments":""},
     {"entry":"AnimatorRegistrationTests.Run","arguments":""},
     {"entry":"ParticleSimulationTests.Run","arguments":""},
-    {"entry":"ParticleDrawingTests.Run","arguments":""}
+    {"entry":"ParticleDrawingTests.Run","arguments":""},
+    {"entry":"ParticleSortingFudgeTests.Run","arguments":""}
   ],
   "cliForms": [
     {"arguments":["<library>"],"selects":"all fullRun tests in listed order","name":null},

@@ -98,7 +98,15 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
     /// <summary>Checks that the camera is not null. Culling already considers built world-space CanvasRenderer geometry.</summary>
     public static void EmitGeometryForCamera(Camera camera) => ArgumentNullException.ThrowIfNull(camera);
 
-    public void DrawSkybox(Camera camera) => throw Unsupported("DrawSkybox");
+    /// <summary>Queues the camera's sky at this position, with the view and projection set here. The camera's enabled
+    /// <see cref="Skybox"/> material takes precedence over <see cref="RenderSettings.skybox"/>. A missing material draws nothing,
+    /// and a null camera throws <see cref="ArgumentNullException"/>.</summary>
+    public void DrawSkybox(Camera camera)
+    {
+        ArgumentNullException.ThrowIfNull(camera);
+        var sky = SkyboxDraw.Of(camera, null, null);
+        lock (Pending) Pending.Add(sky.Record);
+    }
     public void DrawGizmos(Camera camera, GizmoSubset gizmoSubset) => throw Unsupported("DrawGizmos");
     public void DrawUIOverlay(Camera camera) => throw Unsupported("DrawUIOverlay");
     public void DrawWireOverlay(Camera camera) => throw Unsupported("DrawWireOverlay");

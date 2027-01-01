@@ -32,7 +32,6 @@ internal static class RenderEntryPointTests
         var block = new RenderStateBlock(RenderStateMask.Nothing);
         Unsupported(() => context.SubmitForRenderPassValidation(), "SubmitForRenderPassValidation");
         Unsupported(() => context.ExecuteCommandBufferAsync(new CommandBuffer(), ComputeQueueType.Default), "ExecuteCommandBufferAsync");
-        Unsupported(() => context.DrawSkybox(null!), "DrawSkybox");
         Unsupported(() => context.DrawGizmos(null!, GizmoSubset.PreImageEffects), "DrawGizmos");
         Unsupported(() => context.DrawUIOverlay(null!), "DrawUIOverlay");
         Unsupported(() => context.DrawWireOverlay(null!), "DrawWireOverlay");

@@ -41,6 +41,8 @@ internal static class RendererListTests
             Console.WriteLine("PASS: an overlay list with UIToolkit_UGUI records a UI overlay item between the surrounding global writes, and LowLevel records nothing");
             SkyboxListsUseCameraAndMatrices();
             Console.WriteLine("PASS: skybox renderer lists retain their camera and matrices and draw in command order");
+            DrawSkyboxRecordsAtTheCallSite();
+            Console.WriteLine("PASS: DrawSkybox selects the enabled camera sky or scene sky at the call and submits it between executed buffers");
             ListsEndWithTheirFrame();
             Console.WriteLine("PASS: a list cannot be drawn after the frame that made it, and a stale list is refused when the draw is sent");
             ParamsValidityFollowsTheCullingResult();
@@ -442,6 +444,69 @@ internal static class RendererListTests
         }
         Expect.Throws<ArgumentNullException>(() => context.CreateSkyboxRendererList(null!), "a null camera");
     }
+
+    private static void DrawSkyboxRecordsAtTheCallSite()
+    {
+        var context = default(ScriptableRenderContext);
+        var camera = NewCamera();
+        var scene = RenderSettings.skybox;
+        try
+        {
+            var shared = new Material(Material.SpriteLit);
+            var own = new Material(Material.SpriteLit);
+            RenderSettings.skybox = shared;
+            using var before = new CommandBuffer();
+            using var after = new CommandBuffer();
+            before.SetGlobalFloat("_SkyOrder", 1);
+            after.SetGlobalFloat("_SkyOrder", 2);
+            context.ExecuteCommandBuffer(before);
+            context.DrawSkybox(camera);
+            var skybox = camera.gameObject.AddComponent<Skybox>();
+            skybox.material = own;
+            context.ExecuteCommandBuffer(after);
+            Expect.Equal(0, GraphicsProbe.Take().Length, "executed buffers and sky are pending before Submit");
+            context.Submit();
+            Same([
+                "SetGlobal _SkyOrder=float (1)",
+                $"DrawSkybox material={shared.WorldLink.Id} view=- projection=-",
+                "SetGlobal _SkyOrder=float (2)",
+            ], GraphicsProbe.TakeOrdered(), "the scene sky stays at its call position");
+
+            GraphicsProbe.Take();
+            context.DrawSkybox(camera);
+            context.Submit();
+            Same([$"DrawSkybox material={own.WorldLink.Id} view=- projection=-"], GraphicsProbe.TakeOrdered(),
+                "the enabled camera sky is selected at the call");
+
+            skybox.enabled = false;
+            GraphicsProbe.Take();
+            context.DrawSkybox(camera);
+            context.Submit();
+            Same([$"DrawSkybox material={shared.WorldLink.Id} view=- projection=-"], GraphicsProbe.TakeOrdered(),
+                "a disabled camera sky uses the scene sky");
+
+            skybox.enabled = true;
+            skybox.material = null;
+            GraphicsProbe.Take();
+            context.DrawSkybox(camera);
+            context.Submit();
+            Same([$"DrawSkybox material={shared.WorldLink.Id} view=- projection=-"], GraphicsProbe.TakeOrdered(),
+                "a camera sky without a material falls back to the scene sky");
+
+            RenderSettings.skybox = null;
+            GraphicsProbe.Take();
+            context.DrawSkybox(camera);
+            Expect.Equal(0, GraphicsProbe.Take().Length, "a sky draw is pending");
+            context.Submit();
+            Expect.Equal(0, GraphicsProbe.Take().Length, "no material records no draw");
+        }
+        finally
+        {
+            RenderSettings.skybox = scene;
+        }
+        Expect.Throws<ArgumentNullException>(() => context.DrawSkybox(null!), "a null camera");
+    }
+
 
     /// <summary>What a draw of the list records between two global writes, which must stay on either side of it.</summary>
     private static string[] SkyWork(ScriptableRenderContext context, RendererList list)

@@ -50,6 +50,33 @@ pub(super) fn sky_shader() -> SyntheticShader {
         .write = fixed(0.0);
     shader
 }
+/// A sky shader with a blue first pass and a green second pass.
+pub(super) fn two_pass_sky_shader() -> SyntheticShader {
+    let mut first = variant(&[], WGSL, "fs_sky", parameters());
+    first.channels = POSITION_AND_UV.to_vec();
+    let source = format!(
+        "{WGSL}\n@fragment fn fs_second(in: VOut) -> @location(0) vec4<f32> {{ return vec4<f32>(0.0, 1.0, 0.0, 1.0); }}"
+    );
+    let mut second = variant(&[], &source, "fs_second", parameters());
+    second.channels = POSITION_AND_UV.to_vec();
+    let mut shader = no_cull(synthetic_shader(
+        &[],
+        &[
+            PassSpec {
+                tags: Vec::new(),
+                variants: vec![first],
+            },
+            PassSpec {
+                tags: Vec::new(),
+                variants: vec![second],
+            },
+        ],
+    ));
+    for pass in &mut shader.shader.parsed.sub_shaders[0].passes {
+        pass.state.depth.write = fixed(0.0);
+    }
+    shader
+}
 
 /// A box from -0.5 to 0.5 on each axis.
 fn sky_box() -> MeshChannels {
@@ -90,6 +117,10 @@ fn projection() -> Mat4 {
 /// A colour and a depth target bound and cleared, the view of the camera set, and a red mesh ten
 /// units ahead over the left half of the view.
 fn scene() -> (World, RenderTextureId) {
+    scene_with_projection(projection())
+}
+
+fn scene_with_projection(projection: Mat4) -> (World, RenderTextureId) {
     let mut world = world();
     let drawn = target(&mut world, super::ARGB32);
     let depth = world
@@ -129,7 +160,7 @@ fn scene() -> (World, RenderTextureId) {
             stencil_value: 0,
         },
     );
-    set_view_projection(&mut world, Mat4::from_translation(-EYE), projection());
+    set_view_projection(&mut world, Mat4::from_translation(-EYE), projection);
     let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
     draw_mesh(&mut world, MESH, ahead(10.0), red, 0, -1);
     (world, drawn)
@@ -199,4 +230,27 @@ fn the_matrices_of_a_sky_draw_end_with_it() {
         [RED, RED, WHITE, GREEN],
         "the sky looks back, and the mesh near the far plane is drawn over it ahead of the camera"
     );
+}
+#[test]
+fn every_sky_material_pass_draws_behind_nearer_geometry() {
+    let (mut world, drawn) = scene();
+    let sky = material(&mut world, "sky_two_pass", [0.0, 0.0, 1.0, 1.0], [1.0; 4]);
+    draw_sky(&mut world, sky, None);
+
+    assert_eq!(run(&mut world, drawn), [RED, RED, GREEN, GREEN]);
+}
+
+#[test]
+fn orthographic_sky_covers_the_corners_behind_nearer_geometry() {
+    let projection = Mat4::from_cols(
+        glam::Vec4::new(1.0, 0.0, 0.0, 0.0),
+        glam::Vec4::new(0.0, 1.0, 0.0, 0.0),
+        glam::Vec4::new(0.0, 0.0, -2.0 / 99.9, 0.0),
+        glam::Vec4::new(0.0, 0.0, -100.1 / 99.9, 1.0),
+    );
+    let (mut world, drawn) = scene_with_projection(projection);
+    let sky = sky_material(&mut world);
+    draw_sky(&mut world, sky, None);
+
+    assert_eq!(run(&mut world, drawn), [RED, RED, BLUE, BLUE]);
 }

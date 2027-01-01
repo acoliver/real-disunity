@@ -740,7 +740,7 @@ fn camera_canvas_draw(
     selected
 }
 
-#[path = "extraction_patch_tests.rs"]
-mod patch_tests;
 #[path = "extraction_camera_tests.rs"]
 mod camera_tests;
+#[path = "extraction_patch_tests.rs"]
+mod patch_tests;

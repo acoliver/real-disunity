@@ -345,6 +345,8 @@ fn build_scene_gpu(
         terrain: parts.terrain,
         terrain_surface_replaced: AtomicCell::new(parts.terrain_surface_replaced),
         indirect_draws: AtomicCell::new(authority.supports_indirect_draws()),
+        #[cfg(test)]
+        cascade_culling: AtomicCell::new(true),
         overlay: previous.and_then(|gpu| gpu.overlay.clone()),
         overlay_lineage: overlay::lineage(device, authority, previous),
         dynamic: crate::dynamic::DynamicGpu::default(),

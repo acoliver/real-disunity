@@ -66,7 +66,8 @@ fn build_part(
         .iter()
         .map(worldrunner_render_program::unity::offscreen::CameraDraws::left_out)
         .collect();
-    host.submit(Some(operations), None, None, None).unwrap();
+    host.submit(Some(operations), None, None, None, false)
+        .unwrap();
     Observation {
         delta: (counters(host).0 - before.0, counters(host).1 - before.1),
         draws,

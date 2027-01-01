@@ -242,6 +242,11 @@ impl OffscreenHost {
         let mut built = 0;
         let mut from = 0;
         let mut pixels = Vec::new();
+        // Only dispatches write buffers, so the last one's submission can copy them all.
+        let last_dispatch = placements.iter().rposition(|placed| {
+            matches!(snapshot.work[placed.work], OffscreenWork::Dispatch { .. })
+        });
+        let mut buffers = None;
         for (index, until) in placements
             .iter()
             .map(|placed| placed.after)
@@ -270,12 +275,14 @@ impl OffscreenHost {
             let wanted = work.and_then(|work| Wanted::of(&snapshot.work[work]));
             self.reserve_read(wanted, &mut adapted.report);
             let submitted = Instant::now();
-            let result = self.submit(
+            let mut result = self.submit(
                 operations,
                 prepared.as_ref().zip(work),
                 probe.as_ref(),
                 wanted,
+                last_dispatch == Some(index),
             )?;
+            buffers = buffers.or(result.buffers.take());
             adapted.report.phases.submit += submitted.elapsed();
             let _span = crate::update_timing::Profile::span("read_resolve");
             result.resolve(
@@ -287,7 +294,7 @@ impl OffscreenHost {
             );
         }
         adapted.report.built = built;
-        let writes = self.read_back(snapshot, &mut adapted.report.traces)?;
+        let writes = self.read_back(snapshot, &mut adapted.report.traces, buffers)?;
         Ok(Produced { writes, pixels })
     }
 
@@ -333,7 +340,7 @@ impl OffscreenHost {
             )?;
             built += kept;
             let submitted = Instant::now();
-            self.submit(Some(operations), None, None, None)?;
+            self.submit(Some(operations), None, None, None, false)?;
             adapted.report.phases.submit += submitted.elapsed();
         }
         Ok(built)

@@ -51,8 +51,10 @@ impl CanvasOrders {
         viewport: [u32; 2],
         camera: Option<&Camera>,
         mut counts: Option<&mut UiRefreshCounts>,
+        mut changed: Option<&mut Vec<super::CanvasRefresh>>,
     ) -> Result<(), crate::WorldError> {
         for root in self.dirty.keys().copied().collect::<Vec<_>>() {
+            let flags = self.dirty.get(&root).copied().unwrap_or_default();
             self.dirty_objects.remove(&root);
             self.refresh(world, fonts, viewport, camera, root)?;
             let causes = self.dirty_causes.remove(&root).unwrap_or_default();
@@ -61,6 +63,9 @@ impl CanvasOrders {
                 if self.partitions.contains_key(&root) {
                     causes.add_counts(&mut counts.causes);
                 }
+            }
+            if let Some(changed) = changed.as_deref_mut() {
+                self.record_refresh(changed, root, "whole", flags, 0);
             }
         }
         while let Some(root) = self.dirty_objects.keys().next().copied() {
@@ -73,6 +78,9 @@ impl CanvasOrders {
                 if let Some(counts) = counts.as_deref_mut() {
                     counts.leaf_patches += objects.len() as u64;
                 }
+                if let Some(changed) = changed.as_deref_mut() {
+                    self.record_refresh(changed, root, "patch", super::ROWS, objects.len());
+                }
             } else {
                 self.mark(root, super::GROUPS | super::CLIPS);
                 self.refresh(world, fonts, viewport, camera, root)?;
@@ -80,9 +88,33 @@ impl CanvasOrders {
                     counts.whole_refreshes += 1;
                     counts.fallbacks += 1;
                 }
+                if let Some(changed) = changed.as_deref_mut() {
+                    self.record_refresh(changed, root, "fallback", super::ROWS, 0);
+                }
             }
         }
         Ok(())
+    }
+
+    fn record_refresh(
+        &self,
+        changed: &mut Vec<super::CanvasRefresh>,
+        root: ObjectHandle,
+        kind: &'static str,
+        flags: u8,
+        changed_objects: usize,
+    ) {
+        let Some(partition) = self.partitions.get(&root) else {
+            return;
+        };
+        changed.push(super::CanvasRefresh {
+            root,
+            kind,
+            flags,
+            changed_objects,
+            draws: partition.rows.graphics.len(),
+            nodes: partition.nodes.len(),
+        });
     }
 }
 

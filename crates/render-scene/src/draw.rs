@@ -286,6 +286,9 @@ pub struct SceneGpu {
     /// Whether the device runs indirect draws, from the negotiated device at upload; a test
     /// override replaces it so the direct path can be exercised on a capable device.
     pub(crate) indirect_draws: crossbeam_utils::atomic::AtomicCell<bool>,
+    /// Whether cascades cull their casters on the GPU; only a test turns it off.
+    #[cfg(test)]
+    cascade_culling: crossbeam_utils::atomic::AtomicCell<bool>,
     pub(crate) overlay: Option<std::sync::Arc<overlay::OverlayGpu>>,
     // Scene replacements can share buffers until one of the two scenes is dropped.
     overlay_lineage: std::sync::Arc<parking_lot::RwLock<crate::dynamic::StreamResidency>>,

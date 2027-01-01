@@ -3,9 +3,17 @@
 use super::{
     BufferWrite, Copied, DispatchTrace, FlushError, OffscreenError, OffscreenHost,
     OffscreenOperations, Prepared, Probe, ProgramError, Submitted, Wanted, ids, pixels,
+    wait_and_collect,
 };
 use crate::offscreen::compute::nonzero_words;
-use worldrunner_world_simulation::graphics::GraphicsSnapshot;
+use worldrunner_render_program::runtime::PendingBufferRead;
+use worldrunner_world_simulation::graphics::{ComputeBufferId, GraphicsSnapshot};
+
+/// The copies of every bound buffer, and the submission that fills them.
+pub(super) struct BufferReads {
+    pending: Vec<(ComputeBufferId, PendingBufferRead)>,
+    submission: wgpu::SubmissionIndex,
+}
 
 impl OffscreenHost {
     pub(super) fn submit(
@@ -14,6 +22,7 @@ impl OffscreenHost {
         dispatch: Option<(&Prepared, usize)>,
         probe: Option<&Probe>,
         wanted: Option<Wanted>,
+        last_dispatch: bool,
     ) -> Result<Submitted, FlushError> {
         if operations.is_none() && dispatch.is_none() && wanted.is_none() {
             return Ok(Submitted::default());
@@ -24,10 +33,20 @@ impl OffscreenHost {
             operations.dispatch(&mut self.runtime, dispatch.request(), ordinal_id(ordinal)?)?;
         }
         let read = wanted.map(|wanted| self.copy_for(wanted, &mut operations));
+        // A refused copy must not hold back the dispatch. `read_back` then copies on its own.
+        let pending = if last_dispatch {
+            self.copy_bound(&mut operations).ok()
+        } else {
+            None
+        };
         let submission = self.enqueue(operations)?;
         Ok(Submitted {
             before,
             read,
+            buffers: pending.map(|pending| BufferReads {
+                pending,
+                submission: submission.clone(),
+            }),
             submission: Some(submission),
         })
     }
@@ -99,24 +118,49 @@ impl OffscreenHost {
         Ok(Copied::new(wanted, copy, region.is_some()))
     }
 
-    /// The final submission copies every bound buffer. Only changed contents return to the host.
-    pub(super) fn read_back(
-        &mut self,
-        snapshot: &GraphicsSnapshot,
-        traces: &mut [DispatchTrace],
-    ) -> Result<Vec<BufferWrite>, FlushError> {
-        let mut bound = self.game_buffers.bound().peekable();
-        if bound.peek().is_none() {
-            return Ok(Vec::new());
-        }
-        let mut operations = self.empty_segment();
+    /// Records a copy of every buffer the dispatches bound writable.
+    fn copy_bound(
+        &self,
+        operations: &mut OffscreenOperations,
+    ) -> Result<Vec<(ComputeBufferId, PendingBufferRead)>, FlushError> {
         let mut pending = Vec::new();
-        for (ordinal, (id, handle)) in bound.enumerate() {
+        for (ordinal, (id, handle)) in self.game_buffers.bound().enumerate() {
             let read =
                 operations.read_runtime_buffer(&self.runtime, handle, ordinal_id(ordinal)?)?;
             pending.push((id, read));
         }
+        Ok(pending)
+    }
+
+    /// Copies the bound buffers in a submission of their own.
+    fn submit_reads(&mut self) -> Result<BufferReads, FlushError> {
+        // Copies recorded before one was refused keep their storage until the GPU is done.
+        wait_and_collect(&self.runtime, ());
+        let mut operations = self.empty_segment();
+        let pending = self.copy_bound(&mut operations)?;
         let submission = self.enqueue(operations)?;
+        Ok(BufferReads {
+            pending,
+            submission,
+        })
+    }
+
+    /// Resolves the copies the last dispatch's submission took, or makes them now when it took
+    /// none. Only changed contents return to the host.
+    pub(super) fn read_back(
+        &mut self,
+        snapshot: &GraphicsSnapshot,
+        traces: &mut [DispatchTrace],
+        reads: Option<BufferReads>,
+    ) -> Result<Vec<BufferWrite>, FlushError> {
+        let BufferReads {
+            pending,
+            submission,
+        } = match reads {
+            Some(reads) => reads,
+            None if self.game_buffers.bound().next().is_none() => return Ok(Vec::new()),
+            None => self.submit_reads()?,
+        };
         let mut writes = Vec::new();
         for (id, read) in pending {
             let original = &snapshot.compute_buffers[&id];

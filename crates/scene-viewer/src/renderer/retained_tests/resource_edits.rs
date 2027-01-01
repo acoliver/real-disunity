@@ -391,7 +391,6 @@ fn presentation(context: &GpuContext) -> crate::presentation::Presentation {
         game: crate::GameRendering::default(),
         receiver_gradients:
             worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-        presentation_cap_bytes: None,
         capture_pool: crate::CapturePoolPolicy::default(),
         recipes: false,
     };

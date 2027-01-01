@@ -3,7 +3,7 @@ use super::preparation::PreparationError;
 use glam::Vec3;
 use worldrunner_render_gpu::{
     census::{MemoryCensus, MemoryRefusal, ResourceClass, Tracked},
-    configuration::{AllocationBudget, AllocationSet},
+    configuration::AllocationSet,
     submission::Publications,
 };
 use worldrunner_render_lighting::atmosphere::scattering::ElevationColumnScattering;
@@ -75,9 +75,8 @@ impl Lookup {
         encoder: &mut wgpu::CommandEncoder,
         identity: &std::sync::Arc<()>,
         observer: Observer,
-        budget: AllocationBudget,
     ) -> Result<(), PreparationError> {
-        let uploaded = self.encode(device, encoder, observer, budget)?;
+        let uploaded = self.encode(device, encoder, observer)?;
         let written = self.written.clone();
         crate::compositor::publication::encode(encoder, identity, move || {
             if uploaded.is_some() {
@@ -93,15 +92,11 @@ impl Lookup {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         observer: Observer,
-        budget: AllocationBudget,
     ) -> Result<Option<LookupInputs>, PreparationError> {
         let _transaction = Publications::for_encoder(encoder)?;
-        let required = allocations(self.settings)
+        allocations(self.settings)
             .validate(&device.limits())
             .map_err(|_| PreparationError::Budget)?;
-        if required > budget.0 {
-            return Err(PreparationError::Budget);
-        }
         let model = model(self.settings);
         let Observer {
             sun_direction: sun,

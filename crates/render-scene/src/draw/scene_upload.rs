@@ -119,8 +119,7 @@ fn prepare_upload_base(
     pipelines: &ScenePipelines,
 ) -> Result<UploadBase, DrawError> {
     prepared.validate_device(device, pipelines)?;
-    let storage = prepared.resident_allocations().merged();
-    admission::admit(device, authority.census(), &storage)?;
+    admission::admit(device, authority.census(), &prepared.upload_allocations())?;
     let contact_heights = contact::height_buffer(device, authority.census(), &prepared.contact)?;
     let (textures, views) = upload_textures(device, authority, &prepared.textures)?;
     let (placeholder, placeholder_view) = placeholder_with_view(device, authority)?;

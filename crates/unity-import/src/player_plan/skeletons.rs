@@ -110,6 +110,9 @@ impl PlayerPlanner<'_> {
             return Ok(None);
         }
         let file = src.files().referenced_file(&self.path, mesh)?;
+        if crate::player_primitives::primitive_mesh(&(file.clone(), mesh.path_id)).is_some() {
+            return Ok(None);
+        }
         match src.files().open_path(&file)?.decode::<Mesh>(mesh.path_id) {
             Ok(mesh) if mesh.skin.bone_name_hashes.is_empty() => Ok(None),
             Ok(mesh) => Ok(Some(SkinHashes {

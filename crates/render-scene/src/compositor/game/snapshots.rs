@@ -189,6 +189,20 @@ pub struct FrameSnapshots {
 }
 
 impl FrameSnapshots {
+    /// Whether `texture` is one of these snapshots.
+    pub(super) fn holds(&self, texture: &wgpu::Texture) -> bool {
+        [
+            &self.color,
+            &self.linear_depth,
+            &self.device_depth,
+            &self.post_water_depth,
+            &self.post_water_device_depth,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|image| image.texture == *texture)
+    }
+
     /// Whether the frame wrote any snapshot.
     pub(crate) const fn any(&self) -> bool {
         self.color.is_some()

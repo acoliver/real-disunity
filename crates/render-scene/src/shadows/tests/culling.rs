@@ -4,7 +4,7 @@ use crate::offscreen::OffscreenTarget;
 fn cascade_depth(context: &GpuContext, source: &RenderScene, culling: bool) -> Vec<Vec<f32>> {
     let mut renderer = shadowed(context, source, settings()).unwrap();
     renderer.scene_mut().set_indirect_draws_for_test(true);
-    crate::draw::SceneGpu::set_cascade_culling_for_test(culling);
+    renderer.scene_mut().set_cascade_culling_for_test(culling);
     let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
     let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
     render_target(&mut renderer, &mut scheduler, context, &view(), &target).unwrap();
@@ -140,7 +140,7 @@ fn gpu_cascade_culling_preserves_frame_and_skips_retained_dispatches() {
     };
     let mut plain = shadowed(&context, &source, settings).unwrap();
     plain.scene_mut().set_indirect_draws_for_test(true);
-    crate::draw::SceneGpu::set_cascade_culling_for_test(false);
+    plain.scene_mut().set_cascade_culling_for_test(false);
     let mut target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
     let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
     render_target(&mut plain, &mut scheduler, &context, &view(), &target).unwrap();
@@ -148,7 +148,6 @@ fn gpu_cascade_culling_preserves_frame_and_skips_retained_dispatches() {
 
     let mut culled = shadowed(&context, &source, settings).unwrap();
     culled.scene_mut().set_indirect_draws_for_test(true);
-    crate::draw::SceneGpu::set_cascade_culling_for_test(true);
     target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
     scheduler = crate::compositor::FrameRenderer::new(context.device());
     render_target(&mut culled, &mut scheduler, &context, &view(), &target).unwrap();
@@ -222,6 +221,19 @@ fn two_submesh_caster() -> RenderScene {
     fixture::caster_scene(vec![fixture::object([0, 0, 1_000], 1, 1)], mesh, None, true)
 }
 
+/// The scene has one cascade, whose caster draws both slots of its far level and the complement
+/// of the near level.
+fn assert_report_lod_rows(report: &crate::draw::ShadowCasterReport) {
+    let [drawn, absent @ ..] = &report.cascades;
+    let caster: Vec<_> = drawn
+        .iter()
+        .filter(|row| row.mesh.raw() == 1)
+        .map(|row| (row.level, row.calls, row.instances, row.triangles))
+        .collect();
+    assert_eq!(caster, [(0, 1, 1, 2), (1, 2, 2, 2)]);
+    assert!(absent.iter().all(Vec::is_empty), "{absent:?}");
+}
+
 #[test]
 fn gpu_cascade_cull_counts_every_record_of_a_multi_submesh_group() {
     let _session = crate::test_support::SceneTestSession::acquire();
@@ -229,13 +241,13 @@ fn gpu_cascade_cull_counts_every_record_of_a_multi_submesh_group() {
     let source = two_submesh_caster();
     let mut culled = shadowed(&context, &source, settings()).unwrap();
     culled.scene_mut().set_indirect_draws_for_test(true);
-    crate::draw::SceneGpu::set_cascade_culling_for_test(true);
     let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
     let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
     render_target(&mut culled, &mut scheduler, &context, &view(), &target).unwrap();
     let dispatches: Vec<_> = (1..=4)
         .map(|index| culled.scene_mut().cascade_cull_dispatches_for_test(index))
         .collect();
+    assert_report_lod_rows(&culled.shadow_caster_report());
     assert!(
         dispatches.iter().sum::<usize>() > 0,
         "refreshed cascades cull"
@@ -375,7 +387,6 @@ fn gpu_cascade_culling_parameters_stay_one_buffer_a_cascade_across_dispatches() 
     let source = scene(&[[0, 0, 1_000], [1_500, 0, 1_000]], 600_000, None);
     let mut renderer = shadowed(&context, &source, settings()).unwrap();
     renderer.scene_mut().set_indirect_draws_for_test(true);
-    crate::draw::SceneGpu::set_cascade_culling_for_test(true);
     let caster = renderer.scene_mut().instance_handles().nth(1).unwrap();
     let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
     let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
@@ -399,13 +410,26 @@ fn gpu_cascade_culling_parameters_stay_one_buffer_a_cascade_across_dispatches() 
 }
 
 #[test]
+fn gpu_a_scene_drawn_without_culling_leaves_the_next_scene_culling() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let source = scene(&[[0, 0, 1_000], [1_500, 0, 1_000]], 600_000, None);
+    cascade_depth(&context, &source, false);
+    let mut next = shadowed(&context, &source, settings()).unwrap();
+    next.scene_mut().set_indirect_draws_for_test(true);
+    let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    render_target(&mut next, &mut scheduler, &context, &view(), &target).unwrap();
+    assert_eq!(next.scene_mut().cascade_cull_dispatches_for_test(1), 1);
+}
+
+#[test]
 fn gpu_cascade_whose_culling_parameters_are_refused_draws_its_casters_unculled() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let source = scene(&[[0, 0, 1_000], [1_500, 0, 1_000]], 600_000, None);
     let mut renderer = shadowed(&context, &source, settings()).unwrap();
     renderer.scene_mut().set_indirect_draws_for_test(true);
-    crate::draw::SceneGpu::set_cascade_culling_for_test(true);
     renderer.scene_mut().refuse_cull_parameters_for_test();
     let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
     let mut scheduler = crate::compositor::FrameRenderer::new(context.device());

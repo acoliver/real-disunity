@@ -945,6 +945,7 @@ impl FrameFacts {
                 resident_bytes: renderer.resident_bytes(),
                 texture_tier: renderer.texture_tier(),
                 upload_staging: renderer.upload_staging(),
+                shadow_caster_report: renderer.take_shadow_caster_report(),
             },
         });
         Self {

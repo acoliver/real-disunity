@@ -151,7 +151,7 @@ fn frame(world: &mut World) -> GraphicsSnapshot {
             sphere: [0.; 4],
             objects_filter: 0,
             projection: 2,
-            use_rendering_layer_mask_test: false,
+            light_rendering_layers: None,
         },
     );
     snapshot(world)

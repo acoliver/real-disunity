@@ -17,7 +17,7 @@ fn shadow_split(sphere: [f32; 4]) -> RendererListDesc {
         sphere,
         objects_filter: 0,
         projection: 2,
-        use_rendering_layer_mask_test: false,
+        light_rendering_layers: None,
     }
 }
 

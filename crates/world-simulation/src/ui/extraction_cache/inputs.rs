@@ -1,4 +1,4 @@
-use super::{CanvasOrders, Dependencies, Partition, Reverse, TOPOLOGY, raw_order};
+use super::{CanvasOrders, Cause, Dependencies, Partition, Reverse, TOPOLOGY, raw_order};
 use crate::presentation::Camera;
 use crate::ui::{FontBook, contribution::clip::ClipContext};
 use crate::{ComponentDesc, ComponentKind, ComponentSnapshot};
@@ -81,7 +81,7 @@ impl CanvasOrders {
             }
             let root = world.ui_storage_root(node);
             if let Some(root) = root.filter(|root| !self.partitions.contains_key(root)) {
-                self.mark(root, TOPOLOGY);
+                self.mark_cause(root, TOPOLOGY, Cause::Discovery);
             }
             // Existing ancestor dependencies identify partitions that were swallowed by a
             // canvas. Walk the new partition boundary to discover newly exposed canvases/rects.
@@ -101,7 +101,7 @@ impl CanvasOrders {
         let mut pending = vec![node];
         while let Some(node) = pending.pop() {
             if world.ui_is_partition(node) {
-                self.mark(node, TOPOLOGY);
+                self.mark_cause(node, TOPOLOGY, Cause::Discovery);
             }
             if !world.ui_has_canvas(node) {
                 pending.extend(world.children(node)?);

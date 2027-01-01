@@ -3,6 +3,7 @@
 //! second), a normal and a colour, plus the triangle indices of the first sub-mesh.
 //! Graphics retain paired quads and all remaining triangle-list vertices.
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::OnceLock;
 
 use crate::UiError;
 
@@ -83,6 +84,8 @@ pub struct UiGeometry {
     vertices: Vec<UiVertex>,
     indices: Vec<u32>,
     fingerprint: u64,
+    /// Filled by the first [`Self::quads`]; the mesh never changes after that.
+    paired: OnceLock<GeometryQuads>,
 }
 
 impl PartialEq for UiGeometry {
@@ -121,6 +124,7 @@ impl UiGeometry {
             vertices,
             indices,
             fingerprint,
+            paired: OnceLock::new(),
         })
     }
 
@@ -144,7 +148,11 @@ impl UiGeometry {
     /// as the usual UI quad (triangles 0 1 2 and 2 3 0) does, in either winding. The triangles
     /// of a mesh that do not form such pairs are retained in `triangles`.
     #[must_use]
-    pub fn quads(&self) -> GeometryQuads {
+    pub fn quads(&self) -> &GeometryQuads {
+        self.paired.get_or_init(|| self.pair_quads())
+    }
+
+    fn pair_quads(&self) -> GeometryQuads {
         let mut found = GeometryQuads::default();
         let triangles: Vec<[u32; 3]> = self
             .indices

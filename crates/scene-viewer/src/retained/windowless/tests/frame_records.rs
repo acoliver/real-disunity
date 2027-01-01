@@ -138,6 +138,8 @@ fn capture_record_returns_with_its_capture_and_wrong_or_second_id_returns_nothin
         "second image is pending after its frame"
     );
     *log.marker.lock().unwrap() = 73;
+    // Both flight slots stay taken until the GPU finishes the first two frames.
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
     assert!(
         run.frame_settled().unwrap(),
         "later frame drew before readbacks were released"
@@ -230,6 +232,8 @@ fn facts_returned_with_the_installing_frame_replace_the_old_scene_facts() {
         "facts of the new scene did not survive its installation"
     );
     *new_log.with_facts.lock().unwrap() = false;
+    // The frames drawn while installing may still hold both flight slots.
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
     assert!(run.frame_settled().unwrap(), "later frame was drawn");
     assert_eq!(
         run.host().game_facts::<Facts>(),

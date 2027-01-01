@@ -148,9 +148,11 @@ pub(super) async fn windowless_context(
         .request_adapter(&wgpu::RequestAdapterOptions::default())
         .await?;
     let size = host.options.size;
-    let resolved = super::startup::resolve(host, &adapter, size, None, None)?;
+    let identity = crate::AdapterIdentity::from(adapter.get_info());
+    let resolved = super::startup::resolve(host, &identity, size, None, None)?;
     let context = super::timing::context(
         adapter,
+        identity,
         required_features(&resolved.scene),
         resolved.startup.gpu_timing,
     )
@@ -191,9 +193,8 @@ fn adopt(
     let super::Shared {
         instance, context, ..
     } = shared;
-    let adapter = context.adapter();
     let size = host.options.size;
-    super::startup::resolve(host, adapter, size, None, None)?;
+    super::startup::resolve(host, &context.adapter_identity(), size, None, None)?;
     Ok((instance, context))
 }
 
@@ -268,7 +269,6 @@ impl WindowlessStart {
                     receiver_gradients: crate::presentation::receiver_reservation(
                         self.options.shadows,
                     ),
-                    presentation_cap_bytes: self.options.presentation_cap_bytes,
                     capture_pool: crate::CapturePoolPolicy::Fixed(self.capture_pool),
                     recipes: true,
                     game: self.options.game.clone(),

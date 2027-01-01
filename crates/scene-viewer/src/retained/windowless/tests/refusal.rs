@@ -12,11 +12,11 @@ use crate::{
     RetainedUpdate, SharedGpu, ViewerError,
 };
 use std::{cell::RefCell, rc::Rc, sync::mpsc};
-use worldrunner_render_gpu::configuration::ConfigurationError;
 use worldrunner_render_plan::{
     SceneAppend, SceneCamera, SceneEffects, SceneTexture, TexelFormat, TextureColorSpace,
 };
 use worldrunner_render_scene::CameraPose;
+use worldrunner_render_scene::draw::DrawError;
 
 /// Less than the 64 by 64 by 4 by 3 bytes the mesh alpha targets need.
 const HEADROOM: u64 = 16 * 1024;
@@ -82,30 +82,7 @@ impl Drop for Held {
     }
 }
 
-fn budgeted_host(
-    cap: Option<u64>,
-    passes: worldrunner_render_scene::compositor::GamePasses,
-) -> RetainedHost {
-    let mut host = host(reflection_source_with_unused_blend());
-    host.options.presentation_cap_bytes = cap;
-    host.options.game.passes = passes;
-    host
-}
-
-/// The bytes that count towards the cap once the first frame is drawn, measured with the same
-/// game inventory as the run.
-fn startup_bytes(passes: worldrunner_render_scene::compositor::GamePasses) -> u64 {
-    let mut driver = Recorder::default();
-    let mut run = budgeted_host(None, passes)
-        .windowless(&mut driver, None)
-        .unwrap();
-    assert!(run.frame_settled().unwrap());
-    let bytes = run.with_renderer(|renderer| renderer.cap_bytes_for_test());
-    run.shutdown().unwrap();
-    bytes
-}
-
-/// A run that has drawn its first frame under the fixed budget.
+/// A run with exactly `HEADROOM` free after its first frame drains.
 pub(super) fn start(driver: &mut Recorder, gpu: Option<SharedGpu>) -> WindowlessRetained<'_> {
     start_with_passes(
         driver,
@@ -119,13 +96,22 @@ pub(super) fn start_with_passes(
     gpu: Option<SharedGpu>,
     passes: worldrunner_render_scene::compositor::GamePasses,
 ) -> WindowlessRetained<'_> {
-    let cap = startup_bytes(passes.clone()) + HEADROOM;
-    let mut run = budgeted_host(Some(cap), passes)
-        .windowless(driver, gpu)
-        .unwrap();
+    let mut host = host(reflection_source_with_unused_blend());
+    host.options.game.passes = passes;
+    let mut run = host.windowless(driver, gpu).unwrap();
     assert!(run.frame_settled().unwrap(), "startup fits the budget");
     // Frees the startup frame's slot, so that two held frames can both be admitted.
     run.with_renderer(|renderer| renderer.drain()).unwrap();
+    run.with_renderer(|renderer| {
+        let census = renderer.census_for_test();
+        // The live renderer census already includes other users of this shared device.
+        let total = u64::try_from(census.snapshot().total()).unwrap();
+        let capacity = total + HEADROOM;
+        assert!(census.capacity().is_some_and(|limit| limit >= capacity));
+        renderer.set_census_capacity_for_test(capacity);
+        assert_eq!(census.capacity(), Some(capacity));
+        assert_eq!(census.free(), Some(HEADROOM));
+    });
     run
 }
 
@@ -200,7 +186,7 @@ pub(super) fn assert_refused_once(
 }
 
 #[test]
-fn the_fixed_budget_admits_startup_and_refuses_the_mesh_alpha_edit_alone() {
+fn the_census_admits_startup_and_refuses_the_mesh_alpha_edit_alone() {
     let mut driver = Recorder::default();
     let events = driver.events.clone();
     let mut run = start(&mut driver, None);
@@ -212,7 +198,7 @@ fn the_fixed_budget_admits_startup_and_refuses_the_mesh_alpha_edit_alone() {
 }
 
 #[test]
-fn a_budget_error_without_a_refusal_is_still_an_error() {
+fn a_census_error_without_a_settings_refusal_is_still_an_error() {
     let mut driver = Recorder::default();
     let events = driver.events.clone();
     let mut run = start(&mut driver, None);
@@ -234,10 +220,9 @@ fn a_budget_error_without_a_refusal_is_still_an_error() {
     let result = run.frame_settled();
     assert!(
         matches!(
-            result,
-            Err(ViewerError::Configuration(
-                ConfigurationError::Budget { .. }
-            ))
+            &result,
+            Err(ViewerError::Draw(DrawError::Memory(refusal)))
+                if refusal.bytes == 4 * 1024 * 1024 && refusal.free == HEADROOM && refusal.cause.is_none()
         ),
         "{result:?}"
     );

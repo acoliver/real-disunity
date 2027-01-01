@@ -34,6 +34,11 @@ pub extern "C" fn disunity_profile_graphics_update(world: u64, frame: u64) -> Di
 }
 
 fn measure_take<T>(work: impl FnOnce() -> T) -> T {
+    measure_phase("snapshot_take", work)
+}
+
+/// Runs `work` and records its time as a native phase while this thread is profiled.
+pub(crate) fn measure_phase<T>(stage: &str, work: impl FnOnce() -> T) -> T {
     let Some(_) = PROFILE_FRAME.get() else {
         return work();
     };
@@ -42,7 +47,7 @@ fn measure_take<T>(work: impl FnOnce() -> T) -> T {
     record_profile(
         PROFILE_WORLD.get(),
         "phase",
-        "snapshot_take",
+        stage,
         started.elapsed().as_nanos(),
     );
     result

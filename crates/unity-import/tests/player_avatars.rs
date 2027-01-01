@@ -90,6 +90,7 @@ fn skinned_mesh(hashes: [u32; 2]) -> MeshSpec {
 struct Prefab {
     avatar: Option<AvatarSpec>,
     hashes: [u32; 2],
+    mesh_id: i64,
     renderers: usize,
     bones: [Option<i64>; 2],
 }
@@ -99,6 +100,7 @@ impl Prefab {
         Self {
             avatar: Some(hips_and_spine()),
             hashes: [id("Hips"), id("Hips/Spine")],
+            mesh_id: 10,
             renderers: 1,
             bones: [None; 2],
         }
@@ -134,7 +136,7 @@ fn objects(prefab: &Prefab) -> Vec<ObjectData> {
         ),
         object(
             &TYPES,
-            10,
+            prefab.mesh_id,
             ClassId::MESH,
             mesh_bytes(&skinned_mesh(prefab.hashes)),
         ),
@@ -142,7 +144,7 @@ fn objects(prefab: &Prefab) -> Vec<ObjectData> {
             &TYPES,
             11,
             ClassId::MESH_FILTER,
-            filter_bytes(2, ptr(0, 10)),
+            filter_bytes(2, ptr(0, prefab.mesh_id)),
         ),
         object(
             &TYPES,
@@ -195,7 +197,7 @@ fn renderer_objects(prefab: &Prefab, enabled: &Settings) -> Vec<ObjectData> {
             &TYPES,
             base + 2,
             ClassId::SKINNED_MESH_RENDERER,
-            skinned_bytes(base, enabled, ptr(0, 10), &[], &rig),
+            skinned_bytes(base, enabled, ptr(0, prefab.mesh_id), &[], &rig),
         ));
     }
     objects
@@ -271,6 +273,36 @@ fn a_renderer_with_no_bones_gets_the_skeleton_of_its_animators_avatar() {
     assert_eq!(skinned(&objects[1])["bones"], json!([2, 3]));
     assert_eq!(skinned(&objects[1])["root_bone"], json!(2));
     assert_eq!(plan.differences, Vec::<String>::new());
+}
+
+#[test]
+fn ordinary_mesh_id_10210_keeps_avatar_bone_resolution_and_uses_its_mesh_asset_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut prefab = Prefab::hips_and_spine();
+    prefab.mesh_id = 10210;
+    let plan = plan_prefab(dir.path(), &prefab);
+    let objects = planned_objects(dir.path(), &plan);
+    let assets: Vec<Json> = plan
+        .assets
+        .iter()
+        .map(|asset| serde_json::to_value(asset).unwrap())
+        .collect();
+    let mesh_index = assets
+        .iter()
+        .position(|asset| asset["type"] == "Mesh" && asset["name"] == "Body")
+        .expect("the ordinary resources.assets mesh is planned");
+    assert_eq!(plan.entries.len(), 1);
+    let prefab_index = plan.entries[0].asset.unwrap();
+    assert_eq!(assets[prefab_index]["type"], "Prefab");
+    assert_eq!(plan.differences, Vec::<String>::new());
+    assert_eq!(names(&objects), ["Rig", "Body", "Hips", "Spine"]);
+    let filter = &objects[0]["components"][0];
+    assert_eq!(filter["type"], "MeshFilter");
+    assert_eq!(filter["mesh"], json!(mesh_index));
+    assert_eq!(skinned(&objects[1])["type"], "SkinnedMeshRenderer");
+    assert_eq!(skinned(&objects[1])["mesh"], json!(mesh_index));
+    assert_eq!(skinned(&objects[1])["bones"], json!([2, 3]));
+    assert_eq!(skinned(&objects[1])["root_bone"], json!(2));
 }
 
 #[test]

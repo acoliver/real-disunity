@@ -100,6 +100,7 @@
     {"entry":"PlayerMaterialTests.Run","arguments":""},
     {"entry":"PlayerSceneSpriteTests.Run","arguments":""},
     {"entry":"PlayerMeshTests.Run","arguments":""},
+    {"entry":"AnimatorBehaviourTests.Run","arguments":""},
     {"entry":"PlayerAnimatorTests.Run","arguments":""},
     {"entry":"PlayerRenderTextureTests.Run","arguments":""},
     {"entry":"Texture2DArrayTests.Run","arguments":""},
@@ -312,7 +313,8 @@
     {"entry":"PlayerSceneAnimatorTests.Run","arguments":""},
     {"entry":"AnimatorRegistrationTests.Run","arguments":""},
     {"entry":"ParticleSimulationTests.Run","arguments":""},
-    {"entry":"ParticleDrawingTests.Run","arguments":""}
+    {"entry":"ParticleDrawingTests.Run","arguments":""},
+    {"entry":"PlayerPrimitiveMeshTests.Run","arguments":""}
   ],
   "cliForms": [
     {"arguments":["<library>"],"selects":"all fullRun tests in listed order","name":null},

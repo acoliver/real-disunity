@@ -139,12 +139,20 @@ impl PlayerRetainedDriver {
         viewer: &mut RetainedHost,
         frame: u64,
     ) -> Result<(Option<CaptureCheck>, SceneBase), PlayError> {
-        let camera = self
-            .host
-            .refresh_presentation_screen(self.size, FIRST_COVERAGE_TEXTURE)?;
-        let mut ui = self.host.ui_presentation()?;
-        self.player_textures
-            .refresh(&self.host, graphic_textures(&ui), &mut self.sprites)?;
+        let camera = {
+            let _span = CpuProfile::span("screen_refresh");
+            self.host
+                .refresh_presentation_screen(self.size, FIRST_COVERAGE_TEXTURE)?
+        };
+        let mut ui = {
+            let _span = CpuProfile::span("screen_ui_read");
+            self.host.ui_presentation()?
+        };
+        {
+            let _span = CpuProfile::span("screen_textures");
+            self.player_textures
+                .refresh(&self.host, graphic_textures(&ui), &mut self.sprites)?;
+        }
         self.prepare_ui(frame, &mut ui)?;
         let check = self.show_screen(viewer, frame)?;
         if !self.screen_offered {
@@ -167,9 +175,17 @@ impl PlayerRetainedDriver {
         let counters = self.scene_tables(viewer, &candidate.objects, false, &ui)?;
         self.update_ui(viewer, &mut ui)?;
         self.lights_camera(viewer, camera, candidate.objects.len())?;
+        let profile = self
+            .update_phase_timers
+            .then(|| self.host.presentation_prepare_profile())
+            .transpose()?
+            .flatten();
         CpuProfile::detail("work_counters", || {
+            let native = profile
+                .map(|profile| format!(" {profile}"))
+                .unwrap_or_default();
             format!(
-                "scene_objects_prepared={} scene_object_edits={} presentation=screen mesh_rows_reused=true",
+                "scene_objects_prepared={} scene_object_edits={} presentation=screen mesh_rows_reused=true{native}",
                 counters.prepared, counters.edits
             )
         });

@@ -297,35 +297,29 @@ fn windowless_steady_frames_reuse_upload_staging() {
     run.shutdown().unwrap();
 }
 
-fn budget_refusal(result: Result<crate::WindowlessRetained<'_>, crate::ViewerError>) -> (u64, u64) {
-    use worldrunner_render_gpu::configuration::ConfigurationError;
-    match result {
-        Err(crate::ViewerError::Configuration(ConfigurationError::Budget { required, budget })) => {
-            (required, budget)
-        }
-        Err(error) => panic!("expected a budget refusal: {error}"),
-        Ok(_) => panic!("a presentation over its cap started"),
-    }
+#[test]
+fn windowless_startup_over_census_capacity_is_refused_before_driver_updates() {
+    let refused_at = |capacity| {
+        let mut host = host(crate::renderer::retained_tests::source());
+        host.census_capacity_override = Some(capacity);
+        let mut driver = Driver::default();
+        let refusal = match host.windowless(&mut driver, None) {
+            Err(crate::ViewerError::Configuration(
+                worldrunner_render_gpu::configuration::ConfigurationError::Memory(refusal),
+            )) => (refusal.bytes, refusal.free),
+            Err(error) => panic!("expected a census refusal: {error}"),
+            Ok(_) => panic!("a presentation over the census capacity started"),
+        };
+        assert_eq!(driver.ticks.get(), 0);
+        refusal
+    };
+    let (required, _) = refused_at(1);
+
+    assert_eq!(refused_at(required - 1), (required, required - 1));
 }
 
 #[test]
-fn windowless_startup_over_the_cap_is_refused_before_driver_updates() {
-    const CAP: u64 = 256 * 1024 * 1024;
-    let mut host = host(crate::renderer::retained_tests::source());
-    host.census_capacity_override = Some(u64::MAX);
-    host.options.presentation_cap_bytes = Some(CAP);
-    let mut driver = Driver::default();
-
-    let (required, budget) = budget_refusal(host.windowless(&mut driver, None));
-
-    // The default capture pool alone fills this cap.
-    assert!(required > CAP);
-    assert_eq!(budget, CAP);
-    assert_eq!(driver.ticks.get(), 0);
-}
-
-#[test]
-fn an_unset_cap_refuses_over_one_gibibyte_when_device_memory_is_unknown() {
+fn windowless_large_host_pool_fits_when_device_memory_is_unknown() {
     let mut gpu = crate::SharedGpu::headless_for_test();
     let (_device, authority) = gpu
         .device(
@@ -335,7 +329,6 @@ fn an_unset_cap_refuses_over_one_gibibyte_when_device_memory_is_unknown() {
         .unwrap();
     authority.census().set_device_local(0);
     assert_eq!(authority.census().capacity(), None);
-    // The pool is a planned size, so the refusal allocates none of it.
     let host = crate::RetainedHost::new(
         crate::renderer::retained_tests::source(),
         crate::ViewerOptions {
@@ -345,19 +338,19 @@ fn an_unset_cap_refuses_over_one_gibibyte_when_device_memory_is_unknown() {
         },
     )
     .unwrap();
-    assert_eq!(host.options.presentation_cap_bytes, None);
     let mut driver = Driver::default();
 
-    let (required, budget) = budget_refusal(host.windowless(&mut driver, Some(gpu)));
+    let mut run = host.windowless(&mut driver, Some(gpu)).unwrap();
 
-    assert!(required > 1 << 30);
-    assert_eq!(budget, 1 << 30);
-    assert_eq!(driver.ticks.get(), 0);
+    assert!(run.frame_settled().unwrap());
+    run.shutdown().unwrap();
+    drop(run);
+    assert!(driver.ticks.get() > 0);
     assert_eq!(authority.census().capacity(), None);
 }
 
 #[test]
-fn storage_owned_by_others_on_the_device_does_not_count_towards_the_cap() {
+fn storage_owned_by_others_on_the_device_counts_against_census_capacity() {
     use worldrunner_render_gpu::census::ResourceClass;
     const CAP: u64 = 512 * 1024 * 1024;
     let mut gpu = crate::SharedGpu::headless_for_test();
@@ -372,15 +365,19 @@ fn storage_owned_by_others_on_the_device_does_not_count_towards_the_cap() {
             .census()
             .track_owned(ResourceClass::Texture, "player runtime", 2 * CAP);
     let mut host = host(crate::renderer::retained_tests::source());
-    host.census_capacity_override = Some(u64::MAX);
-    host.options.presentation_cap_bytes = Some(CAP);
+    host.census_capacity_override = Some(CAP);
     let mut driver = Driver::default();
 
-    let mut run = host.windowless(&mut driver, Some(gpu)).unwrap();
-
-    assert!(run.frame_settled().unwrap());
-    assert!(run.host().statistics().unwrap().resident_bytes.total() > u128::from(CAP));
-    run.shutdown().unwrap();
+    let Err(error) = host.windowless(&mut driver, Some(gpu)) else {
+        panic!("a run over the census capacity started");
+    };
+    assert!(matches!(
+        error,
+        crate::ViewerError::Configuration(
+            worldrunner_render_gpu::configuration::ConfigurationError::Memory(refusal)
+        ) if refusal.bytes > 0 && refusal.free == 0
+    ));
+    assert_eq!(driver.ticks.get(), 0);
 }
 
 #[test]
@@ -392,12 +389,11 @@ fn startup_refuses_scene_textures_over_the_cap_after_the_targets_fit() {
     let options = crate::ViewerOptions {
         size: [8, 8],
         capture_pool: crate::CapturePoolPolicy::Fixed(1024),
-        presentation_cap_bytes: Some(CAP),
         ..crate::tests::options()
     };
     let mut driver = Driver::default();
     let mut control = crate::RetainedHost::new(base.clone(), options.clone()).unwrap();
-    control.census_capacity_override = Some(u64::MAX);
+    control.census_capacity_override = Some(CAP);
     control
         .windowless(&mut driver, None)
         .unwrap()
@@ -418,10 +414,16 @@ fn startup_refuses_scene_textures_over_the_cap_after_the_targets_fit() {
         .with_resources(resources, base.geometry().clone(), base.effects().cloned())
         .unwrap();
     let mut host = crate::RetainedHost::new(scene, options).unwrap();
-    host.census_capacity_override = Some(u64::MAX);
+    host.census_capacity_override = Some(CAP);
     let mut driver = Driver::default();
-    let (required, budget) = budget_refusal(host.windowless(&mut driver, None));
-    assert!(required > 4 << 20 && required <= CAP + (4 << 20));
-    assert_eq!(budget, CAP);
+    let Err(error) = host.windowless(&mut driver, None) else {
+        panic!("a run over the census capacity started");
+    };
+    assert!(matches!(
+        error,
+        crate::ViewerError::Configuration(
+            worldrunner_render_gpu::configuration::ConfigurationError::Memory(refusal)
+        ) if refusal.bytes >= 4 << 20 && refusal.bytes > refusal.free
+    ));
     assert_eq!(driver.ticks.get(), 0);
 }

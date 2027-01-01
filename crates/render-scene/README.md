@@ -1,5 +1,11 @@
 # Pathless scene renderer
 
+`ShadowedScene::shadow_caster_report` reports each cascade's last recorded object draws, grouped
+by mesh, LOD and depth-only, fragment or game-program stage. It counts calls, submitted instances
+before GPU culling, and indexed triangles without GPU readback or per-frame reporting work. Rows
+exclude terrain, so terrain draws account for the difference from the cascade draw statistics.
+Cached cascades retain the report from their last recorded draw.
+
 The renderer consumes `RenderScene` and explicit view/device settings. It uploads
 owned meshes and textures, retains material pipeline batches, renders optional
 terrain and directional shadows, and supports tightly packed RGBA offscreen
@@ -234,7 +240,7 @@ still exceeds the budget, that maximum is used and `TierChoice::fits` is false.
 
 `TierChoice` reports dropped levels, eligible authored/kept bytes, the budget
 and the `other_resident` bytes it counted; `saved_bytes()` is the authored/kept
-difference. `PreparedScene::resident_bytes_besides_textures` estimates meshes, skin palette,
+difference. `PreparedScene::resident_bytes_besides_textures` estimates meshes, material uniforms, skin palette,
 environment storage and preparation, terrain and declared program storage before upload.
 The terrain page budget includes the layered source shared with terrain drawing. The estimate
 counts the larger of that budget and the source itself, so disabling pages or setting a low
@@ -357,7 +363,7 @@ Declared material programs use `GameMaterialProgram::with_gbuffer_cull` to selec
 - **Sets the pass owner binds.** The frame group (set 0, with the previous-frame block in the velocity contexts), the shadow map (set 2) and the screen group (set 3) are lent as `ExternalSet`s over the layouts the scene already uses.
 - **Material sets.** Set 1 is the material's own. Where the fixed material bind group is built (`upload`, `append_prepared`, `replace_resources_prepared`) the scene also keeps an `ImportTable` for the material: the 576-byte `object.material` block, the five surface maps, the sampler, the contact heights, and the impostor depth, impostor borders and wind field (the placeholder where a material has none). A `PreparedSet` is made from each table for the objects' runtime of a `ScenePipelines` family (a runtime of its own, beside the terrain's) when the scene is uploaded, or when another family first draws it. The derived layout of set 1 is the eleven bindings of the fixed layout in every key and context, so one set serves all 32 keys.
 - **Recording.** `draw/lod_material.rs` walks a view's selected ranges and names the buffers and draws to a `DrawSink`. The test-only `FixedSink` sets each buffer as it is named on pipelines a test built; the runtime sink (`draw/object_runtime.rs`) holds the walk's draws and, when the walk ends, records them grouped by pipeline, material and buffers, each once with `PreparedPipeline::draw_borrowed` over references to the buffers it holds, so a draw allocates nothing, with the previous-instance buffer as the third vertex buffer in the velocity contexts. Change tracking is unchanged: a change of pipeline or material binds the prepared pipeline of the pair of key and material, and a pass adapter leaves out the commands a run repeats (the render pipeline when the new pair shares it, and a vertex or index buffer the walk has not named again), so a pass records no state a run repeats. `render-program` has no way to bind a prepared set apart from the pipeline it was prepared with, so there is one prepared pipeline for each pair of key and material that a scene draws; a pair is cheap, and pairs of one key share one render pipeline.
-- **Mesh storage.** `draw/mesh_arena.rs` packs the levels of an upload into shared buffers: one pool of chunks for each vertex format (rigid and skinned) and one for indices, which are all `u32`. A level, and the card complement that repacks the level before it, is a `Span` of a chunk, and a draw reads it through `first_index` and `base_vertex` over the chunk's whole buffer, so consecutive draws of levels in one chunk set their vertex and index buffers once (the pass adapter compares buffers by identity, and the grouped order sorts by chunk, then by the level's first vertex, which is the upload order). A chunk fills up to 64 MiB or the device's buffer limit, and the last chunk of an upload is exactly as large as what it holds, so the memory census (`ResourceClass::Mesh`) counts the same bytes as the budget admission. Each append and replacement packs its own chunks. A chunk is reference counted by the spans that read it and is released with its last level; a replaced level leaves its bytes in a shared chunk unused and never overwrites them, so a pass recorded before the replacement still reads what it recorded. The game seam's imported geometry and the terrain keep buffers of their own.
+- **Mesh storage.** `draw/mesh_arena.rs` packs the levels of an upload into shared buffers: one pool of chunks for each vertex format (rigid, skinned and each declared format) and one for indices, which are all `u32`. Declared levels of one upload with the same format and equal vertex bytes read one stored copy, and so do declared levels with equal indices; the admission and the byte counters count that copy once. A level, and the card complement that repacks the level before it, is a `Span` of a chunk, and a draw reads it through `first_index` and `base_vertex` over the chunk's whole buffer, so consecutive draws of levels in one chunk set their vertex and index buffers once (the pass adapter compares buffers by identity, and the grouped order sorts by chunk, then by the level's first vertex, so draws of levels that read one stored copy sort together). A chunk fills up to 64 MiB or the device's buffer limit, and the last chunk of an upload is exactly as large as what it holds, so the memory census (`ResourceClass::Mesh`) counts the same bytes as the budget admission. Each append and replacement packs its own chunks. A chunk is reference counted by the spans that read it and is released with its last level; a replaced level leaves its bytes in a shared chunk and never overwrites them, so a pass recorded before the replacement still reads what it recorded. The game seam's imported geometry and the terrain keep buffers of their own.
 - **Cost.** `src/object/cost_tests.rs` holds the claims. A frame of eight cards with eight keys records 35 commands (43 under velocity), six materials of one key record one pipeline and seven groups, and a level with two material slots records two draws, two pipelines and three groups (`draw/tests/lod_material.rs`). `SceneGpu::prepare_objects` prepares the pairs a frame draws before any pass opens (`encode_scene` and `ShadowedScene`, for the forward pass only), where a refusal is still an error; a raw `draw` prepares what it finds missing as it records. After the first frame `RuntimeStats` does not move, and a second scene drawn with the same pipelines compiles no pipeline and no module.
 - **Tests.** `src/object/capture_tests.rs` draws the object scenes in the twelve forward target sets, the gather receivers and the shadow receivers, and requires the objects to change the attachments they write and the draws the scene selected to use all 32 keys (`SceneGpu::pipeline_keys_drawn` reads the keys off the selection through the walk a pass records). The prepass and term replays require three keys. Those captures draw at 0 ms of the animation clock, where the fixture's periodic wind displaces nothing; `capture_tests/variants.rs` draws the foliage cards again at a quarter period and requires the depth plane to differ from the 0 ms one.
 
@@ -1200,9 +1206,10 @@ does not replace the submitted snapshot.
 
 Resource counters describe logical authored texture payloads and mesh vertex,
 index and transition bytes. They exclude internal resources, terrain, instances,
-driver overhead and staging alignment. `take_statistics()` acknowledges initial
-resource uploads for this resident generation; later calls retain residency and
-draw counts but report zero new resource uploads. Both APIs return owned values.
+driver overhead and staging alignment. `uploaded_bytes` adds up the initial
+upload and every append and replacement since the previous `take_statistics()`,
+which resets it and keeps residency and draw counts. `statistics()` reads the
+same values without resetting them. Both return owned values.
 
 `SceneSpecularCube::with_preparation(SceneSpecularPreparation)` marks the owned
 cube bytes as a source for GGX filtering. The request lives on the texture because

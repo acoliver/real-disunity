@@ -46,7 +46,7 @@ fn supplier_ssr_parameters_publish_without_rebuilding_after_startup() {
 
 #[test]
 fn retained_and_supplier_startup_borrow_stored_scene() {
-    let adapter = startup_adapter();
+    let identity = crate::AdapterIdentity::from(startup_adapter().get_info());
     for supplier in [false, true] {
         let mut host = if supplier {
             RetainedHost::with_initial_content(crate::tests::options(), |_| {
@@ -61,7 +61,7 @@ fn retained_and_supplier_startup_borrow_stored_scene() {
             RetainedHost::new(storage_scene(), crate::tests::options())
         }
         .unwrap();
-        let resolved = super::startup::resolve(&mut host, &adapter, [64, 32], None, None).unwrap();
+        let resolved = super::startup::resolve(&mut host, &identity, [64, 32], None, None).unwrap();
         let objects = resolved.scene.geometry().objects().as_ptr();
         let decals = resolved.scene.decals().as_ptr();
         drop(resolved);
@@ -172,7 +172,13 @@ fn supplier_first_residency_uses_selected_content_frame_and_shadows() {
     assert!(renderer.render_retained(&mut host).unwrap().is_some());
     renderer.drain().unwrap();
     assert!(matches!(
-        super::startup::resolve(&mut host, renderer.context.adapter(), [64, 32], None, None),
+        super::startup::resolve(
+            &mut host,
+            &renderer.context.adapter_identity(),
+            [64, 32],
+            None,
+            None
+        ),
         Err(crate::ViewerError::InitialSceneUnavailable)
     ));
 }

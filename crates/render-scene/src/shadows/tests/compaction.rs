@@ -30,6 +30,17 @@ fn gpu_cascade_draw_counts_follow_groups_not_ranges() {
     let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
     render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
     let counts = renderer.scene_mut().statistics().passes.shadow_cascades;
+    let report = renderer.shadow_caster_report();
+    for (index, cascade) in report.cascades.iter().enumerate() {
+        assert_eq!(
+            cascade.iter().map(|row| row.calls).sum::<u64>(),
+            counts[index].calls
+        );
+        assert_eq!(
+            cascade.iter().map(|row| row.instances).sum::<u64>(),
+            counts[index].instances
+        );
+    }
     let mut split = false;
     for (index, count) in counts.iter().enumerate() {
         let (ranges, groups) = renderer.scene_mut().published_ranges_and_groups(index + 1);

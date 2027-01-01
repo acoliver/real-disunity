@@ -8,10 +8,12 @@ use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record
 use worldrunner_render_program::unity::offscreen::{BuildKind, BuildOffer};
 use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
 
+#[cfg(test)]
+use super::{AdaptInputs, Gpu};
 use super::{
-    AdaptInputs, Assets, BufferWrite, DispatchTrace, FlushError, FlushOutcome, FrameWork, Gpu,
-    OffscreenError, OffscreenHost, OffscreenOperations, PixelAnswer, Prepared, Probe, Report,
-    Settling, Wanted, ids, parts,
+    Assets, BufferWrite, DispatchTrace, FlushError, FlushOutcome, FrameWork, OffscreenError,
+    OffscreenHost, OffscreenOperations, PixelAnswer, Prepared, Probe, Report, Settling, Wanted,
+    ids, parts,
 };
 use crate::offscreen::UiBatch;
 use crate::offscreen::adapter::{Reclaiming, build_for};
@@ -117,29 +119,7 @@ impl OffscreenHost {
         self.state.bind_as_storage(storage);
         // The materials' buffers go up before the frame is adapted, and a dispatch that binds one
         // of them finds it held.
-        let uploaded = {
-            let _span = crate::update_timing::Profile::span("material_uploads");
-            self.game_buffers
-                .upload_material_buffers(&mut self.runtime, snapshot)
-        };
-        let mut gpu = Gpu {
-            state: &mut self.state,
-            runtime: &mut self.runtime,
-        };
-        let mut adapted = self.adapter.adapt_frame(
-            work,
-            assets,
-            &mut gpu,
-            AdaptInputs {
-                probe: true,
-                buffers: &uploaded.handles,
-                settling: Settling::Wait,
-                producer: None,
-            },
-        );
-        adapted
-            .report
-            .count_many("materialbuffer:BufferUpload", uploaded.refused);
+        let mut adapted = self.adapt_material_work(work, assets, true, Settling::Wait, None);
         let reclaimed = self.adapter.make_room(
             &mut self.state,
             &mut self.runtime,
@@ -242,6 +222,11 @@ impl OffscreenHost {
         let mut built = 0;
         let mut from = 0;
         let mut pixels = Vec::new();
+        // Only dispatches write buffers, so the last one's submission can copy them all.
+        let last_dispatch = placements.iter().rposition(|placed| {
+            matches!(snapshot.work[placed.work], OffscreenWork::Dispatch { .. })
+        });
+        let mut buffers = None;
         for (index, until) in placements
             .iter()
             .map(|placed| placed.after)
@@ -270,12 +255,14 @@ impl OffscreenHost {
             let wanted = work.and_then(|work| Wanted::of(&snapshot.work[work]));
             self.reserve_read(wanted, &mut adapted.report);
             let submitted = Instant::now();
-            let result = self.submit(
+            let mut result = self.submit(
                 operations,
                 prepared.as_ref().zip(work),
                 probe.as_ref(),
                 wanted,
+                last_dispatch == Some(index),
             )?;
+            buffers = buffers.or(result.buffers.take());
             adapted.report.phases.submit += submitted.elapsed();
             let _span = crate::update_timing::Profile::span("read_resolve");
             result.resolve(
@@ -287,7 +274,7 @@ impl OffscreenHost {
             );
         }
         adapted.report.built = built;
-        let writes = self.read_back(snapshot, &mut adapted.report.traces)?;
+        let writes = self.read_back(snapshot, &mut adapted.report.traces, buffers)?;
         Ok(Produced { writes, pixels })
     }
 
@@ -333,7 +320,7 @@ impl OffscreenHost {
             )?;
             built += kept;
             let submitted = Instant::now();
-            self.submit(Some(operations), None, None, None)?;
+            self.submit(Some(operations), None, None, None, false)?;
             adapted.report.phases.submit += submitted.elapsed();
         }
         Ok(built)

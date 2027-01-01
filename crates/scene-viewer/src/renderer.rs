@@ -96,6 +96,7 @@ pub(super) struct Renderer {
     light_capture: light_diagnostics::LightCaptures,
     /// Required and free bytes of a frame whose targets were refused, until its facts take them.
     pub(crate) frame_refusal: Option<(u64, u64)>,
+    shadow_caster_report: Option<worldrunner_render_scene::draw::ShadowCasterReport>,
     #[cfg(test)]
     pub(crate) test_hooks: retained::test_hooks::RenderHooks,
 }
@@ -166,8 +167,8 @@ impl Renderer {
             display,
             window,
             shared,
-            |adapter, surface_extent, census| {
-                startup::resolve(host, adapter, surface_extent, monitor, census)
+            |identity, surface_extent, census| {
+                startup::resolve(host, identity, surface_extent, monitor, census)
             },
         )
         .await?;
@@ -181,7 +182,7 @@ impl Renderer {
         window: Arc<Window>,
         shared: Option<Shared>,
         resolve: impl FnOnce(
-            &wgpu::Adapter,
+            &crate::AdapterIdentity,
             [u32; 2],
             Option<&[wgpu::Backend]>,
         ) -> Result<Resolved<'a>, ViewerError>,
@@ -279,15 +280,6 @@ impl Renderer {
     #[cfg(test)]
     pub(crate) fn census_for_test(&self) -> &worldrunner_render_gpu::census::MemoryCensus {
         self.context.submission().census()
-    }
-
-    /// The bytes counted towards the presentation cap.
-    #[cfg(test)]
-    pub(crate) fn cap_bytes_for_test(&self) -> u64 {
-        self.presentation
-            .scheduler
-            .resident_bytes(&self.context.device().limits())
-            .unwrap()
     }
 
     /// Draws the host's view when a frame is admitted. The view is resolved once, after admission
@@ -857,7 +849,7 @@ impl WindowedStart {
         window: Arc<Window>,
         shared: Option<Shared>,
         resolve: impl FnOnce(
-            &wgpu::Adapter,
+            &crate::AdapterIdentity,
             [u32; 2],
             Option<&[wgpu::Backend]>,
         ) -> Result<startup::Resolved<'a>, ViewerError>,

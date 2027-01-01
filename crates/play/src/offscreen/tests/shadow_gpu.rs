@@ -186,7 +186,7 @@ fn shadow_list() -> RendererListDesc {
         sphere: [0.0; 4],
         objects_filter: 0,
         projection: 2,
-        use_rendering_layer_mask_test: false,
+        light_rendering_layers: None,
     }
 }
 

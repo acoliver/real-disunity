@@ -1,3 +1,4 @@
+use crate::compositor::order_memo::OrderMemo;
 use std::collections::BTreeSet;
 use worldrunner_render_post::{
     AttachmentLoad, AttachmentView, FrameError, PassDeclaration, PassEntry, PassSlot,
@@ -16,6 +17,7 @@ pub(crate) fn place_after_prepass(
     passes: &mut [PassDeclaration],
     stock: usize,
     views: &[AttachmentView],
+    orders: &mut OrderMemo,
 ) -> Result<(), FrameError> {
     if passes.len() == stock {
         return Ok(());
@@ -28,7 +30,7 @@ pub(crate) fn place_after_prepass(
             PassSlot::DepthNormalPrepass,
         )));
     }
-    crate::compositor::forward_order::forward_order(passes, &[], views, None)?;
+    crate::compositor::forward_order::forward_order_remembered(passes, &[], views, None, orders)?;
     reconcile_loads(passes);
     Ok(())
 }

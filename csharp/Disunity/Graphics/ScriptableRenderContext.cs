@@ -186,9 +186,9 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
     /// <summary>Makes a list of the shadow casters a culling result kept for one light, inside the split's culling planes and
     /// sphere, and returns it. The split is <see cref="ShadowDrawingSettings.splitData"/>. When that is the default value, the n-th list
     /// made for a light since <see cref="CullShadowCasters"/> takes the n-th split of that light's range, and a list past the range keeps
-    /// the default split, which has no planes and no sphere. The light index is a position among the visible lights and must not be
-    /// negative. A default culling result or a negative light index throws <see cref="ArgumentException"/>. As in
-    /// <see cref="CreateRendererList"/>, the context sends the pending commands first.</summary>
+    /// the default split, which has no planes and no sphere. When the rendering-layer test is on, the list uses the light mask captured
+    /// at <see cref="Cull"/>. An index past the visible lights disables the test because no mask is available. A default culling result
+    /// throws <see cref="ArgumentException"/> and a negative light index throws <see cref="ArgumentOutOfRangeException"/>. As in <see cref="CreateRendererList"/>, the context sends pending commands first.</summary>
     public RendererList CreateShadowRendererList(ref ShadowDrawingSettings settings)
     {
         using var span = RenderTiming.Phase("shadow_list");
@@ -203,13 +203,15 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
             var plane = cullingPlanes[index] = split.GetCullingPlane(index);
             (planes[index * 4], planes[index * 4 + 1], planes[index * 4 + 2], planes[index * 4 + 3]) = (plane.normal.x, plane.normal.y, plane.normal.z, plane.distance);
         }
+        uint? lightRenderingLayers = null;
+        if (settings.useRenderingLayerMaskTest && settings.cullingResults.Lights is { } lights && settings.lightIndex < lights.Count)
+            lightRenderingLayers = lights.RenderingLayerMask(settings.lightIndex);
         var batches = BatchCull.Run(BatchCullingViewType.Light, cullingPlanes, settings.cullingResults.Batches?.LayerMask ?? uint.MaxValue);
         SendPending();
         return new RendererList
         {
-            Id = WorldGraphics.CreateShadowList(cull, settings.lightIndex, planes, split.cullingSphere, (uint)settings.objectsFilter,
-                (uint)settings.projectionType, settings.useRenderingLayerMaskTest),
-            Batches = BatchListDraws.ForShadows(batches),
+            Id = WorldGraphics.CreateShadowList(cull, settings, split, planes, lightRenderingLayers),
+            Batches = BatchListDraws.ForShadows(batches, lightRenderingLayers),
         };
     }
 

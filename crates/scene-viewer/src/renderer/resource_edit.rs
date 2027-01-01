@@ -17,7 +17,7 @@ impl Resident {
     }
 }
 
-/// Reserves edit resources against the presentation budget only. Upload admission checks device capacity.
+/// Records the edit in the scheduler. Upload admission checks the shared device census.
 pub(super) fn admit(
     context: &GpuContext,
     presentation: &mut Presentation,

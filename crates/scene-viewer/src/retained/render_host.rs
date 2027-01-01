@@ -80,6 +80,7 @@ pub(crate) struct ChangedInputs {
     pub(crate) ui_targets: Option<Vec<worldrunner_render_scene::simulation::UiTarget>>,
     pub(crate) first_drawable: Option<u64>,
     pub(crate) light_diagnostics: Option<u32>,
+    pub(crate) shadow_caster_report: bool,
 }
 
 impl ChangedInputs {
@@ -117,6 +118,9 @@ impl ChangedInputs {
         }
         if let Some(frames) = self.light_diagnostics {
             render.light_diagnostics.request(frames);
+        }
+        if self.shadow_caster_report {
+            render.shadow_caster_report_requested = true;
         }
     }
 }
@@ -268,6 +272,7 @@ pub(crate) struct RenderHost {
 
     pub(crate) gpu_timing: super::timing::GpuTimings,
     pub(crate) light_diagnostics: super::light_diagnostics::LightDiagnosticsState,
+    pub(crate) shadow_caster_report_requested: bool,
     pub(crate) first_drawable_generation: Option<u64>,
     pub(crate) first_drawable_events: DrawableEvents,
     pub(crate) capture_pool: u64,
@@ -319,6 +324,7 @@ impl RenderHost {
             last_refusal: 0,
             gpu_timing: super::timing::GpuTimings::new(gpu_timing_requested),
             light_diagnostics: super::light_diagnostics::LightDiagnosticsState::default(),
+            shadow_caster_report_requested: false,
             first_drawable_generation: None,
             first_drawable_events: DrawableEvents::default(),
             capture_pool,

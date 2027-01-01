@@ -14,7 +14,7 @@ fn assert_validation_error(
     rig.context
         .submission()
         .prepare(rig.context.device(), |_, owner| {
-            result = Some(pages.begin(owner, request(&[]), &rig.targets));
+            result = Some(pages.begin(owner, |_settled| request(&[]), &rig.targets));
             Ok::<_, worldrunner_render_post::FrameError>(())
         })
         .unwrap()
@@ -33,7 +33,7 @@ fn preparing_frame_refuses_begin_and_cancel_keeps_candidate() {
         .prepare(rig.context.device(), |_, owner| {
             assert_eq!(
                 pages
-                    .begin(owner, request(&[5]), &rig.targets)
+                    .begin(owner, |_settled| { request(&[5]) }, &rig.targets)
                     .unwrap()
                     .candidate(),
                 &[(5, 0)]
@@ -46,7 +46,7 @@ fn preparing_frame_refuses_begin_and_cancel_keeps_candidate() {
     let blocked = second
         .prepare(&device, |_, owner| {
             assert_eq!(
-                pages.begin(owner, request(&[6]), &rig.targets),
+                pages.begin(owner, |_settled| { request(&[6]) }, &rig.targets),
                 Err(super::PageArraysError::FrameRecording)
             );
             Ok::<_, worldrunner_render_post::FrameError>(())
@@ -66,7 +66,9 @@ fn begin_and_record_refuse_owner_from_another_frame() {
     rig.context
         .submission()
         .prepare(rig.context.device(), |_, owner| {
-            pages.begin(owner, request(&[3]), &rig.targets).unwrap();
+            pages
+                .begin(owner, |_settled| request(&[3]), &rig.targets)
+                .unwrap();
             old = Some(owner.clone());
             Ok::<_, worldrunner_render_post::FrameError>(())
         })
@@ -75,7 +77,9 @@ fn begin_and_record_refuse_owner_from_another_frame() {
     rig.context
         .submission()
         .prepare(rig.context.device(), |_, owner| {
-            pages.begin(owner, request(&[]), &rig.targets).unwrap();
+            pages
+                .begin(owner, |_settled| request(&[]), &rig.targets)
+                .unwrap();
             let write = PageWrite {
                 target: "frame start kept",
                 layer: 0,
@@ -116,7 +120,11 @@ fn requirements_wait_for_submission_and_cancellation() {
     initial.requirements.push(req);
     let mut plan = None;
     super::page_arrays_rig::frame(&rig, true, |owner| {
-        plan = Some(pages.begin(owner, initial, &rig.targets).unwrap());
+        plan = Some(
+            pages
+                .begin(owner, |_settled| initial, &rig.targets)
+                .unwrap(),
+        );
         let page = PageWrite { layer: 0, ..req };
         pages
             .record(
@@ -131,7 +139,9 @@ fn requirements_wait_for_submission_and_cancellation() {
     assert_eq!(plan.unwrap().requirements(), &[req]);
     assert!(inspect(&rig, &mut pages, &[]).published().is_empty());
     super::page_arrays_rig::frame(&rig, false, |owner| {
-        pages.begin(owner, request(&[]), &rig.targets).unwrap();
+        pages
+            .begin(owner, |_settled| request(&[]), &rig.targets)
+            .unwrap();
         pages
             .record(
                 owner.clone(),
@@ -172,7 +182,7 @@ fn duplicate_requirements_are_unique() {
             let plan = pages
                 .begin(
                     owner,
-                    PageRequest {
+                    |_settled| PageRequest {
                         pages: vec![1],
                         requirements: vec![req, req],
                     },
@@ -227,7 +237,7 @@ fn invalid_requirements_reserve_no_candidate_or_state() {
             .prepare(rig.context.device(), |_, owner| {
                 result = Some(invalid.begin(
                     owner,
-                    PageRequest {
+                    |_settled| PageRequest {
                         pages: vec![key],
                         requirements: vec![bad],
                     },
@@ -255,7 +265,9 @@ fn ready_page_stays_unpublished_until_second_page_is_written() {
     ]);
     let mut pages = sourced_arrays(2);
     super::page_arrays_rig::frame(&rig, true, |owner| {
-        let plan = pages.begin(owner, request(&[1, 2]), &rig.targets).unwrap();
+        let plan = pages
+            .begin(owner, |_settled| request(&[1, 2]), &rig.targets)
+            .unwrap();
         assert_eq!(plan.sources(), &[(1, 0)]);
         let source = PageWrite {
             target: "page source",
@@ -296,7 +308,9 @@ fn capture_reuses_one_plan_and_keeps_published_pages() {
     rig.context
         .submission()
         .prepare(rig.context.device(), |_, owner| {
-            let plan = pages.begin(owner, request(&[1, 2]), &rig.targets).unwrap();
+            let plan = pages
+                .begin(owner, |_settled| request(&[1, 2]), &rig.targets)
+                .unwrap();
             for (key, layer, _) in plan.pages() {
                 let write = PageWrite {
                     target: "frame start kept",
@@ -330,11 +344,15 @@ fn capture_reuses_one_plan_and_keeps_published_pages() {
     rig.settle();
     rig.capture(
         |_, owner| {
-            let plan = pages.borrow_mut().begin(owner, request(&[1]), &rig.targets);
+            let plan = pages
+                .borrow_mut()
+                .begin(owner, |_settled| request(&[1]), &rig.targets);
             prefix = Some(plan.unwrap());
         },
         |_, owner| {
-            let plan = pages.borrow_mut().begin(owner, request(&[2]), &rig.targets);
+            let plan = pages
+                .borrow_mut()
+                .begin(owner, |_settled| request(&[2]), &rig.targets);
             suffix = Some(plan.unwrap());
             Ok(())
         },
@@ -354,7 +372,9 @@ fn abandon_unresolved_submitted_final_write_reoffers_source_layer() {
     let mut pages = sourced_arrays(1);
     write_source(&rig, &mut pages, 5);
     super::page_arrays_rig::frame(&rig, true, |owner| {
-        let plan = pages.begin(owner, request(&[]), &rig.targets).unwrap();
+        let plan = pages
+            .begin(owner, |_settled| request(&[]), &rig.targets)
+            .unwrap();
         let page = PageWrite {
             target: "frame start kept",
             layer: plan.pages()[0].1,
@@ -387,7 +407,9 @@ fn source_cancel_and_final_cancel_keep_expected_layer_state() {
     ]);
     let mut pages = sourced_arrays(1);
     super::page_arrays_rig::frame(&rig, false, |owner| {
-        pages.begin(owner, request(&[4]), &rig.targets).unwrap();
+        pages
+            .begin(owner, |_settled| request(&[4]), &rig.targets)
+            .unwrap();
         let source = PageWrite {
             target: "page source",
             layer: 0,
@@ -406,7 +428,9 @@ fn source_cancel_and_final_cancel_keep_expected_layer_state() {
     assert_eq!(inspect(&rig, &mut pages, &[4]).sources(), &[(4, 0)]);
     write_source(&rig, &mut pages, 4);
     super::page_arrays_rig::frame(&rig, false, |owner| {
-        pages.begin(owner, request(&[]), &rig.targets).unwrap();
+        pages
+            .begin(owner, |_settled| request(&[]), &rig.targets)
+            .unwrap();
         let page = PageWrite {
             target: "frame start kept",
             layer: 0,
@@ -437,7 +461,10 @@ fn same_backing_keeps_state_and_changed_backing_drops_it() {
     let same = super::GameTargets::new(rig.store.clone());
     super::page_arrays_rig::frame(&rig, false, |owner| {
         assert_eq!(
-            pages.begin(owner, request(&[]), &same).unwrap().published(),
+            pages
+                .begin(owner, |_settled| { request(&[]) }, &same)
+                .unwrap()
+                .published(),
             &[(8, 0)]
         );
     });
@@ -642,7 +669,7 @@ fn route_targets_are_refused_for_page_sources_and_requirements() {
         context
             .submission()
             .prepare(context.device(), |_, owner| {
-                result = Some(pages.begin(owner, request(&[1]), &targets));
+                result = Some(pages.begin(owner, |_settled| request(&[1]), &targets));
                 Ok::<_, worldrunner_render_post::FrameError>(())
             })
             .unwrap()

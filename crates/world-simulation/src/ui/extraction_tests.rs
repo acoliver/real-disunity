@@ -25,6 +25,7 @@ pub(super) enum Work {
     Layout,
     Rows,
     Arena,
+    Projection,
 }
 
 thread_local! {
@@ -38,6 +39,9 @@ pub(super) fn count(kind: Work, root: Option<ObjectHandle>) {
 fn counts() -> BTreeMap<(Work, Option<ObjectHandle>), usize> {
     WORK.with_borrow_mut(std::mem::take)
 }
+
+#[path = "extraction_rect_tests.rs"]
+pub(super) mod rect_tests;
 
 fn full(
     world: &World,
@@ -739,5 +743,7 @@ fn camera_canvas_draw(
     selected
 }
 
+#[path = "extraction_camera_tests.rs"]
+mod camera_tests;
 #[path = "extraction_patch_tests.rs"]
 mod patch_tests;

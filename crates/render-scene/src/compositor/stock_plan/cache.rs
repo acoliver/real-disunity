@@ -6,6 +6,7 @@
 //! attachments select. It is a function of the allocations the frame is bound to, so each
 //! schedule keeps the tables it has been resolved to in this generation, selected by [`Identity`].
 use super::shape::{Identity, Shape};
+use crate::compositor::order_memo::OrderMemo;
 use std::sync::Arc;
 use worldrunner_render_post::{AttachmentView, FeatureDeclaration, PassDeclaration, ResourceRef};
 
@@ -124,16 +125,19 @@ pub(crate) struct PlanCache {
     pub(super) frames: Slots<super::LogicalSchedule>,
     pub(super) prefixes: Slots<super::LogicalPrefix>,
     pub(super) counters: Counters,
+    /// The pass orders of frames and prefixes with game passes, which are planned every time.
+    pub(in crate::compositor) orders: OrderMemo,
 }
 
 impl PlanCache {
-    /// Carries the logical plans and counters across replacement. Binding tables and their
-    /// texture-owning identities stay with the generation charged for the allocations.
+    /// Carries the logical plans, pass orders and counters across replacement. Binding tables and
+    /// their texture-owning identities stay with the generation charged for the allocations.
     pub(crate) fn next_generation(&self) -> Self {
         Self {
             frames: self.frames.schedules_only(),
             prefixes: self.prefixes.schedules_only(),
             counters: self.counters,
+            orders: self.orders.clone(),
         }
     }
 
@@ -245,6 +249,11 @@ impl PlanCache {
 
 #[cfg(test)]
 impl super::super::FrameRenderer {
+    /// How many pass orders the renderer's plans have asked the graph for.
+    pub(crate) fn computed_orders(&self) -> u64 {
+        self.plan_cache.read().orders.computed()
+    }
+
     pub(crate) fn observe_stock_binding(
         &self,
         texture: &wgpu::Texture,

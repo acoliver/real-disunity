@@ -31,7 +31,48 @@ fn render_only_edits_on_two_hosts_patch_one_warm_partition() {
     assert_ne!(before.plan.texts, patched.plan.texts);
     assert_ne!(before.graphics, patched.graphics);
     assert_eq!(refresh, [2, 0, 0], "refresh work: {work:?}");
-    assert_eq!(work, [((Work::Rows, Some(f.roots[0])), 2)].into());
+    assert_eq!(work, [((Work::Rows, Some(f.roots[0])), 1)].into());
+}
+
+/// Many leaves edited in one update are patched by one walk of their canvas's rectangles, and
+/// the merged rows keep the order of a full walk.
+#[test]
+fn many_leaf_edits_build_their_rows_in_one_pass() {
+    let mut f = fixture();
+    let root = f.roots[0];
+    let leaves: Vec<_> = (0..8)
+        .map(|_| {
+            let (leaf, text) = text_leaf(&mut f, Some(root), "AAA");
+            let graphic = f
+                .world
+                .add_component(leaf, ComponentDesc::CanvasRenderer(renderer(mesh(false))))
+                .unwrap();
+            (text, graphic)
+        })
+        .collect();
+    equal(&mut f, SIZE);
+    // Every other leaf, so that kept rows lie between the replaced ones.
+    for (index, &(text, graphic)) in leaves.iter().enumerate().step_by(2) {
+        let mut run = TextRun::new(f.font);
+        // An empty run and a culled-away mesh drop rows that the partition held.
+        run.text = if index == 2 { "" } else { "BBB" }.into();
+        f.world
+            .set_component(text, ComponentDesc::Text(run))
+            .unwrap();
+        let mut drawn = renderer(mesh(true));
+        drawn.color = [0.1, 0.2, 0.3, 0.4];
+        if index == 4 {
+            drawn.geometry = None;
+        }
+        f.world
+            .set_component(graphic, ComponentDesc::CanvasRenderer(drawn))
+            .unwrap();
+    }
+    let (_, refresh) = prepare_with_counts(&mut f);
+    let work = counts();
+    equal(&mut f, SIZE);
+    assert_eq!(refresh, [4, 0, 0], "refresh work: {work:?}");
+    assert_eq!(work, [((Work::Rows, Some(root)), 1)].into());
 }
 
 fn sorting_sprite(texture: u64, order: i32) -> crate::presentation::SpriteRenderer {
@@ -313,7 +354,7 @@ fn prepare_with_counts(f: &mut Fixture) -> (Arc<PreparedUi>, [u64; 3]) {
     (actual, [c.leaf_patches, c.whole_refreshes, c.fallbacks])
 }
 
-fn text_row(
+pub(super) fn text_row(
     prepared: &PreparedUi,
     object: ObjectHandle,
 ) -> &super::super::contribution::UiTextContribution {
@@ -370,6 +411,45 @@ fn a_text_edit_rebuilds_only_that_objects_rows() {
             .any(|(kind, root)| *kind == Work::Rows && *root == Some(f.roots[0])),
         "the text rows were not rebuilt: {work:?}"
     );
+}
+
+/// A text row finds its canvas on the canvas object, without walking the world's components.
+#[test]
+fn a_text_row_finds_its_canvas_without_a_world_scan() {
+    let mut f = fixture();
+    let root = f.roots[0];
+    let (leaf, text) = text_leaf(&mut f, Some(root), "AAA");
+    equal(&mut f, SIZE);
+    let mut revised = TextRun::new(f.font);
+    revised.text = "BBB".into();
+    f.world
+        .set_component(text, ComponentDesc::Text(revised))
+        .unwrap();
+    counts();
+    let prepared = prepare(&mut f.world, &f.fonts, SIZE).unwrap();
+    let work = counts();
+    equal(&mut f, SIZE);
+    assert_eq!(text_row(&prepared, leaf).object, leaf);
+    assert!(
+        !work.keys().any(|(kind, _)| *kind == Work::Arena),
+        "a text row walked the world's components: {work:?}"
+    );
+}
+
+/// A mesh never changes once built, so its triangles are paired into quads only once.
+#[test]
+fn a_mesh_pairs_its_quads_once() {
+    for triangle in [false, true] {
+        let geometry = mesh(triangle);
+        let (first, second) = (geometry.quads(), geometry.quads());
+        assert_eq!(first, second);
+        assert!(!first.quads.is_empty());
+        assert_eq!(
+            first.quads.as_ptr(),
+            second.quads.as_ptr(),
+            "the quads were paired again"
+        );
+    }
 }
 
 /// A canvas group still rebuilds the groups of its partition.
@@ -469,7 +549,7 @@ fn patched_rows_match_the_full_walk_after_leaf_edits() {
     let _ = first;
 }
 
-fn text_leaf(
+pub(super) fn text_leaf(
     f: &mut Fixture,
     parent: Option<ObjectHandle>,
     text: &str,
@@ -547,7 +627,7 @@ fn cached_and_full_extraction_keep_pop_materials_in_sync_after_edits() {
 }
 
 /// `N` materials of one game shader, so their draws keep a material.
-fn game_materials<const N: usize>(f: &mut Fixture) -> [MaterialId; N] {
+pub(super) fn game_materials<const N: usize>(f: &mut Fixture) -> [MaterialId; N] {
     let shader = f
         .world
         .create_shader(WorldShader {
@@ -561,7 +641,7 @@ fn game_materials<const N: usize>(f: &mut Fixture) -> [MaterialId; N] {
     [(); N].map(|()| f.world.create_material(shader).unwrap())
 }
 
-fn masked(push: MaterialId, pop: Option<MaterialId>) -> CanvasRenderer {
+pub(super) fn masked(push: MaterialId, pop: Option<MaterialId>) -> CanvasRenderer {
     CanvasRenderer {
         material_count: 1,
         world_material: Some(push),
@@ -571,7 +651,7 @@ fn masked(push: MaterialId, pop: Option<MaterialId>) -> CanvasRenderer {
     }
 }
 
-fn drawn_leaf(
+pub(super) fn drawn_leaf(
     f: &mut Fixture,
     parent: ObjectHandle,
     renderer: CanvasRenderer,
@@ -584,7 +664,7 @@ fn drawn_leaf(
     (node, handle)
 }
 
-fn new_root(f: &mut Fixture) -> ObjectHandle {
+pub(super) fn new_root(f: &mut Fixture) -> ObjectHandle {
     let (root, _) = object(&mut f.world, None);
     canvas(&mut f.world, root);
     root

@@ -71,15 +71,13 @@ fn exercise_resize_settings_and_recipe(renderer: &mut Renderer, host: &mut crate
 }
 
 #[test]
-fn windowless_explicit_cap_survives_resize_settings_and_single_sample_recipe() {
-    const CAP: u64 = 300 * 1024 * 1024;
+fn windowless_census_refusal_survives_resize_settings_and_single_sample_recipe() {
     let mut host = host();
-    // Leave room for the default 256 MiB capture pool and the small frame targets.
-    host.options.presentation_cap_bytes = Some(CAP);
     let mut renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
     let census = renderer.context.submission().census().clone();
     census.set_capacity(u64::MAX);
     exercise_resize_settings_and_recipe(&mut renderer, &mut host);
+    census.set_capacity(u64::try_from(census.snapshot().total()).unwrap() + 1);
     let resident = census.snapshot();
     let generation = renderer.presentation.scheduler.generation();
     let old_extent = renderer
@@ -92,16 +90,8 @@ fn windowless_explicit_cap_survives_resize_settings_and_single_sample_recipe() {
     let result = renderer.resize([2048, 2048]);
 
     assert!(
-        matches!(
-            &result,
-            Err(crate::ViewerError::Configuration(
-                worldrunner_render_gpu::configuration::ConfigurationError::Budget {
-                    required,
-                    budget,
-                }
-            )) if *required > *budget && *budget == CAP
-        ),
-        "the explicit viewer cap should refuse the larger resize: {result:?}"
+        matches!(&result, Err(error) if error.capacity_refusal().is_some()),
+        "the shared census should refuse the larger resize: {result:?}"
     );
     assert_eq!(
         renderer
@@ -111,7 +101,7 @@ fn windowless_explicit_cap_survives_resize_settings_and_single_sample_recipe() {
             .frame
             .output_extent(),
         old_extent,
-        "a cap-refused resize must keep the published presentation"
+        "a census-refused resize must keep the published presentation"
     );
     assert_eq!(renderer.presentation.scheduler.generation(), generation);
     assert_eq!(census.snapshot(), resident);

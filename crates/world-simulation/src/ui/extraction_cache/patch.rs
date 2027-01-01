@@ -1,5 +1,5 @@
 //! Row patching for Render changes that leave the partition's shared inputs intact.
-use super::{CanvasOrders, Partition, UiRefreshCounts};
+use super::{CanvasOrders, Cause, Partition, UiRefreshCounts};
 use crate::presentation::Camera;
 use crate::ui::FontBook;
 use crate::ui::contribution::{ExtractionRows, partition_rows};
@@ -33,11 +33,12 @@ impl CanvasOrders {
         flags: u8,
         object: ObjectHandle,
         patch_root: Option<ObjectHandle>,
+        cause: Cause,
     ) {
         if patch_root == Some(root) {
             self.dirty_objects.entry(root).or_default().insert(object);
         } else {
-            self.mark(root, flags);
+            self.mark_cause(root, flags, cause);
         }
     }
 
@@ -45,19 +46,21 @@ impl CanvasOrders {
     /// changes. A patch that cannot be applied refreshes its partition in full.
     pub(super) fn refresh_dirty(
         &mut self,
-        world: &World,
-        fonts: &FontBook,
-        viewport: [u32; 2],
-        camera: Option<&Camera>,
+        inputs: &super::inputs::RefreshInputs<'_>,
         mut counts: Option<&mut UiRefreshCounts>,
+        mut parts: Option<&mut super::RefreshTimes>,
         mut changed: Option<&mut Vec<super::CanvasRefresh>>,
     ) -> Result<(), crate::WorldError> {
         for root in self.dirty.keys().copied().collect::<Vec<_>>() {
             let flags = self.dirty.get(&root).copied().unwrap_or_default();
-            self.dirty_objects.remove(&root);
-            self.refresh(world, fonts, viewport, camera, root)?;
+            let edited = self.dirty_objects.remove(&root).unwrap_or_default();
+            self.refresh(inputs, root, &edited, parts.as_deref_mut())?;
+            let causes = self.dirty_causes.remove(&root).unwrap_or_default();
             if let Some(counts) = counts.as_deref_mut() {
                 counts.whole_refreshes += 1;
+                if self.partitions.contains_key(&root) {
+                    causes.add_counts(&mut counts.causes);
+                }
             }
             if let Some(changed) = changed.as_deref_mut() {
                 self.record_refresh(changed, root, "whole", flags, 0);
@@ -65,10 +68,12 @@ impl CanvasOrders {
         }
         while let Some(root) = self.dirty_objects.keys().next().copied() {
             let objects = self.dirty_objects.remove(&root).unwrap_or_default();
-            let patched = self
-                .partitions
-                .get_mut(&root)
-                .is_some_and(|partition| partition.refresh_objects(world, fonts, camera, &objects));
+            let rows = parts.as_deref_mut().map(|parts| &mut parts.rows);
+            let patched = super::timed(rows, || {
+                self.partitions.get_mut(&root).is_some_and(|partition| {
+                    partition.refresh_objects(inputs.world, inputs.fonts, inputs.camera, &objects)
+                })
+            });
             if patched {
                 if let Some(counts) = counts.as_deref_mut() {
                     counts.leaf_patches += objects.len() as u64;
@@ -78,7 +83,7 @@ impl CanvasOrders {
                 }
             } else {
                 self.mark(root, super::GROUPS | super::CLIPS);
-                self.refresh(world, fonts, viewport, camera, root)?;
+                self.refresh(inputs, root, &objects, parts.as_deref_mut())?;
                 if let Some(counts) = counts.as_deref_mut() {
                     counts.whole_refreshes += 1;
                     counts.fallbacks += 1;
@@ -122,8 +127,9 @@ impl Partition {
             && self.rows.graphic_error.is_none()
     }
 
-    /// Rebuilds the rows and the clip of each object. Returns false, with the partition left for
-    /// a full refresh, when a row of the objects fails or an object cannot be patched.
+    /// Rebuilds the rows and the clips of the objects in one pass over the partition's layout.
+    /// Returns false, with the partition left for a full refresh, when a row of the objects
+    /// fails or an object cannot be patched.
     pub(super) fn refresh_objects(
         &mut self,
         world: &World,
@@ -131,59 +137,58 @@ impl Partition {
         camera: Option<&Camera>,
         objects: &BTreeSet<ObjectHandle>,
     ) -> bool {
+        if !objects
+            .iter()
+            .all(|&object| self.can_patch(object) && !world.is_unpublished(object))
+        {
+            return false;
+        }
         let (Some(Ok(layout)), Some(clips)) = (&self.layout, &mut self.clips) else {
             return false;
         };
+        let stored = |handle: &ComponentHandle| world.component_store().get(handle.0);
         for &object in objects {
-            if !self.preorder.contains_key(&object)
-                || world.is_unpublished(object)
-                || self.rows.graphic_error.is_some()
-            {
-                return false;
-            }
             let handles = world.owned_components(&[object]);
-            let components: Vec<&ComponentSnapshot> = handles
-                .iter()
-                .filter_map(|handle| world.component_store().get(handle.0))
-                .collect();
-            clips.refresh_object(object, components.iter().copied());
-            #[cfg(test)]
-            crate::ui::extraction_tests::count(
-                crate::ui::extraction_tests::Work::Rows,
-                self.path.last().copied(),
-            );
-            let fresh = partition_rows(
-                world,
-                fonts,
-                layout,
-                &self.groups,
-                clips,
-                &components,
-                camera,
-            );
-            if fresh.graphic_error.is_some() {
-                return false;
-            }
-            replace_rows(&mut self.rows, &handles, fresh);
+            clips.refresh_object(object, handles.iter().filter_map(stored));
         }
+        let nodes: Vec<_> = objects.iter().copied().collect();
+        let handles = world.owned_components(&nodes);
+        let components: Vec<&ComponentSnapshot> = handles.iter().filter_map(stored).collect();
+        #[cfg(test)]
+        crate::ui::extraction_tests::count(
+            crate::ui::extraction_tests::Work::Rows,
+            self.path.last().copied(),
+        );
+        // Each call indexes every rectangle of the partition, so the objects share one call.
+        let fresh = partition_rows(
+            world,
+            fonts,
+            layout,
+            &self.groups,
+            clips,
+            &components,
+            camera,
+        );
+        if fresh.graphic_error.is_some() {
+            return false;
+        }
+        replace_rows(&mut self.rows, &handles, fresh);
         true
     }
 }
 
-/// Replaces the rows of the components in `handles`, keeping the handle order the rows of a
-/// whole partition have.
-fn replace_rows(rows: &mut ExtractionRows, handles: &[ComponentHandle], fresh: ExtractionRows) {
-    rows.texts.retain(|(handle, _)| !handles.contains(handle));
-    rows.graphics
-        .retain(|(handle, _)| !handles.contains(handle));
-    for entry in fresh.texts {
-        let at = rows.texts.partition_point(|(handle, _)| *handle < entry.0);
-        rows.texts.insert(at, entry);
-    }
-    for entry in fresh.graphics {
-        let at = rows
-            .graphics
-            .partition_point(|(handle, _)| *handle <= entry.0);
-        rows.graphics.insert(at, entry);
-    }
+/// Replaces the rows of the components in the sorted `handles`, keeping the handle order the
+/// rows of a whole partition have. The sorts are stable, so a mask stays before its pop.
+pub(super) fn replace_rows(
+    rows: &mut ExtractionRows,
+    handles: &[ComponentHandle],
+    fresh: ExtractionRows,
+) {
+    let kept = |handle: &ComponentHandle| handles.binary_search(handle).is_err();
+    rows.texts.retain(|(handle, _)| kept(handle));
+    rows.graphics.retain(|(handle, _)| kept(handle));
+    rows.texts.extend(fresh.texts);
+    rows.graphics.extend(fresh.graphics);
+    rows.texts.sort_by_key(|(handle, _)| *handle);
+    rows.graphics.sort_by_key(|(handle, _)| *handle);
 }

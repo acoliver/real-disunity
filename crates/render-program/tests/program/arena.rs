@@ -353,6 +353,44 @@ fn the_buffers_of_an_arena_reservation_add_up_to_the_budget_with_a_remainder() {
     assert_eq!(fits.validate(&limits), Ok(900));
 }
 
+#[test]
+fn a_zero_budget_reserves_an_empty_arena_on_a_tiny_device() {
+    let gpu = Gpu::new();
+    let limits = wgpu::Limits {
+        max_buffer_size: 1,
+        ..gpu.device.limits()
+    };
+    let runtime = gpu.runtime_with(AllocationBudget(0));
+    let allocations = ProgramRuntime::arena_allocations_within(0, &limits);
+    assert_eq!(allocations.validate(&limits), Ok(0));
+
+    let mut renderer = Configuration::new(
+        &gpu.authority,
+        (),
+        AllocationSet::default(),
+        &limits,
+        AllocationBudget(0),
+    )
+    .unwrap();
+    let reservation = renderer.reserve::<()>(&limits, allocations, None).unwrap();
+    runtime.open_arena(reservation).unwrap();
+}
+
+/// A budget taken from a device's memory size need not be a whole number of copy units.
+#[test]
+fn an_arena_covers_a_budget_that_is_not_a_multiple_of_the_copy_alignment() {
+    for (max_buffer_size, budget, reserved) in
+        [(1000, 897, 900), (1000, 2501, 2504), (901, 901, 904)]
+    {
+        let limits = wgpu::Limits {
+            max_buffer_size,
+            ..wgpu::Limits::default()
+        };
+        let set = ProgramRuntime::arena_allocations_within(budget, &limits);
+        assert_eq!(set.validate(&limits), Ok(reserved), "budget {budget}");
+    }
+}
+
 /// A runtime that counts the viewer shares the device with it, but its own arena is its
 /// allotment, not something beside it: the arena the census counts must not come off the budget
 /// the arena exists to hold (the player's flushes were refused at 16 bytes over a budget of 0).

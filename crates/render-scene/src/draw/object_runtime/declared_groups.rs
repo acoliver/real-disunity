@@ -141,6 +141,7 @@ fn group_draw(
                     .declared_unpack_slot(group.draw.mesh, group.draw.level)?
                     .0,
             }),
+            level: group.draw.level,
             indices: first + group.draw.indices.start..first + group.draw.indices.end,
             base_vertex: level.vertices.base_vertex(),
             instances: 0..group.count,

@@ -1,5 +1,11 @@
 # Pathless scene renderer
 
+`ShadowedScene::shadow_caster_report` reports each cascade's last recorded object draws, grouped
+by mesh, LOD and depth-only, fragment or game-program stage. It counts calls, submitted instances
+before GPU culling, and indexed triangles without GPU readback or per-frame reporting work. Rows
+exclude terrain, so terrain draws account for the difference from the cascade draw statistics.
+Cached cascades retain the report from their last recorded draw.
+
 The renderer consumes `RenderScene` and explicit view/device settings. It uploads
 owned meshes and textures, retains material pipeline batches, renders optional
 terrain and directional shadows, and supports tightly packed RGBA offscreen
@@ -234,7 +240,7 @@ still exceeds the budget, that maximum is used and `TierChoice::fits` is false.
 
 `TierChoice` reports dropped levels, eligible authored/kept bytes, the budget
 and the `other_resident` bytes it counted; `saved_bytes()` is the authored/kept
-difference. `PreparedScene::resident_bytes_besides_textures` estimates meshes, skin palette,
+difference. `PreparedScene::resident_bytes_besides_textures` estimates meshes, material uniforms, skin palette,
 environment storage and preparation, terrain and declared program storage before upload.
 The terrain page budget includes the layered source shared with terrain drawing. The estimate
 counts the larger of that budget and the source itself, so disabling pages or setting a low
@@ -1407,7 +1413,7 @@ A game feature declares which stock surfaces it draws with `GameFeatureFactory::
 
 A game that draws the terrain itself reads `GameBuild::terrain`, a `FrameTerrainHandle`. Each stock route (unshadowed, shadowed and resident, including the depth prefix and the suffix of a same-frame capture) publishes it after it prepares the frame's terrain, with the finalized frame and raster extent, so `current()` in a feature's `prepare` returns the chunks the stock camera draw would submit, in its order, as `TerrainChunkDraw`s with their geometric neighbours and resident buffers (`TerrainChunkDraw::buffers`, in the stock vertex layout of `geometry::vertex_attributes`). It returns `None` when the scene has no terrain. Otherwise it refuses with a `FrameTerrainError`: `OutsideFrame`, `NotPrepared` when the frame's route prepared no terrain, `NotStreamed` for terrain without a streaming policy, or `View` with the lender's `TerrainChunkViewError` (for example `Unprepared` or `ViewMismatch`). The route records a refusal instead of failing the frame, so a feature that does not read the terrain is unaffected. The depth prefix publishes right after it prepares the terrain geometry, with the raster extent of the screen-space metadata and before any prefix feature prepares, so a feature that prepares in the depth prefix reads the same chunks as the suffix of the frame; the suffix must lend with the same extent, the colour target's. It never returns an earlier frame's chunks. The lent buffers are the renderer's own: record draws from them in the frame that lent them, and do not keep, write or destroy them. `GameChunkDraws` prepares those draws. It retains the buffers of the last recorded and submitted list. To release them, prepare an empty list for a declared pass, finish that pass and submit its segment. Lending works the same without the terrain declaration. `tests/game_passes/terrain_lender.rs` declares the terrain surface and draws the lent chunks with an imported program draw. `src/shadows/tests/game_terrain.rs`, `src/shadows/tests/game_terrain_extent.rs` (the extent rules) and `src/draw/tests/streaming/game_lending.rs` read the lent chunks on the shadowed route, in a same-frame capture and on the resident route; the capture test also checks that the prefix and the suffix publish equal chunk lists and that a renderer without game features publishes nothing. A depth prefix planned from caller metadata of another size than the colour target cannot give the suffix other chunks: the frame's terrain is selected for one raster extent, so the suffix's terrain preparation fails the frame with `FrameError::StreamingSelectionConflict` before it publishes, and a second publication with another extent lends `Err(FrameTerrainError::View(TerrainChunkViewError::ViewMismatch))`. `src/shadows/tests/game_terrain_shadows.rs` runs a game that declares the terrain surface and draws the lent chunks in a same-frame fitted shadowed frame and shades them by sampling the lent cascade depth with the lent comparison sampler: the pixels the game draws are partly shadowed by the stock terrain casters. A same-frame fit sizes the cascade from the depth the stock camera passes write, which under the declaration excludes the terrain, so a frame whose only camera-visible surface is the game's terrain lends `NotPrepared` shadows; that test keeps two thin stock quads in the scene for the fit.
 
-`StockReplacement::WATER` keeps the scene's water resident but takes it out of every stock frame. The water bodies are uploaded, and the water environment and surface inputs are kept and updated, exactly as without the declaration. The renderer registers no stock water feature, so the frame records no stock water pass and no water receivers, and the screen-space reflections get no water inputs, so a frame plans, renders and captures as the same scene without water and no refusal arises from it. The opaque snapshots and the post-water depth are planned only when something other than the water reads them. Every stock water consumer reads one query, `FrameRenderer::stock_water`, which is empty while a game draws the water. A capture's write contract follows the same rule: `capture_effect_keys` lists the opaque snapshot banks only when the stock water, reflections, depth-tested overlay geometry or a game feature that declares a snapshot read draws into them (or a caller feature has already asked for a snapshot), so a renderer whose game draws the water reports the keys of a renderer without water. The geometry-only `FrameRenderer::encode` refuses installed water only while the stock passes draw it; with a game drawing the water it encodes as it does for a scene without water. A host clears the temporal reactive mask before each frame. The stock plan cache is not used for a frame with game features. The two declarations are independent. Tests: `src/draw/tests/stock_plan/water_draws.rs`, `src/compositor/temporal_water_draws_tests.rs`, `src/compositor/temporal_declared_water_tests.rs` (capture keys and `encode`) and `src/shadows/tests/declared_water.rs`.
+`StockReplacement::WATER` takes water out of every stock frame. Water body settings, normal-map handles, authored surface inputs and the water environment remain available to game features. The renderer releases stock body geometry, endpoint seeds, uniforms, staging buffers, programs, samplers and receivers. The renderer registers no stock water feature, so the frame records no stock water pass, and the screen-space reflections get no water inputs. The opaque snapshots and the post-water depth are planned only when something other than the water reads them. Every stock water consumer reads one query, `FrameRenderer::stock_water`, which is empty while a game draws the water. A capture's write contract follows the same rule: `capture_effect_keys` lists the opaque snapshot banks only when the stock water, reflections, depth-tested overlay geometry or a game feature that declares a snapshot read draws into them (or a caller feature has already asked for a snapshot), so a renderer whose game draws the water reports the keys of a renderer without water. The geometry-only `FrameRenderer::encode` refuses installed water only while the stock passes draw it; with a game drawing the water it encodes as it does for a scene without water. A host clears the temporal reactive mask before each frame. The stock plan cache is not used for a frame with game features. The two declarations are independent. Tests: `src/draw/tests/stock_plan/water_draws.rs`, `src/compositor/temporal_water_draws_tests.rs`, `src/compositor/temporal_declared_water_tests.rs` (capture keys and `encode`) and `src/shadows/tests/declared_water.rs`.
 
 ### Game compute passes
 
@@ -1663,3 +1669,25 @@ read its submitted result in a later transaction.
   In the sorted stock frame, these draws follow nonreserved authored `TransparentAlpha` entries and precede the reserved stock mesh blend entry.
   `AlphaDepthTested` uses a hard less-equal test. `AlphaSoftOcclusion` samples read-only scene depth and keeps full vertex alpha in front of it, fading linearly to zero behind it over the supplied view-space distance in metres. Neither material writes depth or culls back faces.
   Raster positions follow the frame camera, including projection jitter. Multisampled frames read depth per sample. The draws do not supply per-object motion vectors.
+
+`PageArrays::begin` settles submitted and cancelled work before asking the caller
+for the next `PageRequest`. Its request closure receives the settled `PagePlan`,
+including the published pages, identity and requirements. The closure is skipped
+when the frame already has a plan or a candidate is still in production.
+
+`LevelReducer` runs the engine's level copy and average operations. `PageEncoder`
+runs game-supplied compute programs over a mip chain and transfers each output
+block image into its declared compressed page target. A page encoder declaration
+provides a source target and constant imports for each mip, reflected output
+semantics, and a workgroup size. The stage allocates one block image per output
+and mip when it is built for a renderer generation. During preparation it checks
+all source levels and page destinations, prepares every dispatch and transfer,
+then stages each mip's dispatch before its block transfers. The GPU acceptance
+tests live in `tests/game_passes/page_encoder.rs`. It returns the exact target
+mip and layer writes for `PageArrays::record(PageWork::Page(key), ...)`.
+
+Each output target must have one layer per page slot, the same mip count as its
+encoder, a block-compressed format with 8-byte or 16-byte blocks, and matching
+mip extents across the encoder's outputs. The block image format is `Rg32Uint`
+for 8-byte blocks and `Rgba32Uint` for 16-byte blocks. Refusals name the affected
+target and happen before any work is staged.

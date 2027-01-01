@@ -8,7 +8,7 @@ use worldrunner_world_simulation::graphics::RendererListDesc;
 use super::super::super::bounds::Bounds;
 use super::{
     Available, CASTER, FORWARD, MESH, counts, draw, drawing, lists, meshes, placed, placed_casting,
-    run, scene, scene_with_planes, shaders, shouting_caster, world,
+    placed_with_rendering_mask, run, scene, scene_with_planes, shaders, shouting_caster, world,
 };
 
 fn shadow_list(planes: Vec<[f32; 4]>, sphere: [f32; 4]) -> RendererListDesc {
@@ -19,7 +19,7 @@ fn shadow_list(planes: Vec<[f32; 4]>, sphere: [f32; 4]) -> RendererListDesc {
         sphere,
         objects_filter: 0,
         projection: 2,
-        use_rendering_layer_mask_test: false,
+        light_rendering_layers: None,
     }
 }
 
@@ -42,7 +42,7 @@ fn a_shadow_list_draws_the_casters_inside_the_split() {
             sphere: [0.0, 0.0, 0.0, 5.0],
             objects_filter: 0,
             projection: 2,
-            use_rendering_layer_mask_test: false,
+            light_rendering_layers: None,
         },
     );
     let adapted = run(&mut world, |available| {
@@ -145,7 +145,7 @@ fn a_shadow_split_leaves_out_the_casters_wholly_outside_its_planes() {
             sphere: [0.0; 4],
             objects_filter: 0,
             projection: 1,
-            use_rendering_layer_mask_test: false,
+            light_rendering_layers: None,
         },
     );
     let adapted = run(&mut world, |available| {
@@ -286,4 +286,90 @@ fn a_shadow_list_leaves_out_an_off_caster_outside_the_view_and_draws_the_others(
     let report = &adapted.report.lists;
     assert_eq!(report.shadow_outside_view, 2);
     assert_eq!(report.left_out, counts(&[("casts no shadow", 1)]));
+}
+
+fn shadow_list_with_layers(light_rendering_layers: Option<u32>) -> RendererListDesc {
+    RendererListDesc::Shadow {
+        cull: 5,
+        light_index: 0,
+        planes: Vec::new(),
+        sphere: [0.0, 0.0, 0.0, 10.0],
+        objects_filter: 0,
+        projection: 2,
+        light_rendering_layers,
+    }
+}
+
+fn rendering_layer_casters() -> World {
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    for (number, mask) in [(0, 0b01), (1, 0b10), (2, 0b11)] {
+        placed_with_rendering_mask(&mut world, (number, 0, Vec3::ZERO), &[lit], None, mask);
+    }
+    scene(&mut world, Mat4::IDENTITY, u32::MAX);
+    world
+}
+
+#[test]
+fn shadow_layer_test_keeps_only_casters_sharing_a_light_bit() {
+    let mut world = rendering_layer_casters();
+    draw(&mut world, shadow_list_with_layers(Some(0b10)));
+    let adapted = run(&mut world, unit_cubes);
+    let listed = lists(&adapted);
+    assert_eq!(meshes(&adapted, listed[0]), [(1, 0), (2, 0)]);
+    assert_eq!(
+        adapted.report.lists.left_out,
+        counts(&[("rendering layer mask", 1)])
+    );
+}
+
+#[test]
+fn shadow_list_without_layer_test_keeps_every_caster() {
+    let mut world = rendering_layer_casters();
+    draw(&mut world, shadow_list_with_layers(None));
+    let adapted = run(&mut world, unit_cubes);
+    assert_eq!(
+        meshes(&adapted, lists(&adapted)[0]),
+        [(0, 0), (1, 0), (2, 0)]
+    );
+}
+
+#[test]
+fn zero_light_mask_rejects_every_caster() {
+    let mut world = rendering_layer_casters();
+    draw(&mut world, shadow_list_with_layers(Some(0)));
+    let adapted = run(&mut world, unit_cubes);
+    assert!(lists(&adapted).is_empty());
+    assert_eq!(
+        adapted.report.lists.left_out,
+        counts(&[("rendering layer mask", 3)])
+    );
+}
+
+#[test]
+fn shadow_layer_test_also_filters_casters_outside_the_camera_view() {
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    placed_with_rendering_mask(
+        &mut world,
+        (0, 0, Vec3::new(10.0, 0.0, 0.0)),
+        &[lit],
+        None,
+        0b01,
+    );
+    placed_with_rendering_mask(&mut world, (1, 0, Vec3::ZERO), &[lit], None, 0b10);
+    scene_with_planes(
+        &mut world,
+        Mat4::IDENTITY,
+        u32::MAX,
+        vec![[1.0, 0.0, 0.0, -50.0]],
+    );
+    draw(&mut world, shadow_list_with_layers(Some(0b10)));
+    let adapted = run(&mut world, unit_cubes);
+    assert_eq!(meshes(&adapted, lists(&adapted)[0]), [(1, 0)]);
+    assert_eq!(adapted.report.lists.shadow_outside_view, 1);
+    assert_eq!(
+        adapted.report.lists.left_out,
+        counts(&[("rendering layer mask", 1)])
+    );
 }

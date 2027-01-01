@@ -286,7 +286,7 @@ fn a_material_draw_fills_its_run_with_the_programs_colour() {
 
 #[test]
 fn a_draw_at_its_canvas_planes_depth_still_fills_its_run() {
-    // Old World's top-bar numbers sit at depth 100, the plane of their camera canvas.
+    // Geometry can sit exactly on the plane of its camera canvas, here at depth 100.
     let mut world = world();
     let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
     let mut near = quad(Some(material(&world, red)), None, [0., 0., 4., 3.]);

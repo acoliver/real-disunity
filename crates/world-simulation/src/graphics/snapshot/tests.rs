@@ -2,6 +2,7 @@ mod global_sections;
 mod light_index;
 mod renderer_revisions;
 mod retained_edits;
+mod retained_links;
 mod retained_merge;
 mod shared_buffers;
 mod typed_take;

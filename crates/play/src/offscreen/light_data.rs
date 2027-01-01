@@ -1,26 +1,11 @@
-//! `unity_LightData`: the factor of the main light that a draw sends to its shaders.
+//! The third component of `unity_LightData` is one when the main light affects the draw and
+//! zero otherwise. If the frame has no directional light, leave the property absent so lower
+//! layers can supply it. A view that misses all directional lights in a lit frame gets zero.
 //!
-//! Old World's shaders (`Mohawk/Terrain/TerrainShader` and `Mohawk/StandardShader`) compute the
-//! main light as `_MainLightColor.rgb * (shadowAtten * unity_LightData.z * saturate(dot(N,
-//! _MainLightPosition.xyz)))`, and every stage of theirs that reads `unity_LightData` reads only
-//! `.z`. A draw gets `(0, 0, z, 0)` with `z` 1 when the main light affects its renderer and 0
-//! when it does not.
-//!
-//! The main light of a view is the first directional light, in component order, whose culling
-//! mask shares a layer with the view's culling mask. It affects the renderers on the layers of
-//! its own culling mask. A frame with no directional light has no main light and the draws leave
-//! the name to the layers below (a `--global` value, or zero). A frame that has one gives every
-//! draw a value, so a view that picks no main light, or one that misses the renderer's layer,
-//! draws it with `z` 0.
-//!
-//! Where the view comes from depends on the draw:
-//!
-//! * A drawing list's item takes the culling mask of the culling result the list draws from, so
-//!   one renderer is lit by the main light each of its culling results picks.
-//! * A renderer a camera render draws is shared by every camera of the frame that sees its layer,
-//!   so it has one value: the one the cameras agree on, and 0 when they pick different results.
-//!   A camera a script sets up after the frame's renderers were made does not count.
-//! * Mesh, procedural and batch draws use the frame light: `z` is 1 when the frame has a main light.
+//! Each view picks the first directional light whose culling mask overlaps its own. The light
+//! must include the renderer's layer and, when supplied, overlap its rendering layer mask.
+//! List items use their own culling result. Shared renderers use the answer agreed on by the
+//! cameras that see their layer, or zero on disagreement. Layerless draws use the frame light.
 
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;

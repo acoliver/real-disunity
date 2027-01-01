@@ -57,7 +57,9 @@ pub(super) fn write_page(rig: &Rig, pages: &mut PageArrays<u32>, key: u32) {
     let authority = rig.context.submission();
     authority
         .prepare(rig.context.device(), |_, owner| {
-            let plan = pages.begin(owner, request(&[key]), &rig.targets).unwrap();
+            let plan = pages
+                .begin(owner, |_settled| request(&[key]), &rig.targets)
+                .unwrap();
             let layer = plan
                 .pages()
                 .iter()
@@ -86,14 +88,20 @@ pub(super) fn write_page(rig: &Rig, pages: &mut PageArrays<u32>, key: u32) {
 pub(super) fn inspect(rig: &Rig, pages: &mut PageArrays<u32>, keys: &[u32]) -> PagePlan<u32> {
     let mut plan = None;
     frame(rig, false, |owner| {
-        plan = Some(pages.begin(owner, request(keys), &rig.targets).unwrap());
+        plan = Some(
+            pages
+                .begin(owner, |_settled| request(keys), &rig.targets)
+                .unwrap(),
+        );
     });
     plan.unwrap()
 }
 
 pub(super) fn write_source(rig: &Rig, pages: &mut PageArrays<u32>, key: u32) {
     frame(rig, true, |owner| {
-        let plan = pages.begin(owner, request(&[key]), &rig.targets).unwrap();
+        let plan = pages
+            .begin(owner, |_settled| request(&[key]), &rig.targets)
+            .unwrap();
         let write = PageWrite {
             target: "page source",
             layer: plan.sources()[0].1,
@@ -113,7 +121,9 @@ pub(super) fn write_source(rig: &Rig, pages: &mut PageArrays<u32>, key: u32) {
 
 pub(super) fn write_requirements(rig: &Rig, pages: &mut PageArrays<u32>, writes: &[PageWrite]) {
     frame(rig, true, |owner| {
-        pages.begin(owner, request(&[]), &rig.targets).unwrap();
+        pages
+            .begin(owner, |_settled| request(&[]), &rig.targets)
+            .unwrap();
         pages
             .record(
                 owner.clone(),

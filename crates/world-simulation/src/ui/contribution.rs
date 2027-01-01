@@ -378,6 +378,8 @@ pub(super) fn partition_rows(
     let context = RowContext::new(world, fonts, layout, groups, clips, camera);
     let mut rows = ExtractionRows::default();
     for component in components {
+        #[cfg(test)]
+        crate::ui::extraction_tests::rect_tests::count_row_component();
         rows.texts.extend(
             context
                 .text(component)

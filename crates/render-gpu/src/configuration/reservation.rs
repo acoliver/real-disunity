@@ -38,7 +38,24 @@ impl<T> Configuration<T> {
         allocations: Vec<AllocationSet>,
         pending_policy: Option<AllocationBudgetPolicy>,
     ) -> Result<Vec<AllocationReservation>, ConfigurationError<E>> {
-        self.reserve_sets(limits, allocations, pending_policy, true)
+        self.reserve_sets(
+            limits,
+            allocations,
+            pending_policy,
+            Some(&AllocationSet::default()),
+        )
+    }
+
+    /// Admits several sets as [`Self::reserve_each`] does, and requires the device to have room
+    /// for `unreserved` beside them. The upload creates that storage too, but no reservation
+    /// holds it and no budget counts it.
+    pub fn reserve_each_beside<E>(
+        &mut self,
+        limits: &wgpu::Limits,
+        allocations: Vec<AllocationSet>,
+        unreserved: &AllocationSet,
+    ) -> Result<Vec<AllocationReservation>, ConfigurationError<E>> {
+        self.reserve_sets(limits, allocations, None, Some(unreserved))
     }
 
     /// Holds an edit's sets together. Its upload performs device admission.
@@ -47,15 +64,17 @@ impl<T> Configuration<T> {
         limits: &wgpu::Limits,
         allocations: Vec<AllocationSet>,
     ) -> Result<Vec<AllocationReservation>, ConfigurationError<E>> {
-        self.reserve_sets(limits, allocations, None, false)
+        self.reserve_sets(limits, allocations, None, None)
     }
 
+    /// `device` is `None` when the caller's upload checks the device itself. Otherwise it is the
+    /// storage the device must hold beside `allocations`.
     fn reserve_sets<E>(
         &mut self,
         limits: &wgpu::Limits,
         allocations: Vec<AllocationSet>,
         pending_policy: Option<AllocationBudgetPolicy>,
-        check_device: bool,
+        device: Option<&AllocationSet>,
     ) -> Result<Vec<AllocationReservation>, ConfigurationError<E>> {
         self.collect();
         let retained: Vec<_> = self
@@ -73,8 +92,8 @@ impl<T> Configuration<T> {
         )
         .map_err(ConfigurationError::Invalid)?;
         let budget = pending_policy.unwrap_or(self.policy).resolve(required)?;
-        if check_device {
-            self.reserve_generation(&allocations, limits)
+        if let Some(unreserved) = device {
+            self.reserve_generation(allocations.iter().chain([unreserved]), limits)
                 .map_err(ConfigurationError::Memory)?;
         }
         if pending_policy.is_none() {

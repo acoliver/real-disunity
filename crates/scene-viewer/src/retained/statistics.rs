@@ -31,14 +31,28 @@ pub struct RetainedFrameStatistics {
     /// The texture tier chosen for the resident scene: dropped levels and the authored, kept
     /// and saved bytes of the declared reducible textures. `None` without a host policy.
     pub texture_tier: Option<TierChoice>,
+    /// Present only when explicitly requested for this submitted frame.
+    pub shadow_caster_report: Option<worldrunner_render_scene::draw::ShadowCasterReport>,
 }
+
 impl super::RetainedHost {
+    /// Requests one object caster report with the next submitted frame's statistics.
+    pub fn request_shadow_caster_report(&mut self) {
+        self.changed_inputs.shadow_caster_report = true;
+    }
+
     /// A single replaceable snapshot, initially absent. Reading does not consume it.
     pub fn statistics(&self) -> Option<&RetainedFrameStatistics> {
         self.statistics.as_ref()
     }
 }
+
 impl super::RetainedEventHost<'_> {
+    /// Requests one object caster report with the next submitted frame's statistics.
+    pub fn request_shadow_caster_report(&mut self) {
+        self.host.request_shadow_caster_report();
+    }
+
     pub fn statistics(&self) -> Option<&RetainedFrameStatistics> {
         self.host.statistics()
     }

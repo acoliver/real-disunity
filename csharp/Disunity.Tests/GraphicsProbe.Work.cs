@@ -36,7 +36,7 @@ internal static unsafe partial class GraphicsProbe
     private readonly record struct DrawList(ulong Id, ulong Cull, View<View<byte>> Tags, ulong Material,
         int QueueMin, int QueueMax, uint Layers, uint RenderingLayers, uint Sorting, uint PerObject, int Pass);
     private readonly record struct ShadowList(ulong Id, ulong Cull, View<Float4> Planes, Float4 Sphere, int Light,
-        uint Filter, uint Projection, uint LayerTest);
+        uint Filter, uint Projection, uint LayerTest, uint LightRenderingLayers);
     private readonly record struct Mesh(ulong MeshId, ulong Material, Float16 Matrix, uint Submesh, int Pass, uint Instances, uint HasBlock);
     private readonly record struct MeshIndirect(ulong MeshId, ulong Material, Float16 Matrix, uint Submesh, int Pass, ulong Args, ulong Offset, uint HasBlock);
     private readonly record struct Procedural(ulong Material, Float16 Matrix, int Pass, uint Topology, uint Vertices, uint Instances);
@@ -159,7 +159,7 @@ internal static unsafe partial class GraphicsProbe
         $"CreateList id={row.Id} draw cull={row.Cull} tags=[{Names(row.Tags)}] queue={row.QueueMin}..{row.QueueMax} layers={row.Layers} renderingLayers={row.RenderingLayers} sorting={row.Sorting} perObject={row.PerObject} material={OptionalId(row.Material)} pass={row.Pass}";
 
     private static string DescribeShadowList(ShadowList row) =>
-        $"CreateList id={row.Id} shadow cull={row.Cull} light={row.Light} planes=[{Planes(row.Planes)}] sphere={Floats(row.Sphere)} filter={row.Filter} projection={row.Projection} layerTest={row.LayerTest}";
+        $"CreateList id={row.Id} shadow cull={row.Cull} light={row.Light} planes=[{Planes(row.Planes)}] sphere={Floats(row.Sphere)} filter={row.Filter} projection={row.Projection} layerTest={row.LayerTest} lightRenderingLayers={row.LightRenderingLayers}";
 
     private static string DescribeProcedural(Procedural row) =>
         $"DrawProcedural matrix={Floats(row.Matrix)} material={row.Material} pass={row.Pass} topology={row.Topology} vertices={row.Vertices} instances={row.Instances}";

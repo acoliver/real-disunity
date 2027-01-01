@@ -6,8 +6,9 @@ use crate::water::Water;
 /// renderer whose inventory has any such factory takes the declared parts out of its stock
 /// frames from the moment it is built.
 ///
-/// The scene's terrain and water stay resident either way: they are uploaded, streamed and
-/// updated, and the engine code that reads them keeps working. Only the stock draws stop.
+/// Terrain stays resident and keeps its stock shadow casters. Water settings, authored inputs,
+/// and the environment remain available to game features. Stock water resources exist only while
+/// the stock water passes draw the bodies.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StockReplacement {
     /// The feature draws the scene's terrain surface. Every stock camera pass skips the terrain:
@@ -16,8 +17,9 @@ pub struct StockReplacement {
     /// in the lit frame.
     pub terrain_surface: bool,
     /// The feature draws the scene's water. The frame plans no stock water pass and no water
-    /// receivers, and the screen-space reflections get no water inputs. The water bodies and the
-    /// water environment stay resident and are lent to the game as without the declaration.
+    /// receivers, and the screen-space reflections get no water inputs. Settings, normal-map
+    /// handles, authored surface inputs, and the water environment remain available to game passes.
+    /// Stock body geometry, programs, samplers, uniforms and staging are not allocated.
     pub water: bool,
     /// The feature draws the scene's reflections. The frame plans no stock screen-space
     /// reflection pass and creates none of its resources.

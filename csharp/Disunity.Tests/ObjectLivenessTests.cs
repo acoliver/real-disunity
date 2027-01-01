@@ -66,7 +66,7 @@ internal static class ObjectLivenessTests
         DisunityHost.ThrowIfError(NativeBindings.disunity_world_advance(DisunityHost.WorldHandle, 0, 1, &work));
         while (work.kind == 1)
         {
-            Expect.That(work.message is 14 or 15, "only host frame callbacks are present");
+            Expect.That(work.message is 13 or 14 or 15, "only host frame callbacks are present");
             DisunityHost.ThrowIfError(NativeBindings.disunity_world_resume(DisunityHost.WorldHandle, work.ticket, 0, null, 0, &work));
         }
         Expect.Equal(0u, work.kind, "native frame completed");

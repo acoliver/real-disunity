@@ -124,10 +124,30 @@ impl RendererBuilder {
         mut held: Option<HeldViews<'_>>,
     ) -> Result<Self, WorldError> {
         let mut builder = Self::new(captured.len());
+        let mut views = Vec::with_capacity(held.as_ref().map_or(0, |table| table.views.len()));
+        let mut revisions =
+            Vec::with_capacity(held.as_ref().map_or(0, |table| table.revisions.len()));
+        let mut content_revisions = Vec::with_capacity(
+            held.as_ref()
+                .map_or(0, |table| table.content_revisions.len()),
+        );
+        if let Some(table) = held.as_ref() {
+            builder.indices.reserve(table.indices.len());
+        }
         for set in captured {
-            let indices = builder.set_indices(world, set, held.as_mut())?;
+            let indices = builder.set_indices(
+                world,
+                set,
+                held.as_mut(),
+                &mut views,
+                &mut revisions,
+                &mut content_revisions,
+            )?;
             builder.listing.sets.make_mut().push(indices);
         }
+        builder.listing.views = views.into();
+        builder.listing.revisions = revisions.into();
+        builder.listing.content_revisions = content_revisions.into();
         Ok(builder)
     }
 
@@ -137,6 +157,9 @@ impl RendererBuilder {
         world: &mut World,
         set: &[ComponentHandle],
         mut held: Option<&mut HeldViews<'_>>,
+        views: &mut Vec<RendererView>,
+        revisions: &mut Vec<u64>,
+        content_revisions: &mut Vec<u64>,
     ) -> Result<Vec<u32>, WorldError> {
         let mut indices = Vec::with_capacity(set.len());
         for &handle in set {
@@ -162,16 +185,13 @@ impl RendererBuilder {
                     }
                 };
             let at = if let Some(view) = view {
-                let at = index_of(self.listing.views.len())?;
+                let at = index_of(views.len())?;
                 let revision =
                     reused_revision.unwrap_or_else(|| world.graphics.next_renderer_revision());
                 let content_revision = reused_content_revision.unwrap_or(revision);
-                self.listing.views.make_mut().push(view);
-                self.listing.revisions.make_mut().push(revision);
-                self.listing
-                    .content_revisions
-                    .make_mut()
-                    .push(content_revision);
+                views.push(view);
+                revisions.push(revision);
+                content_revisions.push(content_revision);
                 Some(at)
             } else {
                 None

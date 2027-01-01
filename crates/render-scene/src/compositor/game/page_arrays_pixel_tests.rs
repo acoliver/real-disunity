@@ -31,7 +31,9 @@ fn plan_page(
     key: u32,
     owner: &mut worldrunner_render_gpu::submission::Publications,
 ) -> u32 {
-    let plan = pages.begin(owner, request(&[key]), &rig.targets).unwrap();
+    let plan = pages
+        .begin(owner, |_settled| request(&[key]), &rig.targets)
+        .unwrap();
     let layer = plan
         .pages()
         .iter()

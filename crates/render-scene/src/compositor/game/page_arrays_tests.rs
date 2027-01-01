@@ -1,5 +1,5 @@
 use super::page_arrays_rig::{arrays, frame, inspect, request, write_page as submit_page};
-use super::{PageRequest, PageWrite};
+use super::{PageArrays, PageRequest, PageWrite};
 use crate::compositor::game::test_rig::Rig;
 
 #[test]
@@ -13,7 +13,7 @@ fn request_plans_candidate_pages_in_production_order() {
             let plan = pages
                 .begin(
                     owner,
-                    PageRequest {
+                    |_settled| PageRequest {
                         pages: vec![8, 3],
                         requirements: Vec::new(),
                     },
@@ -40,9 +40,11 @@ fn insufficient_slots_does_not_reserve_candidate_state() {
                 pages
                     .begin(
                         owner,
-                        PageRequest {
-                            pages: vec![1, 2],
-                            requirements: Vec::new()
+                        |_settled| {
+                            PageRequest {
+                                pages: vec![1, 2],
+                                requirements: Vec::new(),
+                            }
                         },
                         &rig.targets
                     )
@@ -78,7 +80,7 @@ fn begin_twice_in_one_frame_returns_the_identical_plan_and_ignores_new_request()
             let first = pages
                 .begin(
                     owner,
-                    PageRequest {
+                    |_settled| PageRequest {
                         pages: vec![4],
                         requirements: Vec::new(),
                     },
@@ -88,10 +90,7 @@ fn begin_twice_in_one_frame_returns_the_identical_plan_and_ignores_new_request()
             let second = pages
                 .begin(
                     owner,
-                    PageRequest {
-                        pages: vec![9],
-                        requirements: Vec::new(),
-                    },
+                    |_| panic!("same-frame request must not be evaluated"),
                     &rig.targets,
                 )
                 .unwrap();
@@ -109,7 +108,9 @@ fn record_rejects_missing_duplicate_wrong_layer_and_unoffered_writes() {
     let rig = Rig::new(&[super::test_rig::kept_target()]);
     let mut pages = arrays(1);
     super::page_arrays_rig::frame(&rig, false, |owner| {
-        pages.begin(owner, request(&[2]), &rig.targets).unwrap();
+        pages
+            .begin(owner, |_settled| request(&[2]), &rig.targets)
+            .unwrap();
         let write = PageWrite {
             target: "frame start kept",
             layer: 0,
@@ -156,7 +157,9 @@ fn record_refuses_work_already_recorded_in_the_frame() {
     let rig = Rig::new(&[super::test_rig::kept_target()]);
     let mut pages = arrays(1);
     super::page_arrays_rig::frame(&rig, false, |owner| {
-        pages.begin(owner, request(&[2]), &rig.targets).unwrap();
+        pages
+            .begin(owner, |_settled| request(&[2]), &rig.targets)
+            .unwrap();
         let write = PageWrite {
             target: "frame start kept",
             layer: 0,
@@ -193,7 +196,7 @@ fn empty_request_keeps_an_empty_published_set() {
             let plan = pages
                 .begin(
                     owner,
-                    PageRequest {
+                    |_settled| PageRequest {
                         pages: Vec::new(),
                         requirements: vec![PageWrite {
                             target: "frame start kept",
@@ -220,7 +223,9 @@ fn subset_and_reordered_requests_keep_published_slots_and_id() {
     rig.context
         .submission()
         .prepare(rig.context.device(), |_, owner| {
-            let plan = pages.begin(owner, request(&[4, 7]), &rig.targets).unwrap();
+            let plan = pages
+                .begin(owner, |_settled| request(&[4, 7]), &rig.targets)
+                .unwrap();
             for (key, slot, _) in plan.pages() {
                 let write = PageWrite {
                     target: "frame start kept",
@@ -287,7 +292,9 @@ fn cancelled_page_write_is_offered_again_without_publication() {
     rig.context
         .submission()
         .prepare(rig.context.device(), |_, owner| {
-            let plan = pages.begin(owner, request(&[2]), &rig.targets).unwrap();
+            let plan = pages
+                .begin(owner, |_settled| request(&[2]), &rig.targets)
+                .unwrap();
             let (_, slot, _) = plan.pages()[0];
             let write = PageWrite {
                 layer: slot,
@@ -342,7 +349,9 @@ fn failed_capture_suffix_keeps_first_segment_page_for_the_next_frame() {
     rig.capture(
         |_, owner| {
             let mut pages = pages.borrow_mut();
-            let plan = pages.begin(owner, request(&[12]), &rig.targets).unwrap();
+            let plan = pages
+                .begin(owner, |_settled| request(&[12]), &rig.targets)
+                .unwrap();
             first_plan = Some(plan.clone());
             pages
                 .record(
@@ -357,7 +366,7 @@ fn failed_capture_suffix_keeps_first_segment_page_for_the_next_frame() {
         |_, owner| {
             let plan = pages
                 .borrow_mut()
-                .begin(owner, request(&[13]), &rig.targets);
+                .begin(owner, |_settled| request(&[13]), &rig.targets);
             second_plan = Some(plan.unwrap());
             Err(worldrunner_render_post::FrameError::MissingPass(
                 worldrunner_render_post::PassEntry::new(worldrunner_render_post::PassSlot::Opaque),
@@ -382,7 +391,7 @@ fn later_capacity_failure_reserves_nothing() {
     rig.context
         .submission()
         .prepare(rig.context.device(), |_, owner| {
-            result = Some(pages.begin(owner, request(&[1, 2]), &rig.targets));
+            result = Some(pages.begin(owner, |_settled| request(&[1, 2]), &rig.targets));
             Ok::<_, worldrunner_render_post::FrameError>(())
         })
         .unwrap()
@@ -414,7 +423,9 @@ fn cancelled_write_to_recycled_layer_reoffers_same_slot_unpublished() {
     rig.context
         .submission()
         .prepare(rig.context.device(), |_, owner| {
-            pages.begin(owner, request(&[3]), &rig.targets).unwrap();
+            pages
+                .begin(owner, |_settled| request(&[3]), &rig.targets)
+                .unwrap();
             pages
                 .record(
                     owner.clone(),
@@ -445,7 +456,9 @@ fn a_page_needs_every_mip_recorded_and_written() {
         mip,
     });
     frame(&rig, true, |owner| {
-        pages.begin(owner, request(&[5]), &rig.targets).unwrap();
+        pages
+            .begin(owner, |_settled| request(&[5]), &rig.targets)
+            .unwrap();
         for incomplete in [&[top][..], &[top, top]] {
             assert_eq!(
                 pages.record(owner.clone(), work, incomplete, &rig.targets),
@@ -460,7 +473,11 @@ fn a_page_needs_every_mip_recorded_and_written() {
 
     let mut offered = None;
     frame(&rig, true, |owner| {
-        offered = Some(pages.begin(owner, request(&[]), &rig.targets).unwrap());
+        offered = Some(
+            pages
+                .begin(owner, |_settled| request(&[]), &rig.targets)
+                .unwrap(),
+        );
         pages
             .record(owner.clone(), work, &[top, low], &rig.targets)
             .unwrap();
@@ -496,4 +513,185 @@ fn abandoning_a_candidate_keeps_the_published_page_and_frees_the_new_slot() {
 
     let next = inspect(&rig, &mut pages, &[1, 3]);
     assert_eq!(next.pages(), &[(3, 1, None)]);
+}
+
+#[test]
+fn begin_request_observes_settled_publication() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let rig = Rig::new(&[super::test_rig::kept_target()]);
+    let mut pages = arrays(2);
+    submit_page(&rig, &mut pages, 1);
+    let mut observed = None;
+    frame(&rig, false, |owner| {
+        let plan = pages
+            .begin(
+                owner,
+                |settled| {
+                    observed = Some((settled.published().to_vec(), settled.published_id()));
+                    request(&[])
+                },
+                &rig.targets,
+            )
+            .unwrap();
+        assert_eq!(plan.published(), &[(1, 0)]);
+    });
+    assert_eq!(observed.unwrap().0, vec![(1, 0)]);
+}
+
+fn submit_alternating_page(
+    rig: &Rig,
+    pages: &mut PageArrays<u32>,
+    key: u32,
+    selected: &mut Option<&'static str>,
+    live_seen: &mut Option<&'static str>,
+) {
+    let names = ["other kept", "third kept"];
+    let requirement = PageWrite {
+        target: names[0],
+        layer: 0,
+        mip: 0,
+    };
+    rig.context
+        .submission()
+        .prepare(rig.context.device(), |_, owner| {
+            let plan = pages
+                .begin(
+                    owner,
+                    |settled| {
+                        let live = settled
+                            .published_requirements()
+                            .first()
+                            .map(|write| write.target);
+                        *live_seen = live;
+                        let target = names.into_iter().find(|name| Some(*name) != live).unwrap();
+                        *selected = Some(target);
+                        PageRequest {
+                            pages: vec![key],
+                            requirements: vec![PageWrite {
+                                target,
+                                ..requirement
+                            }],
+                        }
+                    },
+                    &rig.targets,
+                )
+                .unwrap();
+            let page = PageWrite {
+                target: "frame start kept",
+                layer: plan.pages()[0].1,
+                mip: 0,
+            };
+            pages
+                .record(
+                    owner.clone(),
+                    super::PageWork::Page(key),
+                    &[page],
+                    &rig.targets,
+                )
+                .unwrap();
+            pages
+                .record(
+                    owner.clone(),
+                    super::PageWork::Requirements,
+                    plan.requirements(),
+                    &rig.targets,
+                )
+                .unwrap();
+            rig.stage_write(owner, page);
+            for write in plan.requirements() {
+                rig.stage_write(owner, *write);
+            }
+            Ok::<_, worldrunner_render_post::FrameError>(())
+        })
+        .unwrap()
+        .submit()
+        .unwrap()
+        .index()
+        .unwrap();
+}
+
+#[test]
+fn settled_request_selects_requirements_other_than_the_published_set() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let first = super::test_rig::kept_target();
+    let second = super::TargetDeclaration::new(
+        "other kept",
+        wgpu::TextureFormat::Rgba8Unorm,
+        super::TargetExtent::Fixed([4, 4]),
+    )
+    .layers(2)
+    .persistent();
+    let third = super::TargetDeclaration::new(
+        "third kept",
+        wgpu::TextureFormat::Rgba8Unorm,
+        super::TargetExtent::Fixed([4, 4]),
+    )
+    .persistent();
+    let rig = Rig::new(&[first, second, third]);
+    let names = ["other kept", "third kept"];
+    let mut pages = PageArrays::new(super::PageArraysDescription {
+        page_slots: 2,
+        page_targets: vec!["frame start kept"],
+        source_layers: 0,
+        source_targets: Vec::new(),
+        requirement_targets: names.to_vec(),
+    });
+    for key in 1..=3 {
+        let mut selected = None;
+        let mut live = None;
+        submit_alternating_page(&rig, &mut pages, key, &mut selected, &mut live);
+        assert_ne!(selected, live);
+        if key >= 2 {
+            assert!(live.is_some());
+        }
+        rig.settle();
+    }
+    let mut final_plan = None;
+    frame(&rig, false, |owner| {
+        final_plan = Some(
+            pages
+                .begin(owner, |_settled| request(&[]), &rig.targets)
+                .unwrap(),
+        );
+    });
+    let final_plan = final_plan.unwrap();
+    assert_eq!(final_plan.published(), &[(3, 0)]);
+    assert_eq!(pages.published_slot(3), Some(0));
+}
+
+#[test]
+fn request_closure_is_skipped_while_candidate_is_in_production() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let rig = Rig::new(&[super::test_rig::kept_target()]);
+    let mut pages = arrays(1);
+    let calls = std::cell::Cell::new(0);
+    frame(&rig, true, |owner| {
+        pages
+            .begin(
+                owner,
+                |_settled| {
+                    calls.set(calls.get() + 1);
+                    request(&[31])
+                },
+                &rig.targets,
+            )
+            .unwrap();
+    });
+    let mut next = None;
+    frame(&rig, false, |owner| {
+        next = Some(
+            pages
+                .begin(
+                    owner,
+                    |_settled| {
+                        calls.set(calls.get() + 1);
+                        request(&[32])
+                    },
+                    &rig.targets,
+                )
+                .unwrap(),
+        );
+    });
+    assert_eq!(calls.get(), 1);
+    assert_eq!(next.unwrap().candidate(), &[(31, 0)]);
 }

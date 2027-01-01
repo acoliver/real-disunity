@@ -10,9 +10,11 @@ use worldrunner_world_simulation::graphics::{
 };
 
 use super::flush::host;
+use super::gpu::{Quad, target};
 use super::kernels::compute_bytes::{Binding, Kernel, Variant};
 use super::kernels::{code, shader_bytes, write_compute};
-use super::support::{compute_buffer, world};
+use super::pixels::{ARGB32, blit};
+use super::support::{compute_buffer, snapshot, world};
 use super::volumes::{failures, flush};
 
 const SCALE: &str = "
@@ -131,31 +133,31 @@ fn leading(world: &World, buffer: ComputeBufferId) -> Vec<f32> {
         .collect()
 }
 
-/// Runs one flush that scales `input` elements into the result. Returns the staged readbacks
-/// and the result.
-fn scaled(input: u32) -> ([usize; 2], Vec<f32>) {
+/// Checks the scaled result and staged bytes before returning the submission count.
+fn scaled(input: u32) -> u64 {
     let directory = tempfile::tempdir().unwrap();
     let mut host = host_with_kernels(directory.path());
     let (mut world, shader, source, result) = setup(input);
     scale(&mut world, shader, (source, result));
 
+    let before = host.authority().submitted_serial();
     let outcome = flush(&mut host, &mut world);
+    let submitted = host.authority().submitted_serial() - before;
 
     assert!(failures(&outcome).is_empty(), "{:?}", failures(&outcome));
-    (host.game_buffer_readbacks(), leading(&world, result))
+    assert_eq!(leading(&world, result), [2.0, 4.0, 6.0, 8.0]);
+    assert_eq!(
+        host.game_buffer_readbacks(),
+        [1, 4 * RESULT as usize],
+        "an input of {input} elements stays on the GPU"
+    );
+    submitted
 }
 
 #[test]
 fn a_flush_stages_only_the_buffer_the_kernel_writes_whatever_the_size_of_its_read_only_input() {
-    for input in [INPUT, 4 * INPUT] {
-        let (staged, result) = scaled(input);
-        assert_eq!(result, [2.0, 4.0, 6.0, 8.0]);
-        assert_eq!(
-            staged,
-            [1, 4 * RESULT as usize],
-            "an input of {input} elements stays on the GPU"
-        );
-    }
+    let submitted = [INPUT, 4 * INPUT].map(scaled);
+    assert_eq!(submitted, [1, 1], "the dispatch includes its readback");
 }
 
 #[test]
@@ -179,7 +181,7 @@ fn a_read_only_input_is_not_uploaded_again_by_the_next_flush() {
 
 #[test]
 fn a_buffer_one_dispatch_reads_and_another_writes_comes_back_in_either_order() {
-    for bump_first in [false, true] {
+    let submitted = [false, true].map(|bump_first| {
         let directory = tempfile::tempdir().unwrap();
         let mut host = host_with_kernels(directory.path());
         let (mut world, shader, source, result) = setup(INPUT);
@@ -191,7 +193,9 @@ fn a_buffer_one_dispatch_reads_and_another_writes_comes_back_in_either_order() {
             bump(&mut world, shader, source);
         }
 
+        let before = host.authority().submitted_serial();
         let outcome = flush(&mut host, &mut world);
+        let serial_delta = host.authority().submitted_serial() - before;
 
         assert!(failures(&outcome).is_empty(), "{:?}", failures(&outcome));
         assert_eq!(
@@ -206,5 +210,80 @@ fn a_buffer_one_dispatch_reads_and_another_writes_comes_back_in_either_order() {
         };
         assert_eq!(leading(&world, result), expected, "{bump_first}");
         assert_eq!(host.game_buffer_readbacks()[0], 2, "{bump_first}");
-    }
+        serial_delta
+    });
+    assert_eq!(submitted, [2, 2], "the last dispatch includes both copies");
+}
+
+#[test]
+fn a_refused_last_dispatch_still_returns_what_an_earlier_one_wrote() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = host_with_kernels(directory.path());
+    let (mut world, shader, source, result) = setup(INPUT);
+    scale(&mut world, shader, (source, result));
+    // Nothing is bound to the buffers this shader's kernel names.
+    let unbound = world_shader(&mut world);
+    world.dispatch_compute(unbound, 0, [1, 1, 1]).unwrap();
+
+    let outcome = flush(&mut host, &mut world);
+
+    assert_eq!(failures(&outcome), [("dispatch:UnboundBuffer", 1)]);
+    assert_eq!(leading(&world, result), [2.0, 4.0, 6.0, 8.0]);
+    assert_eq!(host.game_buffer_readbacks(), [1, 4 * RESULT as usize]);
+}
+
+#[test]
+fn work_after_the_last_dispatch_adds_no_submission_for_the_copies() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = host_with_kernels(directory.path());
+    let (mut world, shader, source, result) = setup(INPUT);
+    let (from, to) = (target(&mut world, ARGB32), target(&mut world, ARGB32));
+    scale(&mut world, shader, (source, result));
+    blit(&mut world, (from, to), 0, [1.0; 4]);
+
+    let before = host.authority().submitted_serial();
+    let outcome = flush(&mut host, &mut world);
+
+    assert!(failures(&outcome).is_empty(), "{:?}", failures(&outcome));
+    assert_eq!(leading(&world, result), [2.0, 4.0, 6.0, 8.0]);
+    let submitted = host.authority().submitted_serial() - before;
+    assert_eq!(submitted, 2, "the dispatch with its copy, then the blit");
+}
+
+#[test]
+fn a_dispatch_whose_copy_has_no_room_is_submitted_and_the_next_flush_repeats_it() {
+    let directory = tempfile::tempdir().unwrap();
+    // The storage the dispatch holds once its copy is gone.
+    let mut measured = host_with_kernels(directory.path());
+    let (mut world, shader, source, result) = setup(INPUT);
+    scale(&mut world, shader, (source, result));
+    flush(&mut measured, &mut world);
+    measured.settle();
+    let held = measured.live_bytes();
+
+    let mut host = host_with_kernels(directory.path());
+    host.runtime_mut().count_viewer();
+    let viewer = host.authority().census().track_owned(
+        worldrunner_render_gpu::census::ResourceClass::Texture,
+        "viewer",
+        host.storage_budget() - held,
+    );
+    let (mut world, shader, source, result) = setup(INPUT);
+    scale(&mut world, shader, (source, result));
+    let work = snapshot(&mut world);
+    let before = host.authority().submitted_serial();
+
+    let refused = host.flush(&work, &Quad);
+
+    assert!(refused.is_err(), "{refused:?}");
+    let submitted = host.authority().submitted_serial() - before;
+    assert_eq!(submitted, 1, "the dispatch ran without its copy");
+    assert_eq!(host.game_buffer_readbacks(), [0, 0]);
+
+    drop(viewer);
+    let outcome = host.flush(&work, &Quad).unwrap();
+    outcome.apply(&mut world).unwrap();
+    assert!(failures(&outcome).is_empty(), "{:?}", failures(&outcome));
+    assert_eq!(leading(&world, result), [2.0, 4.0, 6.0, 8.0]);
+    assert_eq!(host.game_buffer_readbacks(), [1, 4 * RESULT as usize]);
 }

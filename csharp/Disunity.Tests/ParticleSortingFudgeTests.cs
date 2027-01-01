@@ -3,7 +3,7 @@ using UnityEngine;
 
 internal static class ParticleSortingFudgeTests
 {
-    [ManagedTest("ParticleSortingFudgeTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 286)]
+    [ManagedTest("ParticleSortingFudgeTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 287)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

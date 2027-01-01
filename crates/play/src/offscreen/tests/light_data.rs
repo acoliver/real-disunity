@@ -1,6 +1,6 @@
 //! `unity_LightData`, the per-draw value the main light's factor is sent in.
 //!
-//! Old World's shaders multiply the main light by `unity_LightData.z`. A draw gets 1 when the main
+//! A lit shader multiplies the main light by `unity_LightData.z`. A draw gets 1 when the main
 //! light affects its renderer and 0 when it does not. The main light is the first directional
 //! light, in component order, whose culling mask shares a layer with the camera's or the culling
 //! result's mask, and it affects the renderers on the layers of its own culling mask.

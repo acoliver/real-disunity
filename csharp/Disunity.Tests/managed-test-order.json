@@ -314,6 +314,7 @@
     {"entry":"AnimatorRegistrationTests.Run","arguments":""},
     {"entry":"ParticleSimulationTests.Run","arguments":""},
     {"entry":"ParticleDrawingTests.Run","arguments":""},
+    {"entry":"PlayerPrimitiveMeshTests.Run","arguments":""},
     {"entry":"ParticleSortingFudgeTests.Run","arguments":""}
   ],
   "cliForms": [

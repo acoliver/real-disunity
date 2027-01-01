@@ -372,6 +372,7 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
             base_vertex: held.draw.base_vertex,
             indices: index_ranks[held.indices as usize],
             instances: current_ranks[names.instances[held.instances as usize].1 as usize],
+            unpack_offset: held.draw.declared.map_or(0, |level| level.unpack_offset),
             first_index: held.draw.indices.start,
             index_count: held.draw.indices.end - held.draw.indices.start,
             first_instance: held.draw.instances.start,

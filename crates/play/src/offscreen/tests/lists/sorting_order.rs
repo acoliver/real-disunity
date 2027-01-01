@@ -1,6 +1,6 @@
 //! Lists that sort by sorting layer: within a render queue, the renderers draw by sorting layer and
-//! then by their order within it, lower first, before distance decides. Old World's terrain bake
-//! layers its splats this way, each splat renderer's order set from its sorting offset.
+//! then by their order within it, lower first, before distance decides. Layered
+//! decals depend on this when each renderer's order sets its place in the stack.
 
 use std::sync::Arc;
 

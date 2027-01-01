@@ -4,6 +4,8 @@
 use super::ui_reuse_tests::{
     base_request, fixture, native_session, prepare_from_base, set_text, sprite_handle,
 };
+use crate::presentation::DisunityPresentation;
+use crate::presentation_camera::disunity_presentation_screen;
 use crate::{
     graphics_snapshot::{disunity_profile_graphics_update, stop_profile},
     presentation_profile::{
@@ -11,7 +13,7 @@ use crate::{
         read_prepare_profile,
     },
 };
-use worldrunner_world_simulation::LocalTransform;
+use worldrunner_world_simulation::{ComponentDesc, LocalTransform};
 
 const FULL: u32 = 0;
 const SAME: u32 = 1;
@@ -147,6 +149,103 @@ fn a_text_only_edit_reports_ui_and_times_only_the_ui_parts() {
         (0, 0, 0),
         "a UI rebuild leaves the world picture, meshes and lights alone"
     );
+    finish(world);
+}
+
+fn screen_at(world: u64, width: u32) -> bool {
+    let mut output = DisunityPresentation::default();
+    unsafe { disunity_presentation_screen(world, width, 40, 18, &mut output) }.code == 0
+}
+
+fn screen(world: u64) -> bool {
+    screen_at(world, 80)
+}
+
+#[test]
+fn profiled_screen_refresh_reports_text_changes_as_screen() {
+    let world = fixture();
+    let mut request = base_request();
+    prepare_from_base(world, &mut request);
+    let _profiling = profiling(world);
+    set_text(world, "AB");
+    assert!(screen(world));
+    let record = profile(world);
+    assert_eq!(record.decision, 4);
+    assert_eq!(ui_counts(world), [1, 0, 0]);
+    assert_eq!((record.world_ns, record.meshes_ns), (0, 0));
+    assert!(record.ui_orders_ns > 0 && record.compose_ns > 0);
+    assert_eq!(feed_rows(&record), [0; 6]);
+    finish(world);
+}
+
+#[test]
+fn untouched_profiled_screen_refresh_reports_zero_ui_counts() {
+    let world = fixture();
+    let mut request = base_request();
+    prepare_from_base(world, &mut request);
+    let _profiling = profiling(world);
+    assert!(screen(world));
+    assert_eq!(profile(world).decision, 4);
+    assert_eq!(ui_counts(world), [0; 3]);
+    finish(world);
+}
+
+#[test]
+fn unprofiled_screen_refresh_clears_the_previous_record() {
+    let world = fixture();
+    let mut request = base_request();
+    prepare_from_base(world, &mut request);
+    {
+        let _profiling = profiling(world);
+        assert!(screen(world));
+        assert_eq!(profile(world).decision, 4);
+    }
+    assert!(screen(world));
+    assert_eq!(profile(world), DisunityPrepareProfile::default());
+    finish(world);
+}
+
+#[test]
+fn refused_screen_refresh_clears_the_previous_record() {
+    let world = fixture();
+    let mut request = base_request();
+    prepare_from_base(world, &mut request);
+    let _profiling = profiling(world);
+    assert!(screen(world));
+    assert_eq!(profile(world).decision, 4);
+    assert!(!screen_at(world, 0));
+    assert_eq!(profile(world), DisunityPrepareProfile::default());
+    finish(world);
+}
+
+#[test]
+fn screen_refresh_profile_includes_canvas_rows_and_totals() {
+    let world = fixture();
+    let mut request = base_request();
+    prepare_from_base(world, &mut request);
+    let canvas_id = {
+        let mut store = crate::lock_store();
+        let canvas = store
+            .session(world)
+            .unwrap()
+            .native
+            .published_components()
+            .find_map(|component| {
+                matches!(&component.desc, ComponentDesc::Canvas(_)).then_some(component.object)
+            })
+            .expect("the fixture added a canvas");
+        let id = store.allocate_handle().unwrap();
+        store.session_mut(world).unwrap().objects.insert(id, canvas);
+        id
+    };
+    let _profiling = profiling(world);
+    set_text(world, "AB");
+    assert!(screen(world));
+    let mut typed = PrepareProfile::default();
+    assert_eq!(read_prepare_profile(world, &mut typed).code, 0);
+    assert_eq!(typed.ui_canvases, 1);
+    assert_eq!(typed.ui_changed.len(), 1);
+    assert_eq!(typed.ui_changed[0].handle, canvas_id);
     finish(world);
 }
 

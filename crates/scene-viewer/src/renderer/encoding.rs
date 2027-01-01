@@ -332,5 +332,79 @@ fn prepare_encoded_frame(
     }
     authority
         .prepare(device, encode)
-        .map_err(|error| ViewerError::Gpu(error.to_string()))
+        .map_err(|error| match error {
+            worldrunner_render_gpu::submission::PrepareError::Preparation(error) => error,
+            error => ViewerError::Gpu(error.to_string()),
+        })
+}
+
+#[cfg(test)]
+mod ordinary_error_tests {
+    use super::prepare_encoded_frame;
+    use crate::ViewerError;
+    use worldrunner_render_gpu::{
+        census::{MemoryRefusal, ResourceClass},
+        configuration::DriverAllocationError,
+        submission::SubmissionAuthority,
+    };
+    use worldrunner_render_post::FrameError;
+
+    fn prepare(
+        device: &wgpu::Device,
+        authority: &SubmissionAuthority,
+        encode: impl FnOnce(
+            &mut wgpu::CommandEncoder,
+            &mut worldrunner_render_gpu::submission::Publications,
+        ) -> Result<(), ViewerError>,
+    ) -> Result<worldrunner_render_gpu::submission::PreparedFrame, ViewerError> {
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        let provisional = std::cell::Cell::new(None);
+        prepare_encoded_frame(
+            device,
+            authority,
+            encode,
+            #[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
+            None,
+            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+            None,
+            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+            &provisional,
+        )
+    }
+
+    #[test]
+    fn ordinary_prepare_preserves_typed_refusal_and_keeps_authority_usable() {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let authority = SubmissionAuthority::new(queue);
+        let submitted = authority.submitted_serial();
+        let refusal = MemoryRefusal {
+            owner: "ordinary frame".into(),
+            class: ResourceClass::Texture,
+            bytes: 16,
+            free: 8,
+            cause: None,
+        };
+        let driver_failure = MemoryRefusal {
+            cause: Some(DriverAllocationError::Internal("driver".into())),
+            ..refusal.clone()
+        };
+        for (expected, capacity) in [(refusal, Some((16, 8))), (driver_failure, None)] {
+            let result = prepare(&device, &authority, |_, _| {
+                Err(ViewerError::Schedule(FrameError::Memory(expected.clone())))
+            });
+            let Err(error) = result else {
+                panic!("ordinary preparation unexpectedly accepted a refused frame")
+            };
+            assert!(authority.is_idle());
+            assert_eq!(authority.submitted_serial(), submitted);
+            assert_eq!(error.capacity_refusal(), capacity, "{error:?}");
+            let ViewerError::Schedule(FrameError::Memory(actual)) = error else {
+                panic!("lost the typed schedule error: {error:?}")
+            };
+            assert_eq!(actual, expected);
+        }
+
+        drop(prepare(&device, &authority, |_, _| Ok(())).expect("authority remains usable"));
+        assert_eq!(authority.submitted_serial(), submitted);
+    }
 }

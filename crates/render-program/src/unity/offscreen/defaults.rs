@@ -1,20 +1,8 @@
-//! Constants for the vertex inputs a mesh has no channel for.
-//!
-//! A mesh stores only the attribute channels it has: the built-in primitives have no colour, and
-//! many meshes of the Old World player have none either. A pass that reads such a channel is not
-//! left out; the input reads one constant at every vertex instead, from a small shared buffer
-//! bound with a stride of zero. An input absent from the compiled vertex stage gets no binding.
-//!
-//! The rule:
-//! - Only the optional attribute channels are defaulted: normal (1), tangent (2), colour (3) and
-//!   the texture coordinate sets (4 to 11). A mesh without positions (0) is not a mesh, and the
-//!   blend weights and indices (12 and 13) are the mesh's own skin data, so a pass that reads them
-//!   over a mesh that has none is left out rather than drawn with weights that were never there;
-//!   over a skinned mesh it reads the stored weights.
-//! - Colour defaults to (1, 1, 1, 1), the identity of the multiplication the input takes part in.
-//!   Every other channel defaults to zeros.
-//! - The components and type are the ones the vertex stage declares for the input. A colour input
-//!   that is not a float has no multiplicative identity to read, so it is not defaulted.
+//! A vertex stage can read a normal, tangent, colour or texture coordinate that the mesh lacks.
+//! A shared zero-stride buffer supplies the same value at every vertex in the declared format.
+//! Floating-point colour uses ones to preserve the value it multiplies. Other optional channels
+//! use zeros. A non-float colour, position or skinning input requires actual mesh data.
+//! Inputs absent from the compiled stage need no binding.
 
 use rustc_hash::FxHashMap;
 
@@ -161,8 +149,7 @@ fn declared(inner: &TypeInner) -> Option<Declared> {
 pub(super) struct DefaultBuffers {
     zeros: BufferHandle,
     ones: BufferHandle,
-    /// What a DOTS draw reads where a game gives it no indirect visibility: zeros, in the size
-    /// the original binds. Made when a frame first draws a batch.
+    /// Zero-filled indirect visibility storage, created when a frame first draws a batch.
     indirect_visibility: Option<BufferHandle>,
 }
 

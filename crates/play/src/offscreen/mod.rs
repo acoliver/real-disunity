@@ -31,11 +31,8 @@
 //! * Depth is reversed: near is 1 and far is 0. The render-program state clears depth to the far
 //!   value and reverses depth tests and the shadow comparison, every camera's clip space maps near
 //!   to w ([`clip_from_gl`]), and `prepare_player` tells the managed side's `PlayerDevice` that
-//!   the buffer is reversed. An Old World `RomeTurn42` run, frame 16 (board 133, posts 3214, 3220
-//!   and 3238), measured the difference: with forward depth every camera texture held one value
-//!   across the screen (normals exactly (0, 0, -1, 0), depth 0.0076), and with reversed depth the
-//!   normals varied across the screen and real geometry won the depth test.
-//! * The built-in values and the evidence for each name are in [`builtins`].
+//!   the buffer is reversed.
+//! * The built-in values and their conventions are in [`builtins`].
 //! * Texture rows are bottom first, as the engine stores them, which is the orientation of a
 //!   render texture's rows.
 //!
@@ -48,8 +45,6 @@
 //!   copy reads it as its source, which the frame does not describe; those read with the fixed
 //!   sampler.
 //! * A material's disabled passes.
-//! * Built-in values whose meaning the repository's evidence does not give; [`builtins`] lists
-//!   them with the number of the player's variants that hold each.
 
 mod adapter;
 mod assets;

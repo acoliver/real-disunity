@@ -1,6 +1,6 @@
 //! Frees what a build no longer keeps on a thread of its own. Replacing the previous build's
 //! lists frees their stamps, effects and the last references to the material snapshots they
-//! captured, which cost the thread that builds about 5% of a steady Old World update.
+//! captured, which would otherwise take time on the thread that builds.
 
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::thread::JoinHandle;

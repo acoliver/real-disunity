@@ -133,6 +133,7 @@ internal sealed partial class SceneLoader(JsonElement plan, SceneLoadOptions opt
                 "Texture2D" => PlayerSprites.BuildTexture(asset, ""),
                 "Cubemap" => PlayerSprites.BuildCubemap(asset, ""),
                 "Sprite" => PlayerSprites.BuildSprite(asset, PlannedAsset),
+                "PrimitiveMesh" => PlayerMeshes.Primitive(asset),
                 var other => throw new SceneLoadException($"asset type {other} is not supported"),
             });
     }

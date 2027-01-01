@@ -37,6 +37,7 @@ pub mod player_pipeline;
 pub mod player_plan;
 mod player_prefabs;
 mod player_primitives;
+pub use player_primitives::PrimitiveShape;
 mod player_render_textures;
 pub mod player_resource_assets;
 pub mod player_resources;

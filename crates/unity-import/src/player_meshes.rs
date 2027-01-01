@@ -28,8 +28,8 @@ use worldrunner_unity_serialized::{
 use crate::{
     PlayerError,
     player_files::{PlayerFiles, WorkerFiles},
-    player_resources::{ObjectKey, Registry, ResourceAsset},
-    player_sprites::{locate_stream, write_resource},
+    player_resources::ObjectKey,
+    player_sprites::locate_stream,
 };
 
 /// A planned vertex attribute: its name and the number of floats per vertex.
@@ -553,24 +553,4 @@ fn build(mesh: &Mesh, data: &[u8], object: &[u8]) -> Result<DecodedMesh, String>
         },
         bytes,
     })
-}
-
-/// Writes the resource of the decoded mesh, asset number `index`, and returns its plan asset.
-pub(crate) fn plan_mesh(
-    registry: &mut Registry,
-    key: &ObjectKey,
-    output: &Path,
-    index: usize,
-) -> Result<ResourceAsset, PlayerError> {
-    let mut decoded = registry.take_mesh(key).ok_or_else(|| PlayerError::Io {
-        path: key.0.clone(),
-        source: std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("mesh path ID {} was not decoded", key.1),
-        ),
-    })?;
-    let relative = format!("resources/{index}.bin");
-    write_resource(output, &relative, &decoded.bytes)?;
-    decoded.plan.resource = relative;
-    Ok(ResourceAsset::Mesh { mesh: decoded.plan })
 }

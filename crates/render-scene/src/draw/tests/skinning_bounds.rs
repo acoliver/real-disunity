@@ -61,8 +61,16 @@ fn placed(pose: u32) -> SceneObject {
     .with_skin_pose(SkinPoseHandle::from_raw(pose))
 }
 
+/// A pose of one joint that stands still at `matrix`.
+fn still(matrix: SceneAffineMatrix) -> SceneSkinPose {
+    SceneSkinPose::new(vec![matrix], vec![matrix]).expect("one joint")
+}
+
 fn scene() -> RenderScene {
-    let back = vec![shifted(-OFFSET_MM)];
+    scene_with_first_pose(still(SceneAffineMatrix::IDENTITY))
+}
+
+fn scene_with_first_pose(first: SceneSkinPose) -> RenderScene {
     RenderScene::new(SceneParts {
         resources: SceneResources::new(
             vec![white_texture()],
@@ -74,14 +82,10 @@ fn scene() -> RenderScene {
             vec![placed(0)],
             vec![skeleton(1)],
             vec![
-                SceneSkinPose::new(
-                    vec![SceneAffineMatrix::IDENTITY],
-                    vec![SceneAffineMatrix::IDENTITY],
-                )
-                .expect("one joint"),
-                SceneSkinPose::new(back.clone(), back).expect("one joint"),
-                SceneSkinPose::new(vec![QUARTER_TURN], vec![QUARTER_TURN]).expect("one joint"),
-                SceneSkinPose::new(vec![X_SCALE_TWO], vec![X_SCALE_TWO]).expect("one joint"),
+                first,
+                still(shifted(-OFFSET_MM)),
+                still(QUARTER_TURN),
+                still(X_SCALE_TWO),
             ],
         )
         .expect("the fixture geometry validates"),
@@ -161,4 +165,107 @@ fn linear_poses_without_translation_stay_inside_their_bounds() {
             );
         }
     }
+}
+
+#[test]
+fn pose_updates_visit_and_edit_only_current_placements() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let mut rig = Rig::over(&scene(), true);
+    let base = rig.handles()[0];
+    let posed = placed(1).with_transform(SceneTransform::from_basis(
+        [0; 3],
+        [[-1_000_000, 0, 0], [0, 1_000_000, 0], [0, 0, 1_000_000]],
+    ));
+    let target = rig
+        .gpu
+        .add_instance(posed, true)
+        .expect("pose 1 is resident");
+    let unrelated = rig
+        .gpu
+        .add_instance(placed(0), true)
+        .expect("pose 0 is resident");
+    rig.gpu
+        .remove_instance(unrelated)
+        .expect("placement is live");
+    let reused = rig
+        .gpu
+        .add_instance(placed(0), true)
+        .expect("slot is reusable");
+    let replacement = placed(0).with_transform(SceneTransform::from_basis(
+        [0; 3],
+        [[-1_000_000, 0, 0], [0, 1_000_000, 0], [0, 0, 1_000_000]],
+    ));
+    rig.gpu
+        .set_instance_object(
+            target,
+            replacement.with_skin_pose(SkinPoseHandle::from_raw(0)),
+        )
+        .expect("pose can change in place");
+    rig.gpu
+        .set_instance_object(target, posed)
+        .expect("pose can change back in place");
+    let (target_key, _) = rig.gpu.instances.location(target).expect("target is live");
+    let (base_key, _) = rig.gpu.instances.location(base).expect("base is live");
+    assert_ne!(
+        target_key, base_key,
+        "mirroring moves the placement to another batch"
+    );
+    let target_edits = rig.gpu.instances.batches[&target_key].edits();
+    let base_edits = rig.gpu.instances.batches[&base_key].edits();
+    let rest = SceneSkinPose::rest_pose(1).expect("one joint");
+    rig.gpu
+        .instances
+        .set_skin_pose(SkinPoseHandle::from_raw(1), &rest);
+    assert_eq!(rig.gpu.instances.pose_visits(), 1);
+    assert_eq!(
+        rig.gpu.instances.batches[&target_key].edits(),
+        target_edits + 1
+    );
+    assert_eq!(rig.gpu.instances.batches[&base_key].edits(), base_edits);
+    assert_eq!(
+        rig.gpu
+            .instance(reused)
+            .expect("reused placement is live")
+            .0,
+        placed(0)
+    );
+}
+
+/// The first render caches the bounds of the pose outside the view, so the placement is drawn
+/// after the update only if those bounds were dropped. The later of two poses for one handle
+/// wins.
+#[test]
+fn a_rewritten_pose_is_bounded_and_drawn_as_in_a_scene_built_with_it() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let frame = super::compaction::unlit(pose());
+    let handle = SkinPoseHandle::from_raw(0);
+    let (turned, back) = (still(QUARTER_TURN), still(shifted(-OFFSET_MM)));
+    let mut rig = Rig::over(&scene(), true);
+    assert_eq!(lit_pixels(&rig.render(&frame).pixels), 0);
+    rig.gpu
+        .write_skin_poses(&[(handle, &turned), (handle, &back)]);
+    let mut fresh = Rig::over(&scene_with_first_pose(back), true);
+    let drawn = rig.render(&frame);
+    assert!(lit_pixels(&drawn.pixels) > 0);
+    assert!(drawn == fresh.render(&frame), "the two scenes draw alike");
+    let bounds = |rig: &Rig| {
+        let caster = rig.gpu.caster_bounds(rig.handles()[0]);
+        let bounds = caster.expect("it casts a shadow").bounds;
+        (bounds.min, bounds.max)
+    };
+    assert_eq!(bounds(&rig), bounds(&fresh));
+}
+
+#[test]
+fn a_removed_placement_leaves_its_pose_without_members() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let mut rig = Rig::over(&scene(), true);
+    let posed = rig
+        .gpu
+        .add_instance(placed(1), true)
+        .expect("pose 1 is resident");
+    rig.gpu.remove_instance(posed).expect("placement is live");
+    rig.gpu
+        .write_skin_poses(&[(SkinPoseHandle::from_raw(1), &still(QUARTER_TURN))]);
+    assert_eq!(rig.gpu.instances.pose_visits(), 0);
 }

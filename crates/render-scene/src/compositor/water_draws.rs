@@ -1,9 +1,9 @@
 //! The stock passes' view of the scene's water, which a game feature may draw instead.
 //!
-//! The water the renderer installed is resident whatever a game declares: its bodies, its
-//! environment and its surface inputs are kept and updated. [`FrameRenderer::stock_water`] is the
-//! one query the stock consumers read, so each of them sees the water only while the stock passes
-//! draw it.
+//! Water settings, its environment and its surface inputs remain available whatever a game
+//! declares. Stock body resources exist only when the stock passes draw the water.
+//! [`FrameRenderer::stock_water`] is the one query the stock consumers read, so each of them sees
+//! water only while those passes draw it.
 use super::FrameRenderer;
 use crate::water::{Water, WaterRegistration};
 use worldrunner_render_post::FrameError;

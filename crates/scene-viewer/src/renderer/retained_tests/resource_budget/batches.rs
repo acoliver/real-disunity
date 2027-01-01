@@ -1,4 +1,4 @@
-//! The presentation budget admits a batch of replacements as a whole.
+//! The device memory census admits a batch of replacements as a whole.
 use super::cap_reservations_alpha::{capped, large_textures};
 use super::replacement_tests::{append_two_squares, next_handles};
 use super::*;
@@ -69,15 +69,16 @@ fn a_batch_that_does_not_fit_as_a_whole_changes_nothing() {
             statistics.mesh_buffers.resident_bytes,
         )
     };
+    let census = fixture.context.submission().census().clone();
+    let free = census.free().unwrap();
     let error = fixture.apply(large_replacements(&[1, 2])).unwrap_err();
     assert!(
         matches!(
-            error,
-            crate::ViewerError::Configuration(
-                worldrunner_render_gpu::configuration::ConfigurationError::Budget { .. }
-            )
+            &error,
+            crate::ViewerError::Draw(worldrunner_render_scene::draw::DrawError::Memory(refusal))
+                if refusal.bytes == 8 * MIB && refusal.free == free
         ),
-        "the combined replacement is refused by the presentation budget: {error}"
+        "the census refuses the combined replacement with its actual request and free bytes: {error}"
     );
     assert_eq!(
         fixture.reserved(),

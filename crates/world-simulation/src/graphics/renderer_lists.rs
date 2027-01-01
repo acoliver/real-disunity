@@ -58,9 +58,9 @@ pub enum RendererListDesc {
         objects_filter: u32,
         /// 0 for unknown, 1 for perspective, 2 for orthographic.
         projection: u32,
-        /// Whether a caster draws only when its rendering layer mask shares a bit with the
-        /// light's.
-        use_rendering_layer_mask_test: bool,
+        /// The light's rendering layer mask when the test is enabled. `Some(0)` tests and draws no
+        /// caster; `None` disables the test.
+        light_rendering_layers: Option<u32>,
     },
 }
 

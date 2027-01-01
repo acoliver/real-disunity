@@ -533,7 +533,8 @@ impl FrameRenderer {
             .set(&super::FrameCamera::of(frame, self.frame_slot));
         let stock = passes.len();
         self.chain.plan_prefix_features(passes, views)?;
-        super::game::place_after_prepass(passes, stock, views)
+        let orders = &mut self.plan_cache.get_mut().orders;
+        super::game::place_after_prepass(passes, stock, views, orders)
             .inspect_err(|_| self.chain.discard_prefix_plan())
     }
 

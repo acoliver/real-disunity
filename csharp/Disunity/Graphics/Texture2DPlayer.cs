@@ -24,6 +24,7 @@ public sealed partial class Texture2D
     {
         if (_width == 0 || _height == 0) return;
         using var timing = UpdateTiming.Measure("texture_publication");
+        ReclaimPixels();
         EnsureMips();
         UpdateTiming.UploadedBytes(_data.Length);
         StoreRecord(new DisunityTextureInfo
@@ -33,6 +34,7 @@ public sealed partial class Texture2D
             dimension = (uint)TextureDimension.Tex2D,
         }, _data);
         _pixelsDirty = false;
+        ReleasePixelsIfEligible();
     }
 
     /// <summary>Marks the texture as holding distance fields of this spread, storing it again for the renderer when the
@@ -49,6 +51,7 @@ public sealed partial class Texture2D
     {
         get
         {
+            ReclaimPixels();
             EnsureMips();
             MarkPixelsChanged();
             return _data;

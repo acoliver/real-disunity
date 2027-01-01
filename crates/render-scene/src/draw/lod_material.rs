@@ -92,6 +92,8 @@ pub(super) struct Draw {
     /// The game-declared format of the level, whose program the game supplies, with its unpack
     /// slot, or `None` for an engine format.
     pub declared: Option<super::mesh_arena::DeclaredDraw>,
+    /// The level of the mesh the draw reads, one below the selected level for its complement.
+    pub level: usize,
     /// The indices of the draw in the index buffer the walk named, which may hold other levels.
     pub indices: Range<u32>,
     /// The vertex a level's indices count from in the vertex buffer the walk named.
@@ -295,6 +297,7 @@ impl SceneGpu {
                     material,
                     geometry: lod.layout,
                     declared: lod.declared,
+                    level,
                     indices: slot_indices(first, slot),
                     base_vertex,
                     instances: range.slots.clone(),
@@ -308,6 +311,7 @@ impl SceneGpu {
                 material,
                 geometry: lod.layout,
                 declared: lod.declared,
+                level,
                 indices: first..first + lod.index_count,
                 base_vertex,
                 instances: range.slots.clone(),

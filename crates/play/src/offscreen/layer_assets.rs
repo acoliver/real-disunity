@@ -18,12 +18,9 @@ use crate::textures::{PlayerTextureError, player_rgba8};
 /// The engine's `TextureFormat`s a 2D array, cube or volume is read in as texels: Alpha8, RGB24,
 /// RGBA32, ARGB32 and BGRA32.
 const ARRAY_FORMATS: [u32; 5] = [1, 3, 4, 5, 14];
-/// The `GraphicsFormat` of the terrain atlases' normal, metallic and roughness maps. It has no
-/// `TextureFormat` and stores four bytes a texel, blue first: byte 0 is blue, byte 1 green and
-/// byte 2 red, and the alpha byte is 0 in Old World's atlases. Bytes 1 and 2 sit near 187, the
-/// sRGB encoding of 0.5, which is where a normal's x and y are neutral. It goes to the device as
-/// sRGB RGBA8 with bytes 0 and 2 exchanged, by [`red_first`], on every path that uploads it: 2D
-/// arrays, cubes and volumes. A plain 2D texture has no `TextureFormat` for it and is refused.
+/// A four-byte layered graphics format without a matching `TextureFormat`. Its stored channel
+/// order is blue, green, red, alpha. Arrays, cubes and volumes exchange red and blue in
+/// [`red_first`] for upload as sRGB RGBA8. Plain 2D textures do not use this path.
 pub(super) const FOUR_BYTE_ARRAY: u32 = 87;
 /// The `GraphicsFormat` of a four-byte data volume, such as a noise volume. It has no
 /// `TextureFormat` and stores four bytes a texel. It goes to the device as the RGBA8 whose layout

@@ -1,5 +1,10 @@
 # Desktop and windowless scene host
 
+Call `RetainedHost::request_shadow_caster_report` or the event-host equivalent to attach one
+object caster report to the next submitted frame's `RetainedFrameStatistics`. Read the report and
+its frame number from that statistics snapshot. No report is computed without a request; plain
+scenes return an empty report.
+
 `ViewerOptions` configures the scene host, including `RetainedHost`. A frame is
 requested whenever the renderer admits it; pacing is the surface present mode's:
 a vsync mode paces frames at the display, and an uncapped mode leaves them
@@ -433,19 +438,19 @@ from both calls.
 
 ## Memory admission
 
-The device memory census admits presentation storage. It counts live and reserved resources by class and owner against the device capacity, and refusals surface as `ViewerError::Configuration(ConfigurationError::Memory(MemoryRefusal))` with the owner, class, bytes and free capacity. No rendering quality is reduced to fit either limit below. If the selected adapter has no usable memory size, the census assumes 8 GiB of device-local memory. Software, virtual and unclassified adapters receive that assumption even if their reported memory is known, because `gpu_usable_memory()` does not classify that size as usable. An explicit capacity set with `MemoryCensus::set_capacity` takes precedence.
+The device memory census counts live and reserved resources by class and owner. Presentation configuration can return `ViewerError::Configuration(ConfigurationError::Memory(refusal))` and scene upload can return `ViewerError::Draw(DrawError::Memory(refusal))`. `ViewerError::capacity_refusal()` returns the required and available bytes for either capacity refusal. It returns `None` for a device allocation failure with an underlying cause.
+The viewer preserves authored mip levels unless you enable [texture residency tiers](#texture-residency-tiers). The tier policy selects how many top mip levels to drop before upload. A capacity refusal does not trigger a lower-quality retry.
 
-Each scene-viewer device creation prints one startup line to stderr with the census capacity in bytes and its source. For example: `GPU memory census: capacity 7516192768 bytes (macOS)`. Sources are `sysfs`, `nvidia-smi`, `macOS`, `declared` and `assumed because unknown`.
+Device creation prints the census capacity and source to stderr, for example `GPU memory census: capacity 7516192768 bytes (macOS)`. Sources are `sysfs`, `nvidia-smi`, `macOS`, `declared` and `assumed because unknown`. The census assumes 8 GiB of device-local memory when `gpu_usable_memory()` is absent or zero, including software, virtual and unclassified adapters. A positive `MemoryCensus::set_capacity` overrides the derived capacity. `set_capacity(0)` clears the override.
 
-`ViewerOptions::presentation_cap_bytes` also limits what one host's presentation may hold. `None` means `DEFAULT_PRESENTATION_CAP_BYTES`, 1 GiB, and zero is refused. The cap counts frame targets, the capture pool, the scene's textures, meshes, skin palette and specular cubes, the temporary storage for preparing environment maps, appended and replaced resources, and older generations until they retire. Shadow maps and storage owned by other users of the device are outside it. A refusal is `ViewerError::Configuration(ConfigurationError::Budget { required, budget })`. The device check runs as well, and either limit can refuse.
-
-At startup the viewer checks the presentation cap first. CPU copies of capture
-images, the padded CPU readback and the capture-recipe pool count only toward
-that cap. The GPU staging buffers count toward both the cap and device capacity.
+The census is the only limit on the viewer's device memory. It counts frame targets, GPU
+readback buffers, shadow maps, the scene's resources, older generations until they retire, and
+storage held by other users of the device. CPU copies of capture images, the padded CPU
+readback and the capture-recipe pool are host memory and take no device capacity.
 
 Desktop and windowless retained hosts reserve the configured capture-recipe pool
-even when no capture is requested. The cap counts this host-wide pool once across
-renderer generations. Admitting a recipe reserves storage without replacing targets.
+even when no capture is requested. Renderer generations share this one host-wide pool.
+Admitting a recipe reserves storage without replacing targets.
 Executing accumulated recipes can replace targets for their raster footprint or
 RCAS selection; restoring ordinary presentation uses the same admission policy.
 Ordinary desktop presentation does not reserve that pool. Attachment
@@ -507,7 +512,7 @@ max_dropped_levels })` to reduce declared scene textures at upload. `None` prese
 the authored chains. The fraction is in millionths of the device census
 capacity: the adapter's usable memory less 512 MiB, or the capacity set with
 `MemoryCensus::set_capacity`. When the usable memory is unknown, the census assumes
-8 GiB, and the tiers use that too.
+8 GiB before driver headroom. The tiers then use a capacity of 7.5 GiB.
 
 Only handles in `SceneResources::reducible_textures()` participate. The scene
 validates that these handles have no fixed-level or authored-size consumers.
@@ -519,10 +524,11 @@ the maximum is used and the reported choice has `fits: false`.
 
 The chooser counts all live and reserved bytes, including retiring textures and game pass storage,
 even above capacity. With unknown capacity it reports those bytes and keeps the authored chains.
-It adds fixed textures, meshes, terrain sources and pages, shadow depth and each specular cube once.
+It counts fixed textures, meshes, material uniforms, terrain sources and pages, shadow depth and
+each specular cube once.
 Runtime filtering also needs the source cube, GPU staging buffer and filtering workspace.
 Replacement adds the new renderer's GPU allocations, including readback buffers. Host staging,
-capture images, padded CPU reads and the recipe pool count only toward the presentation cap.
+capture images, padded CPU reads and the recipe pool consume no device capacity.
 The estimate excludes future game pass allocations and driver overhead. It sums in `u128`;
 a total above `u64::MAX` cannot fit a known budget.
 
@@ -614,10 +620,9 @@ rechecks the physical size. Input, exit and concrete scene validation and pre-st
 Desktop and windowless retained startup apply the decision before presentation
 target allocation, scene preparation or residency. They use the existing option,
 selected-adapter capability and census admission, with the same
-`ViewerError::InvalidOptions` and `ViewerError::Configuration` errors. No quality
-reduction or alternate allocation path is used. Every prequeued retained settings
-generation is revalidated against the resolved profile before presentation
-allocation, and before device creation on owned paths; incompatible effects fail
+`ViewerError::InvalidOptions` and `ViewerError::Configuration` errors. Startup checks
+every queued settings generation against the resolved profile before presentation
+allocation and, on owned paths, before device creation. Incompatible effects fail
 as `ViewerError::UnsupportedScene`, even if a later generation removes them.
 Derived capture-pool capacity uses the resolved sample count and ambient occlusion format. `RetainedHost::options()`
 exposes the effective settings from the first driver update.
@@ -873,9 +878,8 @@ per frame. When full,
 a new measurement is dropped while rendering continues. Mapping is asynchronous;
 normal nonblocking device polls deliver completions. Reading retains only the
 newest completed sample and never waits or consumes it. Resize and settings
-changes preserve the timing ring and its unread samples. The presentation cap
-counts the ring once across all live generations. The device census already
-counts the ring, so replacement checks need no extra space for it. Both old and
+changes preserve the timing ring and its unread samples. The device
+census already counts the ring, so replacement checks need no extra space for it. Both old and
 new render targets count until the old generation retires.
 
 ## Scene antialiasing

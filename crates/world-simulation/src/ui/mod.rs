@@ -19,7 +19,7 @@ mod depth;
 pub(crate) mod extraction_cache;
 pub(crate) use depth::CanvasOrders;
 pub(crate) use extraction_cache::PrepareTimes;
-pub use extraction_cache::PreparedUi;
+pub use extraction_cache::{CanvasRefresh, PreparedUi};
 pub(crate) mod graphics;
 mod group;
 mod interaction;

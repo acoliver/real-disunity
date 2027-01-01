@@ -3,6 +3,34 @@ mod configuration;
 use super::*;
 
 #[test]
+fn shadow_caster_report_is_computed_only_for_a_requested_frame() {
+    let mut driver = Driver::default();
+    let host = supplier_capture_host(Some(crate::renderer::retained_tests::shadow_settings()));
+    let mut run = host.windowless(&mut driver, None).unwrap();
+    run.frame_settled().unwrap();
+    let first = run.host().statistics().unwrap();
+    assert!(first.shadow_caster_report.is_none());
+    let first_frame = first.frame;
+    run.host_mut().request_shadow_caster_report();
+    run.frame_settled().unwrap();
+    let second = run.host().statistics().unwrap();
+    assert!(second.frame > first_frame);
+    assert!(second.shadow_caster_report.is_some());
+    run.shutdown().unwrap();
+
+    let mut plain_driver = Driver::default();
+    let mut plain = supplier_capture_host(None);
+    plain.request_shadow_caster_report();
+    let mut plain_run = plain.windowless(&mut plain_driver, None).unwrap();
+    plain_run.frame_settled().unwrap();
+    assert_eq!(
+        plain_run.host().statistics().unwrap().shadow_caster_report,
+        Some(worldrunner_render_scene::draw::ShadowCasterReport::default())
+    );
+    plain_run.shutdown().unwrap();
+}
+
+#[test]
 fn geometry_capture_observations_freeze_source_submission() {
     let base = crate::renderer::retained_tests::terrain_source();
     let terrain = base.terrain().unwrap().clone().with_streaming_policy(Some(

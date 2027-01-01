@@ -20,6 +20,19 @@ pub struct PresentationFrame {
     pub render_shadows: Option<bool>,
 }
 
+/// Counts of causes observed by successful whole partition refreshes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UiRefreshCauses {
+    pub hierarchy: u64,
+    pub activity: u64,
+    pub enabled: u64,
+    pub rect: u64,
+    pub transform: u64,
+    pub render: u64,
+    pub frame_inputs: u64,
+    pub discovery: u64,
+}
+
 /// Work performed while refreshing canvas partitions in a profiled extraction.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UiRefreshCounts {
@@ -29,6 +42,9 @@ pub struct UiRefreshCounts {
     pub whole_refreshes: u64,
     /// Whole refreshes caused by failed patches.
     pub fallbacks: u64,
+    /// Each cause is counted once per refreshed partition. Multiple causes can be counted for one
+    /// refresh, so their sum can exceed `whole_refreshes`.
+    pub causes: UiRefreshCauses,
 }
 
 impl std::ops::AddAssign for UiRefreshCounts {
@@ -36,11 +52,19 @@ impl std::ops::AddAssign for UiRefreshCounts {
         self.leaf_patches += other.leaf_patches;
         self.whole_refreshes += other.whole_refreshes;
         self.fallbacks += other.fallbacks;
+        self.causes.hierarchy += other.causes.hierarchy;
+        self.causes.activity += other.causes.activity;
+        self.causes.enabled += other.causes.enabled;
+        self.causes.rect += other.causes.rect;
+        self.causes.transform += other.causes.transform;
+        self.causes.render += other.causes.render;
+        self.causes.frame_inputs += other.causes.frame_inputs;
+        self.causes.discovery += other.causes.discovery;
     }
 }
 
 /// Where [`extract_frame_timed`] spent its time, part by part.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FrameTimings {
     /// The world render plan.
     pub world: Duration,
@@ -50,8 +74,16 @@ pub struct FrameTimings {
     pub ui_sync: Duration,
     /// The partition refresh inside `ui`.
     pub ui_refresh: Duration,
+    /// The layout of changed canvases inside `ui_refresh`.
+    pub ui_layout: Duration,
+    /// The building of text and graphic rows inside `ui_refresh`.
+    pub ui_rows: Duration,
     /// Work counted inside `ui_refresh`.
     pub ui_counts: UiRefreshCounts,
+    /// UI canvas totals and rows refreshed during the extraction.
+    pub ui_canvases: usize,
+    pub ui_draws: usize,
+    pub ui_changed: Vec<crate::ui::CanvasRefresh>,
     /// The assemble inside `ui`.
     pub ui_assemble: Duration,
     /// The mesh objects.
@@ -167,8 +199,13 @@ fn prepare_ui(
     if let (Some(timings), Some(phases)) = (timings, phases) {
         timings.ui_sync += phases.sync;
         timings.ui_refresh += phases.refresh;
+        timings.ui_layout += phases.parts.layout;
+        timings.ui_rows += phases.parts.rows;
         timings.ui_counts += phases.counts;
         timings.ui_assemble += phases.assemble;
+        timings.ui_canvases = phases.canvas_count;
+        timings.ui_draws = phases.draw_count;
+        timings.ui_changed = phases.changed;
     }
     Ok(ui)
 }

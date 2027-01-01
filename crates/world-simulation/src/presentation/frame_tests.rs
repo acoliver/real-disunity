@@ -275,6 +275,12 @@ fn a_timed_extraction_times_the_ui_prepare_phases() {
     assert_frame(&timed, shown, 1, [0.25, 0., 0., 1.], timed.render_shadows);
     let split = timings.ui_sync + timings.ui_refresh + timings.ui_assemble;
     assert!(split <= timings.ui, "{timings:?}");
+    assert!(timings.ui_layout > Duration::ZERO, "{timings:?}");
+    assert!(timings.ui_rows > Duration::ZERO, "{timings:?}");
+    assert!(
+        timings.ui_layout + timings.ui_rows <= timings.ui_refresh,
+        "{timings:?}"
+    );
     assert!(
         split > Duration::ZERO,
         "the prepare phases were not timed: {timings:?}"

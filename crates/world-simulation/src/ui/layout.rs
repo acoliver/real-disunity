@@ -425,6 +425,8 @@ impl World {
         viewport: UVec2,
     ) -> Result<Vec<RectLayout>, WorldError> {
         let mut output = Vec::new();
+        // Every rectangle under a root canvas is drawn in the root's mode, so they share its camera.
+        let mut projections = BTreeMap::new();
         for &object in rects.keys() {
             let r = resolved[&object];
             let Some((canvas, settings)) = r.canvas else {
@@ -440,7 +442,17 @@ impl World {
             if corners.iter().any(|p| !p.is_finite()) {
                 return Err(UiError::InvalidRect.into());
             }
-            let pixels_from_world = self.pixels_from_world(settings.mode, viewport, canvases)?;
+            let root = r.root_canvas.unwrap_or(canvas);
+            let (pixels_from_world, canvas_camera) = if let Some(&shared) = projections.get(&root) {
+                shared
+            } else {
+                let computed = (
+                    self.pixels_from_world(settings.mode, viewport, canvases)?,
+                    self.canvas_camera(settings.mode, root, viewport)?,
+                );
+                projections.insert(root, computed);
+                computed
+            };
             let screen_corners =
                 pixels_from_world.map(|m| corners.map(|p| m.transform_point3(p).truncate()));
             output.push(RectLayout {
@@ -453,11 +465,7 @@ impl World {
                 screen_corners,
                 pixels_from_world,
                 mode: settings.mode,
-                canvas_camera: self.canvas_camera(
-                    settings.mode,
-                    r.root_canvas.unwrap_or(canvas),
-                    viewport,
-                )?,
+                canvas_camera,
                 sorting_layer: settings.sorting_layer,
                 sorting_order: settings.sorting_order,
                 hierarchy_order: 0,
@@ -480,6 +488,8 @@ impl World {
                 orthographic_size,
                 ..
             } => {
+                #[cfg(test)]
+                super::extraction_tests::count(super::extraction_tests::Work::Projection, None);
                 let inverse = self.ui_camera(camera, canvases)?.inverse();
                 let size = self.camera_plane_size(camera, orthographic_size)?;
                 let pixels_per_unit = viewport.as_vec2().y / (2. * size);

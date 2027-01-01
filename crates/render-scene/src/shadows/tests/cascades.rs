@@ -111,6 +111,40 @@ fn resident_statistics_clear_shadows_only_after_submission() {
     }
 }
 
+/// The distinct stages the report gives `mesh` over all cascades.
+fn caster_stages(
+    report: &crate::draw::ShadowCasterReport,
+    mesh: u32,
+) -> Vec<crate::draw::ShadowCasterStage> {
+    let stages: std::collections::BTreeSet<_> = report
+        .cascades
+        .iter()
+        .flatten()
+        .filter(|row| row.mesh.raw() == mesh)
+        .map(|row| row.stage)
+        .collect();
+    stages.into_iter().collect()
+}
+
+#[test]
+fn gpu_masked_casters_are_reported_with_their_fragment_stage() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let source = source_with(
+        &scene(&[[0, 0, 1_000]], 600_000, Some([255, 255, 0, 0])),
+        SceneShadowCascades::new(vec![650, 1_200, 2_000, 3_500], 100_000).unwrap(),
+    );
+    let mut renderer = shadowed(&context, &source, settings()).unwrap();
+    let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
+    let report = renderer.shadow_caster_report();
+    assert_eq!(
+        caster_stages(&report, 1),
+        [crate::draw::ShadowCasterStage::Fragment]
+    );
+}
+
 #[test]
 fn gpu_four_layers_have_distinct_coverage_and_keep_retained_handles() {
     let _session = crate::test_support::SceneTestSession::acquire();
@@ -130,6 +164,10 @@ fn gpu_four_layers_have_distinct_coverage_and_keep_retained_handles() {
     );
     let baseline = capture_scene(&context, &source, &view()).unwrap();
     let mut renderer = shadowed(&context, &source, settings()).unwrap();
+    assert_eq!(
+        renderer.shadow_caster_report(),
+        crate::draw::ShadowCasterReport::default()
+    );
     renderer.scene_mut().set_indirect_draws_for_test(true);
     assert_eq!(renderer.map.depth.layers(), 4);
     let handle = renderer.scene_mut().instance_handles().nth(1).unwrap();
@@ -145,6 +183,29 @@ fn gpu_four_layers_have_distinct_coverage_and_keep_retained_handles() {
         .collect();
     assert!(drawn.windows(2).all(|w| w[0] < w[1]), "{drawn:?}");
     let counts = renderer.scene_mut().statistics().passes.shadow_cascades;
+    let report = renderer.shadow_caster_report();
+    for (index, cascade) in report.cascades.iter().enumerate() {
+        assert!(!cascade.is_empty(), "cascade {index} has no caster rows");
+        assert_eq!(
+            cascade.iter().map(|row| row.calls).sum::<u64>(),
+            counts[index].calls
+        );
+        assert_eq!(
+            cascade.iter().map(|row| row.instances).sum::<u64>(),
+            counts[index].instances
+        );
+    }
+    assert!(
+        report
+            .cascades
+            .iter()
+            .flatten()
+            .all(|row| row.triangles == row.instances * 2)
+    );
+    assert_eq!(
+        caster_stages(&report, 1),
+        [crate::draw::ShadowCasterStage::DepthOnly]
+    );
     for (count, selected) in counts.iter().zip(&drawn) {
         assert!(count.instances >= u64::from(*selected));
     }

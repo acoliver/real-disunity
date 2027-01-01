@@ -31,7 +31,7 @@ pub(super) async fn surface_context<'a>(
     window: Arc<Window>,
     shared: Option<Shared>,
     resolve: impl FnOnce(
-        &wgpu::Adapter,
+        &crate::AdapterIdentity,
         [u32; 2],
         Option<&[wgpu::Backend]>,
     ) -> Result<Resolved<'a>, ViewerError>,
@@ -46,7 +46,7 @@ async fn own<'a>(
     display: OwnedDisplayHandle,
     window: Arc<Window>,
     resolve: impl FnOnce(
-        &wgpu::Adapter,
+        &crate::AdapterIdentity,
         [u32; 2],
         Option<&[wgpu::Backend]>,
     ) -> Result<Resolved<'a>, ViewerError>,
@@ -63,12 +63,14 @@ async fn own<'a>(
         })
         .await?;
     let census = backend_census(&instance, backends, &surface, adapter.get_info().backend).await?;
-    let resolved = resolve(&adapter, [size.width, size.height], Some(&census))?;
+    let identity = crate::AdapterIdentity::from(adapter.get_info());
+    let resolved = resolve(&identity, [size.width, size.height], Some(&census))?;
     let capabilities = surface.get_capabilities(&adapter);
     let startup = &resolved.startup;
     let policy = surface_policy(&capabilities, [size.width, size.height], startup)?;
     let context = timing::context(
         adapter,
+        identity,
         required_features(&resolved.scene),
         startup.gpu_timing,
     )
@@ -83,7 +85,7 @@ async fn adopt<'a>(
     window: &Arc<Window>,
     shared: Shared,
     resolve: impl FnOnce(
-        &wgpu::Adapter,
+        &crate::AdapterIdentity,
         [u32; 2],
         Option<&[wgpu::Backend]>,
     ) -> Result<Resolved<'a>, ViewerError>,
@@ -103,7 +105,11 @@ async fn adopt<'a>(
     }
     let census = backend_census(&instance, backends, &surface, adapter.get_info().backend).await?;
     let capabilities = surface.get_capabilities(adapter);
-    let resolved = resolve(adapter, [size.width, size.height], Some(&census))?;
+    let resolved = resolve(
+        &context.adapter_identity(),
+        [size.width, size.height],
+        Some(&census),
+    )?;
     let policy = surface_policy(&capabilities, [size.width, size.height], &resolved.startup)?;
     Ok((instance, surface, context, policy, resolved))
 }

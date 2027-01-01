@@ -34,6 +34,7 @@ impl Renderer {
             first_drawable_capture: None,
             first_drawable_pending: None,
             light_capture: super::light_diagnostics::LightCaptures::default(),
+            shadow_caster_report: None,
             #[cfg(test)]
             test_hooks: super::retained::test_hooks::RenderHooks::default(),
         };
@@ -78,7 +79,6 @@ pub(super) fn surface_presentation(
         (
             &crate::presentation::PresentationPolicy {
                 receiver_gradients: crate::presentation::receiver_reservation(resolved.shadows),
-                presentation_cap_bytes: resolved.startup.presentation_cap_bytes,
                 capture_pool: crate::CapturePoolPolicy::Fixed(resolved.startup.capture_pool),
                 recipes: resolved.startup.recipes,
                 game: resolved.startup.game.clone(),
@@ -110,5 +110,5 @@ pub(super) fn configured_presentation(
         (policy, route.as_ref()),
         false,
     )?;
-    Presentation::from_plan(context, plan, sizes[0], policy, route, scene)
+    Presentation::from_plan(context, plan, sizes[0], route, scene)
 }

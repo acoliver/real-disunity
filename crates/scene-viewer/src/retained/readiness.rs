@@ -286,7 +286,7 @@ impl RetainedHost {
                 metadata,
                 Dependencies::default(),
                 Vec::new(),
-                self.decals.keys().copied().collect(),
+                Vec::new(),
             );
         }
         self.staged_preparations
@@ -322,7 +322,7 @@ impl RetainedHost {
     /// A full queue returns `ViewerError::BackPressure` without changing scene state.
     /// CPU texture, geometry and terrain preparation run off-thread. GPU allocation and upload still
     /// run on the event thread at an admitted frame boundary. They wait for the GPU only when a
-    /// resource edit exceeds the presentation budget while replaced storage is still in use.
+    /// resource edit needs room held by replaced storage that is still in use.
     pub fn with_preparation_limit(
         scene: RenderScene,
         options: ViewerOptions,
@@ -500,13 +500,22 @@ impl RetainedHost {
         } else {
             Vec::new()
         };
+        let decal_ids = if rebuild
+            || matches!(
+                &update,
+                RetainedUpdate::Decal(_) | RetainedUpdate::Settings(_)
+            ) {
+            self.decals.keys().copied().collect()
+        } else {
+            Vec::new()
+        };
         self.enqueue_preparation(
             QueuedUpdate::Edit(update),
             pick_scene,
             metadata,
             Dependencies::default(),
             ids,
-            self.decals.keys().copied().collect(),
+            decal_ids,
         );
         self.staged_preparations
             .back_mut()
@@ -545,6 +554,12 @@ impl RetainedHost {
             receive
         });
         let replacement = matches!(update, QueuedUpdate::ReplaceScene(_));
+        let object_edit = matches!(&update, QueuedUpdate::Edit(RetainedUpdate::Objects(_)));
+        let visibility = if !replacement && (pick_scene.is_some() || object_edit) {
+            self.visible.clone()
+        } else {
+            BTreeMap::new()
+        };
         self.staged_preparations.push_back(Preparation {
             before_settings: None,
             generation,
@@ -557,11 +572,7 @@ impl RetainedHost {
             scene,
             ids,
             decal_ids,
-            visibility: if replacement {
-                BTreeMap::new()
-            } else {
-                self.visible.clone()
-            },
+            visibility,
             edit: None,
         });
         self.queued.push_back(Queued {

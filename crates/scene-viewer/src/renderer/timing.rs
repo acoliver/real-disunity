@@ -9,7 +9,10 @@ pub(crate) use test_hooks::adapter_timing;
 
 fn memory_census_line(identity: &AdapterIdentity, capacity: u64) -> String {
     // A size the adapter class cannot use is not where the capacity came from.
-    let used = identity.gpu_usable_memory().and(identity.memory);
+    let used = identity
+        .gpu_usable_memory()
+        .filter(|bytes| *bytes > 0)
+        .and(identity.memory);
     let source = match used.map(|memory| memory.source) {
         Some(worldrunner_render_gpu::adapter_memory::AdapterMemorySource::LinuxDrm) => "sysfs",
         Some(worldrunner_render_gpu::adapter_memory::AdapterMemorySource::NvidiaSmi) => {
@@ -39,6 +42,7 @@ pub(crate) fn features() -> wgpu::Features {
 
 pub(super) async fn context(
     adapter: wgpu::Adapter,
+    identity: AdapterIdentity,
     required: wgpu::Features,
     requested: bool,
 ) -> Result<GpuContext, ViewerError> {
@@ -47,12 +51,13 @@ pub(super) async fn context(
     } else {
         wgpu::Features::empty()
     };
-    let context = GpuContext::from_adapter(
+    let context = GpuContext::from_adapter_with_identity(
         adapter,
         &DeviceRequest {
             features: required | timing,
             ..DeviceRequest::default()
         },
+        identity,
     )
     .await?;
     report_memory_census(&context);
@@ -64,6 +69,7 @@ pub(super) async fn context(
 /// the scene that decides whether it is required is not loaded yet.
 pub(crate) async fn shared_context(
     adapter: wgpu::Adapter,
+    identity: AdapterIdentity,
     requested: bool,
     caller: &worldrunner_render_gpu::device::DeviceRequirements,
 ) -> Result<GpuContext, ViewerError> {
@@ -76,13 +82,14 @@ pub(crate) async fn shared_context(
         optional_features: wgpu::Features::TEXTURE_COMPRESSION_BC,
         ..worldrunner_render_gpu::device::DeviceRequirements::default()
     };
-    let context = GpuContext::from_adapter(
+    let context = GpuContext::from_adapter_with_identity(
         adapter,
         &DeviceRequest {
             features: timing,
             timing: worldrunner_render_post::TimingMode::Disabled,
             shared: viewer.union(caller),
         },
+        identity,
     )
     .await?;
     report_memory_census(&context);
@@ -294,6 +301,21 @@ mod tests {
         assert_eq!(
             memory_census_line(&software, 7_516_192_768),
             "GPU memory census: capacity 7516192768 bytes (assumed because unknown)"
+        );
+    }
+
+    #[test]
+    fn zero_adapter_memory_is_reported_as_assumed_capacity() {
+        let identity = AdapterIdentity {
+            name: "unknown-sized GPU".to_owned(),
+            class: worldrunner_render_scene::device::AdapterClass::Discrete,
+            backend: wgpu::Backend::Vulkan,
+            memory: Some(worldrunner_render_gpu::adapter_memory::AdapterMemory::declared(0)),
+        };
+        let capacity = worldrunner_render_scene::device::memory_census_capacity(&identity).unwrap();
+        assert_eq!(
+            memory_census_line(&identity, capacity),
+            "GPU memory census: capacity 8053063680 bytes (assumed because unknown)"
         );
     }
 

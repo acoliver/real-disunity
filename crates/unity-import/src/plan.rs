@@ -359,6 +359,10 @@ pub enum PlanAsset {
         #[serde(flatten)]
         material: crate::player_materials::PlanMaterial,
     },
+    /// A built-in mesh described by its shape; it has no imported resource bytes.
+    PrimitiveMesh {
+        shape: crate::player_primitives::PrimitiveShape,
+    },
     /// A cube of six square faces a player scene's render settings name, planned as a 2D texture
     /// is: `format` is the `TextureFormat` value, and the bytes are the six faces in the order
     /// +X, -X, +Y, -Y, +Z, -Z, each with its whole mip chain, named in place.

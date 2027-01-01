@@ -20,6 +20,7 @@ use super::visibility::MeshSelection;
 use super::{DrawError, PreparedScene, ResourceAllocations, SceneGpu, descriptors, prepared};
 use crate::instances::skin::{SkinNeed, skin_needs};
 use crate::object::prepared::LentMaterial;
+use crate::pipeline::MATERIAL_UNIFORM_BYTES;
 use crate::renderer::ScenePipelines;
 use crate::texture::{OwnedPreparedTexture, prepare_texture};
 use worldrunner_render_gpu::resource::upload_buffer;
@@ -127,6 +128,14 @@ impl PreparedAppend {
         }
     }
 
+    /// The complete device census request for this append, including each material uniform.
+    #[must_use]
+    pub fn upload_allocations(&self) -> AllocationSet {
+        let mut allocations = self.allocations().merged();
+        allocations.extend(uniform_storage(&self.materials));
+        allocations
+    }
+
     /// The device features the prepared textures need.
     #[must_use]
     pub fn required_features(&self) -> wgpu::Features {
@@ -149,8 +158,8 @@ impl PreparedAppend {
 
 impl PreparedScene {
     /// The device storage the whole scene keeps resident: every plain texture and mesh, counted
-    /// as an append counts them, and the specular cubes. The presentation cap and the census
-    /// check this set on scene build and full rebuild; an append is admitted as its own upload.
+    /// as an append counts them, and the specular cubes. The census
+    /// checks this set on scene build and full rebuild; an append is admitted as its own upload.
     #[must_use]
     pub fn resident_allocations(&self) -> ResourceAllocations {
         let sources = self.scene.resources().textures();
@@ -171,8 +180,22 @@ impl PreparedScene {
         }
     }
 
+    /// The device request a full upload checks before it creates anything: the resident storage
+    /// and each material uniform.
+    #[must_use]
+    pub fn upload_allocations(&self) -> AllocationSet {
+        let mut allocations = self.resident_allocations().merged();
+        allocations.extend(self.material_uniforms());
+        allocations
+    }
+
+    /// The uniform buffer of each material, which the scheduler's descriptors leave out.
+    pub(crate) fn material_uniforms(&self) -> AllocationSet {
+        uniform_storage(self.scene.resources().materials())
+    }
+
     /// Device bytes the scene keeps, or holds during its upload, besides its material
-    /// textures: meshes, the skin palette, environment storage and its preparation, terrain
+    /// textures: meshes, material uniforms, skin palette, environment storage and preparation, terrain
     /// layer sources, the material page pool its terrain asks for, and what the game's own
     /// render programs declare. Environment cube output is included here; callers must omit
     /// that same output from their separate fixed-texture total. Full inventory validation
@@ -193,6 +216,7 @@ impl PreparedScene {
             set.external("environment preparation", device_bytes);
         }
         set.extend(mesh_storage(&self.meshes));
+        set.extend(self.material_uniforms());
         let mut pages = self
             .scene
             .terrain()
@@ -238,6 +262,14 @@ fn texture_storage(texture: &OwnedPreparedTexture) -> AllocationSet {
         [mips, 1],
         1,
     );
+    set
+}
+
+fn uniform_storage(materials: &[SceneMaterial]) -> AllocationSet {
+    let mut set = AllocationSet::default();
+    for _ in materials {
+        set.buffer("material", MATERIAL_UNIFORM_BYTES as u64, 1);
+    }
     set
 }
 
@@ -367,7 +399,7 @@ impl SceneGpu {
     ) -> Result<(), DrawError> {
         let prepared = prepared.borrow();
         self.validate_append(prepared)?;
-        self.admit_resource_edit(device, &prepared.allocations().merged())?;
+        self.admit_resource_edit(device, &prepared.upload_allocations())?;
         let (textures, new_views) = upload_textures(device, authority, &prepared.textures)?;
         let old_count = self.retained.textures.len();
         let (uniforms, tables) = {

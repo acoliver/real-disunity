@@ -350,7 +350,7 @@ pub struct DisunityShadowRendererList {
     pub objects_filter: u32,
     pub projection: u32,
     pub rendering_layer_test: u32,
-    pub padding: u32,
+    pub light_rendering_layers: u32,
     pub cull: u64,
 }
 #[repr(C)]
@@ -512,7 +512,7 @@ pub struct DisunityUiDraw {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DisunityPrepareProfile {
     pub valid: u32,
-    /// 0 full, 1 same, 2 changed (the world picture was extracted again), 3 ui (only the UI was).
+    /// 0 full, 1 same, 2 changed, 3 ui, 4 screen (a screen-only refresh).
     pub decision: u32,
     /// Feed rows since the supplied base, by kind. All zero when the base could not be used.
     pub feed_objects: u32,

@@ -23,7 +23,7 @@ use worldrunner_world_simulation::{InputAction, PointerButton, PointerEvent, Tex
 #[cfg(feature = "test-support")]
 use crate::AuthoredProducerOutcome;
 use crate::{
-    PlayError, PlayerWindow, ScheduledKey, TerminalCapture, driver::Capture, keys::key_code,
+    PlayError, PlayerWindow, ScheduledKey, TerminalCapture, driver::Capture, keys::window_key_code,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -548,11 +548,12 @@ impl WindowScript {
             {
                 if let RetainedInput::Key {
                     key,
+                    physical,
                     pressed,
                     repeat: false,
                     ..
                 } = input
-                    && let Some(code) = key_code(key)
+                    && let Some(code) = window_key_code(key, *physical)
                 {
                     Self::push_key(host, code, *pressed).map_err(|error| error.to_string())?;
                 }

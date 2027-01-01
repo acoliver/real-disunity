@@ -31,6 +31,8 @@ internal static class ComputeBufferTests
             Console.WriteLine("PASS: ComputeBuffer.GetData runs the GPU flush before it copies, and a flush that fails is logged once per reason and GetData returns the CPU contents");
             ReleaseAndShape();
             Console.WriteLine("PASS: a released ComputeBuffer refuses contents calls and keeps its shape, and the world refuses an unusable shape");
+            ABufferBindingBelongsToItsWorld();
+            Console.WriteLine("PASS: a ComputeBuffer binding from a replaced world does not flush the new world's work, but a current binding does");
         }
         finally
         {
@@ -135,6 +137,57 @@ internal static class ComputeBufferTests
         Unregister(world);
         Expect.Sequence(new[] { 6, 1, 1, 1 }, Get(buffer), "with no executor GetData returns the CPU contents");
         Expect.Equal(0, Flushes, "an unregistered executor is not called");
+    }
+
+    private static void ABufferBindingBelongsToItsWorld()
+    {
+        using var buffer = new ComputeBuffer(1, 20, ComputeBufferType.DrawIndirect);
+        Planned(TerrainPlan).SetBuffer(0, "_Output", buffer);
+        CommandBufferMeshLifecycleTests.ReloadWorld();
+
+        Reset(Behavior.ExecuteDispatches);
+        Register(DisunityHost.WorldHandle);
+        var shader = Planned(TerrainPlan);
+        using var unrelated = new ComputeBuffer(4, 4);
+        unrelated.SetData(new[] { 21, 22, 23, 24 });
+        shader.SetBuffer(0, "_Output", unrelated);
+        shader.Dispatch(0, 3, 2, 1);
+
+        var rewritten = new[] { 3, 13, 0, 0, 0 };
+        var result = new int[5];
+        buffer.SetData(rewritten);
+        buffer.GetData(result);
+        Expect.Sequence(rewritten, result, "the replacement world reads the CPU-written indirect arguments");
+        Expect.Equal(0, Flushes, "a binding in the replaced world does not flush unrelated current-world work");
+        Expect.Sequence(new[] { 6, 22, 23, 24 }, Get(unrelated), "the unrelated dispatch still writes its current-world buffer");
+        Expect.Equal(1, Flushes, "the unrelated buffer read flushes once");
+        Expect.Equal(1, Executed.Count, "the unrelated dispatch runs once");
+        Expect.That(BindingNames.Contains("_Output"), "the callback observed the unrelated current-world binding");
+
+        shader.SetBuffer(0, "_Output", buffer);
+        shader.Dispatch(0, 3, 2, 1);
+        Expect.Equal(1, Flushes, "binding and dispatch alone leave the work pending");
+        buffer.GetData(result);
+        Expect.Sequence(new[] { 6, 13, 0, 0, 0 }, result, "the rebound buffer reads its dispatch output");
+        Expect.Equal(2, Flushes, "rebinding the wrapper causes one more flush");
+        Expect.Equal(2, Executed.Count, "each dispatch ran once");
+
+        var source = new Texture2D(2, 2);
+        var target = new RenderTexture(2, 2, 0);
+        try
+        {
+            Graphics.Blit(source, target);
+            Expect.Equal(2, Flushes, "the blit waits for the read");
+            buffer.GetData(result);
+            Expect.Sequence(new[] { 6, 13, 0, 0, 0 }, result, "the queued blit leaves the indirect arguments intact");
+            Expect.Equal(3, Flushes, "the queued blit causes one more flush");
+            Expect.Equal(2, Executed.Count, "the blit flush contains no dispatch");
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(target);
+            UnityEngine.Object.DestroyImmediate(source);
+        }
     }
 
     // Only a kernel writes a buffer on the GPU: draws refuse writable storage buffers. A buffer no kernel binds holds what the CPU

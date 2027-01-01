@@ -104,6 +104,8 @@ fn an_idle_session_keeps_running_past_the_watchdog_and_quits_normally() {
 
 #[test]
 fn cancelling_a_claimed_capture_replies_once_and_releases_the_next_command() {
+    use worldrunner_disunity_ffi::scheduling::{disunity_world_time_write, time_setting};
+
     let _turn = fixture_turn();
     let (prepared, _data) = prepared("session-ui.fixture");
     let (_viewer, driver, _gpu) =
@@ -158,6 +160,45 @@ fn cancelling_a_claimed_capture_replies_once_and_releases_the_next_command() {
     assert!(clock.error.is_none());
     assert!(clock.value.unwrap()["game_time"].is_number());
     assert!(results.try_recv().is_err());
+
+    // Loading already advanced the world. Measure each clock from the first reply
+    // while the session tick stays fixed across both host advances.
+    let seconds = Duration::from_secs_f64;
+    let world = driver.driver.host.world_handle().unwrap();
+    let observed = [(0, 1), (1, 2)].map(|(num, den)| {
+        assert_eq!(
+            disunity_world_time_write(world, time_setting::TIME_SCALE, num, den).code,
+            0
+        );
+        driver.driver.host.advance(16, 1_000).unwrap();
+        commands.send(SessionCommand::Clock).unwrap();
+        assert_eq!(driver.session.next(&tick), Turn::Held);
+        driver
+            .session
+            .apply_pending(&mut driver.driver.host)
+            .unwrap();
+        let reply = results.try_recv().unwrap();
+        assert!(results.try_recv().is_err());
+        assert!(reply.error.is_none(), "{reply:?}");
+        assert_eq!((reply.frame, reply.tick), (0, 1));
+        let value = reply.value.unwrap();
+        assert_eq!(value["game_time"], reply.game_time);
+        assert_eq!(value["real_time"], reply.real_time);
+        assert_eq!(value["unscaled_time"], reply.unscaled_time);
+        [
+            seconds(reply.game_time)
+                .checked_sub(seconds(clock.game_time))
+                .unwrap(),
+            seconds(reply.real_time)
+                .checked_sub(seconds(clock.real_time))
+                .unwrap(),
+            seconds(reply.unscaled_time)
+                .checked_sub(seconds(clock.unscaled_time))
+                .unwrap(),
+        ]
+    });
+    let ms = Duration::from_millis;
+    assert_eq!(observed, [[ms(0), ms(16), ms(16)], [ms(8), ms(32), ms(32)]]);
 }
 
 #[cfg(feature = "test-support")]

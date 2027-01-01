@@ -139,6 +139,7 @@ pub(crate) struct RefreshTimes {
     pub(crate) layout_sort: Duration,
     pub(crate) layout_dependencies: Duration,
     pub(crate) layout: Duration,
+    pub(crate) counting: Duration,
     pub(crate) rows: Duration,
 }
 
@@ -218,6 +219,9 @@ impl CanvasOrders {
         timed(refresh, || {
             self.refresh_dirty(&frame, counts, parts, changed)
         })?;
+        if let Some(times) = times.as_deref_mut() {
+            times.refresh = times.refresh.saturating_sub(times.parts.counting);
+        }
         if let Some(times) = times.as_deref_mut() {
             self.count_canvases(times);
         }

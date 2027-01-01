@@ -54,6 +54,7 @@ impl CanvasOrders {
         for root in self.dirty.keys().copied().collect::<Vec<_>>() {
             let flags = self.dirty.get(&root).copied().unwrap_or_default();
             let edited = self.dirty_objects.remove(&root).unwrap_or_default();
+            let previous_rects_started = parts.as_deref_mut().map(std::time::Instant::now);
             let previous_rects = counts.as_ref().and_then(|_| {
                 self.partitions.get(&root).and_then(|partition| {
                     partition.layout.as_ref()?.as_ref().ok().map(|layout| {
@@ -65,46 +66,30 @@ impl CanvasOrders {
                     })
                 })
             });
+            if let Some(started) = previous_rects_started {
+                if let Some(parts) = parts.as_deref_mut() {
+                    parts.counting += started.elapsed();
+                }
+            }
             self.refresh(inputs, root, &edited, parts.as_deref_mut())?;
             let causes = self.dirty_causes.remove(&root).unwrap_or_default();
+            let counting_started = parts.as_deref_mut().map(|_| std::time::Instant::now());
             if let Some(counts) = counts.as_deref_mut() {
                 counts.whole_refreshes += 1;
                 if let Some(partition) = self.partitions.get(&root) {
                     causes.add_counts(&mut counts.causes);
-                    counts.nodes += partition.nodes.len() as u64;
+                    add_partition_shape_counts(inputs.world, partition, counts);
                     let layout = partition
                         .layout
                         .as_ref()
                         .and_then(|layout| layout.as_ref().ok());
-                    let rectangles = layout.map_or(0, |layout| layout.rects.len());
-                    let candidates = inputs
-                        .world
-                        .owned_components(&partition.nodes)
-                        .into_iter()
-                        .filter(|handle| {
-                            inputs.world.component(*handle).is_ok_and(|component| {
-                                matches!(component.desc, crate::ComponentDesc::RectTransform(_))
-                            })
-                        })
-                        .count();
-                    counts.rectangles += rectangles as u64;
-                    counts.hidden_rectangles += candidates.saturating_sub(rectangles) as u64;
-                    if let (Some(previous), Some(current)) = (previous_rects.as_ref(), layout) {
-                        let current = current
-                            .rects
-                            .iter()
-                            .map(|rect| (rect.object, rect.clone()))
-                            .collect::<std::collections::BTreeMap<_, _>>();
-                        counts.changed_rectangles += previous
-                            .keys()
-                            .chain(current.keys())
-                            .collect::<BTreeSet<_>>()
-                            .into_iter()
-                            .filter(|object| previous.get(*object) != current.get(*object))
-                            .count() as u64;
-                    } else if layout.is_some() {
-                        counts.changed_rectangles += rectangles as u64;
-                    }
+                    counts.changed_rectangles +=
+                        changed_rectangles(previous_rects.as_ref(), layout) as u64;
+                }
+            }
+            if let Some(started) = counting_started {
+                if let Some(parts) = parts.as_deref_mut() {
+                    parts.counting += started.elapsed();
                 }
             }
             if let Some(changed) = changed.as_deref_mut() {
@@ -128,10 +113,42 @@ impl CanvasOrders {
                 }
             } else {
                 self.mark(root, super::GROUPS | super::CLIPS);
+                let previous_rects_started = parts.as_deref_mut().map(std::time::Instant::now);
+                let previous_rects = counts.as_ref().and_then(|_| {
+                    self.partitions.get(&root).and_then(|partition| {
+                        partition.layout.as_ref()?.as_ref().ok().map(|layout| {
+                            layout
+                                .rects
+                                .iter()
+                                .map(|rect| (rect.object, rect.clone()))
+                                .collect::<std::collections::BTreeMap<_, _>>()
+                        })
+                    })
+                });
+                if let Some(started) = previous_rects_started {
+                    if let Some(parts) = parts.as_deref_mut() {
+                        parts.counting += started.elapsed();
+                    }
+                }
                 self.refresh(inputs, root, &objects, parts.as_deref_mut())?;
+                let counting_started = parts.as_deref_mut().map(|_| std::time::Instant::now());
                 if let Some(counts) = counts.as_deref_mut() {
                     counts.whole_refreshes += 1;
                     counts.fallbacks += 1;
+                    if let Some(partition) = self.partitions.get(&root) {
+                        add_partition_shape_counts(inputs.world, partition, counts);
+                        let layout = partition
+                            .layout
+                            .as_ref()
+                            .and_then(|layout| layout.as_ref().ok());
+                        counts.changed_rectangles +=
+                            changed_rectangles(previous_rects.as_ref(), layout) as u64;
+                    }
+                }
+                if let Some(started) = counting_started {
+                    if let Some(parts) = parts.as_deref_mut() {
+                        parts.counting += started.elapsed();
+                    }
                 }
                 if let Some(changed) = changed.as_deref_mut() {
                     self.record_refresh(changed, root, "fallback", super::ROWS, 0);
@@ -161,6 +178,49 @@ impl CanvasOrders {
             nodes: partition.nodes.len(),
         });
     }
+}
+
+fn changed_rectangles(
+    previous: Option<&std::collections::BTreeMap<ObjectHandle, crate::ui::RectLayout>>,
+    current: Option<&crate::ui::UiLayout>,
+) -> usize {
+    let Some(current) = current else { return 0 };
+    let Some(previous) = previous else {
+        return current.rects.len();
+    };
+    let current = current
+        .rects
+        .iter()
+        .map(|rect| (rect.object, rect))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    previous
+        .keys()
+        .chain(current.keys())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter(|object| previous.get(*object) != current.get(*object).copied())
+        .count()
+}
+
+fn add_partition_shape_counts(world: &World, partition: &Partition, counts: &mut UiRefreshCounts) {
+    counts.nodes += partition.nodes.len() as u64;
+    let layout = partition
+        .layout
+        .as_ref()
+        .and_then(|layout| layout.as_ref().ok());
+    let rectangles = layout.map_or(0, |layout| layout.rects.len());
+    let candidates = world
+        .owned_components(&partition.nodes)
+        .into_iter()
+        .filter(|handle| {
+            world.component(*handle).is_ok_and(|component| {
+                matches!(component.desc, crate::ComponentDesc::RectTransform(_))
+            })
+        })
+        .count();
+    counts.rectangles += rectangles as u64;
+    counts.hidden_rectangles += candidates.saturating_sub(rectangles) as u64;
+    counts.changed_rectangles += rectangles as u64;
 }
 
 impl Partition {

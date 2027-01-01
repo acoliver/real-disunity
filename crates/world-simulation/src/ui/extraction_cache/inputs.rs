@@ -163,7 +163,6 @@ impl Partition {
         edited: &BTreeSet<ObjectHandle>,
         mut parts: Option<&mut super::RefreshTimes>,
     ) -> Result<(), WorldError> {
-        let rows_time = parts.as_deref_mut().map(|parts| &mut parts.rows);
         let RefreshInputs {
             world, viewport, ..
         } = *inputs;
@@ -218,6 +217,7 @@ impl Partition {
                 self.layout_dependencies(world, &components)
             });
         }
+        let rows_time = parts.as_deref_mut().map(|parts| &mut parts.rows);
         super::timed(rows_time, || {
             let stale = (!cold && flags == LAYOUT)
                 .then(|| self.stale_objects(previous.as_ref(), edited))

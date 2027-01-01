@@ -139,6 +139,7 @@ fn a_profiled_screen_refresh_splits_the_ui_time_and_counts_its_work() {
             "screen_ui_cause_transform",
             "screen_ui_fallbacks",
             "screen_ui_changed_rectangles",
+            "screen_ui_counting",
             "screen_ui_hidden_rectangles",
             "screen_ui_nodes",
             "screen_ui_rectangles",
@@ -162,6 +163,7 @@ fn a_profiled_screen_refresh_splits_the_ui_time_and_counts_its_work() {
     assert!(resized["screen_ui_layout_resolve"] > 0);
     assert!(resized["screen_ui_layout_rectangles"] > 0);
     assert!(resized["screen_ui_layout_sort"] > 0);
+    assert!(resized["screen_ui_counting"] > 0);
     assert!(resized["screen_ui_rows"] > 0);
     for count in ["nodes", "rectangles", "changed_rectangles"] {
         assert!(resized[&format!("screen_ui_{count}")] > 0, "{resized:?}");
@@ -183,6 +185,7 @@ fn a_profiled_screen_refresh_splits_the_ui_time_and_counts_its_work() {
         "layout_resolve",
         "layout_rectangles",
         "layout_sort",
+        "counting",
     ] {
         assert_eq!(unchanged[&format!("screen_ui_{phase}")], 0);
     }

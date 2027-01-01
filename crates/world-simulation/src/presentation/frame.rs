@@ -88,6 +88,7 @@ pub struct FrameTimings {
     pub ui_layout_resolve: Duration,
     pub ui_layout_rectangles: Duration,
     pub ui_layout_sort: Duration,
+    pub ui_counting: Duration,
     /// The building of text and graphic rows inside `ui_refresh`.
     pub ui_rows: Duration,
     /// Work counted inside `ui_refresh`.
@@ -216,6 +217,7 @@ fn prepare_ui(
         timings.ui_layout_resolve += phases.parts.layout_resolve;
         timings.ui_layout_rectangles += phases.parts.layout_rectangles;
         timings.ui_layout_sort += phases.parts.layout_sort;
+        timings.ui_counting += phases.parts.counting;
         timings.ui_rows += phases.parts.rows;
         timings.ui_counts += phases.counts;
         timings.ui_assemble += phases.assemble;

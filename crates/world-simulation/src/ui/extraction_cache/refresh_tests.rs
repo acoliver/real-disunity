@@ -405,6 +405,14 @@ fn failed_patch_counts_only_a_whole_refresh_and_its_fallback() {
     f.queue_failing_patch();
     assert_eq!(f.counts(), [0, 1, 1]);
     assert_eq!(f.counts(), [0; 3]);
+
+    f.queue_failing_patch();
+    let mut times = PrepareTimes::default();
+    f.prepare(Some(&mut times));
+    assert_eq!(times.counts.nodes, 3);
+    assert_eq!(times.counts.rectangles, 3);
+    assert_eq!(times.counts.hidden_rectangles, 0);
+    assert_eq!(times.counts.changed_rectangles, 3);
 }
 
 #[test]
@@ -472,6 +480,145 @@ fn canvas_rows_are_scoped_and_totals_include_both_canvases_and_removal() {
     assert_eq!((removed.canvas_count, removed.draw_count), (1, 2));
 }
 
+#[test]
+fn profiled_refresh_counts_added_and_removed_rectangles_exactly() {
+    let mut f = Fixture::new();
+    f.prepare(None);
+    let rect = f
+        .world
+        .owned_components(&[f.leaves[1]])
+        .into_iter()
+        .find(|handle| {
+            f.world
+                .component(*handle)
+                .is_ok_and(|component| matches!(component.desc, ComponentDesc::RectTransform(_)))
+        })
+        .unwrap();
+    f.world.remove_component(rect).unwrap();
+    let mut removed = PrepareTimes::default();
+    f.prepare(Some(&mut removed));
+    assert_eq!(removed.counts.nodes, 3);
+    assert_eq!(removed.counts.rectangles, 2);
+    assert_eq!(removed.counts.hidden_rectangles, 1);
+    assert_eq!(removed.counts.changed_rectangles, 1);
+
+    f.world
+        .add_component(
+            f.leaves[1],
+            ComponentDesc::RectTransform(RectTransform::default()),
+        )
+        .unwrap();
+    let mut added = PrepareTimes::default();
+    f.prepare(Some(&mut added));
+    assert_eq!(added.counts.nodes, 3);
+    assert_eq!(added.counts.rectangles, 3);
+    assert_eq!(added.counts.hidden_rectangles, 0);
+    assert_eq!(added.counts.changed_rectangles, 1);
+}
+
+#[test]
+fn profiled_parent_movement_counts_nested_descendants() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let root = world.create_object(ObjectDesc::default()).unwrap();
+    world
+        .add_component(root, ComponentDesc::RectTransform(RectTransform::default()))
+        .unwrap();
+    world
+        .add_component(
+            root,
+            ComponentDesc::Canvas(Canvas {
+                mode: CanvasMode::ScreenSpaceOverlay,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    let parent = world.create_object(ObjectDesc::default()).unwrap();
+    world
+        .set_parent(parent, Some(root), ParentSpace::KeepLocal)
+        .unwrap();
+    world
+        .add_component(
+            parent,
+            ComponentDesc::RectTransform(RectTransform::default()),
+        )
+        .unwrap();
+    for _ in 0..2 {
+        let child = world.create_object(ObjectDesc::default()).unwrap();
+        world
+            .set_parent(child, Some(parent), ParentSpace::KeepLocal)
+            .unwrap();
+        world
+            .add_component(
+                child,
+                ComponentDesc::RectTransform(RectTransform::default()),
+            )
+            .unwrap();
+    }
+    let fonts = FontBook::new(UiLimits::default()).unwrap();
+    let mut orders = CanvasOrders::default();
+    orders
+        .prepare(&world, None, &fonts, [640, 480], None)
+        .unwrap();
+    let rect = world
+        .owned_components(&[parent])
+        .into_iter()
+        .find(|handle| {
+            world
+                .component(*handle)
+                .is_ok_and(|component| matches!(component.desc, ComponentDesc::RectTransform(_)))
+        })
+        .unwrap();
+    let mut changed = RectTransform::default();
+    changed.anchored_position.x = 2.0;
+    world
+        .set_component(rect, ComponentDesc::RectTransform(changed))
+        .unwrap();
+    let mut times = PrepareTimes::default();
+    orders
+        .prepare(&world, Some(&mut times), &fonts, [640, 480], None)
+        .unwrap();
+    assert_eq!(times.counts.nodes, 4);
+    assert_eq!(times.counts.rectangles, 4);
+    assert_eq!(times.counts.hidden_rectangles, 0);
+    assert_eq!(times.counts.changed_rectangles, 3);
+}
+
+#[test]
+fn profiled_refresh_counts_nodes_hidden_rectangles_and_changes_exactly() {
+    let mut f = Fixture::new();
+    f.prepare(None);
+
+    let mut moved = RectTransform::default();
+    moved.anchored_position.x = 3.0;
+    let component = f
+        .world
+        .owned_components(&[f.leaves[0]])
+        .into_iter()
+        .find(|handle| {
+            f.world
+                .component(*handle)
+                .is_ok_and(|component| matches!(component.desc, ComponentDesc::RectTransform(_)))
+        })
+        .unwrap();
+    f.world
+        .set_component(component, ComponentDesc::RectTransform(moved))
+        .unwrap();
+    let mut moved_times = PrepareTimes::default();
+    f.prepare(Some(&mut moved_times));
+    assert_eq!(moved_times.counts.nodes, 3);
+    assert_eq!(moved_times.counts.rectangles, 3);
+    assert_eq!(moved_times.counts.hidden_rectangles, 0);
+    assert_eq!(moved_times.counts.changed_rectangles, 1);
+
+    f.world.set_active(f.leaves[1], false).unwrap();
+    let mut hidden_times = PrepareTimes::default();
+    f.prepare(Some(&mut hidden_times));
+    assert_eq!(hidden_times.counts.nodes, 3);
+    assert_eq!(hidden_times.counts.rectangles, 2);
+    assert_eq!(hidden_times.counts.hidden_rectangles, 1);
+    assert_eq!(hidden_times.counts.changed_rectangles, 1);
+}
+
 fn duration_samples(samples: &[Duration]) -> (Duration, Duration) {
     let mut sorted = samples.to_vec();
     sorted.sort_unstable();
@@ -490,6 +637,7 @@ fn refresh_part_sum(parts: RefreshTimes) -> Duration {
         + parts.drop_previous_layout
         + parts.layout_dependencies
         + parts.layout
+        + parts.counting
         + parts.rows
 }
 
@@ -605,7 +753,7 @@ fn refresh_phase_timing() {
                 let prepared = orders
                     .prepare(&world, Some(&mut times), &fonts, [640, 480], None)
                     .unwrap();
-                assert!(refresh_part_sum(times.parts) <= times.refresh);
+                assert!(refresh_part_sum(times.parts) <= times.refresh + times.parts.counting);
                 measured_counts = times.counts.clone();
                 if iteration + 1 == WARMUP + SAMPLES {
                     let fresh = extract_ui(&world, &fonts, [640, 480]).unwrap();
@@ -619,6 +767,9 @@ fn refresh_phase_timing() {
             }
             let (median, p95) = duration_samples(&totals);
             assert_eq!(measured_counts.nodes, node_count as u64, "{shape}");
+            if shape == "mostly_hidden" {
+                assert!(measured_counts.hidden_rectangles > 0, "{measured_counts:?}");
+            }
             if shape == "nested_parent" {
                 assert!(
                     measured_counts.changed_rectangles > 1,
@@ -635,7 +786,7 @@ fn refresh_phase_timing() {
             let field_samples = |get: fn(RefreshTimes) -> Duration| {
                 parts.iter().copied().map(get).collect::<Vec<_>>()
             };
-            let fields: [(&str, fn(RefreshTimes) -> Duration); 14] = [
+            let fields: [(&str, fn(RefreshTimes) -> Duration); 15] = [
                 ("remove_dependencies", |p| p.remove_dependencies),
                 ("add_dependencies", |p| p.add_dependencies),
                 ("layout_dependencies", |p| p.layout_dependencies),
@@ -649,6 +800,7 @@ fn refresh_phase_timing() {
                 ("layout_rectangles", |p| p.layout_rectangles),
                 ("layout_sort", |p| p.layout_sort),
                 ("layout", |p| p.layout),
+                ("counting", |p| p.counting),
                 ("rows", |p| p.rows),
             ];
             for (name, get) in fields {

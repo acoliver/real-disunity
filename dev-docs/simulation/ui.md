@@ -24,6 +24,18 @@ with an explicit orthographic half-height keeps that value when its camera chang
 Each layout computes the camera projection once per root canvas and shares it with every rectangle
 under that root.
 
+## Refresh profiling
+
+Profiled UI preparation reports refresh, layout (inputs, resolve, rectangles, and sort),
+counting, and row-building stages. `screen_ui_counting` is measured separately and subtracted
+from `screen_ui_refresh`; enclosing UI extraction time still includes counting. Counts aggregate
+nodes, resolved rectangles, candidate RectTransforms omitted from the resolved layout (including
+inactive or canvas-hidden objects), and changed rectangles per refreshed partition. Inactive
+objects remain in the partition node list because topology follows the full subtree. Changed
+rectangles compare complete `RectLayout` values by object identity, including hierarchy order;
+added and removed rectangles count as changes, and a hierarchy-order shift can change later
+rectangles. Fallback refreshes contribute the same shape counts as ordinary whole refreshes.
+
 ## Native pointer routing and controls
 
 `InputAction::Pointer` carries physical host-pixel positions measured from the top left,

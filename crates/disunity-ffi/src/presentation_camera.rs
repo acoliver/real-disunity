@@ -96,6 +96,7 @@ fn record_ui(world: u64, timings: &FrameTimings) {
         ("screen_ui_layout_resolve", timings.ui_layout_resolve),
         ("screen_ui_layout_rectangles", timings.ui_layout_rectangles),
         ("screen_ui_layout_sort", timings.ui_layout_sort),
+        ("screen_ui_counting", timings.ui_counting),
         ("screen_ui_rows", timings.ui_rows),
         ("screen_ui_assemble", timings.ui_assemble),
     ] {

@@ -245,6 +245,9 @@ impl InstanceBatch {
         self.history.count_in(&totals.history);
         self.totals = totals.clone();
     }
+
+    /// Drops the cached bounds of `position`, whose pose now reaches elsewhere, and counts it
+    /// as an edit so a cached view selection is not reused.
     pub(super) fn invalidate_pose_bounds(&mut self, position: usize) {
         self.bounds.get_mut().invalidate(position);
         self.edited();

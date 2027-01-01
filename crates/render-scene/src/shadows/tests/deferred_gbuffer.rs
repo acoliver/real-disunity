@@ -30,6 +30,7 @@ mod selected_records;
 mod selected_records_active;
 mod selected_records_inputs;
 mod selected_records_shared;
+mod shared_geometry;
 mod texture_replacements;
 mod uniform_group_contracts;
 mod uniform_groups;

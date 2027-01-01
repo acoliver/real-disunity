@@ -204,6 +204,7 @@ fn failed_later_recording_preserves_the_last_successful_chunk_cache() {
     let mut rig = Rig::new(&streamed_terrain_scene(), SIZE, |settings| {
         settings.game_passes = GamePasses::new().with(factory).with(later);
     });
+    rig.settle_terrain();
     let first = rig.render().expect("initial full frame succeeds");
     let first_pixel = Rig::pixel(&first, 32, 24);
     assert!(first_pixel[1] > 200, "full frame is green: {first_pixel:?}");

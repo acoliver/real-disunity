@@ -23,6 +23,9 @@ pub(super) struct GroupKey {
     pub base_vertex: i32,
     pub indices: u32,
     pub instances: u32,
+    /// The unpack slot a declared level is drawn with, zero for an engine level. Meshes that share
+    /// their streams differ only here.
+    pub unpack_offset: u32,
     /// Where the draw's indices start in the index buffer, and how many it draws.
     pub first_index: u32,
     pub index_count: u32,
@@ -85,6 +88,7 @@ pub(super) fn grouped<'a>(keys: &[GroupKey], storage: &'a mut Grouping) -> &'a [
 }
 
 /// How many bits each field of a packed key takes.
+#[derive(Default)]
 struct Packing {
     pipeline: u32,
     material: u32,
@@ -94,6 +98,7 @@ struct Packing {
     base_vertex: u32,
     indices: u32,
     instances: u32,
+    unpack_offset: u32,
     first_index: u32,
     index_count: u32,
     first_instance: u32,
@@ -111,6 +116,7 @@ impl Packing {
         let (mut pipeline, mut material, mut vertices, mut indices, mut instances) =
             (0_u64, 0_u64, 0_u64, 0_u64, 0_u64);
         let (mut first_index, mut index_count, mut first_instance) = (0_u64, 0_u64, 0_u64);
+        let mut unpack_offset = 0_u64;
         let (mut least, mut greatest) = (i32::MAX, i32::MIN);
         for key in keys {
             pipeline = pipeline.max(key.pipeline as u64);
@@ -118,6 +124,7 @@ impl Packing {
             vertices = vertices.max(u64::from(key.vertices));
             indices = indices.max(u64::from(key.indices));
             instances = instances.max(u64::from(key.instances));
+            unpack_offset = unpack_offset.max(u64::from(key.unpack_offset));
             first_index = first_index.max(u64::from(key.first_index));
             index_count = index_count.max(u64::from(key.index_count));
             first_instance = first_instance.max(u64::from(key.first_instance));
@@ -125,19 +132,7 @@ impl Packing {
             greatest = greatest.max(key.base_vertex);
         }
         if keys.is_empty() {
-            return Some(Self {
-                pipeline: 0,
-                material: 0,
-                vertices: 0,
-                least_base_vertex: 0,
-                base_vertex: 0,
-                indices: 0,
-                instances: 0,
-                first_index: 0,
-                index_count: 0,
-                first_instance: 0,
-                position: 0,
-            });
+            return Some(Self::default());
         }
         let packing = Self {
             pipeline: bits(pipeline),
@@ -147,6 +142,7 @@ impl Packing {
             base_vertex: bits(i64::from(greatest).abs_diff(i64::from(least))),
             indices: bits(indices),
             instances: bits(instances),
+            unpack_offset: bits(unpack_offset),
             first_index: bits(first_index),
             index_count: bits(index_count),
             first_instance: bits(first_instance),
@@ -160,6 +156,7 @@ impl Packing {
             + packing.base_vertex
             + packing.indices
             + packing.instances
+            + packing.unpack_offset
             + packing.first_index
             + packing.index_count
             + packing.first_instance
@@ -177,6 +174,7 @@ impl Packing {
             (u128::from(base_vertex), self.base_vertex),
             (u128::from(key.indices), self.indices),
             (u128::from(key.instances), self.instances),
+            (u128::from(key.unpack_offset), self.unpack_offset),
             (u128::from(key.first_index), self.first_index),
             (u128::from(key.index_count), self.index_count),
             (u128::from(key.first_instance), self.first_instance),
@@ -317,6 +315,7 @@ mod tests {
             base_vertex: below::<i32>(state, spread * 3) - i32::try_from(spread).unwrap(),
             indices: below(state, spread),
             instances: below(state, spread),
+            unpack_offset: below(state, spread),
             first_index: below(state, spread * 4),
             index_count: below(state, spread * 4),
             first_instance: below(state, spread * 4),
@@ -388,6 +387,7 @@ mod tests {
                 base_vertex: [i32::MIN, -1, 0, 1, i32::MAX][index % 5],
                 indices: [0, 1 << 12][(index / 2) % 2],
                 instances: [0, 1][(index / 4) % 2],
+                unpack_offset: [0, 256][(index / 4) % 2],
                 first_index: [0, 1 << 12][(index / 8) % 2],
                 index_count: [0, 1 << 12][(index / 8) % 2],
                 first_instance: [0, 1 << 12][(index / 16) % 2],
@@ -407,6 +407,7 @@ mod tests {
             base_vertex: 0,
             indices: 0,
             instances: 0,
+            unpack_offset: 0,
             first_index: 0,
             index_count: 0,
             first_instance: 0,
@@ -431,6 +432,7 @@ mod tests {
                 base_vertex: 7,
                 indices: 0,
                 instances: 0,
+                unpack_offset: 0,
                 first_index: 30,
                 index_count: 6,
                 first_instance,
@@ -477,6 +479,15 @@ mod tests {
             runs(&order, &keys, &[2, 4, 6, 8, 9, 10]),
             [(8, 9), (0, 4), (5, 6), (9, 10), (6, 8)]
         );
+    }
+
+    #[test]
+    fn levels_that_share_streams_but_not_an_unpack_slot_are_separate_runs() {
+        let mut keys = level(&[(0, 1), (1, 2), (2, 3)]);
+        keys[1].unpack_offset = 256;
+        keys[2].unpack_offset = 256;
+        let order = order_of(&keys);
+        assert_eq!(runs(&order, &keys, &[1, 2, 3]), [(0, 1), (1, 3)]);
     }
 
     #[test]

@@ -228,3 +228,87 @@ fn feature_projection_is_built_once_per_mixed_encode_in_authored_order() {
         "one projection for each mixed encode, with or without a completed prefix"
     );
 }
+
+/// An unrelated program precedes the one that writes the scene colour. Counting it as a feature
+/// would place the write after the Final pass and refuse the first schedule.
+#[test]
+fn a_native_scene_write_is_placed_by_the_features_before_it_in_a_mixed_schedule() {
+    let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let (source, scene, unrelated) = (texture(&device), texture(&device), texture(&device));
+    let views = [AttachmentView::new(DESTINATION, &scene).unwrap()];
+    let opaque = declaration(PassSlot::Opaque, DESTINATION);
+    let mut last =
+        crate::game_pass_test_support::declaration("final-output", 1, crate::FrameState::Final);
+    last.color = declaration(PassSlot::Opaque, DESTINATION).color;
+    last.color.as_mut().unwrap().load = AttachmentLoad::Load;
+    let program = PassEntry::nth(PassSlot::GameProgram, 9);
+
+    let compile = |after_final: bool| {
+        let mut registry = ResourceRegistry::default();
+        let key = registry
+            .import(
+                &source,
+                ResourceLifetime::FrameLocal,
+                Semantic::LinearColor,
+                Some(0),
+                &[],
+            )
+            .unwrap();
+        let range = TextureRange::single(0, 0, wgpu::TextureAspect::All);
+        let from = TextureCopy::whole(registry.view(key, range, 0).unwrap());
+        // Each feature before the write leaves one version of the scene colour.
+        let version = if after_final { 2 } else { 1 };
+        let copy = |stage, destination| {
+            TypedOperation::new(
+                RasterId::new(StageId::new("scene colour position", stage), 0),
+                TypedWork::CopyTexture {
+                    source: from.clone(),
+                    destination,
+                },
+            )
+        };
+        let disjoint = copy(0, native_copy_view(&mut registry, &unrelated, 0));
+        let write = copy(1, native_copy_view(&mut registry, &scene, version));
+        let mut entries = vec![
+            AuthoredEntry::Feature(&opaque),
+            AuthoredEntry::Program {
+                entry: PassEntry::nth(PassSlot::GameProgram, 8),
+                operation: &disjoint,
+            },
+            AuthoredEntry::Program {
+                entry: program,
+                operation: &write,
+            },
+        ];
+        let position = if after_final { 1 } else { entries.len() };
+        entries.insert(position, AuthoredEntry::Feature(&last));
+        compile_entries(
+            &device,
+            Checks::StockOrder,
+            &FrameEntries::Mixed {
+                entries: &entries,
+                imports: ProgramImports {
+                    registry: &registry,
+                    original_packet: None,
+                    final_reads: &[],
+                },
+            }
+            .project(),
+            &views,
+            &[],
+            &mut registry.clone(),
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+        )
+        .map(|_| ())
+    };
+    compile(false).unwrap();
+    let refused = compile(true);
+    assert!(
+        matches!(
+            &refused,
+            Err(FrameError::StockOrder { pass, needs })
+                if *pass == last.entry() && *needs == program
+        ),
+        "got {refused:?}"
+    );
+}

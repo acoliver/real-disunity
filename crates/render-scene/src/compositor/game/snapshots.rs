@@ -1,20 +1,20 @@
 //! The opaque snapshots of the frame in flight, lent to a game's features to sample.
 //!
 //! The frame copies its lit opaque colour and its opaque depth after the last Opaque entry and
-//! the game's passes placed [`GamePlace::AfterOpaque`], and before the water and every other
-//! transparent pass. A game pass placed at [`GamePlace::AfterOpaqueSnapshots`] samples the copies
+//! the game's passes declared at [`FrameState::OverOpaque`], and before the water and every other
+//! transparent pass. A game pass declared at [`FrameState::OverSnapshots`] samples the copies
 //! through [`FrameSnapshotHandle`], which is how a forward pass draws refraction or depth fade
 //! over the opaque scene without owning a copy of it.
 //!
 //! The frame also writes the depth after the water and the other transparent passes, the
-//! post-water depth. A game pass placed at [`GamePlace::AfterTransparent`] samples it, which is how
-//! a pass that follows the transparent passes finds the frame's final depth, including the depth
-//! a game pass wrote at `AfterOpaqueSnapshots`, without owning a copy of it. The frame plans it
+//! post-water depth. A game pass declared at [`FrameState::OverTransparency`] samples it, which
+//! lets a pass after the transparent passes find the frame's final depth, including the depth
+//! a game pass wrote at `OverSnapshots`, without owning a copy of it. The frame plans it
 //! for such a pass even when the stock passes draw no water.
 //!
-//! [`GamePlace::AfterTransparent`]: worldrunner_render_post::GamePlace::AfterTransparent
-//! [`GamePlace::AfterOpaque`]: worldrunner_render_post::GamePlace::AfterOpaque
-//! [`GamePlace::AfterOpaqueSnapshots`]: worldrunner_render_post::GamePlace::AfterOpaqueSnapshots
+//! [`FrameState::OverTransparency`]: worldrunner_render_post::FrameState::OverTransparency
+//! [`FrameState::OverOpaque`]: worldrunner_render_post::FrameState::OverOpaque
+//! [`FrameState::OverSnapshots`]: worldrunner_render_post::FrameState::OverSnapshots
 use crate::compositor::FrameRenderer;
 use crate::water::planning::SnapshotRequest;
 use crate::water::snapshots::{
@@ -43,12 +43,12 @@ pub struct SnapshotReads {
     /// It implies the linear depth, which the same pass writes.
     pub device_depth: bool,
     /// The frame's depth after the stock water and every other pass before the game's
-    /// [`GamePlace::AfterTransparent`] passes, and which forms of it are read. Only a pass
-    /// placed at `AfterTransparent` can read it. It is the frame's own depth buffer at that
-    /// point, so it holds the depth a game pass wrote at `AfterOpaqueSnapshots` and the depth the
+    /// [`FrameState::OverTransparency`] passes, and which forms of it are read. Only a pass
+    /// declared at `OverTransparency` or `Final` can read it. It is the frame's own depth buffer
+    /// at that point, so it holds the depth a game pass wrote at `OverSnapshots` and the depth the
     /// stock water wrote when it draws.
     ///
-    /// [`GamePlace::AfterTransparent`]: worldrunner_render_post::GamePlace::AfterTransparent
+    /// [`FrameState::OverTransparency`]: worldrunner_render_post::FrameState::OverTransparency
     pub post_water_depth: PostWaterDepth,
 }
 
@@ -162,7 +162,8 @@ impl SnapshotImage {
 /// A field is present when the frame wrote that snapshot, which it does whenever a pass of the
 /// frame declared a read of it (the stock water and reflections declare some too), so a pass that
 /// declared its reads finds them all here. Every snapshot is the frame's extent, taken after the
-/// last Opaque entry and every game pass placed [`AfterOpaque`](worldrunner_render_post::GamePlace::AfterOpaque).
+/// last Opaque entry and every game pass declared at
+/// [`FrameState::OverOpaque`](worldrunner_render_post::FrameState::OverOpaque).
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct FrameSnapshots {
@@ -177,10 +178,10 @@ pub struct FrameSnapshots {
     /// smaller. A multisampled frame keeps the smallest sample, the nearest, of each pixel.
     pub device_depth: Option<SnapshotImage>,
     /// Positive view-space metres of the frame's depth after the stock water and every pass
-    /// before [`AfterTransparent`](worldrunner_render_post::GamePlace::AfterTransparent), from the
+    /// before [`OverTransparency`](worldrunner_render_post::FrameState::OverTransparency), from the
     /// nearest sample of each pixel. It includes the depth a game pass wrote at
-    /// `AfterOpaqueSnapshots` and the depth the stock water wrote, if it draws. Only a pass at
-    /// `AfterTransparent` can read it.
+    /// `OverSnapshots` and the depth the stock water wrote, if it draws. Only a pass at
+    /// `OverTransparency` or `Final` can read it.
     pub post_water_depth: Option<SnapshotImage>,
     /// The depth buffer's own values at the same point, in the convention of
     /// [`device_depth`](Self::device_depth).
@@ -232,8 +233,8 @@ struct Published {
 ///
 /// A pass samples a snapshot only after declaring the read with
 /// [`GamePassSpec::reading_snapshots`](super::GamePassSpec::reading_snapshots): the declaration
-/// is what orders the pass after the snapshot writers. Placing the pass at
-/// [`GamePlace::AfterOpaqueSnapshots`](worldrunner_render_post::GamePlace::AfterOpaqueSnapshots)
+/// is what orders the pass after the snapshot writers. Declaring the pass at
+/// [`FrameState::OverSnapshots`](worldrunner_render_post::FrameState::OverSnapshots)
 /// keeps it ahead of the transparent passes.
 #[derive(Clone, Debug, Default)]
 pub struct FrameSnapshotHandle(Arc<parking_lot::RwLock<Option<Published>>>);

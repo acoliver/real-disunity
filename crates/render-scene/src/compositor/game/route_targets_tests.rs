@@ -10,7 +10,15 @@ use parking_lot::RwLock;
 use std::sync::Arc;
 use worldrunner_render_post::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, FeatureDeclaration, FeaturePass,
-    GamePlace, PassDeclaration, PassSlot, PlanningViews, ResourceRef, validate_frame,
+    FrameState, GameFeatureId, GamePassId, PassDeclaration, PassSlot, PlanningViews, ResourceRef,
+    validate_frame,
+};
+
+const FEATURE: GameFeatureId = GameFeatureId::new("route_targets");
+const ROUTE_WRITER: GamePassId = GamePassId {
+    feature: FEATURE,
+    pass: "route-writer",
+    index: 0,
 };
 
 const NAME: &str = "route albedo";
@@ -121,7 +129,8 @@ fn game_pass_writing_a_route_target_renders_and_lights_its_value() {
     let mut passes = vec![route_pass(), opaque_pass()];
     let mut ordered = vec![view.clone()];
     let mut planning = PlanningViews::new(&mut ordered);
-    let spec = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
+    let spec = GamePassSpec::new(ROUTE_WRITER)
+        .at(FrameState::UnderOpaque)
         .writing([ColorOutput::Target(ResourceRef::new(NAME))]);
     let game = targets
         .plan_pass(&spec, &mut passes, &mut planning)
@@ -148,7 +157,7 @@ fn game_pass_writing_a_route_target_renders_and_lights_its_value() {
     validate_frame(&passes, &features, &[]).unwrap();
     let game_pass = passes
         .iter()
-        .find(|pass| pass.slot == PassSlot::Game(GamePlace::BeforeOpaque))
+        .find(|pass| pass.slot == PassSlot::Game(ROUTE_WRITER))
         .unwrap();
     assert_eq!(
         game_pass.color.as_ref().unwrap().load,

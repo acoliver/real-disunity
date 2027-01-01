@@ -60,6 +60,7 @@ fn attachment(attachment: &AttachmentDeclaration) -> String {
 }
 
 /// `Slot#occurrence colour,more... / depth`, naming each attachment and its load.
+/// A game pass reads as `Game(feature/pass)#0`, with its index inside the parentheses.
 fn describe(pass: &PassDeclaration) -> String {
     let colours: Vec<_> = pass
         .color
@@ -68,13 +69,11 @@ fn describe(pass: &PassDeclaration) -> String {
         .map(attachment)
         .collect();
     let depth = pass.depth.as_ref().map_or_else(String::new, attachment);
-    format!(
-        "{:?}#{} {} / {}",
-        pass.slot,
-        pass.occurrence,
-        colours.join(","),
-        depth
-    )
+    let role = match pass.slot {
+        PassSlot::Game(id) => format!("Game({id})"),
+        slot => format!("{slot:?}"),
+    };
+    format!("{role}#{} {} / {depth}", pass.occurrence, colours.join(","))
 }
 
 use worldrunner_render_post::{PassEntry, PassSlot};

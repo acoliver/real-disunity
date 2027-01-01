@@ -10,9 +10,21 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use worldrunner_render_post::{
-    BuildContext, DrawContext, DrawRecord, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
-    ResourceRef,
+    BuildContext, DrawContext, DrawRecord, FeatureDeclaration, FrameError, FrameFeature,
+    FrameState, GameFeatureId, GamePassId, PassDeclaration, PassEntry, PassSlot, PlanningViews,
+    PrepareContext, PreparedFeature, ResourceRef,
+};
+
+const FEATURE: GameFeatureId = GameFeatureId::new("normals");
+const PREPASS_DEPTH: GamePassId = GamePassId {
+    feature: FEATURE,
+    pass: "prepass-depth",
+    index: 0,
+};
+const POST_GBUFFER_NORMALS: GamePassId = GamePassId {
+    feature: FEATURE,
+    pass: "post-gbuffer-normals",
+    index: 0,
 };
 
 const SHADER: &str = "
@@ -178,19 +190,24 @@ impl SyntheticFeature {
     fn specs(&self, has_prepass: bool) -> Vec<GamePassSpec> {
         if !self.prefix && matches!(self.kind, Kind::NormalsThenSuffix) {
             return vec![
-                GamePassSpec::new(GamePlace::AfterOpaque, 0)
-                    .writing([ColorOutput::Target(ResourceRef::new("albedo"))]),
+                GamePassSpec::new(GamePassId {
+                    feature: FEATURE,
+                    pass: "suffix-albedo",
+                    index: 0,
+                })
+                .at(FrameState::OverOpaque)
+                .writing([ColorOutput::Target(ResourceRef::new("albedo"))]),
             ];
         }
         if !has_prepass || !self.prefix {
             return Vec::new();
         }
-        let depth =
-            GamePassSpec::new(GamePlace::AfterDepthPrepass, 0).with_depth(DepthAccess::ReadWrite);
+        let depth = GamePassSpec::new(PREPASS_DEPTH).with_depth(DepthAccess::ReadWrite);
         match self.kind {
             Kind::Normals | Kind::NormalsThenSuffix => vec![
                 depth,
-                GamePassSpec::new(GamePlace::AfterDeferredGbuffer, 0)
+                GamePassSpec::new(POST_GBUFFER_NORMALS)
+                    .over_stock_gbuffer()
                     .writing([ColorOutput::Prepass(FrameProduct::normals().resource())])
                     .reading([ResourceRef::new("albedo")]),
             ],
@@ -241,8 +258,8 @@ impl SyntheticFeature {
     fn check_full_frame(&self, context: &PrepareContext<'_>) -> Result<(), FrameError> {
         for slot in [
             PassSlot::DeferredGbuffer,
-            PassSlot::Game(GamePlace::AfterDepthPrepass),
-            PassSlot::Game(GamePlace::AfterDeferredGbuffer),
+            PassSlot::Game(PREPASS_DEPTH),
+            PassSlot::Game(POST_GBUFFER_NORMALS),
         ] {
             assert_eq!(
                 context.completed_in_prefix(PassEntry::new(slot)),
@@ -295,7 +312,7 @@ impl SyntheticFeature {
 impl PreparedFeature for SyntheticFeature {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         if self.prefix && matches!(self.kind, Kind::EarlyDepth) {
-            let entry = PassEntry::new(PassSlot::Game(GamePlace::AfterDepthPrepass));
+            let entry = PassEntry::new(PassSlot::Game(PREPASS_DEPTH));
             let format = crate::compositor::PassTarget::of(context, entry)?
                 .depth_format()
                 .ok_or(FrameError::AttachmentContract(entry))?;
@@ -321,22 +338,16 @@ impl PreparedFeature for SyntheticFeature {
     }
     fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) -> DrawRecord {
         if self.prefix
-            && matches!(
-                context.slot,
-                PassSlot::Game(GamePlace::AfterDepthPrepass | GamePlace::AfterDeferredGbuffer)
-            )
+            && matches!(context.slot, PassSlot::Game(id) if id == PREPASS_DEPTH || id == POST_GBUFFER_NORMALS)
         {
             crate::scene_metadata::record_pass(context.slot);
         }
         let owns_draw = match self.kind {
             Kind::Normals | Kind::NormalsThenSuffix => {
-                self.prefix
-                    && context.entry
-                        == PassEntry::new(PassSlot::Game(GamePlace::AfterDeferredGbuffer))
+                self.prefix && context.entry == PassEntry::new(PassSlot::Game(POST_GBUFFER_NORMALS))
             }
             Kind::EarlyDepth => {
-                self.prefix
-                    && context.entry == PassEntry::new(PassSlot::Game(GamePlace::AfterDepthPrepass))
+                self.prefix && context.entry == PassEntry::new(PassSlot::Game(PREPASS_DEPTH))
             }
         };
         if owns_draw && self.draw.load(Ordering::SeqCst) {

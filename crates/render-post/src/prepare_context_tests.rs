@@ -1,4 +1,4 @@
-use crate::{BufferReadback, PrepareContext};
+use crate::{BufferReadback, PassDeclaration, PassSlot, PrepareContext};
 
 pub(crate) fn buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
@@ -15,6 +15,12 @@ pub(crate) fn bytes(device: &wgpu::Device, queue: &wgpu::Queue, source: &wgpu::B
     capture.encode(&mut encoder, source).unwrap();
     let submission = queue.submit([encoder.finish()]);
     capture.read_encoded(device, Some(submission)).unwrap()
+}
+
+use crate::game_pass_test_support::declaration;
+
+fn game_declaration(pass: &'static str, index: u32) -> PassDeclaration {
+    declaration(pass, index, crate::FrameState::UnderOpaque)
 }
 
 #[test]
@@ -168,11 +174,11 @@ fn steady_frames_reuse_upload_staging_and_land_every_upload_on_the_gpu() {
 
 #[test]
 fn a_context_reports_the_declaration_of_each_entry_the_frame_opens() {
-    use crate::{FrameError, GamePlace, PassDeclaration, PassEntry, PassSlot};
+    use crate::{FrameError, PassEntry};
     let (device, queue) = crate::gpu_tests::gpu();
     let authority = crate::test_authority(&queue);
     let opaque = PassDeclaration::new(PassSlot::Opaque);
-    let game = PassDeclaration::nth(PassSlot::Game(GamePlace::BeforeOpaque), 2);
+    let game = game_declaration("under-opaque", 2);
     let passes = [game.clone(), opaque];
     let prepared = authority
         .prepare(&device, |encoder, _| {
@@ -188,8 +194,8 @@ fn a_context_reports_the_declaration_of_each_entry_the_frame_opens() {
             assert_eq!(context.pass(absent), Err(FrameError::MissingPass(absent)));
             assert_eq!(
                 game.entry().to_string(),
-                "Game(BeforeOpaque)#2",
-                "an entry names its place and occurrence"
+                "Game(render-post-test/under-opaque#2)",
+                "an entry names its identity"
             );
             context.finish();
             Ok::<_, FrameError>(())

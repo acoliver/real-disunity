@@ -7,8 +7,9 @@ use super::common::FixedPassSourceExt;
 use super::fixture::Rig;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext,
+    PreparedFeature,
 };
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::StageDeclarations;
@@ -25,6 +26,16 @@ use worldrunner_render_scene::wgpu;
 
 pub const COPY: &str = "box copy destination";
 pub const SOURCE: &str = "box copy source";
+
+const FEATURE: GameFeatureId = GameFeatureId::new("box-copy-game");
+
+const fn game_id(pass: &'static str, index: u32) -> GamePassId {
+    GamePassId {
+        feature: FEATURE,
+        pass,
+        index,
+    }
+}
 
 const PATTERN: &str = "
 @fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
@@ -259,10 +270,12 @@ struct Game {
 /// A prepared draw and the entry it was prepared for.
 type Draws = Arc<Mutex<Vec<(PassEntry, Arc<PreparedProgramDraw>)>>>;
 
-const PATTERN_ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaque), 0);
-pub const BOX_ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaqueSnapshots), 0);
+const PATTERN_ENTRY: PassEntry =
+    PassEntry::new(PassSlot::Game(game_id("box-copy-game-pattern", 0)));
+pub const BOX_ENTRY: PassEntry =
+    PassEntry::new(PassSlot::Game(game_id("box-copy-game-snapshot-copy", 0)));
 pub const SOURCE_ENTRY: PassEntry =
-    PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaqueSnapshots), 1);
+    PassEntry::new(PassSlot::Game(game_id("box-copy-game-target-copy", 0)));
 
 fn extent_of(kind: CopyKind) -> TargetExtent {
     match kind {
@@ -297,10 +310,10 @@ fn source_layer() -> worldrunner_render_post::ResourceRef {
 /// variations applied. Kinds that `OpaqueBoxCopy::new` refuses never reach the
 /// draw feature built from the declared specs.
 fn box_pass_spec(kind: CopyKind) -> GamePassSpec {
-    let place = if kind == CopyKind::EarlyReader {
-        GamePlace::AfterOpaque
+    let (pass, state) = if kind == CopyKind::EarlyReader {
+        ("box-copy-game-snapshot-copy", FrameState::OverOpaque)
     } else {
-        GamePlace::AfterOpaqueSnapshots
+        ("box-copy-game-snapshot-copy", FrameState::OverSnapshots)
     };
     let output = if kind == CopyKind::WrongFormat {
         TargetDeclaration::new(COPY, wgpu::TextureFormat::Rgba8Unorm, extent_of(kind))
@@ -319,7 +332,8 @@ fn box_pass_spec(kind: CopyKind) -> GamePassSpec {
             ..SnapshotReads::NONE
         },
     };
-    let mut spec = GamePassSpec::new(place, 0)
+    let mut spec = GamePassSpec::new(game_id(pass, 0))
+        .at(state)
         .writing([ColorOutput::Target(output.layer(0))])
         .reading_snapshots(snapshots);
     match kind {
@@ -345,11 +359,15 @@ fn ordinary_specs(kind: CopyKind) -> Vec<GamePassSpec> {
         ..SnapshotReads::NONE
     };
     vec![
-        GamePassSpec::new(GamePlace::AfterOpaque, 0).writing([ColorOutput::Frame]),
-        GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
+        GamePassSpec::new(game_id("box-copy-game-pattern", 0))
+            .at(FrameState::OverOpaque)
+            .writing([ColorOutput::Frame]),
+        GamePassSpec::new(game_id("box-copy-game-snapshot-copy", 0))
+            .at(FrameState::OverSnapshots)
             .writing([ColorOutput::Target(copy_layer(kind))])
             .reading_snapshots(color_read),
-        GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 1)
+        GamePassSpec::new(game_id("box-copy-game-target-copy", 0))
+            .at(FrameState::OverSnapshots)
             .writing([ColorOutput::Target(source_layer())])
             .reading_snapshots(color_read),
     ]
@@ -384,8 +402,11 @@ fn game_specs(kind: CopyKind) -> Vec<GamePassSpec> {
 
 fn mixed_mrt_specs(color_read: SnapshotReads) -> Vec<GamePassSpec> {
     vec![
-        GamePassSpec::new(GamePlace::AfterOpaque, 0).writing([ColorOutput::Frame]),
-        GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
+        GamePassSpec::new(game_id("box-copy-game-pattern", 0))
+            .at(FrameState::OverOpaque)
+            .writing([ColorOutput::Frame]),
+        GamePassSpec::new(game_id("box-copy-game-snapshot-copy", 0))
+            .at(FrameState::OverSnapshots)
             .writing([
                 ColorOutput::Target(copy_layer(CopyKind::MixedMrt)),
                 ColorOutput::Target(source_layer()),

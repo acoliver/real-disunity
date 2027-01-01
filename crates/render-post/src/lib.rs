@@ -249,6 +249,8 @@ mod frame_mip_tests;
 #[cfg(test)]
 mod frame_tests;
 #[cfg(test)]
+mod game_pass_test_support;
+#[cfg(test)]
 mod post_upload_staging_tests;
 #[cfg(test)]
 mod prepare_context_tests;
@@ -267,11 +269,12 @@ mod upload_staging_tests;
 pub use frame::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, AuthoredEntry, BorrowedFeature,
     BuildContext, ComputeDeclaration, DrawContext, DrawRecord, DrawRecords, FeatureDeclaration,
-    FeatureId, FeaturePass, FrameEntries, FrameError, FrameFeature, FramePlan, GamePlace,
+    FeatureId, FeaturePass, FrameEntries, FrameError, FrameFeature, FramePlan, FrameState,
+    GameFeatureId, GameNode, GameOrder, GamePassId, GraphError, GraphInput, GraphPass,
     PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedAccess,
     PreparedCommands, PreparedCompute, PreparedFeature, PreparedRefusal, PreparedWrite,
-    ProgramImports, ProgramSegment, ResourceRef, SampledRead, StorageWrite, assert_send_sync,
-    validate_frame,
+    ProgramImports, ProgramSegment, ResourceRef, SampledRead, StockNode, StorageWrite,
+    assert_send_sync, order, validate_frame,
 };
 #[cfg(test)]
 mod copy_gpu_tests;

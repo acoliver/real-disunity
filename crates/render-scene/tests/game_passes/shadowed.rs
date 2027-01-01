@@ -13,8 +13,8 @@ use worldrunner_render_plan::{
 };
 use worldrunner_render_post::{
     AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext,
-    PreparedFeature, ResourceRef,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
+    ResourceRef,
 };
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::StageDeclarations;
@@ -70,9 +70,22 @@ const READ_WGSL: &str = "
 
 const TRANSIENT: &str = "painter transient";
 const KEPT: &str = "painter kept";
-const FILL_TRANSIENT: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0);
-const FILL_KEPT: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 1);
-const READER: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 10);
+const FILL_TRANSIENT: PassEntry =
+    PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+        feature: worldrunner_render_post::GameFeatureId::new("shadowed"),
+        pass: "draw",
+        index: 0,
+    }));
+const FILL_KEPT: PassEntry = PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+    feature: worldrunner_render_post::GameFeatureId::new("shadowed"),
+    pass: "draw",
+    index: 1,
+}));
+const READER: PassEntry = PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+    feature: worldrunner_render_post::GameFeatureId::new("shadowed"),
+    pass: "draw",
+    index: 10,
+}));
 
 /// Which of the game's producers the next frame plans.
 #[derive(Clone, Copy)]
@@ -196,20 +209,35 @@ impl FrameFeature for PainterFeature {
         };
         if knobs.fill_transient {
             plan(
-                &GamePassSpec::new(GamePlace::BeforeOpaque, 0)
-                    .writing([ColorOutput::Target(transient.layer(0))]),
+                &GamePassSpec::new(worldrunner_render_post::GamePassId {
+                    feature: worldrunner_render_post::GameFeatureId::new("shadowed"),
+                    pass: "draw",
+                    index: 0,
+                })
+                .at(worldrunner_render_post::FrameState::UnderOpaque)
+                .writing([ColorOutput::Target(transient.layer(0))]),
             )?;
         }
         if knobs.fill_kept {
             plan(
-                &GamePassSpec::new(GamePlace::BeforeOpaque, 1)
-                    .writing([ColorOutput::Target(kept.layer(0))]),
+                &GamePassSpec::new(worldrunner_render_post::GamePassId {
+                    feature: worldrunner_render_post::GameFeatureId::new("shadowed"),
+                    pass: "draw",
+                    index: 1,
+                })
+                .at(worldrunner_render_post::FrameState::UnderOpaque)
+                .writing([ColorOutput::Target(kept.layer(0))]),
             )?;
         }
         plan(
-            &GamePassSpec::new(GamePlace::BeforeOpaque, 10)
-                .writing([ColorOutput::Frame])
-                .reading([transient.layer(0), kept.layer(0)]),
+            &GamePassSpec::new(worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("shadowed"),
+                pass: "draw",
+                index: 10,
+            })
+            .at(worldrunner_render_post::FrameState::UnderOpaque)
+            .writing([ColorOutput::Frame])
+            .reading([transient.layer(0), kept.layer(0)]),
         )?;
         Ok(FeatureDeclaration {
             passes: declared,

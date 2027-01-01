@@ -45,7 +45,7 @@ pub(super) fn same_content(a: &RendererView, b: &RendererView) -> bool {
         && a_render_queue == b_render_queue
         && a_sorting_layer == b_sorting_layer
         && a_sorting_order == b_sorting_order
-        && a_sorting_fudge == b_sorting_fudge
+        && a_sorting_fudge.to_bits() == b_sorting_fudge.to_bits()
         && a_sort_key == b_sort_key
         && a_property_block == b_property_block
         && a_slot_blocks == b_slot_blocks

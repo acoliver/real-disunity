@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use worldrunner_disunity_ffi::gpu_flush::disunity_gpu_flush;
 use worldrunner_disunity_ffi::graphics::disunity_render_texture_destroy;
+use worldrunner_disunity_ffi::scheduling::{disunity_world_time_write, time_setting};
 use worldrunner_disunity_ffi::with_native_world;
 use worldrunner_disunity_runtime::DisunityHost;
 use worldrunner_world_simulation::graphics::{
@@ -144,6 +145,25 @@ fn managed_edits_reach_the_next_typed_take_after_an_abandoned_frame() {
     assert!(empty.record_sets.is_empty());
     assert!(empty.renderers.is_empty());
     assert!(empty.materials.is_empty());
+
+    // Publish an input cutoff at each scale before submitting the next wheel event.
+    let world = host.world_handle().unwrap();
+    assert_eq!(
+        disunity_world_time_write(world, time_setting::TIME_SCALE, 0, 1).code,
+        0,
+        "pause the managed host"
+    );
+    host.advance(1, 10).unwrap();
+    take_wheel_frame(&mut host, [5., 1.25], 16);
+
+    assert_eq!(
+        disunity_world_time_write(world, time_setting::TIME_SCALE, 1, 2).code,
+        0,
+        "set the managed host to half speed"
+    );
+    host.advance(1, 10).unwrap();
+    take_wheel_frame(&mut host, [-6., 2.5], 32);
+
     host.unload_slice().unwrap();
 }
 

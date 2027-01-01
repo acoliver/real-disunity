@@ -365,4 +365,47 @@ fn a_read_with_no_room_for_its_copy_takes_it_from_a_render_texture_no_snapshot_n
         outcome.report.pixel_reads_refused
     );
     assert_eq!(outcome.report.reclaimed.targets, 1);
+
+    // Two equally sized unreferenced targets must cover the viewer's deficit and the staged row.
+    let mut host = host_with_budget(directory.path(), held + 8192);
+    host.runtime_mut().count_viewer();
+    let (mut world, source, drawn) = two_sizes();
+    let second_large = render_texture(&mut world, [32, 32]);
+    blit(&mut world, (source, second_large), 0, [1.0; 4]);
+    flush(&mut host, &mut world);
+    again(&mut world, source, drawn);
+    flush(&mut host, &mut world);
+    host.settle();
+
+    // The viewer takes all the slack plus one 32 x 32 target. The 256-byte row needs the other.
+    let live = host.live_bytes();
+    let budget = host.storage_budget();
+    let _viewer = host.authority().census().track_owned(
+        worldrunner_render_gpu::census::ResourceClass::Texture,
+        "viewer",
+        budget - live + 4096,
+    );
+    assert_eq!(live + host.viewer_bytes(), budget + 4096);
+
+    again(&mut world, source, drawn);
+    let request = world.request_texture_pixels(drawn, 3, 3, 1, 1).unwrap();
+    let outcome = flush(&mut host, &mut world);
+
+    assert_eq!(
+        world.take_texture_pixels(request),
+        Some(gradient(3..4, 3..4))
+    );
+    assert_eq!(outcome.report.pixel_reads, 1);
+    assert!(
+        outcome.report.pixel_reads_refused.is_empty(),
+        "{:?}",
+        outcome.report.pixel_reads_refused
+    );
+    assert_eq!(
+        (
+            outcome.report.reclaimed.targets,
+            outcome.report.reclaimed.bytes
+        ),
+        (2, 8192)
+    );
 }

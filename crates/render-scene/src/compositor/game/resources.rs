@@ -216,6 +216,8 @@ pub struct GameResources {
     authority: SubmissionAuthority,
     store: Arc<parking_lot::RwLock<Store>>,
     shared: SharedTextures,
+    shadows: Arc<parking_lot::RwLock<Option<super::shadows::FrameShadowHandle>>>,
+    snapshots: Arc<parking_lot::RwLock<Option<super::snapshots::FrameSnapshotHandle>>>,
     targets: Arc<parking_lot::RwLock<Option<Arc<super::targets::TargetStore>>>>,
     runtime: Arc<parking_lot::RwLock<ProgramRuntime>>,
 }
@@ -250,6 +252,8 @@ impl GameResources {
             authority: authority.clone(),
             store: Arc::default(),
             shared,
+            shadows: Arc::default(),
+            snapshots: Arc::default(),
             targets: Arc::default(),
             runtime: Arc::new(parking_lot::RwLock::new(runtime)),
         }
@@ -290,6 +294,31 @@ impl GameResources {
 
     pub(super) fn install_target_store(&self, targets: Arc<super::targets::TargetStore>) {
         *self.targets.write() = Some(targets);
+    }
+
+    pub(super) fn install_shadow_handle(&self, shadows: super::shadows::FrameShadowHandle) {
+        *self.shadows.write() = Some(shadows);
+    }
+
+    pub(super) fn install_snapshot_handle(&self, snapshots: super::snapshots::FrameSnapshotHandle) {
+        *self.snapshots.write() = Some(snapshots);
+    }
+
+    /// Whether `texture` is a snapshot the frame being prepared lends.
+    pub(super) fn lends_current_snapshot(&self, texture: &wgpu::Texture) -> bool {
+        self.snapshots
+            .read()
+            .as_ref()
+            .and_then(|snapshots| snapshots.current().ok())
+            .is_some_and(|snapshots| snapshots.holds(texture))
+    }
+
+    pub(super) fn lends_current_shadow(&self, texture: &wgpu::Texture) -> bool {
+        self.shadows
+            .read()
+            .as_ref()
+            .and_then(|shadows| shadows.current().ok())
+            .is_some_and(|shadows| shadows.texture == *texture)
     }
 
     pub(super) fn owns_target_texture(&self, texture: &wgpu::Texture) -> bool {

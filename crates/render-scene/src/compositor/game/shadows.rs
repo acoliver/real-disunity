@@ -90,15 +90,19 @@ pub struct FrameShadows {
 /// feature reads them in `prepare` and `draw` of the same frame. A route without shadows
 /// publishes nothing.
 ///
-/// A game pass that samples [`FrameShadows::depth`] declares no read of it. Every game place
-/// whose feature may read the cascades sits after the shadow casters in the forward frame (a
+/// A game pass that samples [`FrameShadows::depth`] declares no read of it. Prepared and chunk
+/// draws may import its texture without mapping it to a pass resource, but only while `current`
+/// publishes that exact texture for this frame. Other frame and target textures remain mapped,
+/// and writable attachment alias checks still apply. Every game place whose feature may read
+/// the cascades sits after the shadow casters in the forward frame (a
 /// depth-prefix feature reads the lent terrain only; shadow, occlusion and environment inputs
 /// are `NotPrepared` there, see
 /// [`GameFeatureFactory::build_depth_prefix`](super::GameFeatureFactory::build_depth_prefix)),
 /// and the device orders the casters' writes before the pass's samples within the frame's
 /// encoder.
 /// [`GamePassSpec::reading`](super::GamePassSpec::reading) resolves names against the game's own
-/// targets and refuses a stock resource.
+/// targets and refuses a stock resource; external draws access the stock texture through this
+/// handle instead.
 #[derive(Clone, Debug, Default)]
 pub struct FrameShadowHandle(Lent<FrameShadows>);
 

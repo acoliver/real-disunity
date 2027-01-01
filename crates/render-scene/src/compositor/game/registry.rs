@@ -541,6 +541,8 @@ fn install_factory(
     let frame = renderer.targets().config();
     let resources = GameResources::new(context.device(), context.submission(), shared.clone());
     resources.install_target_store(store.clone());
+    resources.install_shadow_handle(renderer.game.shadows.clone());
+    resources.install_snapshot_handle(renderer.game.snapshots.clone());
     renderer.game.resources.push(resources.clone());
     let reservation = factory.snapshot_reads();
     let build = |targets: GameTargets| GameBuild {

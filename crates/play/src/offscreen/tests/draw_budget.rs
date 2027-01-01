@@ -3,9 +3,7 @@
 //! one build of the whole run draws, in the order the records were called.
 //!
 //! Every camera of these worlds draws the same three renderers over the left half of its
-//! target. A flush renders each camera twice, into its target and into a scratch copy that tells
-//! which texels the camera wrote, and the first flush of a host adds a render for each state
-//! variant it tests. The tests that count builds flush once to get those out of the way.
+//! target. These hosts leave the dispatch probe off, so a flush renders each camera once.
 
 use worldrunner_world_simulation::World;
 use worldrunner_world_simulation::graphics::{ComputeBufferId, GraphicsSnapshot};
@@ -21,17 +19,14 @@ use super::support::{compute_buffer, dispatch, snapshot, world};
 
 /// The draws one render of a camera plans in these worlds.
 const PER_RENDER: usize = 3;
-/// The renders of one camera once the host has made its state variants.
-const RENDERS: usize = 2;
 const CAMERAS: usize = 3;
 
-/// A flush of `snapshot` after the one that makes the host's state variants.
-fn flush_after_warm_up(
+/// A flush of `snapshot` with room for `budget` planned draws in one build.
+fn flush_within(
     host: &mut OffscreenHost,
     snapshot: &GraphicsSnapshot,
     budget: usize,
 ) -> FlushOutcome {
-    host.flush(snapshot, &Quad).unwrap();
     host.set_draw_budget(budget);
     let outcome = host.flush(snapshot, &Quad).unwrap();
     assert!(
@@ -61,7 +56,7 @@ fn three_cameras(budget: usize) -> (FlushOutcome, World, Vec<ComputeBufferId>) {
         })
         .collect();
     let snapshot = snapshot(&mut world);
-    let outcome = flush_after_warm_up(&mut host, &snapshot, budget);
+    let outcome = flush_within(&mut host, &snapshot, budget);
     outcome.apply(&mut world).unwrap();
     (outcome, world, buffers)
 }
@@ -77,15 +72,12 @@ fn a_flush_within_its_budget_is_one_build_holding_every_draw() {
     let (outcome, world, buffers) = three_cameras(usize::MAX);
     every_map_is_drawn(&world, &buffers);
     assert_eq!(outcome.report.phases.builds, 1);
-    assert_eq!(
-        outcome.report.phases.draws_held_most,
-        CAMERAS * RENDERS * PER_RENDER
-    );
+    assert_eq!(outcome.report.phases.draws_held_most, CAMERAS * PER_RENDER);
 }
 
 #[test]
 fn a_flush_over_its_budget_is_built_in_parts_that_draw_the_same_pixels() {
-    let budget = 2 * RENDERS * PER_RENDER;
+    let budget = 2 * PER_RENDER;
     let (outcome, world, buffers) = three_cameras(budget);
     every_map_is_drawn(&world, &buffers);
     // Two cameras' renders fill the budget, and the third camera's start the next part.
@@ -95,13 +87,13 @@ fn a_flush_over_its_budget_is_built_in_parts_that_draw_the_same_pixels() {
 
 #[test]
 fn no_build_holds_more_draws_than_the_budget_unless_one_record_plans_more_alone() {
-    let (outcome, world, buffers) = three_cameras(RENDERS * PER_RENDER + 1);
+    let (outcome, world, buffers) = three_cameras(PER_RENDER + 1);
     every_map_is_drawn(&world, &buffers);
     assert_eq!(outcome.report.phases.builds, CAMERAS);
-    assert_eq!(outcome.report.phases.draws_held_most, RENDERS * PER_RENDER);
+    assert_eq!(outcome.report.phases.draws_held_most, PER_RENDER);
     let (alone, world, buffers) = three_cameras(1);
     every_map_is_drawn(&world, &buffers);
-    assert_eq!(alone.report.phases.builds, CAMERAS * RENDERS);
+    assert_eq!(alone.report.phases.builds, CAMERAS);
     assert_eq!(
         alone.report.phases.draws_held_most, PER_RENDER,
         "a render that plans more than the budget is built alone"
@@ -151,7 +143,7 @@ fn sync_segments_select_fresh_for_different_global_records() {
     let directory = tempfile::tempdir().unwrap();
     write_compute(directory.path(), "heights", vec![(1, copy_object())]);
     let mut host = host(directory.path());
-    host.set_draw_budget(RENDERS * PER_RENDER);
+    host.set_draw_budget(PER_RENDER);
     let mut world = world();
     let first = target(&mut world, HEIGHT);
     let second = target(&mut world, HEIGHT);

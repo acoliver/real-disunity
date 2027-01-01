@@ -359,6 +359,8 @@ fn identity_errors_keep_slot_rules_and_authored_order() {
     );
 }
 
+mod pass_joins;
+
 mod replayed_lists {
     use super::*;
     use crate::contracts::encode_stats::{self, EncodeStats};
@@ -418,22 +420,75 @@ mod replayed_lists {
                 EncodeStats {
                     draws_recorded: 8 * DRAWS,
                     passes_begun: 8,
+                    passes_joinable: 7,
                     ..EncodeStats::default()
                 },
                 EncodeStats {
                     bundles_built: 8,
                     bundles_executed: 8,
                     passes_begun: 8,
+                    passes_joinable: 7,
                     ..EncodeStats::default()
                 },
                 EncodeStats {
                     bundles_executed: 8,
                     passes_begun: 8,
+                    passes_joinable: 7,
                     ..EncodeStats::default()
                 },
             ],
             "nothing is validated at encode, and from the second update the lists replay bundles"
         );
+    }
+
+    #[test]
+    fn encode_times_cover_admit_prepare_record_and_finish() {
+        use crate::contracts::encode_times::{self, EncodeTimes};
+
+        let (mut rig, queue) = rig();
+        let authority = crate::test_authority(&queue);
+        let mut chain = PostChain::new(
+            &rig.device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            FrameConfig::new([4, 4], FORMAT, 1),
+            Resources::default(),
+            CopyOutput::new(&rig.device, FORMAT),
+            SceneDepth::Independent,
+        )
+        .unwrap();
+        let operations = rig.chain(8, DRAWS);
+        let packet = rig
+            .registry
+            .compile_operations(&rig.device, operations)
+            .unwrap();
+        let plan = FramePlan {
+            entries: FrameEntries::ProgramThenFeatures {
+                packet: &packet,
+                registry: &rig.registry,
+                passes: &[],
+            },
+            views: &[],
+            requested: &[],
+        };
+        encode_times::take();
+        encode_times::set_enabled(true);
+        let mut encoder = authority.begin(&rig.device).unwrap();
+        chain
+            .encode_geometry(&rig.device, &mut encoder, &plan, &mut [])
+            .unwrap();
+        encoder.finish().cancel();
+        let times = encode_times::take();
+        encode_times::set_enabled(false);
+
+        assert!(times.admit > 0);
+        assert!(times.prepare > 0);
+        assert!(times.record > 0);
+        assert!(times.finish > 0);
+        assert!(times.pass_begin > 0);
+        assert!(times.pass_draws > 0);
+        assert!(times.pass_end > 0);
+        assert!(times.pass_begin + times.pass_draws + times.pass_end <= times.record);
+        assert_eq!(encode_times::take(), EncodeTimes::default());
     }
 
     fn average(total: Duration) -> Duration {

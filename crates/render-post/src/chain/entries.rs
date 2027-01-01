@@ -58,15 +58,21 @@ fn record_schedule(
     let stamps = timer
         .filter(|timer| timer.is_active())
         .map(|timer| reserve_stamps(schedule, completed, timer));
+    let mut joins = crate::contracts::PassJoins::default();
     for (index, work) in schedule.ordered().enumerate() {
         let entry = work.entry();
         if completed.contains(&entry) {
+            joins.forget();
             continue;
         }
         let stamp = stamps.as_ref().and_then(|stamps| stamps[index].as_ref());
         match work {
-            crate::AuthoredEntry::Feature(pass) => feature(index, pass, encoder, stamp)?,
+            crate::AuthoredEntry::Feature(pass) => {
+                joins.forget();
+                feature(index, pass, encoder, stamp)?;
+            }
             crate::AuthoredEntry::Program { operation, .. } => {
+                joins.record(operation);
                 raster.encode_program(
                     index,
                     (operation, &crate::DrawContext::new(entry)),
@@ -113,6 +119,7 @@ fn reserve_stamps(
 
 use super::PostChain;
 use crate::StageFactory;
+use crate::contracts::encode_times::{self, Step};
 
 pub(super) struct EntryEncoding<'a, 'frame, 'feature> {
     pub(super) device: &'a wgpu::Device,
@@ -177,6 +184,57 @@ impl<F: StageFactory> PostChain<F> {
             declarations,
             checks,
         } = input;
+        let (raster, completed, entries) =
+            self.admit_or_reuse(device, encoder, plan, declarations, checks)?;
+        let passes = entries.passes();
+        let prepare_time = encode_times::measure(Step::Prepare);
+        let compute = self.prepare_features(
+            device,
+            encoder,
+            borrowed,
+            crate::chain::FeaturePreparation {
+                views: plan.views,
+                passes,
+                raster: &raster,
+                declarations,
+            },
+            &completed,
+        )?;
+        drop(prepare_time);
+        let record_time = encode_times::measure(Step::Record);
+        let drawn = self.record_entries(Recording {
+            encoder,
+            schedule: entries.schedule(),
+            raster: &raster,
+            compute: &compute,
+            borrowed,
+            completed: &completed.entries,
+        })?;
+
+        drop(record_time);
+        let finish_time = encode_times::measure(Step::Finish);
+        let result =
+            self.finish_feature_draws(device, encoder, borrowed, &completed.entries, drawn);
+        drop(finish_time);
+        result
+    }
+
+    fn admit_or_reuse<'frame>(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        plan: &crate::FramePlan<'frame>,
+        declarations: &[crate::FeatureDeclaration],
+        checks: super::admitted::Checks,
+    ) -> Result<
+        (
+            std::rc::Rc<crate::contracts::StockRaster>,
+            super::geometry_prefix::CompletedPrefix,
+            crate::frame::ProjectedEntries<'frame>,
+        ),
+        crate::FrameError,
+    > {
+        let admit_time = encode_times::measure(Step::Admit);
         let entries = plan.entries.project();
         let passes = entries.passes();
         let probe = super::admitted::Probe::of(
@@ -206,27 +264,8 @@ impl<F: StageFactory> PostChain<F> {
             }
             (raster, completed)
         };
-        let compute = self.prepare_features(
-            device,
-            encoder,
-            borrowed,
-            crate::chain::FeaturePreparation {
-                views: plan.views,
-                passes,
-                raster: &raster,
-                declarations,
-            },
-            &completed,
-        )?;
-        let drawn = self.record_entries(Recording {
-            encoder,
-            schedule: entries.schedule(),
-            raster: &raster,
-            compute: &compute,
-            borrowed,
-            completed: &completed.entries,
-        })?;
-        self.finish_feature_draws(device, encoder, borrowed, &completed.entries, drawn)
+        drop(admit_time);
+        Ok((raster, completed, entries))
     }
 
     /// Checks `plan` in full and compiles it, taking the geometry prefix it completes after the

@@ -409,23 +409,55 @@ internal static class RendererListTests
     {
         var context = default(ScriptableRenderContext);
         var camera = NewCamera();
-        var first = context.CreateSkyboxRendererList(camera);
-        var same = context.CreateSkyboxRendererList(camera, Matrix4x4.identity, Matrix4x4.identity);
-        var changedView = context.CreateSkyboxRendererList(camera, Matrix4x4.identity, Matrix4x4.zero);
-        Expect.That(first.isValid && same.isValid, "a skybox list is valid without a material");
-        Expect.Equal(RendererListStatus.kRendererListEmpty, context.QueryRendererListStatus(first), "no material is empty");
-        Expect.That(first == same && first.GetHashCode() == same.GetHashCode(), "same camera and matrices compare equally");
-        Expect.That(first != changedView, "matrices distinguish skybox lists");
+        var scene = RenderSettings.skybox;
+        try
+        {
+            RenderSettings.skybox = null;
+            var none = context.CreateSkyboxRendererList(camera);
+            Expect.That(none.isValid, "a skybox list is valid without a sky material");
+            Expect.Equal(RendererListStatus.kRendererListEmpty, context.QueryRendererListStatus(none), "no sky material is empty");
+            Same([], SkyWork(context, none), "a camera without a sky draws nothing");
+
+            var (shared, own) = (new Material(Material.SpriteLit), new Material(Material.SpriteLit));
+            RenderSettings.skybox = shared;
+            var list = context.CreateSkyboxRendererList(camera);
+            Expect.Equal(RendererListStatus.kRendererListPopulated, context.QueryRendererListStatus(list), "a sky material draws");
+            Expect.That(list == context.CreateSkyboxRendererList(camera) && list != none, "the sky material is part of list equality");
+            Same([$"DrawSkybox material={shared.WorldLink.Id} view=- projection=-"], SkyWork(context, list), "the scene's sky with the view set");
+
+            var (projection, view) = (Matrix4x4.Scale(new Vector3(2, 3, 4)), Matrix4x4.Translate(new Vector3(5, 6, 7)));
+            Same([$"DrawSkybox material={shared.WorldLink.Id} view=(1 0 0 0 0 1 0 0 0 0 1 0 5 6 7 1) projection=(2 0 0 0 0 3 0 0 0 0 4 0 0 0 0 1)"],
+                SkyWork(context, context.CreateSkyboxRendererList(camera, projection, view)), "the sky with its own matrices");
+
+            var sky = camera.gameObject.AddComponent<Skybox>();
+            sky.material = own;
+            Same([$"DrawSkybox material={own.WorldLink.Id} view=- projection=-"], SkyWork(context, context.CreateSkyboxRendererList(camera)),
+                "a camera's own sky replaces the scene's");
+            sky.enabled = false;
+            Expect.That(context.CreateSkyboxRendererList(camera) == list, "a disabled Skybox leaves the scene's sky");
+        }
+        finally
+        {
+            RenderSettings.skybox = scene;
+        }
         Expect.Throws<ArgumentNullException>(() => context.CreateSkyboxRendererList(null!), "a null camera");
+    }
+
+    /// <summary>What a draw of the list records between two global writes, which must stay on either side of it.</summary>
+    private static string[] SkyWork(ScriptableRenderContext context, RendererList list)
+    {
+        GraphicsProbe.Take();
         using var buffer = new CommandBuffer();
         buffer.SetGlobalFloat("_SkyPosition", 1);
-        buffer.DrawRendererList(first);
+        buffer.DrawRendererList(list);
         buffer.SetGlobalFloat("_SkyPosition", 2);
+        buffer.SetViewport(new Rect(1, 2, 3, 4));
         context.ExecuteCommandBuffer(buffer);
         context.Submit();
-        Expect.That(GraphicsProbe.Take().SequenceEqual(new[] {
-            "SetGlobal _SkyPosition=float (1)", "SetGlobal _SkyPosition=float (2)",
-        }), "an empty sky draw records nothing and preserves command order");
+        var taken = GraphicsProbe.Take();
+        Expect.That(taken.Length >= 3 && taken[0] == "SetGlobal _SkyPosition=float (1)" && taken[^2] == "SetGlobal _SkyPosition=float (2)"
+            && taken[^1] == "Viewport rect=(1 2 3 4)", $"the sky keeps its place: {string.Join("; ", taken)}");
+        return taken[1..^2];
     }
 
     private static void ListsEndWithTheirFrame()

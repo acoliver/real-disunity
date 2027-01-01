@@ -12,7 +12,7 @@
 //! in `unity_WorldTransformParams.w` restores its handedness. Instanced draws lack an individual
 //! object matrix here and use positive handedness.
 
-use glam::{Mat4, Vec4};
+use glam::{Mat4, Vec3, Vec4};
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::properties::PropertyValue;
 
@@ -182,6 +182,23 @@ pub(super) fn view_layer(
         );
     }
     layer
+}
+
+/// Puts every vertex the layer's projection places at the far plane, which is depth 0, by giving
+/// the clip position no depth row. The camera values of the layer keep the real near and far.
+pub(super) fn pin_to_far_plane(
+    layer: &mut PropertyLayer,
+    world_to_camera: &Mat4,
+    projection: &Mat4,
+) {
+    let flat = Mat4::from_scale(Vec3::new(1.0, 1.0, 0.0)) * clip_from_gl() * *projection;
+    layer
+        .values
+        .set(PROJECTION, PropertyValue::Matrix(flat.to_cols_array()));
+    layer.values.set(
+        VIEW_PROJECTION,
+        PropertyValue::Matrix((flat * *world_to_camera).to_cols_array()),
+    );
 }
 
 /// A light's forward axis shorter than this points in no direction.

@@ -59,7 +59,8 @@ fn material_slot(work: &mut OffscreenWork) -> Option<&mut MaterialId> {
         | OffscreenWork::DrawMesh { material, .. }
         | OffscreenWork::DrawMeshIndirect { material, .. }
         | OffscreenWork::DrawMeshBatch { material, .. }
-        | OffscreenWork::DrawProcedural { material, .. } => Some(material),
+        | OffscreenWork::DrawProcedural { material, .. }
+        | OffscreenWork::DrawSkybox { material, .. } => Some(material),
         _ => None,
     }
 }

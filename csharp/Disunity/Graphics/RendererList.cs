@@ -6,7 +6,8 @@ namespace UnityEngine.Rendering;
 /// A list of renderers to draw, made by <see cref="ScriptableRenderContext.CreateRendererList"/> or
 /// <see cref="ScriptableRenderContext.CreateShadowRendererList"/> and drawn by <see cref="CommandBuffer.DrawRendererList"/>.
 /// It holds the id of the list the world recorded, which names a list of the frame that made it. The default value is the null
-/// list, which is never valid. Overlay lists also include their camera and subset in equality.
+/// list, which is never valid. Overlay lists also include their camera and subset in equality, and skybox lists their camera,
+/// sky material and matrices.
 /// </summary>
 public struct RendererList : IEquatable<RendererList>
 {
@@ -26,14 +27,17 @@ public struct RendererList : IEquatable<RendererList>
     /// <summary>Camera identity for an overlay UI list.</summary>
     internal int UiCameraId;
 
+    /// <summary>The sky a skybox list draws; null for every other list.</summary>
+    internal SkyboxDraw? Sky;
+
     public static readonly RendererList nullRendererList = default;
 
-    public readonly bool isValid => Id != 0 || UiOverlay;
+    public readonly bool isValid => Id != 0 || UiOverlay || Sky is not null;
 
-    public readonly bool Equals(RendererList other) => Id == other.Id && UiOverlay == other.UiOverlay
+    public readonly bool Equals(RendererList other) => Id == other.Id && UiOverlay == other.UiOverlay && Equals(Sky, other.Sky)
         && (!UiOverlay || (UiSubset == other.UiSubset && UiCameraId == other.UiCameraId));
     public override readonly bool Equals(object? obj) => obj is RendererList other && Equals(other);
-    public override readonly int GetHashCode() => HashCode.Combine(Id, UiOverlay, UiSubset, UiCameraId);
+    public override readonly int GetHashCode() => HashCode.Combine(Id, UiOverlay, UiSubset, UiCameraId, Sky);
     public static bool operator ==(RendererList left, RendererList right) => left.Equals(right);
     public static bool operator !=(RendererList left, RendererList right) => !left.Equals(right);
 }

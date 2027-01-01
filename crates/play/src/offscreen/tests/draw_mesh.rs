@@ -49,6 +49,7 @@ mod mesh_versions;
 mod persistent;
 mod raster;
 mod screen;
+mod sky;
 mod stored_assets;
 mod texcoords;
 pub(super) mod ui_frame;
@@ -141,6 +142,7 @@ fn synthetic(file: &str) -> SyntheticShader {
             }
             shader
         }
+        "sky" => sky::sky_shader(),
         "sampled" => block::sampled_passes(),
         "ui_clip" => ui_frame::clip_rect::sampling_pass(),
         "ui_sampling" => ui_frame::sampling::sampling_pass(),

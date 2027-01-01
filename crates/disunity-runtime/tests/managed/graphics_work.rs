@@ -77,6 +77,13 @@ row!(Matrices {
     view: [f32; 16],
     projection: [f32; 16]
 });
+row!(Sky {
+    mesh: u64,
+    material: u64,
+    matrices: Matrices,
+    has_view: u32,
+    has_projection: u32
+});
 row!(Setup { camera: Camera, matrices: Matrices, target: Reference, colors: View<u64>, depth: u64, has_buffers: u32, bind: u32 });
 row!(ReadPixels {
     request: u64,
@@ -265,6 +272,24 @@ fn emit_command(sink: &Sink, work: &OffscreenWork) -> Outcome {
         AllocateTemporary { name_id, desc } => allocate(sink, *name_id, desc),
         ReleaseTemporary { name_id } => sink.emit(9, name_id),
         DrawUiOverlay => sink.emit(26, &()),
+        DrawSkybox {
+            mesh,
+            material,
+            view,
+            projection,
+        } => sink.emit(
+            27,
+            &Sky {
+                mesh: *mesh,
+                material: material.to_bits(),
+                matrices: Matrices {
+                    view: view.unwrap_or_default(),
+                    projection: projection.unwrap_or_default(),
+                },
+                has_view: u32::from(view.is_some()),
+                has_projection: u32::from(projection.is_some()),
+            },
+        ),
         _ => emit_view_or_draw(sink, work),
     }
 }

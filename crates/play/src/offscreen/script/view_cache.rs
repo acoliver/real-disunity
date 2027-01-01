@@ -12,7 +12,7 @@ use std::sync::Arc;
 use glam::{Mat4, Vec3};
 use worldrunner_render_program::layers::PropertyLayer;
 
-use super::super::builtins::view_layer;
+use super::super::builtins::{pin_to_far_plane, view_layer};
 use super::super::frame::{Mapper, Skip, fills_target};
 use super::CameraSetup;
 
@@ -23,6 +23,7 @@ struct ViewInputs {
     projection: Mat4,
     size: Option<[u32; 2]>,
     half_height: Option<f32>,
+    sky: bool,
 }
 
 impl ViewInputs {
@@ -32,11 +33,16 @@ impl ViewInputs {
             projection: setup.projection,
             size,
             half_height: setup.half_height,
+            sky: setup.sky,
         }
     }
 
     fn build(&self) -> PropertyLayer {
-        view_layer(&self.view, &self.projection, self.size, self.half_height)
+        let mut layer = view_layer(&self.view, &self.projection, self.size, self.half_height);
+        if self.sky {
+            pin_to_far_plane(&mut layer, &self.view, &self.projection);
+        }
+        layer
     }
 }
 

@@ -98,6 +98,45 @@ fn set_tags(tags: Vec<String>) -> RendererListDesc {
 }
 
 #[test]
+fn sky_draw_requires_a_live_material_and_keeps_its_place() {
+    let mut world = world();
+    let live = material(&mut world);
+    world
+        .record_offscreen(OffscreenWork::SetViewport {
+            rect: [1.0, 2.0, 3.0, 4.0],
+        })
+        .unwrap();
+    world
+        .record_offscreen(OffscreenWork::DrawSkybox {
+            mesh: 7,
+            material: live,
+            view: None,
+            projection: None,
+        })
+        .unwrap();
+    world
+        .record_offscreen(OffscreenWork::DisableScissor)
+        .unwrap();
+    assert!(
+        matches!(world.offscreen_work()[1], OffscreenWork::DrawSkybox { material, .. } if material == live)
+    );
+
+    let dead = material(&mut world);
+    world.destroy_material(dead).unwrap();
+    assert!(
+        world
+            .record_offscreen(OffscreenWork::DrawSkybox {
+                mesh: 7,
+                material: dead,
+                view: None,
+                projection: None,
+            })
+            .is_err()
+    );
+    assert_eq!(world.offscreen_work().len(), 3);
+}
+
+#[test]
 fn both_kinds_are_recorded_in_place_with_their_ids() {
     let mut world = world();
     cull(&mut world, 1);

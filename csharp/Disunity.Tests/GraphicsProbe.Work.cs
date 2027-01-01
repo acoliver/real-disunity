@@ -30,6 +30,7 @@ internal static unsafe partial class GraphicsProbe
     [InlineArray(4)] private struct Float4 { private float _element; }
     [InlineArray(16)] private struct Float16 { private float _element; }
     private readonly record struct Matrices(Float16 View, Float16 Projection);
+    private readonly record struct Sky(ulong Mesh, ulong Material, Matrices Matrices, uint HasView, uint HasProjection);
     private readonly record struct Cull(ulong Id, Camera Camera, View<Float4> Planes, uint Mask, uint Options);
     private readonly record struct Setup(Camera Camera, Matrices Matrices, Reference Target, View<ulong> Colors, ulong Depth, uint HasBuffers, uint Bind);
     private readonly record struct ReadPixels(ulong Request, ulong Texture, uint X, uint Y, uint Width, uint Height);
@@ -122,6 +123,7 @@ internal static unsafe partial class GraphicsProbe
         23 => DescribeBatch(*(Batch*)row),
         24 => DescribeShadowList(*(ShadowList*)row),
         26 => "DrawUiOverlay",
+        27 => DescribeSky(*(Sky*)row),
         _ => throw new InvalidOperationException($"unknown typed work observation {kind}"),
     };
 
@@ -148,6 +150,9 @@ internal static unsafe partial class GraphicsProbe
 
     private static string DescribeCull(Cull row) => $"Cull id={row.Id} camera={row.Camera} mask={row.Mask} planes=[{Planes(row.Planes)}] options={row.Options}";
     private static string DescribeMatrices(Matrices row) => $"view={Floats(row.View)} projection={Floats(row.Projection)}";
+
+    private static string DescribeSky(Sky row) =>
+        $"DrawSkybox material={row.Material} view={(row.HasView == 0 ? "-" : Floats(row.Matrices.View))} projection={(row.HasProjection == 0 ? "-" : Floats(row.Matrices.Projection))}";
 
     private static string DescribeSetup(Setup row)
     {

@@ -639,6 +639,16 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_offscreen_draw_ui_overlay", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_offscreen_draw_ui_overlay(ulong world);
         /// <summary>
+        ///  Records a draw of the sky: every pass of `material` on `mesh`, centred on the camera and behind
+        ///  everything nearer, into the bound targets. `view` and `projection` are 16 floats each,
+        ///  column-major, for this draw alone; a null one leaves the value the script set last.
+        ///
+        ///  # Safety
+        ///  `view` and `projection` are each null or readable for 16 floats.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_offscreen_draw_skybox", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_offscreen_draw_skybox(ulong world, ulong mesh, ulong material, float* view, float* projection);
+        /// <summary>
         ///  Enables graphics timing on the calling thread for this update.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_profile_graphics_update", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -730,15 +740,5 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_presentation_light", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_presentation_light(ulong world, uint index, DisunityLight* output, ulong* @object, DisunityMatrix* matrix);
-        /// <summary>
-        ///  Writes whether the camera the last prepared frame presents renders shadow maps: 1 when its
-        ///  renderShadows is on, 0 when it is off, and 2 when the frame presents no camera or the camera
-        ///  has no camera data. Fails when no frame is prepared.
-        ///
-        ///  # Safety
-        ///  `value` is writable for one value.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_presentation_render_shadows", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_presentation_render_shadows(ulong world, uint* value);
     }
 }

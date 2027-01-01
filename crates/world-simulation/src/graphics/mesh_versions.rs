@@ -26,7 +26,8 @@ fn mesh_slot(work: &mut OffscreenWork) -> Option<&mut u64> {
     match work {
         OffscreenWork::DrawMesh { mesh, .. }
         | OffscreenWork::DrawMeshIndirect { mesh, .. }
-        | OffscreenWork::DrawMeshBatch { mesh, .. } => Some(mesh),
+        | OffscreenWork::DrawMeshBatch { mesh, .. }
+        | OffscreenWork::DrawSkybox { mesh, .. } => Some(mesh),
         _ => None,
     }
 }

@@ -4,6 +4,8 @@ use crate::ui::{Canvas, CanvasGroup, CanvasMode, CanvasRenderer, RectTransform, 
 use crate::{ComponentDesc, LocalTransform, ObjectDesc, ParentSpace, WorldSettings};
 use std::sync::Arc;
 
+mod rect_guards;
+
 struct Fixture {
     world: World,
     fonts: FontBook,

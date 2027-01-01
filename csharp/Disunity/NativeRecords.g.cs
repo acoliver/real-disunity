@@ -279,6 +279,7 @@ namespace Disunity.Native
         public int renderer_priority;
         public int sorting_layer;
         public int sorting_order;
+        public float sorting_fudge;
         public uint material_count;
     }
 

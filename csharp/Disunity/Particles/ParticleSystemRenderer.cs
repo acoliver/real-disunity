@@ -49,7 +49,16 @@ public sealed class ParticleSystemRenderer : Renderer
     public Mesh? mesh { get => Store.Get<Mesh?>(null); set => Store.Set(value); }
     public float minParticleSize { get => Store.Get(0f); set => Store.Set(value); }
     public float maxParticleSize { get => Store.Get(0.5f); set => Store.Set(value); }
-    public float sortingFudge { get => Store.Get(0f); set => Store.Set(value); }
+    public float sortingFudge
+    {
+        get => Read().sorting_fudge;
+        set
+        {
+            var settings = Read();
+            settings.sorting_fudge = value;
+            WriteSettings(settings);
+        }
+    }
     public ParticleSystemRenderSpace alignment { get => Store.Get(ParticleSystemRenderSpace.View); set => Store.Set(value); }
     public ParticleSystemSortMode sortMode { get => Store.Get(ParticleSystemSortMode.None); set => Store.Set(value); }
     public Material? trailMaterial { get => Store.Get<Material?>(null); set => Store.Set(value); }

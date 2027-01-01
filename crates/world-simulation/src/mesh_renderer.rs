@@ -102,6 +102,8 @@ pub struct MeshRenderer {
     pub renderer_priority: i32,
     pub sorting_layer: i32,
     pub sorting_order: i32,
+    /// World-unit offset applied to this renderer when sorting by distance.
+    pub sorting_fudge: f32,
     /// How many materials the managed component holds, 0 through [`MAX_RENDERER_MATERIALS`].
     pub material_count: u32,
     /// The world material each slot draws with, at most `material_count` of them; a slot past the
@@ -142,6 +144,7 @@ impl Default for MeshRenderer {
             renderer_priority: 0,
             sorting_layer: 0,
             sorting_order: 0,
+            sorting_fudge: 0.0,
             material_count: 0,
             slot_materials: Vec::new(),
             property_block: None,
@@ -199,6 +202,7 @@ impl MeshRenderer {
     pub(crate) fn validate(&self) -> Result<(), WorldError> {
         let valid = self.shadow_casting_mode <= 3
             && self.motion_vector_mode <= 2
+            && self.sorting_fudge.is_finite()
             && matches!(self.light_probe_usage, 0 | 1 | 2 | 4)
             && self.reflection_probe_usage <= 3
             && self.material_count <= MAX_RENDERER_MATERIALS

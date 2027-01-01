@@ -30,8 +30,9 @@ namespace UnityEngine;
 /// limit velocity over lifetime; trails and custom data; rate over distance; and modules the system does not hold, such
 /// as collision and sub emitters. An enabled module or setting of these that the system holds is logged once for each
 /// system, except a particle's angular velocity and the noise quality. Size and colour over lifetime are applied when
-/// read, by <see cref="Particle.GetCurrentSize3D"/> and <see cref="Particle.GetCurrentColor"/>, and texture sheet
-/// animation is not drawn; live particles are built as camera-facing billboards.</para>
+/// read, by <see cref="Particle.GetCurrentSize3D"/> and <see cref="Particle.GetCurrentColor"/>. Live particles are
+/// built as camera-facing billboards, with grid texture-sheet UVs. Sprite sheets and Speed time mode keep full UVs
+/// and are logged once. Repeating the lifetime curve for each cycle is the engine's choice.</para>
 /// <para>The native component marks the object; settings and particles live on the managed component. A clone copies
 /// the settings and none of the runtime state, which is the engine's choice: it has no particles, is stopped at time
 /// 0 and has random numbers of its own. A new system is stopped at time 0 too. With <c>main.playOnAwake</c> set, a
@@ -51,8 +52,8 @@ public sealed partial class ParticleSystem : NativeComponent
     {
         None = 0, RateOverDistance = 1, ShapeType = 2, BoxThickness = 4, SimulationSpace = 8, Trails = 16,
         CustomData = 32, InheritVelocity = 64, ExternalForces = 128, LimitVelocity = 256, OrbitalVelocity = 512,
-        DrawSort = 1024, DrawFudge = 2048, DrawStreams = 4096, DrawSheet = 8192, DrawMode = 16384,
-        DrawSecondCamera = 32768, DrawZeroScale = 65536, DrawAlignment = 131072, DrawRotation3D = 262144,
+        DrawSort = 1024, DrawStreams = 4096, DrawSheetSprites = 8192, DrawSheetSpeed = 16384, DrawMode = 32768,
+        DrawSecondCamera = 65536, DrawZeroScale = 131072, DrawAlignment = 262144, DrawRotation3D = 524288,
     }
 
     private Warned _warned;
@@ -240,14 +241,18 @@ public sealed partial class ParticleSystem : NativeComponent
     internal void WarnUnsupportedDrawing(ParticleSystemRenderer renderer)
     {
         WarnOnce(Warned.DrawSort, renderer.sortMode != ParticleSystemSortMode.None, "particle sort mode is not drawn");
-        WarnOnce(Warned.DrawFudge, renderer.sortingFudge != 0f, "particle sorting fudge is not drawn");
         WarnOnce(Warned.DrawStreams, renderer.vertexStreams.Length > 4, "extra particle vertex streams are not drawn");
-        WarnOnce(Warned.DrawSheet, textureSheetAnimation.enabled, "particle texture sheet animation is not drawn");
         WarnOnce(Warned.DrawMode, renderer.renderMode is not (ParticleSystemRenderMode.Billboard or ParticleSystemRenderMode.None),
             "particle render mode is not drawn");
         WarnOnce(Warned.DrawAlignment, renderer.alignment is ParticleSystemRenderSpace.Facing or ParticleSystemRenderSpace.Velocity,
             "particle alignment is not drawn; using view alignment");
     }
+
+    internal void WarnTextureSheetSprites() =>
+        WarnOnce(Warned.DrawSheetSprites, "Sprites texture sheet mode is not drawn");
+
+    internal void WarnTextureSheetSpeed() =>
+        WarnOnce(Warned.DrawSheetSpeed, "Speed texture sheet time mode is not drawn");
 
     internal void WarnSecondCamera() => WarnOnce(Warned.DrawSecondCamera, "a second camera with another camera view is not drawn");
 

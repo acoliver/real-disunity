@@ -100,6 +100,6 @@ public sealed partial class ParticleSystem
             : 0f;
 
         /// <summary>The random factor of a particle: its seed spread over [0, 1], so the same particle always evaluates the same.</summary>
-        private static float Fixed(uint seed) => (seed % 1000u) / 999f;
+        internal static float Fixed(uint seed) => (seed % 1000u) / 999f;
     }
 }

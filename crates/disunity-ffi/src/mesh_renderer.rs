@@ -31,6 +31,7 @@ pub struct DisunityMeshRenderer {
     pub renderer_priority: i32,
     pub sorting_layer: i32,
     pub sorting_order: i32,
+    pub sorting_fudge: f32,
     pub material_count: u32,
 }
 
@@ -55,6 +56,7 @@ impl DisunityMeshRenderer {
             renderer_priority: renderer.renderer_priority,
             sorting_layer: renderer.sorting_layer,
             sorting_order: renderer.sorting_order,
+            sorting_fudge: renderer.sorting_fudge,
             material_count: renderer.material_count,
         }
     }
@@ -69,6 +71,9 @@ impl DisunityMeshRenderer {
         ];
         if flags.iter().any(|flag| *flag > 1) {
             return Err("renderer boolean settings must be 0 or 1".into());
+        }
+        if !self.sorting_fudge.is_finite() {
+            return Err("renderer sorting fudge must be finite".into());
         }
         if self.kind != Self::from_native(current.clone()).kind {
             return Err("a renderer's kind cannot be changed".into());
@@ -90,6 +95,7 @@ impl DisunityMeshRenderer {
             renderer_priority: self.renderer_priority,
             sorting_layer: self.sorting_layer,
             sorting_order: self.sorting_order,
+            sorting_fudge: self.sorting_fudge,
             material_count: self.material_count,
             slot_materials: current
                 .slot_materials

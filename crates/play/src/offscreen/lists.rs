@@ -151,6 +151,7 @@ pub(in crate::offscreen) struct Candidate {
     queue: i32,
     /// The renderer's effective sorting-group path and own painter order.
     sorting: DrawSortKey,
+    /// World units from the camera plus the renderer's sorting fudge, which can make it negative.
     distance: f32,
 }
 
@@ -501,7 +502,12 @@ impl<'a> Mapper<'a> {
                 slot,
                 queue,
                 sorting: view.sort_key.clone(),
-                distance: (sort_origin(view, filter.by_layer) - eye).length_squared(),
+                distance: (sort_origin(view, filter.by_layer) - eye).length()
+                    + if filter.by_layer && view.group_origin.is_some() {
+                        0.0
+                    } else {
+                        view.sorting_fudge
+                    },
             });
         }
     }

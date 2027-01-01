@@ -21,8 +21,8 @@ pub(super) fn sort_origin(view: &RendererView, by_layer: bool) -> Vec3 {
 
 /// Orders the candidates by the sorting bits of a list: bit 2 by render queue; within a queue,
 /// bit 1 by sorting layer and order, lower first, a grouped renderer using its outermost group's;
-/// then bit 4 back to front or else bit 8 front to back by distance from the camera; then, with
-/// bit 1 again, by the rest of the sorting-group path and the renderer's own layer and order.
+/// then bit 4 back to front or else bit 8 front to back by distance from the camera plus the
+/// renderer's sorting fudge; then, with bit 1 again, by the rest of the sorting-group path and the renderer's own layer and order.
 /// A list with bit 1 measures every member of a group at the outermost group's object, so the
 /// group moves as one. Leaves that share a sorting canvas share its distance key and retain
 /// hierarchy order, including stencil producers before children. The world keeps a renderer's

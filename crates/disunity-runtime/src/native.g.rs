@@ -180,6 +180,7 @@ pub struct DisunityMeshRenderer {
     pub renderer_priority: i32,
     pub sorting_layer: i32,
     pub sorting_order: i32,
+    pub sorting_fudge: f32,
     pub material_count: u32,
 }
 #[repr(C)]

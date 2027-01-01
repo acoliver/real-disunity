@@ -53,8 +53,8 @@ impl CanvasOrders {
         mut counts: Option<&mut UiRefreshCounts>,
     ) -> Result<(), crate::WorldError> {
         for root in self.dirty.keys().copied().collect::<Vec<_>>() {
-            self.dirty_objects.remove(&root);
-            self.refresh(world, fonts, viewport, camera, root)?;
+            let edited = self.dirty_objects.remove(&root).unwrap_or_default();
+            self.refresh(world, fonts, viewport, camera, root, &edited)?;
             let causes = self.dirty_causes.remove(&root).unwrap_or_default();
             if let Some(counts) = counts.as_deref_mut() {
                 counts.whole_refreshes += 1;
@@ -75,7 +75,7 @@ impl CanvasOrders {
                 }
             } else {
                 self.mark(root, super::GROUPS | super::CLIPS);
-                self.refresh(world, fonts, viewport, camera, root)?;
+                self.refresh(world, fonts, viewport, camera, root, &objects)?;
                 if let Some(counts) = counts.as_deref_mut() {
                     counts.whole_refreshes += 1;
                     counts.fallbacks += 1;
@@ -147,7 +147,11 @@ impl Partition {
 
 /// Replaces the rows of the components in the sorted `handles`, keeping the handle order the
 /// rows of a whole partition have. The sorts are stable, so a mask stays before its pop.
-fn replace_rows(rows: &mut ExtractionRows, handles: &[ComponentHandle], fresh: ExtractionRows) {
+pub(super) fn replace_rows(
+    rows: &mut ExtractionRows,
+    handles: &[ComponentHandle],
+    fresh: ExtractionRows,
+) {
     let kept = |handle: &ComponentHandle| handles.binary_search(handle).is_err();
     rows.texts.retain(|(handle, _)| kept(handle));
     rows.graphics.retain(|(handle, _)| kept(handle));

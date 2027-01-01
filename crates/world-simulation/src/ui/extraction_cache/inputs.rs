@@ -1,4 +1,4 @@
-use super::{CanvasOrders, Cause, Dependencies, Partition, Reverse, TOPOLOGY, raw_order};
+use super::{CanvasOrders, Cause, Dependencies, LAYOUT, Partition, Reverse, TOPOLOGY, raw_order};
 use crate::presentation::Camera;
 use crate::ui::{FontBook, contribution::clip::ClipContext};
 use crate::{ComponentDesc, ComponentKind, ComponentSnapshot};
@@ -160,12 +160,10 @@ impl Partition {
         inputs: &RefreshInputs<'_>,
         root: ObjectHandle,
         flags: u8,
+        edited: &BTreeSet<ObjectHandle>,
     ) -> Result<(), WorldError> {
         let RefreshInputs {
-            world,
-            fonts,
-            viewport,
-            camera,
+            world, viewport, ..
         } = *inputs;
         let cold = self.path.is_empty();
         if self.nodes.is_empty() || flags & 16 != 0 {
@@ -183,8 +181,12 @@ impl Partition {
         }
         if cold || flags & 8 != 0 || self.clips.is_none() {
             self.build_clips(world, &components);
+        } else {
+            self.refresh_clips(world, edited);
         }
+        let mut previous = None;
         if cold || flags & 2 != 0 {
+            previous = self.layout.take();
             self.layout = Some(
                 world
                     .layout_partition(root, viewport.into(), &self.nodes)
@@ -200,23 +202,11 @@ impl Partition {
             );
             self.layout_dependencies(world, &components);
         }
-        if let (Some(Ok(layout)), Some(clips)) = (&self.layout, &self.clips) {
-            let published: Vec<_> = components
-                .iter()
-                .copied()
-                .filter(|c| !world.is_unpublished(c.object))
-                .collect();
-            #[cfg(test)]
-            crate::ui::extraction_tests::count(crate::ui::extraction_tests::Work::Rows, Some(root));
-            self.rows = super::super::contribution::partition_rows(
-                world,
-                fonts,
-                layout,
-                &self.groups,
-                clips,
-                &published,
-                camera,
-            );
+        let stale = (!cold && flags == LAYOUT)
+            .then(|| self.stale_objects(previous.as_ref(), edited))
+            .flatten();
+        self.build_rows(inputs, &components, stale.as_ref());
+        if let Some(Ok(layout)) = &self.layout {
             self.uses_mask = layout
                 .rects
                 .iter()

@@ -2,6 +2,7 @@
 mod inputs;
 mod output;
 mod patch;
+mod rows;
 
 use super::contribution::clip::ClipContext;
 use super::contribution::{ExtractionRows, UiRenderPlan};
@@ -25,6 +26,8 @@ pub(crate) const GROUPS: u8 = ROWS | 4;
 pub(crate) const CLIPS: u8 = 8;
 pub(crate) const CONTEXT: u8 = GROUPS | LAYOUT | CLIPS;
 pub(crate) const TOPOLOGY: u8 = CONTEXT | 16;
+/// An input that no rectangle records changed, so no row can be kept.
+const EVERY_ROW: u8 = 32;
 
 /// A completed native UI observation. The detached presentation and the legacy inputs share
 /// extraction; legacy camera projection and texture allocation are still frame-local.
@@ -235,11 +238,11 @@ impl CanvasOrders {
             .iter()
             .filter_map(|(&root, partition)| {
                 let flags = if self.dimensions != viewport {
-                    LAYOUT
+                    LAYOUT | EVERY_ROW
                 } else if self.font_book != fonts.identity()
                     || (self.mask != mask && partition.uses_mask)
                 {
-                    ROWS
+                    ROWS | EVERY_ROW
                 } else {
                     return None;
                 };
@@ -261,6 +264,7 @@ impl CanvasOrders {
         viewport: [u32; 2],
         camera: Option<&Camera>,
         root: ObjectHandle,
+        edited: &BTreeSet<ObjectHandle>,
     ) -> Result<(), WorldError> {
         let flags = self.dirty.remove(&root).unwrap_or_default();
         let mut partition = self.partitions.remove(&root).unwrap_or_default();
@@ -277,11 +281,13 @@ impl CanvasOrders {
             },
             root,
             flags,
+            edited,
         );
         self.add_dependencies(root, &partition.dependencies);
         self.partitions.insert(root, partition);
         if result.is_err() {
-            self.mark(root, flags);
+            // The edited objects are not kept, so the retry rebuilds what they affect.
+            self.mark(root, flags | CLIPS | EVERY_ROW);
         }
         result
     }

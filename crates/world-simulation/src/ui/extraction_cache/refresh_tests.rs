@@ -812,7 +812,7 @@ fn refresh_phase_timing() {
             let unaccounted: Vec<_> = totals
                 .iter()
                 .zip(&parts)
-                .map(|(total, part)| *total - refresh_part_sum(*part))
+                .map(|(total, part)| *total + part.counting - refresh_part_sum(*part))
                 .collect();
             let (median, p95) = duration_samples(&unaccounted);
             println!(

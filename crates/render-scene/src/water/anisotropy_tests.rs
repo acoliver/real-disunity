@@ -86,14 +86,15 @@ fn render(context: &GpuContext, level: u16, grazing: bool, legacy: bool) -> Vec<
     let water = renderer.water.as_mut().unwrap();
     water.surface_inputs[0][0] = Some(normals(context));
     if legacy {
-        water.surface_samplers[0] = context.device().create_sampler(&wgpu::SamplerDescriptor {
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            ..Default::default()
-        });
+        water.stock.as_mut().unwrap().surface_samplers[0] =
+            context.device().create_sampler(&wgpu::SamplerDescriptor {
+                address_mode_u: wgpu::AddressMode::Repeat,
+                address_mode_v: wgpu::AddressMode::Repeat,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                ..Default::default()
+            });
     }
     let color = AttachmentView::new(
         ResourceRef::new("scene color"),

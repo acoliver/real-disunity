@@ -19,15 +19,16 @@ internal sealed class VisibleLightSet
 
     // Emptied after each collection, so they keep their capacity and hold no light. A collection takes them out while it
     // runs, so one nested inside it gets its own.
-    [ThreadStatic] private static List<(Light Light, VisibleLight Data)>? _directional;
-    [ThreadStatic] private static List<(Light Light, VisibleLight Data)>? _others;
+    [ThreadStatic] private static List<(Light Light, VisibleLight Data, uint RenderingLayerMask)>? _directional;
+    [ThreadStatic] private static List<(Light Light, VisibleLight Data, uint RenderingLayerMask)>? _others;
 
     private int[]? _indexMap;
 
-    private VisibleLightSet(VisibleLight[] lights, Light[] owners)
+    private VisibleLightSet(VisibleLight[] lights, Light[] owners, uint[] renderingLayerMasks)
     {
         Lights = lights;
         Owners = owners;
+        RenderingLayerMasks = renderingLayerMasks;
     }
 
     /// <summary>The visible lights, in the order described on the class.</summary>
@@ -36,6 +37,11 @@ internal sealed class VisibleLightSet
     /// <summary>The light objects of <see cref="Lights"/>. Each <see cref="VisibleLight"/> holds its light by instance ID
     /// only, which keeps the struct plain data; this array keeps the objects alive so the ID still finds them.</summary>
     public Light[] Owners { get; }
+
+    /// <summary>The rendering layer masks captured with <see cref="Lights"/> at culling time.</summary>
+    public uint[] RenderingLayerMasks { get; }
+
+    public uint RenderingLayerMask(int index) => RenderingLayerMasks[index];
 
     public int Count => Lights.Length;
 
@@ -71,14 +77,15 @@ internal sealed class VisibleLightSet
                 if (!light) continue;
                 var settings = light.Read();
                 if (settings.enabled != 1 || !light.gameObject.activeInHierarchy || (settings.culling_mask & parameters.cullingMask) == 0) continue;
-                if ((LightType)settings.kind == LightType.Directional) directional.Add((light, Describe(light, settings, VisibleLightFlags.None)));
-                else if (TrySphere(planes, light.transform.position, settings.range, out var flags)) others.Add((light, Describe(light, settings, flags)));
+                if ((LightType)settings.kind == LightType.Directional) directional.Add((light, Describe(light, settings, VisibleLightFlags.None), settings.rendering_layer_mask));
+                else if (TrySphere(planes, light.transform.position, settings.range, out var flags)) others.Add((light, Describe(light, settings, flags), settings.rendering_layer_mask));
             }
             var lights = GC.AllocateUninitializedArray<VisibleLight>(directional.Count + others.Count, pinned: true);
             var owners = new Light[lights.Length];
+            var masks = new uint[lights.Length];
             for (var index = 0; index < lights.Length; index++)
-                (owners[index], lights[index]) = index < directional.Count ? directional[index] : others[index - directional.Count];
-            return new VisibleLightSet(lights, owners);
+                (owners[index], lights[index], masks[index]) = index < directional.Count ? directional[index] : others[index - directional.Count];
+            return new VisibleLightSet(lights, owners, masks);
         }
         finally
         {

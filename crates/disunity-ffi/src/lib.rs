@@ -45,6 +45,9 @@ pub mod hierarchy;
 pub mod input;
 pub mod input_axes;
 pub mod input_text;
+#[cfg(test)]
+mod job_tests;
+pub mod jobs;
 pub mod light;
 pub mod mesh_channels;
 pub mod mesh_renderer;
@@ -72,6 +75,7 @@ pub mod scheduling;
 pub mod script_messages;
 pub mod shadow_gather;
 pub mod shadows;
+pub mod signal_stack;
 pub mod sorting_group;
 pub mod sprites;
 mod store;

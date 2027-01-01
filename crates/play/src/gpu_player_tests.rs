@@ -6,6 +6,9 @@ mod terrain_fill;
 #[path = "gpu_player_tests/build_thread.rs"]
 mod build_thread;
 
+#[path = "gpu_player_tests/dispatch_probe.rs"]
+mod dispatch_probe;
+
 use crate::gpu_device::device_requirements;
 use crate::gpu_device::{DeviceSource, SharedDevice, headless};
 use crate::offscreen::Settling;

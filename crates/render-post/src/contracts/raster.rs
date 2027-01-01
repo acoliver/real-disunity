@@ -57,6 +57,7 @@ fn stencil_operations(
     )
 }
 
+use super::encode_times::{self, Step};
 use super::validation::TextureAccess;
 use super::{
     AccessMode, CheckedBindings, CheckedView, ContractError, ResourceRegistry, ResourceUse, UseKind,
@@ -163,6 +164,7 @@ impl RasterPass {
         label: &str,
         draw: impl FnOnce(&mut DrawsLivePass<'_, '_, '_>),
     ) {
+        let pass_begin_time = encode_times::measure(Step::PassBegin);
         let colors: Vec<_> = self
             .colors
             .iter()
@@ -179,11 +181,17 @@ impl RasterPass {
         let opened = DrawsOpenedRaster::new(self, &descriptor);
         super::encode_stats::add(super::encode_stats::Count::PassesBegun, 1);
         let mut pass = encoder.begin_render_pass(&descriptor);
+        drop(pass_begin_time);
+        let pass_draws_time = encode_times::measure(Step::PassDraws);
         for (index, bindings) in (0_u32..).zip(&self.bindings) {
             pass.set_bind_group(index, bindings.group(), bindings.dynamic_offsets());
         }
         let mut state = super::pass_state::PassState::new();
         draw(&mut DrawsLivePass::new(&mut pass, &opened, &mut state));
+        drop(pass_draws_time);
+        let pass_end_time = encode_times::measure(Step::PassEnd);
+        drop(pass);
+        drop(pass_end_time);
     }
 
     #[cfg(feature = "test-support")]

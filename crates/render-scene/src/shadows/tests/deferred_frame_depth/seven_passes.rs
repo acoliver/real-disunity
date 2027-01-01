@@ -389,3 +389,44 @@ fn seven_passes_keep_their_pixels_in_a_split_frame() {
     assert_order();
     assert_strip(&frame, &context);
 }
+
+#[test]
+fn a_repeated_whole_frame_reuses_its_pass_order() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = super::super::context();
+    let mut frame = strip_frame(&context);
+    // The first frame draws the shadow maps and the second keeps them, so their passes differ.
+    frame.draw(&context).unwrap();
+    frame.draw(&context).unwrap();
+    let computed = frame.frame.computed_orders();
+    assert!(computed > 0, "the first frames must ask the graph");
+    EXECUTED_PASSES.with_borrow_mut(Vec::clear);
+    frame.draw(&context).unwrap();
+    assert_eq!(frame.frame.computed_orders(), computed);
+    assert_order();
+    assert_strip(&frame, &context);
+}
+
+#[test]
+fn a_repeated_split_frame_reuses_both_pass_orders() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = super::super::context();
+    let mut frame = strip_frame(&context);
+    frame
+        .scene
+        .set_depth_fitting(&context, Some(super::prefix::fitted_settings()))
+        .unwrap();
+    // The first frame draws the shadow maps and the second keeps them, so their passes differ.
+    super::prefix::fitted_draw(&mut frame, &context, false).unwrap();
+    super::prefix::fitted_draw(&mut frame, &context, false).unwrap();
+    let computed = frame.frame.computed_orders();
+    assert!(
+        computed > 1,
+        "the prefix and the frame must each ask the graph"
+    );
+    super::prefix::fitted_draw(&mut frame, &context, false).unwrap();
+    assert_eq!(submitted(), (1, 1), "the repeated frame must be split too");
+    assert_eq!(frame.frame.computed_orders(), computed);
+    assert_order();
+    assert_strip(&frame, &context);
+}

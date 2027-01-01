@@ -28,6 +28,7 @@ use crate::presentation::{Camera, LightSettings};
 use crate::{ComponentDesc, ComponentHandle, MeshRenderer, ObjectHandle, World, WorldError};
 
 mod renderer_content;
+mod renderer_links;
 mod renderers;
 mod resources;
 mod shared;

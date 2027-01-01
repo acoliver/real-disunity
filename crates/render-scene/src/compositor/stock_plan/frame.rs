@@ -2,6 +2,7 @@
 use super::LogicalSchedule;
 use super::cache::{Key, Lookup, PlanCache, Probe};
 use super::shape::{self, Identity, Shape};
+use crate::compositor::order_memo::OrderMemo;
 use crate::compositor::{
     forward_order,
     game::reconcile_loads,
@@ -311,19 +312,27 @@ fn build_plan<'s>(
     probe: Probe,
     cacheable: bool,
 ) -> Result<StockFrame<'s>, FrameError> {
+    // Game features plan inside `derive`, so the cache is not locked while it runs.
+    let mut orders = std::mem::take(&mut parts.cache.write().orders);
+    let derived = derive(
+        device,
+        Planners {
+            chain: parts.chain,
+            snapshots: parts.snapshots,
+            orders: &mut orders,
+        },
+        environment,
+        authored,
+        parts.expected,
+    );
+    let mut cache = parts.cache.write();
+    // A refused plan keeps the orders too.
+    cache.orders = orders;
     let Derived {
         schedule,
         views,
         executors,
-    } = derive(
-        device,
-        parts.chain,
-        parts.snapshots,
-        environment,
-        authored,
-        parts.expected,
-    )?;
-    let mut cache = parts.cache.write();
+    } = derived?;
     let (schedule, views) = if cacheable {
         // Deriving may allocate the snapshot banks. Resolve the table against those allocations
         // so the next frame probes the same bank that this plan was stored for.
@@ -406,16 +415,27 @@ struct Contributors<'s> {
     retained: Vec<FeatureDeclaration>,
 }
 
+/// The renderer's state that deriving a plan uses.
+struct Planners<'a> {
+    chain: &'a mut PostChain<ToneMapOutput>,
+    snapshots: &'a mut Option<[Snapshots; 3]>,
+    orders: &'a mut OrderMemo,
+}
+
 /// Plans the frame from the caller's passes in the order the contributors add theirs, then
 /// orders it. This is where the stock plan is decided; the cache only remembers its result.
 fn derive<'s>(
     device: &wgpu::Device,
-    chain: &mut PostChain<ToneMapOutput>,
-    snapshots: &mut Option<[Snapshots; 3]>,
+    planners: Planners<'_>,
     environment: &Environment<'s>,
     authored: &Authored<'_>,
     expected: Option<&crate::compositor::snapshot_capture::ExpectedWrites>,
 ) -> Result<Derived<'s>, FrameError> {
+    let Planners {
+        chain,
+        snapshots,
+        orders,
+    } = planners;
     let mut contributors = schedule_contributors(chain, environment, authored, expected)?;
     let SnapshotPlan { request, drawing } = snapshot_plan(
         device,
@@ -425,7 +445,14 @@ fn derive<'s>(
         &mut contributors,
         expected,
     )?;
-    finish_derived(environment, authored, contributors, request, drawing)
+    finish_derived(
+        environment,
+        authored,
+        contributors,
+        request,
+        drawing,
+        orders,
+    )
 }
 
 fn schedule_contributors<'s>(
@@ -515,6 +542,7 @@ fn finish_derived<'s>(
     mut contributors: Contributors<'s>,
     request: crate::water::planning::SnapshotRequest,
     drawing: Option<crate::water::planning::SnapshotDrawing>,
+    orders: &mut OrderMemo,
 ) -> Result<Derived<'s>, FrameError> {
     let (mut snapshot_declaration, snapshot) = drawing
         .map(|drawing| (drawing.declaration, drawing.feature))
@@ -545,7 +573,7 @@ fn finish_derived<'s>(
     declarations.extend(contributors.reflection_declaration.iter());
     declarations.extend(snapshot_declaration.iter());
     declarations.extend(&contributors.retained);
-    forward_order::forward_order(
+    forward_order::forward_order_remembered(
         &mut contributors.passes,
         &declarations,
         &contributors.views,
@@ -553,6 +581,7 @@ fn finish_derived<'s>(
             .reflection_declaration
             .as_ref()
             .filter(|_| contributors.pre_alpha),
+        orders,
     )?;
     reconcile_loads(&mut contributors.passes);
     Ok(derived_from_contributors(
@@ -694,7 +723,12 @@ fn verify(
     authored: &Authored<'_>,
     cached: Planned<'_>,
 ) {
-    let fresh = derive(device, chain, snapshots, environment, authored, None)
+    let planners = Planners {
+        chain,
+        snapshots,
+        orders: &mut OrderMemo::default(),
+    };
+    let fresh = derive(device, planners, environment, authored, None)
         .unwrap_or_else(|error| panic!("a cached plan stands where a fresh build fails: {error}"));
     assert_eq!(
         fresh.schedule, *cached.schedule,

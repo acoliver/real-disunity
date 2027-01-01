@@ -33,8 +33,8 @@ internal static class JobScheduler
     {
         if (parts <= 0) return dependsOn;
         if (JobWorkers.Count == 0) return RunInline(dependsOn, parts, part);
-        var fence = NewFence(parts);
         var dependency = Find(dependsOn.Id);
+        var fence = NewFence(parts, dependency is null ? [] : [dependency]);
         if (dependency is null) JobWorkers.Enqueue(fence, parts, part);
         else dependency.WhenDone(() =>
         {
@@ -94,7 +94,7 @@ internal static class JobScheduler
     private static JobHandle Failed(ExceptionDispatchInfo? error)
     {
         if (error is null) return default;
-        var fence = NewFence(1);
+        var fence = NewFence(1, []);
         fence.Inherit(error);
         fence.PartDone();
         return new JobHandle(fence.Id);
@@ -108,7 +108,7 @@ internal static class JobScheduler
             if (Find(handle.Id) is { } fence) fences.Add(fence);
         if (fences.Count == 0) return default;
         if (fences.Count == 1) return new JobHandle(fences[0].Id);
-        var combined = NewFence(fences.Count);
+        var combined = NewFence(fences.Count, [.. fences]);
         foreach (var fence in fences)
             fence.WhenDone(() =>
             {
@@ -155,9 +155,9 @@ internal static class JobScheduler
         }
     }
 
-    private static JobFence NewFence(int parts)
+    private static JobFence NewFence(int parts, JobFence[] dependencies)
     {
-        var fence = new JobFence(Interlocked.Increment(ref _lastId), parts);
+        var fence = new JobFence(Interlocked.Increment(ref _lastId), parts, dependencies);
         Fences[fence.Id] = fence;
         lock (IdleLock) _outstanding++;
         return fence;

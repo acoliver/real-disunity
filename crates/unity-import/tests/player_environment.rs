@@ -4,6 +4,9 @@
 #[path = "support/player_file.rs"]
 mod player_file;
 use player_file::{object, ptr, write_file};
+#[path = "support/cube_bytes.rs"]
+mod cube_bytes;
+use cube_bytes::{Shape, cube, cube_of};
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -32,23 +35,6 @@ const PROBE: [f32; 27] = [
 const CUSTOM: [u8; 8] = [10, 11, 12, 13, 14, 15, 16, 17];
 const BAKED: [u8; 8] = [90, 91, 92, 93, 94, 95, 96, 97];
 
-/// The size, `TextureFormat`, mip levels and byte size of the faces of a cube.
-#[derive(Clone, Copy)]
-struct Shape {
-    side: i32,
-    format: i32,
-    mips: i32,
-    complete: u32,
-}
-
-/// 2x2 faces in `TextureFormat` 4 with one mip level.
-const RGBA32_2X2: Shape = Shape {
-    side: 2,
-    format: 4,
-    mips: 1,
-    complete: 32,
-};
-
 /// 8x8 faces in BC6H (`TextureFormat` 24) with the four levels 8x8, 4x4, 2x2 and 1x1, which hold
 /// 4 + 1 + 1 + 1 blocks of 16 bytes.
 const BC6H_8X8: Shape = Shape {
@@ -57,46 +43,6 @@ const BC6H_8X8: Shape = Shape {
     mips: 4,
     complete: 112,
 };
-
-/// A cube of 2x2 faces in `TextureFormat` 4 with one mip level and `images` faces, whose pixels
-/// are `pixels`.
-fn cube(name: &str, images: i32, pixels: &[u8]) -> Vec<u8> {
-    cube_of(name, images, RGBA32_2X2, pixels)
-}
-
-/// A cube of the faces `shape` describes and `images` of them, whose pixels are `pixels`.
-fn cube_of(name: &str, images: i32, shape: Shape, pixels: &[u8]) -> Vec<u8> {
-    let mut w = ObjectWriter::new(false);
-    w.string(name).unwrap().u8(1).align();
-    w.i32(shape.side)
-        .i32(shape.side)
-        .u32(shape.complete)
-        .i32(0)
-        .i32(shape.format)
-        .i32(shape.mips);
-    w.u8(1)
-        .u8(0)
-        .u8(0)
-        .align()
-        .string("")
-        .unwrap()
-        .u8(0)
-        .align()
-        .i32(0);
-    w.i32(images)
-        .i32(2)
-        .i32(2)
-        .i32(8)
-        .f32(0.5)
-        .i32(1)
-        .i32(1)
-        .i32(1);
-    w.i32(0).i32(1).byte_array(&[]).unwrap();
-    w.byte_array(pixels).unwrap();
-    w.u64(0).u32(0).string("").unwrap().align();
-    w.i32(0);
-    w.finish()
-}
 
 /// The settings of a scene whose ambient light is a trilight, whose reflection is `mode`, and
 /// that names the cubes `custom` and `baked`.

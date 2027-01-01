@@ -40,6 +40,9 @@ fn counts() -> BTreeMap<(Work, Option<ObjectHandle>), usize> {
     WORK.with_borrow_mut(std::mem::take)
 }
 
+#[path = "extraction_rect_tests.rs"]
+pub(super) mod rect_tests;
+
 fn full(
     world: &World,
     fonts: &FontBook,

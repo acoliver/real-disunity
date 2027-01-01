@@ -138,8 +138,10 @@ fn a_profiled_screen_refresh_splits_the_ui_time_and_counts_its_work() {
             "screen_ui_cause_render",
             "screen_ui_cause_transform",
             "screen_ui_fallbacks",
+            "screen_ui_layout",
             "screen_ui_leaf_patches",
             "screen_ui_refresh",
+            "screen_ui_rows",
             "screen_ui_sync",
             "screen_ui_whole_refreshes",
         ]
@@ -147,12 +149,19 @@ fn a_profiled_screen_refresh_splits_the_ui_time_and_counts_its_work() {
     assert_eq!(resized["screen_ui_whole_refreshes"], 1);
     assert_eq!(resized["screen_ui_leaf_patches"], 0);
     assert_eq!(resized["screen_ui_cause_frame_inputs"], 1);
-    assert!(resized["screen_ui_refresh"] > 0);
+    assert!(resized["screen_ui_layout"] > 0);
+    assert!(resized["screen_ui_rows"] > 0);
+    assert!(
+        resized["screen_ui_layout"] + resized["screen_ui_rows"] <= resized["screen_ui_refresh"],
+        "{resized:?}"
+    );
 
     // Nothing changed since, so the kept UI is returned without refreshing or assembling.
     let unchanged = ui_records(world, 160, true);
     assert_eq!(unchanged["screen_ui_whole_refreshes"], 0);
     assert_eq!(unchanged["screen_ui_refresh"], 0);
+    assert_eq!(unchanged["screen_ui_layout"], 0);
+    assert_eq!(unchanged["screen_ui_rows"], 0);
     assert_eq!(unchanged["screen_ui_assemble"], 0);
     for cause in [
         "activity",

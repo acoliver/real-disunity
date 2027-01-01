@@ -66,7 +66,7 @@ fn shadow(cull: u64) -> RendererListDesc {
         sphere: [1.0, 2.0, 3.0, 40.0],
         objects_filter: 2,
         projection: 1,
-        use_rendering_layer_mask_test: true,
+        light_rendering_layers: Some(0),
     }
 }
 
@@ -435,7 +435,7 @@ fn a_take_keeps_list_descriptions_and_draws_in_order() {
         sphere: [-0.0, f32::MIN_POSITIVE, 1.0e30, 2.0],
         objects_filter: 0,
         projection: 0,
-        use_rendering_layer_mask_test: false,
+        light_rendering_layers: None,
     };
     let mut expected = Vec::new();
     for desc in [direct, overlaid, shadow] {

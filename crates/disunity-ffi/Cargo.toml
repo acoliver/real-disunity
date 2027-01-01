@@ -14,9 +14,13 @@ test-support = []
 
 [dependencies]
 worldrunner-camera = { path = "../camera" }
+worldrunner-jobs = { path = "../jobs" }
 worldrunner-world-simulation = { path = "../world-simulation", features = ["ui"] }
 glam.workspace = true
 rustc-hash.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [build-dependencies]
 csbindgen = "1.9.8"

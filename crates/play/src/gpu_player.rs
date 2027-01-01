@@ -651,7 +651,9 @@ impl PlayerGpu {
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
                 .map_err(|error| format!("no adapter: {error}"))?;
-        Self::headless_on_adapter(&adapter, data, settings, setup)
+        let player = Self::headless_on_adapter(&adapter, data, settings, setup)?;
+        player.host().set_dispatch_probe(launch.report_each_frame);
+        Ok(player)
     }
 
     /// The headless player on a device made from `adapter`. `setup` is the instance and adapter's
@@ -713,7 +715,9 @@ impl PlayerGpu {
     ) -> Result<Self, String> {
         let settings = launch.settings();
         let (adapter, identity) = source.adapter()?;
-        Self::shared_on_adapter(source, &adapter, identity, data, settings)
+        let player = Self::shared_on_adapter(source, &adapter, identity, data, settings)?;
+        player.host().set_dispatch_probe(launch.report_each_frame);
+        Ok(player)
     }
 
     fn shared_on_adapter(

@@ -28,7 +28,7 @@ mod gpu_reads;
 mod graphics_snapshot;
 mod managed_entrypoints;
 pub mod monotonic;
-pub mod signal_stack;
+pub use worldrunner_disunity_ffi::signal_stack;
 mod update_profile;
 
 use managed_entrypoints::ManagedBridge;

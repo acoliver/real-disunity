@@ -142,7 +142,7 @@ fn clip_triangle(output: &mut Vec<[f32; 3]>, triangle: [([f32; 2], f32); 3], hei
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct Body {
+pub(crate) struct Body {
     pub(super) buffer: wgpu::Buffer,
     pub(super) seed: Option<wgpu::Buffer>,
     pub(super) vertices: u32,

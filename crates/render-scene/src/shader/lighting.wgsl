@@ -187,6 +187,8 @@ fn scene_limit_hdr_colour(colour: vec3<f32>) -> vec3<f32> {
 //
 // Vertices without authored tangents retain the derivative-based frame. Stored
 // tangents supply the independently authored orientation and handedness instead.
+// The tangent points toward increasing u and the bitangent toward decreasing v,
+// matching the stored tangent convention.
 fn cotangent_frame(normal: vec3<f32>, position: vec3<f32>, uv: vec2<f32>) -> mat3x3<f32> {
     let position_dx = dpdx(position);
     let position_dy = dpdy(position);
@@ -201,7 +203,7 @@ fn cotangent_frame(normal: vec3<f32>, position: vec3<f32>, uv: vec2<f32>) -> mat
     var scale = inverseSqrt(max(dot(tangent, tangent), dot(bitangent, bitangent)));
     // A mirrored raster reverses both derivative axes of the cotangent frame.
     if SCENE_RASTER_MIRRORED { scale = -scale; }
-    return mat3x3<f32>(tangent * scale, bitangent * scale, normal);
+    return mat3x3<f32>(-tangent * scale, bitangent * scale, normal);
 }
 
 override SCENE_ADDITIVE_BLEND: bool = false;

@@ -17,6 +17,8 @@ internal static class RendererListTests
             Console.WriteLine("PASS: CreateRendererList sends the culling result first, then a list with the pass names, queue range, masks, sorting, per-object data and override material");
             ShadowListCarriesItsSplit();
             Console.WriteLine("PASS: CreateShadowRendererList sends the light index, split planes and sphere, objects filter, projection and layer test");
+            ShadowListsUseMasksCapturedAtCull();
+            Console.WriteLine("PASS: shadow lists use each visible light's rendering layer mask captured at Cull");
             CullShadowCastersInfosSelectTheDefaultListSplit();
             Console.WriteLine("PASS: a list without split data takes its light's next split from the copied infos, and a later CullShadowCasters restarts the positions");
             ShadowInfoRangesCountPerLight();
@@ -103,11 +105,15 @@ internal static class RendererListTests
     private static void ShadowListCarriesItsSplit()
     {
         var context = default(ScriptableRenderContext);
+        var light = DisunityHost.CreateGameObject().AddComponent<Light>();
+        light.type = LightType.Directional;
         var culling = Cull(context);
+        var lightIndex = Array.FindIndex(culling.visibleLights.ToArray(), visible => visible.light == light);
+        Expect.That(lightIndex >= 0, "the directional light is visible");
         var split = new ShadowSplitData { cullingSphere = new Vector4(1f, 2f, 3f, 40f), cullingPlaneCount = 2 };
         split.SetCullingPlane(0, new Plane(new Vector3(0f, 1f, 0f), 2.5f));
         split.SetCullingPlane(1, new Plane(new Vector3(1f, 0f, 0f), -4f));
-        var settings = new ShadowDrawingSettings(culling, 3, BatchCullingProjectionType.Orthographic)
+        var settings = new ShadowDrawingSettings(culling, lightIndex, BatchCullingProjectionType.Orthographic)
         {
             splitData = split,
             objectsFilter = ShadowObjectsFilter.StaticOnly,
@@ -117,15 +123,16 @@ internal static class RendererListTests
         var taken = GraphicsProbe.Take();
         Expect.Equal(2, taken.Length, "the culling result, then the list");
         Expect.Equal(
-            $"CreateList id={list.Id} shadow cull={CullLine(taken[0])} light=3 planes=[(0 1 0 2.5),(1 0 0 -4)] sphere=(1 2 3 40) filter=2 projection=2 layerTest=1",
+            $"CreateList id={list.Id} shadow cull={CullLine(taken[0])} light={lightIndex} planes=[(0 1 0 2.5),(1 0 0 -4)] sphere=(1 2 3 40) filter=2 projection=2 layerTest=1 lightRenderingLayers={unchecked((uint)light.renderingLayerMask)}",
             taken[1], "the shadow list record");
         var second = Cull(context);
         var none = new ShadowDrawingSettings(second, 0);
         var bare = context.CreateShadowRendererList(ref none);
         var again = GraphicsProbe.Take();
         Expect.Equal(
-            $"CreateList id={bare.Id} shadow cull={CullLine(again[0])} light=0 planes=[] sphere=(0 0 0 0) filter=0 projection=1 layerTest=0",
+            $"CreateList id={bare.Id} shadow cull={CullLine(again[0])} light=0 planes=[] sphere=(0 0 0 0) filter=0 projection=1 layerTest=0 lightRenderingLayers=0",
             again[1], "an empty split and the defaults");
+        UnityEngine.Object.DestroyImmediate(light.gameObject);
     }
 
     private static void CullShadowCastersInfosSelectTheDefaultListSplit()
@@ -234,6 +241,38 @@ internal static class RendererListTests
         var records = GraphicsProbe.TakeOrdered();
         var cullId = CullLine(records[0]);
         Expect.That(ContainsList(records, cullId, previous, 0, "(1 0 0 -9)", "(9 0 0 20)"), "a rejected call leaves the earlier split info unchanged");
+    }
+
+    private static void ShadowListsUseMasksCapturedAtCull()
+    {
+        var context = default(ScriptableRenderContext);
+        var firstLight = DisunityHost.CreateGameObject().AddComponent<Light>();
+        firstLight.type = LightType.Directional;
+        firstLight.renderingLayerMask = 0x2;
+        var secondLight = DisunityHost.CreateGameObject().AddComponent<Light>();
+        secondLight.type = LightType.Directional;
+        secondLight.renderingLayerMask = 0x8;
+        var culling = Cull(context);
+        var visible = culling.visibleLights.ToArray();
+        var firstIndex = Array.FindIndex(visible, light => light.light == firstLight);
+        var secondIndex = Array.FindIndex(visible, light => light.light == secondLight);
+        Expect.That(firstIndex >= 0 && secondIndex >= 0, "both directional lights are visible");
+        firstLight.renderingLayerMask = 0x10;
+        UnityEngine.Object.DestroyImmediate(secondLight);
+        var firstSettings = new ShadowDrawingSettings(culling, firstIndex) { useRenderingLayerMaskTest = true };
+        var secondSettings = new ShadowDrawingSettings(culling, secondIndex) { useRenderingLayerMaskTest = true };
+        var offSettings = new ShadowDrawingSettings(culling, firstIndex);
+        var pastSettings = new ShadowDrawingSettings(culling, visible.Length + 4) { useRenderingLayerMaskTest = true };
+        _ = context.CreateShadowRendererList(ref firstSettings);
+        _ = context.CreateShadowRendererList(ref secondSettings);
+        _ = context.CreateShadowRendererList(ref offSettings);
+        _ = context.CreateShadowRendererList(ref pastSettings);
+        var records = GraphicsProbe.TakeOrdered().Where(line => line.Contains(" shadow ", StringComparison.Ordinal)).ToArray();
+        Expect.That(records[0].Contains("layerTest=1 lightRenderingLayers=2", StringComparison.Ordinal), "the first mask is the value captured by Cull");
+        Expect.That(records[1].Contains("layerTest=1 lightRenderingLayers=8", StringComparison.Ordinal), "the destroyed light's captured mask remains available");
+        Expect.That(records[2].Contains("layerTest=0 lightRenderingLayers=0", StringComparison.Ordinal), "the disabled test carries no light mask");
+        Expect.That(records[3].Contains("layerTest=0 lightRenderingLayers=0", StringComparison.Ordinal), "an index past visible lights disables the test");
+        UnityEngine.Object.DestroyImmediate(firstLight.gameObject);
     }
 
     private static void ListsAreDistinctAndEqualById()

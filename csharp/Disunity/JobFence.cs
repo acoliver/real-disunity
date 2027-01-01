@@ -12,13 +12,15 @@ internal sealed class JobFence
     private int _remaining;
     private bool _done;
     private List<Action>? _continuations;
+    private JobFence[]? _dependencies;
     private ExceptionDispatchInfo? _error;
     private ExceptionDispatchInfo? _inherited;
 
-    internal JobFence(long id, int parts)
+    internal JobFence(long id, int parts, JobFence[] dependencies)
     {
         Id = id;
         _remaining = parts;
+        _dependencies = dependencies;
     }
 
     internal long Id { get; }
@@ -40,6 +42,17 @@ internal sealed class JobFence
     {
         if (error is null) return;
         lock (_lock) _inherited ??= error;
+    }
+
+    /// <summary>This job and every unfinished job it depends on, directly or through others.</summary>
+    internal HashSet<JobFence> WithDependencies()
+    {
+        var found = new HashSet<JobFence> { this };
+        var open = new Stack<JobFence>(found);
+        while (open.TryPop(out var fence))
+            foreach (var dependency in Volatile.Read(ref fence._dependencies) ?? [])
+                if (found.Add(dependency)) open.Push(dependency);
+        return found;
     }
 
     internal void PartDone()
@@ -65,6 +78,11 @@ internal sealed class JobFence
     internal void Wait()
     {
         if (IsDone) return;
+        if (JobWorkers.IsExecuting)
+        {
+            JobWorkers.WaitInJob(this);
+            return;
+        }
         lock (_lock)
         {
             while (!_done) Monitor.Wait(_lock);
@@ -86,8 +104,11 @@ internal sealed class JobFence
             _done = true;
             next = _continuations;
             _continuations = null;
+            // A finished job must not keep the whole chain before it alive.
+            Volatile.Write(ref _dependencies, null);
             Monitor.PulseAll(_lock);
         }
+        JobWorkers.WakeWaitingJobs();
         JobScheduler.Retire(this);
         if (next is null) return;
         foreach (var continuation in next) continuation();

@@ -563,6 +563,13 @@ the existing overlay graphics path. A real-window reading check remains pending.
 
 `worldrunner_world_simulation::ui::contribution::extract_ui` returns typed glyph quads and `CoverageTexture` values using linear R8 coverage. Quads carry matched UV orientation, tint, Canvas identity and sorting values. Text and graphic contributions carry the sorting layer, order and hierarchy preorder from `RectLayout::draw_order()`. Each list is sorted by that tuple; the retained compositor interleaves both lists using the same tuple. Overlay positions are viewport pixels; other modes produce native world positions. GPU upload, alpha sampling, composition and resource lifetime belong to the existing scene renderer, not this module.
 
+The canvas cache keeps each canvas's layout and its text and graphic rows between frames. When only
+rectangles or transforms changed, it lays the canvas out again in full and rebuilds the rows of the
+objects whose `RectLayout` changed, plus any object with a waiting renderer or text edit. A changed
+canvas rectangle, viewport, font book or culling mask, a removed rectangle or camera, a hierarchy,
+group or canvas change, and an earlier layout or graphic error rebuild every row. A profiled screen refresh reports the two parts as
+`screen_ui_layout` and `screen_ui_rows`, both inside `screen_ui_refresh`.
+
 Retained 3D hosts accept overlay text and screen-space graphics through
 `render_scene::simulation::UiOverlay` and `scene_viewer::RetainedUpdate::Ui`.
 `UiRenderPlan::graphics` wraps the existing `extract_graphics` output with its

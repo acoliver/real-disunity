@@ -22,7 +22,16 @@ fn later_frames_compute_no_pipeline_key() {
     let config = FrameConfig::new([32, 32], wgpu::TextureFormat::Rgba16Float, 1);
     let water = Water::new(&device, &authority, config, bodies, true).unwrap();
     let frame = FrameUniform::new(&fixture_view(), None).unwrap();
-    let stats = || water.programs.read().runtime().stats();
+    let stats = || {
+        water
+            .stock
+            .as_ref()
+            .expect("stock water resources")
+            .programs
+            .read()
+            .runtime()
+            .stats()
+    };
     let prepare = |slot| {
         let encoder = authority.begin(&device).unwrap();
         let feature = water

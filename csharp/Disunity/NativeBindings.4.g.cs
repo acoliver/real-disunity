@@ -28,5 +28,22 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_presentation_screen", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_presentation_screen(ulong world, uint width, uint height, ulong glyph_floor, DisunityPresentation* output);
+        /// <summary>
+        ///  Writes how many C# job parts the shared pool can run at once.
+        ///
+        ///  # Safety
+        ///  `output` is writable for one count.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_job_workers", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_job_workers(uint* output);
+        /// <summary>
+        ///  Calls `callback` once with `worker` on a background thread of the shared pool.
+        ///
+        ///  # Safety
+        ///  `callback` may be called from any thread, stays valid for the life of the process and does
+        ///  not unwind.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_job_submit", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_job_submit(delegate* unmanaged[Cdecl]<uint, void> callback, uint worker);
     }
 }

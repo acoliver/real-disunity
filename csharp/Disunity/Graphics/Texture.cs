@@ -7,7 +7,8 @@ namespace UnityEngine;
 
 /// <summary>
 /// The base of Texture2D, Texture2DArray, Texture3D and RenderTexture. The engine keeps a texture's settings and
-/// contents in managed memory. A Texture2D or Texture2DArray that a material, a property block or a sprite uses is
+/// contents in managed memory; an unreadable Texture2D with a current native copy releases its managed pixels unless
+/// a NativeArray view has been issued. A Texture2D or Texture2DArray that a material, a property block or a sprite uses is
 /// also stored with the host under a renderer identity, which draws from the stored copy; the native texture
 /// accessors return no GPU object. The streaming and memory statistics read 0 because no texture is resident on a
 /// GPU. The global quality settings are stored and read back.
@@ -30,6 +31,7 @@ public abstract class Texture : Object
 
     /// <summary>The renderer identity this texture has, or zero while it has none. Only a texture the host draws from has one.</summary>
     internal ulong StoredIdentity => _identity;
+    protected bool IsStoredInCurrentWorld => _stored.IsCurrent;
 
     /// <summary>The identity the renderer knows this texture by: allocated the first time something needs it (a sprite, a
     /// material slot or a property block), from <see cref="DisunityHost.FirstPlayerTextureIdentity"/> up, and kept for the
@@ -56,9 +58,14 @@ public abstract class Texture : Object
         info.length = (uint)bytes.Length;
         fixed (byte* pointer = bytes)
             DisunityHost.ThrowIfError(NativeBindings.disunity_texture_store(DisunityHost.WorldHandle, _identity, &info, pointer, info.length));
+        NativeTextureHoldings.Store(_identity, this, bytes.Length);
         _stored = new WorldGraphics.Link(DisunityHost.WorldHandle, _identity);
         WriteSampler();
     }
+
+    internal void MarkUnreadable() => NativeTextureHoldings.BecameUnreadable(_identity);
+
+    internal override void OnAssetDestroyed() => NativeTextureHoldings.Destroy(_identity);
 
     private unsafe void WriteSampler()
     {

@@ -24,6 +24,26 @@ with an explicit orthographic half-height keeps that value when its camera chang
 Each layout computes the camera projection once per root canvas and shares it with every rectangle
 under that root.
 
+## Refresh profiling
+
+Profiled UI preparation reports `screen_ui_sync`, `screen_ui_refresh`, `screen_ui_layout`,
+`screen_ui_remove_dependencies`, `screen_ui_add_dependencies`,
+`screen_ui_layout_dependencies`, `screen_ui_owned_components`, `screen_ui_ancestry`,
+`screen_ui_refresh_clips`, `screen_ui_uses_mask`, `screen_ui_drop_previous_layout`,
+`screen_ui_layout_inputs`, `screen_ui_layout_resolve`, `screen_ui_layout_rectangles`,
+`screen_ui_layout_sort`, `screen_ui_counting`, `screen_ui_rows` and `screen_ui_assemble`.
+`screen_ui_layout_inputs`, `screen_ui_layout_resolve`, `screen_ui_layout_rectangles` and
+`screen_ui_layout_sort` are parts of `screen_ui_layout`. `screen_ui_layout_dependencies` and
+the other refresh stages are separately timed work within `screen_ui_refresh`.
+`screen_ui_counting` is measured separately and subtracted from `screen_ui_refresh`;
+enclosing UI extraction time still includes counting. Counts aggregate
+nodes, resolved rectangles, candidate RectTransforms omitted from the resolved layout (including
+inactive or canvas-hidden objects), and changed rectangles per refreshed partition. Inactive
+objects remain in the partition node list because topology follows the full subtree. Changed
+rectangles compare complete `RectLayout` values by object identity, including hierarchy order;
+added and removed rectangles count as changes, and a hierarchy-order shift can change later
+rectangles. Fallback refreshes contribute the same shape counts as ordinary whole refreshes.
+
 ## Native pointer routing and controls
 
 `InputAction::Pointer` carries physical host-pixel positions measured from the top left,
@@ -567,8 +587,16 @@ The canvas cache keeps each canvas's layout and its text and graphic rows betwee
 rectangles or transforms changed, it lays the canvas out again in full and rebuilds the rows of the
 objects whose `RectLayout` changed, plus any object with a waiting renderer or text edit. A changed
 canvas rectangle, viewport, font book or culling mask, a removed rectangle or camera, a hierarchy,
-group or canvas change, and an earlier layout or graphic error rebuild every row. A profiled screen refresh reports the two parts as
-`screen_ui_layout` and `screen_ui_rows`, both inside `screen_ui_refresh`.
+group or canvas change, and an earlier layout or graphic error rebuild every row. A profiled screen refresh reports `screen_ui_layout`, `screen_ui_layout_dependencies`,
+`screen_ui_remove_dependencies`, `screen_ui_add_dependencies`, `screen_ui_owned_components`,
+`screen_ui_ancestry`, `screen_ui_refresh_clips`, `screen_ui_uses_mask`,
+`screen_ui_drop_previous_layout` and `screen_ui_rows` inside `screen_ui_refresh`. Layout is
+split into `screen_ui_layout_inputs`, `screen_ui_layout_resolve`,
+`screen_ui_layout_rectangles` and `screen_ui_layout_sort`, which are parts of
+`screen_ui_layout`; each other stage is timed independently. Profiled refresh counts report
+nodes, resolved rectangles, RectTransforms without a resolved rectangle, and rectangles whose
+complete layout differs from the prior layout (including additions and removals). An unprofiled
+refresh performs no counting or clock reads.
 
 Retained 3D hosts accept overlay text and screen-space graphics through
 `render_scene::simulation::UiOverlay` and `scene_viewer::RetainedUpdate::Ui`.

@@ -19,7 +19,7 @@ internal static partial class ParticleDrawingTests
         particle.remainingLifetime = 6f;
         var system = With(particle);
         var sheet = ConfigureSheet(system);
-        sheet.frameOverTime = new ParticleSystem.MinMaxCurve(AnimationCurve.Linear(0f, 0f, 1f, 1f));
+        sheet.frameOverTime = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0f, 1f, 1f));
         Frame();
         Expect.Sequence(Uv(2), Drawn(system).uv, "frame two of the non-square sheet");
     }
@@ -35,7 +35,7 @@ internal static partial class ParticleDrawingTests
         particles[3].remainingLifetime = 0.5f;
         var system = With(particles);
         var sheet = ConfigureSheet(system);
-        sheet.frameOverTime = new ParticleSystem.MinMaxCurve(AnimationCurve.Linear(0f, 0f, 1f, 1f));
+        sheet.frameOverTime = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0f, 1f, 1f));
         Frame();
         Expect.Sequence([.. Uv(0), .. Uv(2), .. Uv(4), .. Uv(7)], Drawn(system).uv,
             "several ages include the first and last frames");
@@ -50,7 +50,7 @@ internal static partial class ParticleDrawingTests
         Frame();
         Expect.Sequence([.. Uv(0), .. Uv(0), .. Uv(0), .. Uv(0)], Drawn(system).uv, "non-finite position selects frame zero");
 
-        sheet.frameOverTime = new ParticleSystem.MinMaxCurve(AnimationCurve.Linear(0f, 0f, 1f, 1f));
+        sheet.frameOverTime = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0f, 1f, 1f));
         sheet.cycleCount = 2;
         Frame();
         Expect.Sequence([.. Uv(0), .. Uv(4), .. Uv(0), .. Uv(7)], Drawn(system).uv, "cycles repeat the lifetime curve");
@@ -137,7 +137,7 @@ internal static partial class ParticleDrawingTests
         second.remainingLifetime = 4f;
         var system = With(first, second);
         var sheet = ConfigureSheet(system);
-        sheet.frameOverTime = new ParticleSystem.MinMaxCurve(AnimationCurve.Linear(0f, 0f, 1f, 1f));
+        sheet.frameOverTime = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0f, 1f, 1f));
         Frame();
         var gridUvs = Drawn(system).uv;
         Expect.That(!gridUvs.Take(4).SequenceEqual(gridUvs.Skip(4)), "the grid draw contains particles on different frames");
@@ -164,7 +164,7 @@ internal static partial class ParticleDrawingTests
         sheet.animation = ParticleSystemAnimationType.WholeSheet;
         sheet.cycleCount = 1;
         sheet.startFrame = new ParticleSystem.MinMaxCurve(0f);
-        sheet.frameOverTime = new ParticleSystem.MinMaxCurve(AnimationCurve.Linear(0f, 0f, 1f, 1f));
+        sheet.frameOverTime = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0f, 1f, 1f));
         return sheet;
     }
 

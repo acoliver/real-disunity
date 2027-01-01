@@ -34,7 +34,7 @@ fn sorting_fudge_change_changes_renderer_content_revision() {
     let (mut scene, _, handle, _, _) = pair_with_handles();
     let first = scene.frame();
     edit_renderer(&mut scene.world, handle, |renderer| {
-        renderer.sorting_fudge = 2.0
+        renderer.sorting_fudge = 2.0;
     });
     let changed = scene.frame();
     assert_ne!(changed.renderer_revisions[0], first.renderer_revisions[0]);

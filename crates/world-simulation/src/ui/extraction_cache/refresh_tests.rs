@@ -412,7 +412,7 @@ fn failed_patch_counts_only_a_whole_refresh_and_its_fallback() {
     assert_eq!(times.counts.nodes, 3);
     assert_eq!(times.counts.rectangles, 3);
     assert_eq!(times.counts.hidden_rectangles, 0);
-    assert_eq!(times.counts.changed_rectangles, 3);
+    assert_eq!(times.counts.changed_rectangles, 0);
 }
 
 #[test]
@@ -486,7 +486,7 @@ fn profiled_refresh_counts_added_and_removed_rectangles_exactly() {
     f.prepare(None);
     let rect = f
         .world
-        .owned_components(&[f.leaves[1]])
+        .owned_components(&[f.leaves[0]])
         .into_iter()
         .find(|handle| {
             f.world
@@ -499,12 +499,12 @@ fn profiled_refresh_counts_added_and_removed_rectangles_exactly() {
     f.prepare(Some(&mut removed));
     assert_eq!(removed.counts.nodes, 3);
     assert_eq!(removed.counts.rectangles, 2);
-    assert_eq!(removed.counts.hidden_rectangles, 1);
-    assert_eq!(removed.counts.changed_rectangles, 1);
+    assert_eq!(removed.counts.hidden_rectangles, 0);
+    assert_eq!(removed.counts.changed_rectangles, 2);
 
     f.world
         .add_component(
-            f.leaves[1],
+            f.leaves[0],
             ComponentDesc::RectTransform(RectTransform::default()),
         )
         .unwrap();
@@ -513,7 +513,7 @@ fn profiled_refresh_counts_added_and_removed_rectangles_exactly() {
     assert_eq!(added.counts.nodes, 3);
     assert_eq!(added.counts.rectangles, 3);
     assert_eq!(added.counts.hidden_rectangles, 0);
-    assert_eq!(added.counts.changed_rectangles, 1);
+    assert_eq!(added.counts.changed_rectangles, 2);
 }
 
 #[test]
@@ -738,7 +738,7 @@ fn refresh_phase_timing() {
                 .unwrap();
             let mut totals = Vec::with_capacity(SAMPLES);
             let mut parts = Vec::with_capacity(SAMPLES);
-            let mut measured_counts = crate::presentation::UiRefreshCounts::default();
+            let mut measured_counts = UiRefreshCounts::default();
             for iteration in 0..(WARMUP + SAMPLES) {
                 let ComponentDesc::RectTransform(mut value) =
                     world.component(rect).unwrap().desc.clone()

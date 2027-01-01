@@ -48,7 +48,7 @@ fn panicking_video() -> (VideoPlayer, Arc<AtomicBool>) {
 #[test]
 fn decode_thread_panic_is_reported() {
     let (mut video, _) = panicking_video();
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_mins(1);
     let failure = loop {
         if let Err(failure) = video.update(Duration::ZERO) {
             break failure;

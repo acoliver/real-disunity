@@ -16,6 +16,7 @@ use worldrunner_world_simulation::graphics::{WorldRenderTexture, WorldSampler};
 
 const SKY_MESH: u64 = (1 << 41) + 7;
 const WHITE: [u8; 4] = [255; 4];
+const YELLOW: [u8; 4] = [255, 255, 0, 255];
 const EYE: Vec3 = Vec3::new(5000.0, 0.0, 0.0);
 
 const WGSL: &str = "
@@ -50,12 +51,12 @@ pub(super) fn sky_shader() -> SyntheticShader {
         .write = fixed(0.0);
     shader
 }
-/// A sky shader with a blue first pass and a green second pass.
+/// A sky shader whose second pass discards half of its fragments.
 pub(super) fn two_pass_sky_shader() -> SyntheticShader {
     let mut first = variant(&[], WGSL, "fs_sky", parameters());
     first.channels = POSITION_AND_UV.to_vec();
     let source = format!(
-        "{WGSL}\n@fragment fn fs_second(in: VOut) -> @location(0) vec4<f32> {{ return vec4<f32>(0.0, 1.0, 0.0, 1.0); }}"
+        "{WGSL}\n@fragment fn fs_second(in: VOut) -> @location(0) vec4<f32> {{ if (in.direction.z < 0.0) {{ discard; }} return vec4<f32>(1.0, 1.0, 0.0, 1.0); }}"
     );
     let mut second = variant(&[], &source, "fs_second", parameters());
     second.channels = POSITION_AND_UV.to_vec();
@@ -120,6 +121,11 @@ fn scene() -> (World, RenderTextureId) {
     scene_with_projection(projection())
 }
 
+const CENTER: super::Rectangle = super::Rectangle {
+    x: (-0.25, 0.25),
+    y: (-0.25, 0.25),
+};
+
 fn scene_with_projection(projection: Mat4) -> (World, RenderTextureId) {
     let mut world = world();
     let drawn = target(&mut world, super::ARGB32);
@@ -155,7 +161,7 @@ fn scene_with_projection(projection: Mat4) -> (World, RenderTextureId) {
             color: true,
             depth: true,
             stencil: false,
-            value: [0.0, 1.0, 0.0, 1.0],
+            value: [0.0, 0.0, 0.0, 1.0],
             depth_value: 1.0,
             stencil_value: 0,
         },
@@ -187,9 +193,9 @@ fn draw_sky(world: &mut World, material: MaterialId, matrices: Option<[Mat4; 2]>
     );
 }
 
-fn run(world: &mut World, drawn: RenderTextureId) -> Vec<[u8; 4]> {
+fn run(world: &mut World, drawn: RenderTextureId, nearer: super::Rectangle) -> Vec<[u8; 4]> {
     let meshes = stored([
-        (MESH, mesh_of(&[LEFT])),
+        (MESH, mesh_of(&[nearer])),
         (OTHER_MESH, mesh_of(&[RIGHT_QUARTER])),
         (SKY_MESH, sky_box()),
     ]);
@@ -204,7 +210,7 @@ fn run(world: &mut World, drawn: RenderTextureId) -> Vec<[u8; 4]> {
         "{:?}",
         run.outcome.report.skipped
     );
-    run.columns()
+    run.texels
 }
 
 #[test]
@@ -213,7 +219,10 @@ fn the_sky_fills_the_view_behind_nearer_geometry_around_a_camera_far_from_the_or
     let sky = sky_material(&mut world);
     draw_sky(&mut world, sky, None);
 
-    assert_eq!(run(&mut world, drawn), [RED, RED, BLUE, BLUE]);
+    assert_eq!(
+        run(&mut world, drawn, LEFT),
+        [RED, RED, BLUE, BLUE].repeat(SIDE as usize)
+    );
 }
 
 #[test]
@@ -226,8 +235,8 @@ fn the_matrices_of_a_sky_draw_end_with_it() {
     draw_mesh(&mut world, OTHER_MESH, ahead(90.0), green, 0, -1);
 
     assert_eq!(
-        run(&mut world, drawn),
-        [RED, RED, WHITE, GREEN],
+        run(&mut world, drawn, LEFT),
+        [RED, RED, WHITE, GREEN].repeat(SIDE as usize),
         "the sky looks back, and the mesh near the far plane is drawn over it ahead of the camera"
     );
 }
@@ -237,7 +246,17 @@ fn every_sky_material_pass_draws_behind_nearer_geometry() {
     let sky = material(&mut world, "sky_two_pass", [0.0, 0.0, 1.0, 1.0], [1.0; 4]);
     draw_sky(&mut world, sky, None);
 
-    assert_eq!(run(&mut world, drawn), [RED, RED, GREEN, GREEN]);
+    let pixels = run(&mut world, drawn, LEFT);
+    assert_eq!(pixels[0], RED, "nearer geometry stays over the sky");
+    assert_eq!(pixels[1], RED, "nearer geometry stays over the sky");
+    assert_eq!(
+        pixels[2], BLUE,
+        "the first pass is visible where the second pass discards"
+    );
+    assert_eq!(
+        pixels[3], YELLOW,
+        "the second pass draws where it keeps fragments"
+    );
 }
 
 #[test]
@@ -252,5 +271,14 @@ fn orthographic_sky_covers_the_corners_behind_nearer_geometry() {
     let sky = sky_material(&mut world);
     draw_sky(&mut world, sky, None);
 
-    assert_eq!(run(&mut world, drawn), [RED, RED, BLUE, BLUE]);
+    let pixels = run(&mut world, drawn, CENTER);
+    for corner in [0, 3, 12, 15] {
+        assert_eq!(pixels[corner], BLUE, "corner texel {corner} is sky");
+    }
+    for center in [5, 6, 9, 10] {
+        assert_eq!(
+            pixels[center], RED,
+            "center texel {center} is nearer geometry"
+        );
+    }
 }

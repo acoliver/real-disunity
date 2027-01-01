@@ -41,6 +41,8 @@ internal static class RendererListTests
             Console.WriteLine("PASS: an overlay list with UIToolkit_UGUI records a UI overlay item between the surrounding global writes, and LowLevel records nothing");
             SkyboxListsUseCameraAndMatrices();
             Console.WriteLine("PASS: skybox renderer lists retain their camera and matrices and draw in command order");
+            DestroyedSkyMaterialsFailForBothEntryPoints();
+            Console.WriteLine("PASS: sky materials destroyed between recording and Submit fail with a caller-neutral message");
             DrawSkyboxRecordsAtTheCallSite();
             Console.WriteLine("PASS: DrawSkybox selects the enabled camera sky or scene sky at the call and submits it between executed buffers");
             ListsEndWithTheirFrame();
@@ -443,6 +445,39 @@ internal static class RendererListTests
             RenderSettings.skybox = scene;
         }
         Expect.Throws<ArgumentNullException>(() => context.CreateSkyboxRendererList(null!), "a null camera");
+    }
+
+    private static void DestroyedSkyMaterialsFailForBothEntryPoints()
+    {
+        var context = default(ScriptableRenderContext);
+        var camera = NewCamera();
+        var scene = RenderSettings.skybox;
+        try
+        {
+            var listedMaterial = new Material(Material.SpriteLit);
+            RenderSettings.skybox = listedMaterial;
+            var list = context.CreateSkyboxRendererList(camera);
+            using (var buffer = new CommandBuffer())
+            {
+                buffer.DrawRendererList(list);
+                context.ExecuteCommandBuffer(buffer);
+            }
+            UnityEngine.Object.DestroyImmediate(listedMaterial);
+            var listError = Expect.Catch<ArgumentException>(context.Submit, "a sky list whose material was destroyed before Submit");
+            Expect.Equal("the sky material was destroyed before the sky was drawn", listError.Message, "the renderer-list error is caller-neutral");
+
+            var directMaterial = new Material(Material.SpriteLit);
+            RenderSettings.skybox = directMaterial;
+            context.DrawSkybox(camera);
+            UnityEngine.Object.DestroyImmediate(directMaterial);
+            var directError = Expect.Catch<ArgumentException>(context.Submit, "a direct sky draw whose material was destroyed before Submit");
+            Expect.Equal("the sky material was destroyed before the sky was drawn", directError.Message, "the direct-draw error is caller-neutral");
+        }
+        finally
+        {
+            RenderSettings.skybox = scene;
+            ScriptableRenderContext.DiscardPending();
+        }
     }
 
     private static void DrawSkyboxRecordsAtTheCallSite()

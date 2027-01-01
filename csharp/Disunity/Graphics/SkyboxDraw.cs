@@ -18,7 +18,7 @@ internal sealed record SkyboxDraw(int CameraId, Material? Material, Matrix4x4? V
     internal void Record()
     {
         if (Material is null) return;
-        if (!Material) throw new ArgumentException("CommandBuffer.DrawRendererList: the sky material was destroyed");
+        if (!Material) throw new ArgumentException("the sky material was destroyed before the sky was drawn");
         WorldGraphics.RecordDrawSkybox(PrimitiveMeshes.Sky().RendererIdentity, Material.WorldLink.Id, View, Projection);
     }
 }

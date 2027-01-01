@@ -11,6 +11,11 @@ fn convention(handedness: ViewHandedness) -> ViewConvention {
 }
 
 fn scene() -> RenderScene {
+    scene_with_screen_effects(true)
+}
+
+/// Without screen effects, occlusion keeps zero strength: its prepass still supplies the normals.
+fn scene_with_screen_effects(enabled: bool) -> RenderScene {
     let base = basis_scene();
     let initial = base.effects().unwrap();
     let effects = SceneEffects::new(SceneEffectsParts {
@@ -31,13 +36,13 @@ fn scene() -> RenderScene {
             sample_count: 4,
             bias_millimeters: 1,
             radius_millimeters: 100,
-            intensity_micro: 1_000_000,
+            intensity_micro: if enabled { 1_000_000 } else { 0 },
             horizon_angle_millidegrees: 90_000,
         }),
     })
     .unwrap()
     .with_ssr(SceneSsr {
-        enabled: true,
+        enabled,
         max_steps: 8,
         ..Default::default()
     })
@@ -77,10 +82,18 @@ fn products(
     run: &mut WindowlessRetained<'_>,
     events: &RefCell<Vec<RetainedEvent>>,
 ) -> RetainedCaptureProducts {
+    products_with_recipe(run, events, recipe())
+}
+
+fn products_with_recipe(
+    run: &mut WindowlessRetained<'_>,
+    events: &RefCell<Vec<RetainedEvent>>,
+    recipe: RetainedCaptureRecipe,
+) -> RetainedCaptureProducts {
     let generation = run.host().accepted_generation();
     let id = run
         .host_mut()
-        .request_capture_recipe(generation, recipe())
+        .request_capture_recipe(generation, recipe)
         .unwrap();
     let mut watchdog =
         CaptureWatchdog::new(run, format!("camera capture {id} generation {generation}"));

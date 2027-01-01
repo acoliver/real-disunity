@@ -61,6 +61,7 @@ const ABI_SOURCES: &[&str] = &[
     "src/presentation_lights.rs",
     "src/presentation_profile.rs",
     "src/presentation_camera.rs",
+    "src/jobs.rs",
 ];
 
 fn main() {

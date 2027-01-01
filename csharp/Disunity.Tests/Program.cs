@@ -409,6 +409,12 @@ Require(defaultParameters.Length == 2 && defaultParameters[0].IsFunctionPointer 
     "disunity_gpu_flush_register_default: wrong complete parameter signature");
 checkedImports.Add("disunity_gpu_flush_register_default");
 CheckImport("disunity_gpu_flush", u64);
+CheckImport("disunity_job_workers", u32.MakePointerType());
+var jobSubmit = bindings.GetMethod("disunity_job_submit", Imports) ?? throw new InvalidOperationException("missing import disunity_job_submit");
+var submitParameters = jobSubmit.GetParameters().Select(p => p.ParameterType).ToArray();
+Require(submitParameters.Length == 2 && submitParameters[0].IsFunctionPointer && submitParameters[1] == u32 && jobSubmit.ReturnType == result,
+    "disunity_job_submit: wrong complete parameter signature");
+checkedImports.Add("disunity_job_submit");
 CheckImport("disunity_profile_graphics_update", u64, u64);
 CheckImport("disunity_profile_graphics_report", u64);
 CheckImport("disunity_presentation_revisions_address", u64.MakePointerType().MakePointerType());

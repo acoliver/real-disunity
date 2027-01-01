@@ -651,6 +651,16 @@
       "rets": "DisunityResult"
     },
     {
+      "name": "disunity_job_submit",
+      "since": "37.0.0",
+      "rets": "DisunityResult"
+    },
+    {
+      "name": "disunity_job_workers",
+      "since": "37.0.0",
+      "rets": "DisunityResult"
+    },
+    {
       "name": "disunity_light2d_color",
       "since": "2.0.0",
       "rets": "DisunityResult"

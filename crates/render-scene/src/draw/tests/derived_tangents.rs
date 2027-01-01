@@ -59,7 +59,7 @@ fn lit_frame(direction: Vec3, left_handed: bool) -> FrameUniform {
     };
     FrameUniform {
         sun_direction: direction.normalize(),
-        sun_irradiance: Vec3::splat(0.35),
+        sun_irradiance: Vec3::splat(4.0),
         ambient_sky: Vec3::ZERO,
         ambient_ground: Vec3::ZERO,
         background_far_plane_meters: 0.0,
@@ -103,11 +103,11 @@ fn lit_case_checks(
         derived_px[index] = derived_img[center..center + 3].try_into().unwrap();
     }
     assert!(
-        stored_px[brighter][0] > stored_px[1 - brighter][0] + 20,
+        stored_px[brighter][0] < 250 && stored_px[brighter][0] > stored_px[1 - brighter][0] + 40,
         "{tilt} tilt stored lighting UV ({mirrored_u},{mirrored_v}) lh={left_handed}: {stored_px:?}"
     );
     assert!(
-        derived_px[brighter][0] > derived_px[1 - brighter][0] + 20,
+        derived_px[brighter][0] < 250 && derived_px[brighter][0] > derived_px[1 - brighter][0] + 40,
         "{tilt} tilt derived lighting UV ({mirrored_u},{mirrored_v}) lh={left_handed}: {derived_px:?}"
     );
     for index in 0..2 {

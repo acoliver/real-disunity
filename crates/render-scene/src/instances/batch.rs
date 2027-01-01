@@ -2,6 +2,7 @@
 mod test_hooks;
 use std::collections::BTreeSet;
 use std::ops::Range;
+use worldrunner_render_gpu::census::MemoryRefusal;
 
 use worldrunner_render_plan::SceneObject;
 #[cfg(test)]
@@ -346,7 +347,7 @@ impl InstanceBatch {
             && self.skin.as_ref().is_none_or(SkinStream::fits)
     }
 
-    /// Whether `flush_prepared` would find nothing to write, copy or allocate: no slot is
+    /// Whether a flush would find nothing to write, copy or allocate: no slot is
     /// waiting for upload, the buffers are current and hold every slot, and the history has
     /// nothing pending.
     pub(super) fn is_settled(&self, track_previous: bool) -> bool {
@@ -408,20 +409,28 @@ fn ranges(positions: impl Iterator<Item = usize>) -> Vec<Range<u32>> {
     ranges
 }
 
-pub(crate) fn flush_prepared(
+pub(super) struct Growth {
+    current: Option<Tracked<wgpu::Buffer>>,
+    previous: Option<Tracked<wgpu::Buffer>>,
+    skin: Option<Tracked<wgpu::Buffer>>,
+}
+
+pub(super) fn flush_installed(
     batch: &mut InstanceBatch,
     context: &mut worldrunner_render_post::PrepareContext<'_>,
-    census: &MemoryCensus,
     track_previous: bool,
+    growth: Option<Growth>,
 ) -> (Vec<Range<u32>>, Option<super::history::Candidate>) {
     let owner = context.publications();
     batch.prune_published(&owner);
     let writes = batch.pending_ranges_for(Some(&owner));
+    if let Some(growth) = growth {
+        install_growth(batch, context, growth);
+    }
     if batch.bytes.is_empty() {
         return (writes, None);
     }
     let track_previous = track_previous || batch.previous.is_some();
-    grow(batch, context, census, track_previous);
     let full = !batch.buffer_valid.load();
     if !full && writes.is_empty() && !batch.history.has_pending() {
         return (writes, None);
@@ -502,19 +511,21 @@ fn stage_uploads(
     });
 }
 
-fn grow(
-    batch: &mut InstanceBatch,
-    context: &mut worldrunner_render_post::PrepareContext<'_>,
+pub(super) fn prepare_growth(
+    batch: &InstanceBatch,
+    device: &wgpu::Device,
     census: &MemoryCensus,
     track_previous: bool,
-) {
+) -> Result<Option<Growth>, MemoryRefusal> {
     let size = batch.bytes.len() as u64;
-    if batch.buffers_fit(track_previous) {
-        return;
+    let track_previous = track_previous || batch.previous.is_some();
+    if batch.bytes.is_empty() || batch.buffers_fit(track_previous) {
+        return Ok(None);
     }
-    let device = context.device().clone();
     let fits = |buffer: &Option<Tracked<wgpu::Buffer>>| {
-        buffer.as_deref().is_some_and(|b| b.size() >= size)
+        buffer
+            .as_deref()
+            .is_some_and(|buffer| buffer.size() >= size)
     };
     let current_fits = fits(&batch.buffer);
     let previous_fits = !track_previous || fits(&batch.previous);
@@ -526,37 +537,52 @@ fn grow(
         "instance buffer exceeds device limit"
     );
     let create = |label, capacity| {
-        census
-            .create_buffer(
-                &device,
-                label,
-                ResourceClass::Instance,
-                &wgpu::BufferDescriptor {
-                    label: Some(label),
-                    size: capacity,
-                    usage: wgpu::BufferUsages::VERTEX
-                        | wgpu::BufferUsages::COPY_DST
-                        | wgpu::BufferUsages::COPY_SRC,
-                    mapped_at_creation: false,
-                },
-            )
-            .expect("instance buffer fits the device memory")
+        census.create_buffer(
+            device,
+            label,
+            ResourceClass::Instance,
+            &wgpu::BufferDescriptor {
+                label: Some(label),
+                size: capacity,
+                usage: wgpu::BufferUsages::VERTEX
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            },
+        )
     };
-    if !current_fits {
-        let buffer = create("retained instances", capacity);
+    Ok(Some(Growth {
+        current: (!current_fits)
+            .then(|| create("retained instances", capacity))
+            .transpose()?,
+        previous: (!previous_fits)
+            .then(|| create("retained previous instances", capacity))
+            .transpose()?,
+        skin: batch
+            .skin
+            .as_ref()
+            .filter(|stream| !stream.fits())
+            .map(|_| create("retained skin instances", skin_capacity(capacity)))
+            .transpose()?,
+    }))
+}
+
+fn install_growth(
+    batch: &mut InstanceBatch,
+    context: &mut worldrunner_render_post::PrepareContext<'_>,
+    growth: Growth,
+) {
+    if let Some(buffer) = growth.current {
         if let Some(old) = batch.buffer.as_deref() {
             context.copy_buffer(old, &buffer, old.size());
         }
         batch.buffer = Some(buffer);
     }
-    // A new previous buffer is rewritten in full, so it needs no copy of the old contents.
-    if !previous_fits {
-        batch.previous = Some(create("retained previous instances", capacity));
+    if let Some(buffer) = growth.previous {
+        batch.previous = Some(buffer);
     }
-    // The skin stream holds a fifth of the instance bytes per slot, and is rewritten in full
-    // with the instance buffer, so a replacement needs no copy either.
-    if let Some(stream) = batch.skin.as_mut().filter(|stream| !stream.fits()) {
-        stream.buffer = Some(create("retained skin instances", skin_capacity(capacity)));
+    if let (Some(stream), Some(buffer)) = (batch.skin.as_mut(), growth.skin) {
+        stream.buffer = Some(buffer);
     }
     batch.buffer_valid.store(false);
     batch.staged_content();

@@ -126,6 +126,16 @@ impl Rig {
         &mut self,
         frame: &FrameUniform,
     ) -> worldrunner_render_gpu::submission::PreparedFrame {
+        self.try_prepare(frame).unwrap()
+    }
+
+    pub(super) fn try_prepare(
+        &mut self,
+        frame: &FrameUniform,
+    ) -> Result<
+        worldrunner_render_gpu::submission::PreparedFrame,
+        worldrunner_render_gpu::submission::PrepareError<Box<dyn std::error::Error>>,
+    > {
         let Self {
             context,
             pipelines,
@@ -149,7 +159,6 @@ impl Rig {
                 target.encode_readback(encoder)?;
                 Ok::<_, Box<dyn std::error::Error>>(())
             })
-            .unwrap()
     }
 
     pub(super) fn render(&mut self, frame: &FrameUniform) -> RgbaImage {
@@ -163,7 +172,7 @@ impl Rig {
         self.gpu.instance_handles().collect()
     }
 
-    fn staged(&self) -> usize {
+    pub(super) fn staged(&self) -> usize {
         self.gpu.views[0].compaction.observed.staged.load()
     }
 

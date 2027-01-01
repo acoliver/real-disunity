@@ -472,6 +472,9 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
                     },
                 )?;
         }
+        self.gpu
+            .prepare_borrowed_instances(context)
+            .map_err(worldrunner_render_post::FrameError::Memory)?;
         Ok(())
     }
 
@@ -486,7 +489,7 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
             &mut context.publications(),
             self.publications.earlier_passes(),
         );
-        self.gpu.prepare_instances(context);
+        self.gpu.commit_borrowed_instances(context);
         self.gpu.commit_frame(context, self.frame);
         self.select_views(context);
         self.gpu.prepare_view_compaction(context, None, &self.frame);

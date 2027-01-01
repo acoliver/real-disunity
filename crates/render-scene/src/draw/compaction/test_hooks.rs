@@ -191,6 +191,31 @@ impl SceneGpu {
         }
     }
 
+    /// Makes `view` gather again in its next frame, into the buffers it has.
+    fn forget_gather(&mut self, view: usize) {
+        let compaction = &self.views[view].compaction;
+        compaction.committed.write().key = None;
+        *compaction.drawing.write() = None;
+    }
+
+    /// Drops the buffers `view` gathers into.
+    pub(crate) fn discard_view_buffers(&mut self, view: usize) {
+        self.forget_gather(view);
+        *self.views[view].compaction.committed.write() = Resident::default();
+    }
+
+    /// Drops the gather mirror and makes `view` gather again.
+    pub(crate) fn discard_gather_mirror(&mut self, view: usize) {
+        self.forget_gather(view);
+        self.gather.mirror = mirror::Mirror::default();
+    }
+
+    /// Drops the run list of `view` and makes it gather again.
+    pub(crate) fn discard_run_list(&mut self, view: usize) {
+        self.forget_gather(view);
+        *self.views[view].compaction.scratch.write() = gather::Scratch::default();
+    }
+
     /// The key the committed gather of `view` was staged for, as text.
     pub(crate) fn committed_compaction_key(&self, view: usize) -> Option<String> {
         let key = self.views[view].compaction.committed.read().key;

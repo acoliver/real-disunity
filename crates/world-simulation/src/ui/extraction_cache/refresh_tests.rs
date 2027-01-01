@@ -728,6 +728,7 @@ fn refresh_timing_world(
             }),
         )
         .unwrap();
+    // Centred rectangles ignore a parent's resize, so the moving parent needs stretched ones below it.
     let below = if shape == "nested_parent" {
         RectTransform {
             anchor_min: Vec2::ZERO,

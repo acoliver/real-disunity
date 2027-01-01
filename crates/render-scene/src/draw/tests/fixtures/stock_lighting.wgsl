@@ -96,6 +96,8 @@ fn apply_exposure(radiance: vec3<f32>) -> vec3<f32> {
 // derivative-based frame; it agrees with a stored tangent basis except across
 // mirrored UV seams, where the handedness a stored tangent would record is not
 // recoverable from derivatives alone.
+// The tangent points toward increasing u and the bitangent toward decreasing v,
+// matching the stored tangent convention.
 fn cotangent_frame(normal: vec3<f32>, position: vec3<f32>, uv: vec2<f32>) -> mat3x3<f32> {
     let position_dx = dpdx(position);
     let position_dy = dpdy(position);
@@ -108,5 +110,5 @@ fn cotangent_frame(normal: vec3<f32>, position: vec3<f32>, uv: vec2<f32>) -> mat
     let bitangent = perpendicular_dy * uv_dx.y + perpendicular_dx * uv_dy.y;
 
     let scale = inverseSqrt(max(dot(tangent, tangent), dot(bitangent, bitangent)));
-    return mat3x3<f32>(tangent * scale, bitangent * scale, normal);
+    return mat3x3<f32>(-tangent * scale, bitangent * scale, normal);
 }

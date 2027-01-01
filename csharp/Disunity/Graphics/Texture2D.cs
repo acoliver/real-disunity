@@ -39,6 +39,8 @@ public sealed partial class Texture2D : Texture
     private bool _trackedForReclaim;
     private static readonly List<WeakReference<Texture2D>> ReleasedTextures = new();
     private static readonly object ReleasedTexturesLock = new();
+    private static int _nextReleasedTexturePurgeCount = 32;
+    private static int ReleasedTexturePurgeVisits;
 
     internal bool HasManagedPixelData => ExpectedByteLength == 0 || _data.Length != 0;
 
@@ -237,11 +239,22 @@ public sealed partial class Texture2D : Texture
         if (_trackedForReclaim) return;
         lock (ReleasedTexturesLock)
         {
-            if (ReleasedTextures.Count >= 32) ReleasedTextures.RemoveAll(reference => !reference.TryGetTarget(out _));
+            if (ReleasedTextures.Count >= _nextReleasedTexturePurgeCount)
+            {
+                ReleasedTextures.RemoveAll(reference =>
+                {
+                    RecordReleasedTexturePurgeVisit();
+                    return !reference.TryGetTarget(out _);
+                });
+                _nextReleasedTexturePurgeCount = Math.Max(32, checked(ReleasedTextures.Count * 2));
+            }
             ReleasedTextures.Add(new WeakReference<Texture2D>(this));
             _trackedForReclaim = true;
         }
     }
+
+    [System.Diagnostics.Conditional("DEBUG")]
+    private static void RecordReleasedTexturePurgeVisit() => Interlocked.Increment(ref ReleasedTexturePurgeVisits);
 
     internal static void ReclaimReleasedTexturesBeforeWorldUnload()
     {
@@ -257,6 +270,7 @@ public sealed partial class Texture2D : Texture
             foreach (var reference in ReleasedTextures)
                 if (reference.TryGetTarget(out var texture)) texture._trackedForReclaim = false;
             ReleasedTextures.Clear();
+            _nextReleasedTexturePurgeCount = 32;
         }
         if (failures.Count != 0) throw new AggregateException("one or more Texture2D pixel arrays could not be reclaimed", failures);
     }

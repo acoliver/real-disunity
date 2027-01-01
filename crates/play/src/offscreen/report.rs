@@ -128,6 +128,13 @@ pub struct Report {
     pub(crate) renderer_list_calls: usize,
     pub(crate) mesh_list_ns: u128,
     pub(crate) mesh_list_calls: usize,
+    pub(crate) adapt_register_ns: u128,
+    pub(crate) adapt_setup_ns: u128,
+    pub(crate) adapt_records_ns: u128,
+    pub(crate) adapt_cull_ns: u128,
+    pub(crate) adapt_cull_calls: usize,
+    pub(crate) adapt_renderers_ns: u128,
+    pub(crate) adapt_finish_ns: u128,
     /// The records of the frame, after a blit of every pass became one for each pass.
     pub built: usize,
     /// The dispatches among the records. They are not frame records; see [`Placed`].

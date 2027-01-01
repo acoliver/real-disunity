@@ -112,7 +112,9 @@ fn mapper_counters(report: &Report) -> String {
             "remap_slots={} remap_readings={} remap_new={} renderer_cache_dropped={} ",
             "renderer_cache_prev={} renderer_cache_now={} per_draw_builds={} ",
             "main_light_picks={} renderer_mappings={} light_agreements={} ",
-            "retained_lists={} retained_candidates={} retained_culls={} retained_drop_ns={} {}"
+            "retained_lists={} retained_candidates={} retained_culls={} retained_drop_ns={} ",
+            "adapt_register_ns={} adapt_setup_ns={} adapt_records_ns={} adapt_cull_ns={} ",
+            "adapt_cull_calls={} adapt_renderers_ns={} adapt_finish_ns={} {}"
         ),
         report.globals_records,
         report.globals_clones,
@@ -139,6 +141,13 @@ fn mapper_counters(report: &Report) -> String {
         report.retained_candidates,
         report.retained_culls,
         report.retained_drop_ns,
+        report.adapt_register_ns,
+        report.adapt_setup_ns,
+        report.adapt_records_ns,
+        report.adapt_cull_ns,
+        report.adapt_cull_calls,
+        report.adapt_renderers_ns,
+        report.adapt_finish_ns,
         report
             .lists
             .retained_misses
@@ -260,10 +269,12 @@ impl OffscreenAdapter {
         let _span = worldrunner_scene_viewer::cpu_profile::CpuProfile::span("adapt");
         self.epoch += 1;
         let mut notes = Report::default();
+        let register_started = crate::update_timing::Profile::enabled().then(Instant::now);
         let (mut available, wanted) =
             self.register_frame_assets(&work, assets, gpu, &mut notes, inputs.settling);
         self.configure_available(&mut available, gpu, inputs);
-        let adapted = adapt_retained(
+        notes.adapt_register_ns = crate::update_timing::elapsed_ns(register_started);
+        let mut adapted = adapt_retained(
             work,
             FrameAssets::resident(&available, &self.residency, &wanted),
             &self.settings,
@@ -271,6 +282,7 @@ impl OffscreenAdapter {
             &mut self.frame_storage,
             Some(&mut self.materials),
         );
+        adapted.report.adapt_register_ns = notes.adapt_register_ns;
         self.variants_made |= !adapted.frame.probe.variants.is_empty();
         crate::update_timing::Profile::detail("mapper_counters", || {
             mapper_counters(&adapted.report)

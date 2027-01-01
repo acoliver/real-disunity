@@ -233,7 +233,7 @@ fn extract_prepared(
     } = extract_frame_timed(&mut s.native, &s.fonts, [width, height], timings.as_mut())
         .map_err(crate::errors::AbiError::from)?;
     if let Some((profile, timings)) = profile.as_deref_mut().zip(timings) {
-        profile.add_extraction(timings);
+        profile.add_extraction(timings, &s.objects);
     }
     let compose = profile.as_mut().map(|p| &mut p.record.compose_ns);
     let world_plan = plan.clone();
@@ -282,7 +282,7 @@ fn rebuild_ui(
     let ui = extract_ui_frame_timed(&mut s.native, &s.fonts, [width, height], timings.as_mut())
         .map_err(crate::errors::AbiError::from)?;
     if let Some((profile, timings)) = profile.as_deref_mut().zip(timings) {
-        profile.add_extraction(timings);
+        profile.add_extraction(timings, &s.objects);
     }
     let mut plan = s.world_plan.clone().ok_or("no prepared frame to reuse")?;
     let compose = profile.as_mut().map(|p| &mut p.record.compose_ns);

@@ -1,16 +1,3 @@
-#[cfg(test)]
-static CULLING_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-
-#[cfg(test)]
-pub(crate) fn set_enabled(enabled: bool) {
-    CULLING_ENABLED.store(enabled, std::sync::atomic::Ordering::Relaxed);
-}
-
-#[cfg(test)]
-pub(super) fn enabled() -> bool {
-    CULLING_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
-}
-
 use std::sync::Arc;
 use wgpu::{Buffer, ComputePipeline};
 use worldrunner_render_gpu::census::{MemoryCensus, MemoryRefusal, ResourceClass, Tracked};

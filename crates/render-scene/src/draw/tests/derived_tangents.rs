@@ -191,10 +191,11 @@ fn assert_derived_matches_stored(
         let center = (32 * TARGET as usize + 32) * 4;
         super::normal_frames::assert_normal(&images[0], expected);
         super::normal_frames::assert_normal(&images[1], expected);
-        assert_eq!(
-            &images[0][center..center + 3],
-            &images[1][center..center + 3],
-            "derived and stored frames differ for UV signs ({mirrored_u}, {mirrored_v})"
+        let [stored, derived] = images.each_ref().map(|image| &image[center..center + 3]);
+        // Screen derivatives can round an 8-bit channel to the neighbouring code.
+        assert!(
+            stored.iter().zip(derived).all(|(a, b)| a.abs_diff(*b) <= 1),
+            "UV signs ({mirrored_u}, {mirrored_v}): stored {stored:?}, derived {derived:?}"
         );
     }
 }

@@ -1,14 +1,16 @@
 use super::disunity_presentation_screen;
+use crate::graphics_snapshot::{disunity_profile_graphics_update, stop_profile};
 use crate::presentation::{DisunityPresentation, disunity_presentation_prepare};
-use std::sync::Arc;
+use crate::profile::{clear_profile_records, drain_profile_records};
+use std::{collections::BTreeMap, sync::Arc};
 use worldrunner_world_simulation::{
     ComponentDesc, ObjectDesc, ParentSpace,
     presentation::Camera,
     ui::{Canvas, CanvasMode, CanvasRenderer, RectTransform, UiExtraUv, UiGeometry, UiVertex},
 };
 
-#[test]
-fn screen_refresh_at_a_new_size_composes_over_the_stored_plan() {
+/// A world with a camera and an overlay canvas of one renderer, already prepared at 80 by 40.
+fn prepared_canvas_world() -> u64 {
     let mut store = crate::store::lock_store();
     let world = crate::store::create_world(&mut store).unwrap();
     let session = store.session_mut(world).unwrap();
@@ -76,6 +78,12 @@ fn screen_refresh_at_a_new_size_composes_over_the_stored_plan() {
         0
     );
     assert_eq!(header.present, 1);
+    world
+}
+
+#[test]
+fn screen_refresh_at_a_new_size_composes_over_the_stored_plan() {
+    let world = prepared_canvas_world();
 
     // A resize between the full extraction and the screen-only refresh: the
     // stored world plan still carries the old viewport, but the refresh must
@@ -86,5 +94,64 @@ fn screen_refresh_at_a_new_size_composes_over_the_stored_plan() {
     assert_eq!(refreshed.present, 1);
     assert_eq!((refreshed.width, refreshed.height), (160, 40));
 
+    crate::store::destroy_world(&mut crate::store::lock_store(), world).unwrap();
+}
+
+/// The UI records one screen refresh at `width` by 40 leaves, by stage. `profiled` turns the
+/// graphics timing on for the refresh alone.
+fn ui_records(world: u64, width: u32, profiled: bool) -> BTreeMap<String, u128> {
+    clear_profile_records();
+    if profiled {
+        assert_eq!(disunity_profile_graphics_update(world, 3).code, 0);
+    }
+    let mut header = DisunityPresentation::default();
+    let result = unsafe { disunity_presentation_screen(world, width, 40, 18, &mut header) };
+    stop_profile();
+    assert_eq!(result.code, 0);
+    drain_profile_records(world)
+        .iter()
+        .filter_map(|line| {
+            let (stage, value) = line.split_once(" stage=")?.1.split_once(" ns=")?;
+            stage
+                .starts_with("screen_ui_")
+                .then(|| (stage.to_owned(), value.parse().unwrap()))
+        })
+        .collect()
+}
+
+#[test]
+fn a_profiled_screen_refresh_splits_the_ui_time_and_counts_its_work() {
+    let world = prepared_canvas_world();
+
+    let resized = ui_records(world, 160, true);
+    let stages: Vec<_> = resized.keys().map(String::as_str).collect();
+    assert_eq!(
+        stages,
+        [
+            "screen_ui_assemble",
+            "screen_ui_fallbacks",
+            "screen_ui_leaf_patches",
+            "screen_ui_refresh",
+            "screen_ui_sync",
+            "screen_ui_whole_refreshes",
+        ]
+    );
+    assert_eq!(resized["screen_ui_whole_refreshes"], 1);
+    assert_eq!(resized["screen_ui_leaf_patches"], 0);
+    assert!(resized["screen_ui_refresh"] > 0);
+
+    // Nothing changed since, so the kept UI is returned without refreshing or assembling.
+    let unchanged = ui_records(world, 160, true);
+    assert_eq!(unchanged["screen_ui_whole_refreshes"], 0);
+    assert_eq!(unchanged["screen_ui_refresh"], 0);
+    assert_eq!(unchanged["screen_ui_assemble"], 0);
+
+    crate::store::destroy_world(&mut crate::store::lock_store(), world).unwrap();
+}
+
+#[test]
+fn an_unprofiled_screen_refresh_records_no_ui_times() {
+    let world = prepared_canvas_world();
+    assert!(ui_records(world, 160, false).is_empty());
     crate::store::destroy_world(&mut crate::store::lock_store(), world).unwrap();
 }

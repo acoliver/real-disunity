@@ -7,6 +7,7 @@ use worldrunner_render_post::{FrameConfig, Readback, contracts::AsyncReadback};
 use worldrunner_render_scene::{
     Viewport,
     compositor::{ConfiguredFrameRenderer, FeatureCapture, FeatureTarget},
+    device::GpuContext,
     offscreen::{LinearRgbaImage, Rgba16FloatImage, ScalarImage},
 };
 
@@ -35,7 +36,7 @@ struct Native {
 }
 impl Native {
     fn new(
-        device: &wgpu::Device,
+        context: &GpuContext,
         target: FeatureCapture<'_>,
         output: CaptureOutput,
     ) -> Result<Self, ViewerError> {
@@ -48,9 +49,10 @@ impl Native {
             stride: target.stride,
             layer: target.layer,
             readback: Readback::new(
-                device,
+                context.device(),
+                context.submission().census(),
                 FrameConfig::new(target.size, target.texture.format(), 1),
-                256 * 1024 * 1024,
+                crate::renderer::CAPTURE_READBACK_REQUEST_BYTES,
             )?,
             mapping: None,
             done: false,
@@ -60,10 +62,11 @@ impl Native {
         if self.done {
             return Ok(true);
         }
-        let Some(bytes) = self
-            .readback
-            .try_read_async(self.mapping.as_mut().expect("submitted mapping"))?
-        else {
+        let mapping = self
+            .mapping
+            .as_mut()
+            .ok_or_else(|| ViewerError::Driver("capture readback was not submitted".into()))?;
+        let Some(bytes) = self.readback.try_read_async(mapping)? else {
             return Ok(false);
         };
         self.mapping = None;
@@ -122,6 +125,16 @@ pub(in crate::renderer) struct DisplayRoute {
     pub format: wgpu::TextureFormat,
 }
 
+/// The texture an ordinary frame rendered its display into.
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+#[derive(Clone, Copy)]
+pub(in crate::renderer) struct OrdinaryBacking<'a> {
+    pub texture: &'a wgpu::Texture,
+    pub render_extent: Viewport,
+    pub owned_by_execution: bool,
+    pub presents: bool,
+}
+
 /// Outputs read from frame attachments that the stock scene's encoding writes.
 const STOCK_ATTACHMENTS: [(CaptureOutput, FeatureTarget); 6] = [
     (CaptureOutput::Specular, FeatureTarget::Specular),
@@ -142,20 +155,18 @@ impl Products {
     #[cfg(all(test, feature = "test-support", target_os = "linux"))]
     pub(in crate::renderer) fn pre_take_display(
         &self,
-        ordinary_backing: &wgpu::Texture,
+        backing: OrdinaryBacking<'_>,
         original_output_view: &wgpu::TextureView,
-        render_extent: Viewport,
         route: DisplayRoute,
-        execution_backing_matches: bool,
-        surface_present: bool,
     ) -> Result<worldrunner_render_post::TerminalStagingClaim, pre_take::Refusal> {
         let display = self.unmapped_plain_display()?;
+        let ordinary_backing = backing.texture;
         pre_take::validate(pre_take::TextureFacts {
             viewport: Viewport {
                 width: ordinary_backing.width(),
                 height: ordinary_backing.height(),
             },
-            render_extent,
+            render_extent: backing.render_extent,
             format: ordinary_backing.format(),
             pinned_format: route.format,
             dimension: ordinary_backing.dimension(),
@@ -164,8 +175,12 @@ impl Products {
             samples: ordinary_backing.sample_count(),
             usage: ordinary_backing.usage(),
             capture_matches: display.matches_route(route.extent, route.format),
-            execution_backing_matches,
-            surface_present,
+            execution_backing_matches: backing.owned_by_execution,
+            destination: if backing.presents {
+                pre_take::Destination::Surface
+            } else {
+                pre_take::Destination::Offscreen
+            },
             view_backing_matches: original_output_view.texture() == ordinary_backing,
         })?;
         Ok(display.readback().claim_terminal_staging())
@@ -199,7 +214,7 @@ impl Products {
         })
     }
     pub(in crate::renderer) fn new(
-        device: &wgpu::Device,
+        context: &GpuContext,
         output: crate::renderer::execution::OutputShape,
         scene: &wgpu::Texture,
         outputs: &[CaptureOutput],
@@ -208,7 +223,7 @@ impl Products {
         let display = if outputs.contains(&CaptureOutput::Srgb8) {
             Some(match spare {
                 Some(image) if image.matches(output) => image,
-                _ => Capture::for_output(device, output)?,
+                _ => Capture::for_output(context, output)?,
             })
         } else {
             None
@@ -219,12 +234,12 @@ impl Products {
                 return Err(ViewerError::UnsupportedScene("linear HDR source"));
             }
             native.push(Native::new(
-                device,
+                context,
                 FeatureCapture::whole(scene),
                 CaptureOutput::LinearHdr,
             )?);
         }
-        let terms = Self::term_products(device, scene, outputs, &mut native)?;
+        let terms = Self::term_products(context, scene, outputs, &mut native)?;
         Ok(Self {
             terms,
             display,
@@ -234,7 +249,7 @@ impl Products {
         })
     }
     fn term_products(
-        device: &wgpu::Device,
+        context: &GpuContext,
         scene: &wgpu::Texture,
         outputs: &[CaptureOutput],
         native: &mut Vec<Native>,
@@ -243,12 +258,14 @@ impl Products {
         for &output in outputs {
             if let Some(term) = output.term() {
                 let capture = worldrunner_render_scene::compositor::terms::TermCapture::new(
-                    device,
+                    context.device(),
+                    context.submission().census(),
                     [scene.width(), scene.height()],
                     term,
-                );
+                )
+                .map_err(worldrunner_render_post::PostError::Memory)?;
                 native.push(Native::new(
-                    device,
+                    context,
                     FeatureCapture::whole(&capture.texture),
                     output,
                 )?);
@@ -259,7 +276,7 @@ impl Products {
     }
     pub(in crate::renderer) fn features(
         &mut self,
-        device: &wgpu::Device,
+        context: &GpuContext,
         scheduler: &ConfiguredFrameRenderer,
         outputs: &[CaptureOutput],
     ) -> Result<(), ViewerError> {
@@ -271,7 +288,7 @@ impl Products {
                         .ok_or(ViewerError::UnsupportedScene(
                             "admitted capture feature missing",
                         ))?;
-                self.native.push(Native::new(device, texture, output)?);
+                self.native.push(Native::new(context, texture, output)?);
             }
         }
         Ok(())
@@ -313,13 +330,13 @@ impl Products {
         frame: u64,
         ordinal: u32,
         ticket: &worldrunner_render_gpu::flight::CompletionTicket,
-    ) -> crate::RetainedCaptureSample {
+    ) -> Result<crate::RetainedCaptureSample, ViewerError> {
         let scene = self
             .scene
             .as_ref()
-            .expect("encoded capture has a scene source");
+            .ok_or_else(|| ViewerError::Driver("encoded capture has no scene source".into()))?;
         let submission = ticket.submitted().serial();
-        crate::RetainedCaptureSample {
+        Ok(crate::RetainedCaptureSample {
             frame,
             ordinal,
             renderer_generation: scene.generation,
@@ -330,7 +347,7 @@ impl Products {
                 .unwrap_or(ticket.submitted())
                 .serial(),
             submission,
-        }
+        })
     }
 
     pub(in crate::renderer) fn begin(&mut self) -> Result<(), ViewerError> {
@@ -398,7 +415,7 @@ impl Products {
         for term in &self.terms {
             match resident {
                 super::super::Resident::Plain(plain) => {
-                    scheduler.encode_term_capture(device, encoder, term, &plain.gpu, None);
+                    scheduler.encode_term_capture(device, encoder, term, &plain.gpu, None)?;
                 }
                 super::super::Resident::Shadowed(scene) => {
                     scene.encode_term_capture(device, encoder, term, scheduler)?;

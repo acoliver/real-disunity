@@ -6,7 +6,7 @@ use worldrunner_render_program::ids::{CameraId, MaterialId, MeshId, RendererId, 
 use worldrunner_render_program::layers::TextureInput;
 use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_render_program::runtime::RuntimeStats;
-use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
+use worldrunner_render_program::unity::offscreen::frame::{MeshIndices, OffscreenFrame, Record};
 use worldrunner_render_program::unity::shader::{PassSelector, ProgramShader};
 use worldrunner_render_program::unity::synthetic::shaders::camera_passes;
 
@@ -339,9 +339,44 @@ mod cold_equivalence_cases;
 #[path = "retained_camera.rs"]
 mod camera_planning;
 
+#[test]
+fn malformed_public_slot_mapping_refuses_before_clobbering_warm_retained_records() {
+    use worldrunner_render_program::unity::offscreen::{BuildKind, BuildOffer};
+
+    let mut rig = noop();
+    let frame = two_passes(&mut rig);
+    let cold = uploads(&mut rig, &frame);
+    let before = rig.runtime.stats();
+    let refusal = rig
+        .state
+        .build_offer(
+            &mut rig.runtime,
+            &rig.arena,
+            &frame,
+            BuildOffer {
+                kind: BuildKind::Sync,
+                record_slots: Some(worldrunner_render_program::unity::offscreen::RecordSlots {
+                    original_len: 2,
+                    ordinals: &[0, 0],
+                }),
+                retain_selections: true,
+                ..BuildOffer::default()
+            },
+            None,
+        )
+        .err()
+        .expect("malformed slot mapping must be refused");
+    assert!(refusal.record.is_none());
+    assert!(refusal.error.is_frame_wide());
+    assert_eq!(rig.runtime.stats(), before);
+    assert_eq!(uploads(&mut rig, &frame), cold);
+    assert_eq!(rig.runtime.stats().plans_reused - before.plans_reused, 2);
+}
+
 #[path = "retained_lists.rs"]
 mod list_reuse;
 
+pub(super) use list_reuse::{cleared, crowded, image, lists_frame};
 #[path = "retained_shared_dependencies.rs"]
 mod shared_dependencies;
 
@@ -412,8 +447,16 @@ fn set_separate_mesh(rig: &mut Rig, depth: f32) {
         .unwrap();
 }
 
+pub(super) fn set_separate_mesh_with_new_layout(rig: &mut Rig, depth: f32) {
+    let mut mesh = quad(depth);
+    mesh.indices = MeshIndices::U32(vec![0, 1, 2, 0, 2, 3]);
+    rig.state
+        .set_mesh(&mut rig.runtime, SEPARATE_MESH, &mesh)
+        .unwrap();
+}
+
 #[test]
-fn a_global_state_read_and_a_mesh_replacement_reselect_only_their_draws() {
+fn a_global_state_read_and_a_mesh_layout_change_reselect_only_their_draws() {
     let mut rig = Rig::new();
     let mut frame = with_state_read(&mut rig);
     let first = rgba(&mut rig, &frame);
@@ -425,12 +468,12 @@ fn a_global_state_read_and_a_mesh_replacement_reselect_only_their_draws() {
     assert_eq!(work(before_state, rig.runtime.stats()), [0, 4, 1, 1]);
 
     let before_mesh = rig.runtime.stats();
-    set_separate_mesh(&mut rig, 0.25);
+    set_separate_mesh_with_new_layout(&mut rig, 0.25);
     let changed_mesh = rgba(&mut rig, &frame);
     assert_eq!(work(before_mesh, rig.runtime.stats()), [0, 4, 1, 1]);
     let mut cold = Rig::new();
     with_state_read(&mut cold);
-    set_separate_mesh(&mut cold, 0.25);
+    set_separate_mesh_with_new_layout(&mut cold, 0.25);
     assert_eq!(changed_mesh, rgba(&mut cold, &frame));
 }
 

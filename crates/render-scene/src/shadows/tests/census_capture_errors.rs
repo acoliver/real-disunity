@@ -44,7 +44,13 @@ fn assert_transaction_error(foreign: bool) {
         )
         .unwrap();
     let scheduler = super::census_capture::capture_scheduler(&context, &camera);
-    let capture = TermCapture::new(context.device(), [64, 64], CaptureTerm::SunVisibility);
+    let capture = TermCapture::new(
+        context.device(),
+        context.submission().census(),
+        [64, 64],
+        CaptureTerm::SunVisibility,
+    )
+    .unwrap();
     let mut encoder = context
         .device()
         .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());

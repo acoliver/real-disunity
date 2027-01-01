@@ -118,7 +118,14 @@ impl<'a> Frame<'a> {
             let held = self.held(resource)?;
             let version = held.next(timeline, resource)?;
             let view = held.checked_view(timeline.registry, resource, version)?;
-            let usage = ResourceUse::write(view, UseKind::Copy);
+            // The plan does not say how the commands write, so the texture has to allow one of
+            // the two ways they can.
+            let kind = if view.usage().contains(wgpu::TextureUsages::STORAGE_BINDING) {
+                UseKind::Storage
+            } else {
+                UseKind::Copy
+            };
+            let usage = ResourceUse::write(view, kind);
             validate_use(timeline.registry, (&usage).into(), &mut timeline.textures)?;
             prepared.push(usage);
         }
@@ -190,10 +197,8 @@ impl<'a> Frame<'a> {
         features: impl Iterator<Item = &'f FeaturePass>,
     ) -> Result<(StockPass, Vec<crate::SampledRead>), FrameError> {
         let (mut uses, sampled) = self.sampled(timeline, features)?;
-        let id = RasterId::new(
-            StageId::new("stock geometry", 0),
-            u32::try_from(index).expect("bounded pass count"),
-        );
+        let occurrence = u32::try_from(index).map_err(|_| ContractError::Pipeline)?;
+        let id = RasterId::new(StageId::new("stock geometry", 0), occurrence);
         let stock = if pass.compute.is_some() {
             self.storage_writes(timeline, pass, &mut uses)?;
             timeline
@@ -252,7 +257,7 @@ impl<'a> Frame<'a> {
             id,
             colors,
             depth,
-            uses,
+            uses: uses.into(),
             bindings: Vec::new(),
         })
     }
@@ -294,18 +299,20 @@ impl Timeline<'_> {
                 }
                 ProgramAccesses::Packet(index)
             }
-            Staging::Mixed(_) | Staging::None => ProgramAccesses::Local(
+            Staging::Mixed(..) | Staging::None { .. } => ProgramAccesses::Local(
                 self.registry
                     .validate_operation(device, operation, &mut self.textures, &mut self.buffers)
                     .map_err(|source| pass_error(operation.id, source))?,
             ),
         };
-        Ok(ProgramEntry::new(
+        ProgramEntry::new(
             device,
+            staging.census(),
             operation,
             accesses,
             staging.get(operation, index),
-        ))
+        )
+        .map_err(FrameError::from)
     }
 }
 
@@ -327,9 +334,9 @@ impl Frame<'_> {
         };
         let key = self.held(scene_color)?.key;
         if program
-            .texture_writes(operation, rows)
+            .texture_writes(operation, rows)?
             .any(|usage| overlaps(usage, scene_color, key))
-            && program.texture_reads(operation, rows).any(|usage| {
+            && program.texture_reads(operation, rows)?.any(|usage| {
                 self.0.iter().any(|(resource, held)| {
                     resource.name == crate::REFLECTION_RADIANCE
                         && overlaps(usage, *resource, held.key)
@@ -349,7 +356,7 @@ impl Frame<'_> {
         pending: &mut PlanMap<ResourceRef, Product>,
         rows: Option<&[super::operation_validation::Accesses]>,
     ) -> Result<(), FrameError> {
-        for usage in work.0.texture_writes(work.1, rows) {
+        for usage in work.0.texture_writes(work.1, rows)? {
             for view in views
                 .iter()
                 .filter(|view| view.texture() == usage.view.view().texture())
@@ -383,44 +390,68 @@ fn pass_error(pass: RasterId, source: ContractError) -> ContractError {
 }
 
 enum Staging<'a> {
-    None,
+    None {
+        census: worldrunner_render_gpu::census::MemoryCensus,
+    },
     Packet {
         packet: &'a super::CompiledOperations,
-        slots: &'a [Option<wgpu::Buffer>],
+        slots: &'a [Option<super::operations::StagedUpload>],
     },
-    Mixed(PlanMap<*const TypedOperation, &'a wgpu::Buffer>),
+    Mixed(
+        PlanMap<*const TypedOperation, &'a super::operations::StagedUpload>,
+        worldrunner_render_gpu::census::MemoryCensus,
+    ),
 }
 
 impl<'a> Staging<'a> {
     fn access_rows(&self) -> Option<&[super::operation_validation::Accesses]> {
         match self {
             Self::Packet { packet, .. } => Some(packet.accesses.as_slice()),
-            Self::Mixed(_) | Self::None => None,
+            Self::Mixed(..) | Self::None { .. } => None,
         }
     }
 
-    fn for_schedule(schedule: crate::FrameEntries<'a>) -> Self {
+    fn for_schedule(
+        schedule: crate::FrameEntries<'a>,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
+    ) -> Result<Self, FrameError> {
         match schedule {
-            crate::FrameEntries::Declared(_) => Self::None,
-            crate::FrameEntries::ProgramThenFeatures { packet, .. } => Self::Packet {
+            crate::FrameEntries::Declared(_) => Ok(Self::None {
+                census: census.clone(),
+            }),
+            crate::FrameEntries::ProgramThenFeatures { packet, .. } => Ok(Self::Packet {
                 packet,
-                slots: packet.upload_buffers(),
-            },
-            crate::FrameEntries::Mixed { imports, .. } => Self::Mixed(
-                imports
-                    .original_packet
-                    .into_iter()
-                    .flat_map(super::CompiledOperations::staged_uploads)
-                    .collect(),
-            ),
+                slots: packet.upload_buffers().map_err(FrameError::from)?,
+            }),
+            crate::FrameEntries::Mixed { imports, .. } => {
+                let mut entries = PlanMap::default();
+                if let Some(packet) = imports.original_packet {
+                    for (operation, staged) in packet.staged_uploads()? {
+                        entries.insert(operation, staged);
+                    }
+                }
+                Ok(Self::Mixed(entries, census.clone()))
+            }
         }
     }
 
-    fn get(&self, operation: &TypedOperation, packet_position: usize) -> Option<&wgpu::Buffer> {
+    fn get(
+        &self,
+        operation: &TypedOperation,
+        packet_position: usize,
+    ) -> Option<&super::operations::StagedUpload> {
         match self {
-            Self::None => None,
+            Self::None { .. } => None,
             Self::Packet { slots, .. } => slots.get(packet_position).and_then(Option::as_ref),
-            Self::Mixed(operations) => operations.get(&std::ptr::from_ref(operation)).copied(),
+            Self::Mixed(operations, ..) => operations.get(&std::ptr::from_ref(operation)).copied(),
+        }
+    }
+
+    /// The census a fresh staging buffer for this schedule counts against.
+    fn census(&self) -> &worldrunner_render_gpu::census::MemoryCensus {
+        match self {
+            Self::Packet { packet, .. } => &packet.census,
+            Self::Mixed(_, census) | Self::None { census } => census,
         }
     }
 }
@@ -447,17 +478,16 @@ impl NativeOrder {
         operation: &TypedOperation,
         rows: Option<&[super::operation_validation::Accesses]>,
     ) -> Result<(), FrameError> {
-        for usage in program.texture_reads(operation, rows) {
+        for usage in program.texture_reads(operation, rows)? {
             self.depth.check_access(
                 preceding,
                 entry,
-                usage.view.allocation(),
-                usage.view.range(),
+                (usage.view.allocation(), usage.view.range()),
                 usage.kind,
                 usage.access,
             )?;
         }
-        for usage in program.texture_writes(operation, rows) {
+        for usage in program.texture_writes(operation, rows)? {
             self.color.check(
                 preceding,
                 entry,
@@ -469,6 +499,86 @@ impl NativeOrder {
     }
 }
 
+struct EntryBuildState {
+    passes: Vec<StockPass>,
+    programs: Vec<ProgramEntry>,
+    reads: Vec<Vec<crate::SampledRead>>,
+    native_outputs: Vec<(usize, ResourceRef, Product)>,
+    pending: PlanMap<ResourceRef, Product>,
+    alpha_color: Option<ResourceRef>,
+}
+
+struct EntryInputs<'a, 'f, 's> {
+    device: &'a wgpu::Device,
+    frame: &'a Frame<'f>,
+    staging: &'a Staging<'s>,
+    order: Option<&'a NativeOrder>,
+    views: &'a [AttachmentView],
+    declared: &'a EntryFeatures<'a>,
+}
+
+impl EntryInputs<'_, '_, '_> {
+    fn compile_feature_entry(
+        &self,
+        timeline: &mut Timeline<'_>,
+        pass: &PassDeclaration,
+        state: &mut EntryBuildState,
+    ) -> Result<(), FrameError> {
+        if pass.entry() == PassEntry::STOCK_MESH_ALPHA {
+            state.alpha_color = pass.color.as_ref().map(|color| color.resource);
+        }
+        let index = state.reads.len();
+        let (compiled, sampled) = self.frame.compile_feature(
+            self.device,
+            timeline,
+            index,
+            pass,
+            self.declared.of_pass(index),
+        )?;
+        if !state.pending.is_empty() {
+            state.native_outputs.extend(
+                state
+                    .pending
+                    .drain()
+                    .map(|(resource, product)| (index, resource, product)),
+            );
+        }
+        state.passes.push(compiled);
+        state.reads.push(sampled);
+        Ok(())
+    }
+
+    fn compile_program_entry(
+        &self,
+        timeline: &mut Timeline<'_>,
+        entry: PassEntry,
+        operation: &TypedOperation,
+        state: &mut EntryBuildState,
+    ) -> Result<(), FrameError> {
+        let program =
+            timeline.compile_program(self.device, operation, self.staging, state.programs.len())?;
+        let access_rows = self.staging.access_rows();
+        if let Some(color) = state.alpha_color {
+            self.frame
+                .validate_alpha_program(color, &program, operation, access_rows)?;
+        }
+        if let Some(order) = self.order {
+            order.validate(state.reads.len(), entry, &program, operation, access_rows)?;
+        }
+        self.frame.collect_program_products(
+            timeline,
+            (&program, operation),
+            self.views,
+            &mut state.pending,
+            access_rows,
+        )?;
+        let index = state.programs.len();
+        state.programs.push(program);
+        state.passes.push(StockPass::Program(index));
+        Ok(())
+    }
+}
+
 pub(crate) fn compile_entries(
     device: &wgpu::Device,
     checks: Checks,
@@ -476,6 +586,7 @@ pub(crate) fn compile_entries(
     views: &[AttachmentView],
     features: &[FeatureDeclaration],
     registry: &mut ResourceRegistry,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
 ) -> Result<StockRaster, FrameError> {
     let schedule = entries.schedule();
     let imports = schedule.program_imports();
@@ -486,7 +597,7 @@ pub(crate) fn compile_entries(
         crate::FrameEntries::Declared(_) | crate::FrameEntries::Mixed { .. } => None,
     };
     let frame = Frame::import(registry, views, imports.map(|imports| imports.registry))?;
-    let staging = Staging::for_schedule(schedule);
+    let staging = Staging::for_schedule(schedule, census)?;
     let mut timeline = Timeline {
         registry,
         textures: Versions::default(),
@@ -511,72 +622,68 @@ pub(crate) fn compile_entries(
     let declared = EntryFeatures::new(declarations, features);
     let total_entries = schedule.ordered().size_hint().0;
     let program_count = total_entries.saturating_sub(declarations.len());
-    let (mut passes, mut programs, mut reads) = (
+    let (passes, programs, reads) = (
         Vec::with_capacity(total_entries),
         Vec::with_capacity(program_count),
         Vec::with_capacity(declarations.len()),
     );
-    let mut native_outputs = Vec::new();
-    let mut pending = map_with_capacity(views.len());
-    let mut alpha_color = None;
+    let mut state = EntryBuildState {
+        passes,
+        programs,
+        reads,
+        native_outputs: Vec::new(),
+        pending: map_with_capacity(views.len()),
+        alpha_color: None,
+    };
+    let inputs = EntryInputs {
+        device,
+        frame: &frame,
+        staging: &staging,
+        order: order.as_ref(),
+        views,
+        declared: &declared,
+    };
+    compile_ordered_entries(&inputs, schedule, &mut timeline, &mut state)?;
+    finish_entries(&mut timeline, state, imports, packet_accesses, prepared)
+}
+
+fn finish_entries(
+    timeline: &mut Timeline<'_>,
+    state: EntryBuildState,
+    imports: Option<crate::frame::ProgramImports<'_>>,
+    packet_accesses: Option<std::sync::Arc<Vec<super::operation_validation::Accesses>>>,
+    prepared: Vec<ResourceUse>,
+) -> Result<StockRaster, FrameError> {
+    if let Some(imports) = imports {
+        timeline
+            .registry
+            .validate_reads(imports.final_reads, &mut timeline.textures)?;
+    }
+    Ok(StockRaster {
+        programs: state.programs,
+        program_accesses: packet_accesses,
+        passes: state.passes,
+        prepared,
+        reads: state.reads,
+        native_outputs: state.native_outputs,
+    })
+}
+
+fn compile_ordered_entries(
+    inputs: &EntryInputs<'_, '_, '_>,
+    schedule: crate::FrameEntries<'_>,
+    timeline: &mut Timeline<'_>,
+    state: &mut EntryBuildState,
+) -> Result<(), FrameError> {
     for work in schedule.ordered() {
         match work {
-            AuthoredEntry::Feature(pass) => {
-                if pass.entry() == PassEntry::STOCK_MESH_ALPHA {
-                    alpha_color = pass.color.as_ref().map(|color| color.resource);
-                }
-                let index = reads.len();
-                let (compiled, sampled) = frame.compile_feature(
-                    device,
-                    &mut timeline,
-                    index,
-                    pass,
-                    declared.of_pass(index),
-                )?;
-                if !pending.is_empty() {
-                    native_outputs.extend(
-                        pending
-                            .drain()
-                            .map(|(resource, product)| (index, resource, product)),
-                    );
-                }
-                passes.push(compiled);
-                reads.push(sampled);
-            }
+            AuthoredEntry::Feature(pass) => inputs.compile_feature_entry(timeline, pass, state)?,
             AuthoredEntry::Program { entry, operation } => {
-                let program =
-                    timeline.compile_program(device, operation, &staging, programs.len())?;
-                let access_rows = staging.access_rows();
-                if let Some(color) = alpha_color {
-                    frame.validate_alpha_program(color, &program, operation, access_rows)?;
-                }
-                if let Some(order) = &order {
-                    order.validate(reads.len(), entry, &program, operation, access_rows)?;
-                }
-                frame.collect_program_products(
-                    &mut timeline,
-                    (&program, operation),
-                    views,
-                    &mut pending,
-                    access_rows,
-                )?;
-                let index = programs.len();
-                programs.push(program);
-                passes.push(StockPass::Program(index));
+                inputs.compile_program_entry(timeline, entry, operation, state)?;
             }
         }
     }
-    if let Some(imports) = imports {
-        registry.validate_reads(imports.final_reads, &mut timeline.textures)?;
-    }
-    Ok(StockRaster {
-        programs,
-        program_accesses: packet_accesses,
-        passes,
-        prepared,
-        reads,
-        native_outputs,
-    })
+    Ok(())
 }
 
 #[cfg(test)]
@@ -594,6 +701,7 @@ pub(crate) fn compile(
         views,
         features,
         registry,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
     )
     .map_err(|error| match error {
         FrameError::ResourceContract(error) => error,

@@ -5,17 +5,20 @@ use std::sync::Arc;
 
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_gpu::submission::capture::{
-    CaptureError, CaptureWrites, WriteError, WriteKey,
+    CaptureError, CaptureWrites, PreparedSuffix, WriteError, WriteKey,
 };
 
 use crate::contracts::ContractError;
+use crate::game_pass_test_support::declaration;
 use crate::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, BorrowedFeature, CopyOutput,
-    DrawContext, FeatureDeclaration, FeaturePass, FrameConfig, FrameError, FramePlan, GamePlace,
+    DrawContext, FeatureDeclaration, FeaturePass, FrameConfig, FrameError, FramePlan,
     PassDeclaration, PassEntry, PassSlot, PostChain, PrepareContext, PreparedAccess,
     PreparedCommands, PreparedCompute, PreparedFeature, PreparedRefusal, PreparedWrite,
     ResourceRef, Resources, StorageWrite,
 };
+
+use crate::game_pass_test_support::game_slot;
 
 const SIZE: [u32; 2] = [8, 8];
 const FLOAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
@@ -23,9 +26,9 @@ const SEED: ResourceRef = ResourceRef::new("seed");
 const OUT: ResourceRef = ResourceRef::new("out");
 /// A texture a pass may render into and sample, and no kernel write.
 const PLAIN: ResourceRef = ResourceRef::new("plain");
-const WRITER: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0);
-const COMPUTE: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaque), 0);
-const READER: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterTransparent), 0);
+const WRITER: PassEntry = PassEntry::new(game_slot("under-opaque", 0));
+const COMPUTE: PassEntry = PassEntry::new(game_slot("over-opaque", 0));
+const READER: PassEntry = PassEntry::new(game_slot("over-transparency", 0));
 
 /// Mip `mip` of the three-mip chain kernels write.
 const fn chain(mip: u32) -> ResourceRef {
@@ -107,6 +110,14 @@ fn color(resource: ResourceRef) -> AttachmentDeclaration {
 
 fn render(entry: PassEntry, target: ResourceRef) -> PassDeclaration {
     let mut pass = PassDeclaration::nth(entry.slot(), entry.occurrence());
+    if let PassSlot::Game(id) = entry.slot() {
+        let state = match id.pass {
+            "under-opaque" => crate::FrameState::UnderOpaque,
+            "over-opaque" => crate::FrameState::OverOpaque,
+            _ => crate::FrameState::OverTransparency,
+        };
+        pass.game = declaration(id.pass, id.index, state).game;
+    }
     pass.color = Some(color(target));
     pass
 }
@@ -116,7 +127,9 @@ fn compute(writes: &[ResourceRef]) -> PassDeclaration {
         .iter()
         .map(|resource| StorageWrite::new(*resource, FLOAT, extent(resource.mip)))
         .collect();
-    PassDeclaration::compute_pass(COMPUTE.slot(), COMPUTE.occurrence(), writes)
+    let mut pass = PassDeclaration::compute_pass(COMPUTE.slot(), COMPUTE.occurrence(), writes);
+    pass.game = declaration("over-opaque", 0, crate::FrameState::OverOpaque).game;
+    pass
 }
 
 fn feature(entry: PassEntry, reads: &[ResourceRef], colour: bool) -> FeatureDeclaration {
@@ -254,7 +267,7 @@ fn a_render_pass_cannot_attach_what_a_compute_pass_writes_without_loading_it() {
     let rig = Rig::new();
     let (mut passes, features) = frame();
     passes.push(render(
-        PassEntry::nth(PassSlot::Game(GamePlace::AfterTransparent), 1),
+        PassEntry::new(game_slot("over-transparency", 1)),
         chain(0),
     ));
     assert_eq!(
@@ -377,6 +390,7 @@ fn run(items: Vec<Item>) -> (Result<(), FrameError>, Vec<String>) {
     let output = wgpu::TextureFormat::Rgba8Unorm;
     let mut chain = PostChain::new(
         &rig.device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(SIZE, output, 1),
         Resources::default(),
         CopyOutput::new(&rig.device, output),
@@ -461,7 +475,7 @@ fn work_staged_for_a_render_pass_or_an_entry_the_plan_lacks_is_refused_by_name()
         })
     );
     assert!(log.is_empty(), "nothing recorded: {log:?}");
-    let missing = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaque), 7);
+    let missing = PassEntry::new(game_slot("over-opaque", 7));
     item.entry = missing;
     assert_eq!(run(vec![item]).0, Err(FrameError::MissingPass(missing)));
 }
@@ -530,21 +544,25 @@ fn an_item_whose_commands_write_another_level_than_it_declares_is_refused() {
     );
 }
 
-/// Encodes `frame()` with `dispatches()` staged as the suffix of a capture whose contract
-/// declares the writes to the seed and the output, and to the chain only when `own_chain`.
-/// Returns what the capture said, the key of the chain's allocation and the log of what the
-/// frame recorded.
-fn captured(own_chain: bool) -> (Result<(), CaptureError<FrameError>>, WriteKey, Vec<String>) {
-    let rig = Rig::new();
-    let output = wgpu::TextureFormat::Rgba8Unorm;
-    let mut chain = PostChain::new(
+fn capture_chain(rig: &Rig, output: wgpu::TextureFormat) -> PostChain<CopyOutput> {
+    PostChain::new(
         &rig.device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(SIZE, output, 1),
         Resources::default(),
         CopyOutput::new(&rig.device, output),
         crate::SceneDepth::Independent,
     )
-    .unwrap();
+    .unwrap()
+}
+
+/// Declares capture writes to the seed and output, and to the chain only when `own_chain`.
+/// Returns the contract, the key of the chain's allocation and the publication key.
+fn capture_contract(
+    chain: &mut PostChain<CopyOutput>,
+    rig: &Rig,
+    own_chain: bool,
+) -> (CaptureWrites, WriteKey, WriteKey) {
     let mut key = |texture: &wgpu::Texture| chain.capture_write_keys(&[texture]).unwrap()[0];
     let (seed_key, out_key, chain_key) = (key(&rig.seed), key(&rig.out), key(&rig.chain));
     let mut owned = vec![seed_key, out_key];
@@ -554,6 +572,18 @@ fn captured(own_chain: bool) -> (Result<(), CaptureError<FrameError>>, WriteKey,
     let publication = WriteKey::Resident(1);
     let suffix: Vec<_> = owned.iter().copied().chain([publication]).collect();
     let contract = CaptureWrites::new([], suffix, owned).unwrap();
+    (contract, chain_key, publication)
+}
+
+/// Encodes `frame()` with `dispatches()` staged as the suffix of a capture whose contract
+/// declares the writes to the seed and the output, and to the chain only when `own_chain`.
+/// Returns what the capture said, the key of the chain's allocation and the log of what the
+/// frame recorded.
+fn captured(own_chain: bool) -> (Result<(), CaptureError<FrameError>>, WriteKey, Vec<String>) {
+    let rig = Rig::new();
+    let output = wgpu::TextureFormat::Rgba8Unorm;
+    let mut chain = capture_chain(&rig, output);
+    let (contract, chain_key, publication) = capture_contract(&mut chain, &rig, own_chain);
 
     let (passes, features) = frame();
     let views = rig.views();
@@ -605,20 +635,28 @@ fn captured(own_chain: bool) -> (Result<(), CaptureError<FrameError>>, WriteKey,
             )
         },
     );
-    let outcome = match result {
-        Ok(suffix) => suffix
-            .submit()
-            .unwrap()
-            .finish(&rig.device, |_, _| Ok::<_, ()>(()))
-            .map_err(|_| unreachable!("the capture finishes")),
-        Err(error) => {
-            authority.drain_captures(&rig.device).unwrap();
-            Err(error)
-        }
-    };
+    let outcome = finish_recorded_capture(result, &authority, &rig.device);
     drop(borrowed);
     let logged = log.read().clone();
     (outcome, chain_key, logged)
+}
+
+fn finish_recorded_capture(
+    result: Result<PreparedSuffix<()>, CaptureError<FrameError>>,
+    authority: &SubmissionAuthority,
+    device: &wgpu::Device,
+) -> Result<(), CaptureError<FrameError>> {
+    match result {
+        Ok(suffix) => suffix
+            .submit()
+            .unwrap()
+            .finish(device, |_, _| Ok::<_, ()>(()))
+            .map_err(|_| unreachable!("the capture finishes")),
+        Err(error) => {
+            authority.drain_captures(device).unwrap();
+            Err(error)
+        }
+    }
 }
 
 #[test]

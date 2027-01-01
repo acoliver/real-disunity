@@ -6,7 +6,7 @@ use crate::{
 const MAGIC: &[u8; 8] = b"RDAPP001";
 pub(super) const HEADER: usize = 88;
 
-pub(super) fn encode(payload: &[u8], metadata: &SlotMetadata) -> Vec<u8> {
+pub(super) fn encode(payload: &[u8], metadata: &SlotMetadata) -> Result<Vec<u8>, SaveError> {
     let metadata_length = metadata.label.len() + 4;
     let mut body = Vec::with_capacity(metadata_length + payload.len());
     body.extend_from_slice(&metadata.payload_version.to_le_bytes());
@@ -15,16 +15,13 @@ pub(super) fn encode(payload: &[u8], metadata: &SlotMetadata) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(HEADER + body.len());
     bytes.extend_from_slice(MAGIC);
     bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(
-        &u32::try_from(metadata_length)
-            .expect("validated metadata length")
-            .to_le_bytes(),
-    );
+    let metadata_length = u32::try_from(metadata_length).map_err(|_| SaveError::InvalidLength)?;
+    bytes.extend_from_slice(&metadata_length.to_le_bytes());
     bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
     bytes.extend_from_slice(&blake3_digest(&body));
     bytes.extend_from_slice(&blake3_digest(&bytes));
     bytes.extend_from_slice(&body);
-    bytes
+    Ok(bytes)
 }
 
 pub(super) fn inspect(
@@ -38,19 +35,19 @@ pub(super) fn inspect(
     if &bytes[..8] != MAGIC {
         return Err(SaveError::InvalidMagic);
     }
-    let version = read_u32(bytes, 8);
+    let version = read_u32(bytes, 8)?;
     if version != 1 {
         return Err(SaveError::UnsupportedVersion(version));
     }
     if blake3_digest(&bytes[..56]) != bytes[56..HEADER] {
         return Err(SaveError::HeaderDigestMismatch);
     }
-    let metadata = read_u32(bytes, 12) as usize;
+    let metadata = usize::try_from(read_u32(bytes, 12)?).map_err(|_| SaveError::InvalidLength)?;
     if metadata < 4 {
         return Err(SaveError::InvalidLength);
     }
     check_size(metadata - 4, label_limit)?;
-    let payload = bounded_payload_length(read_u64(bytes, 16), limit)?;
+    let payload = bounded_payload_length(read_u64(bytes, 16)?, limit)?;
     Ok((metadata, payload))
 }
 
@@ -75,7 +72,7 @@ pub(super) fn decode(
     Ok(SlotContents {
         metadata: SlotMetadata {
             label: label.to_owned(),
-            payload_version: read_u32(body, 0),
+            payload_version: read_u32(body, 0)?,
         },
         payload: body[metadata..].to_vec(),
     })
@@ -91,7 +88,7 @@ mod tests {
             label: String::new(),
             payload_version: 0,
         };
-        let mut bytes = encode(b"", &metadata);
+        let mut bytes = encode(b"", &metadata).unwrap();
         bytes.truncate(HEADER);
         bytes[16..24].copy_from_slice(&u64::MAX.to_le_bytes());
         let digest = blake3_digest(&bytes[..56]);

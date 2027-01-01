@@ -62,10 +62,12 @@ pub(in crate::object) fn pipelines(
 ) -> (ScenePipelines, BindGroup, Vec<TextureFormat>) {
     let uniform = worldrunner_render_gpu::resource::upload_buffer(
         context.device(),
+        context.submission().census(),
         "object capture prepass camera",
         wgpu::BufferUsages::UNIFORM,
         &camera(frame),
-    );
+    )
+    .unwrap();
     let (pipelines, group) =
         pipelines_from_sources(context.device(), &uniform, sources(output).as_sources());
     let formats = match output {
@@ -99,7 +101,7 @@ fn capture(output: MetadataOutput, mode: DepthMode) -> usize {
     rig.prime();
     let before = built.object_runtime_stats().pipelines_built;
     let scene = render_with_depth(&context, target, depth, &mut rig.gpu, |pass, gpu| {
-        drop(gpu.draw_prepass(pass, &built, &group));
+        gpu.draw_prepass(pass, &built, &group).unwrap();
     });
     // The first prepass frame builds the objects' pipelines on the program runtime.
     assert!(

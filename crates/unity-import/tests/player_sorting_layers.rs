@@ -1,9 +1,8 @@
 //! The sorting layers of a player's tag manager reach the scene plan in drawing order.
 
-#[path = "support/player_file.rs"]
-#[allow(dead_code)] // Other player integration tests use the remaining fixture helpers.
-mod player_file;
-use player_file::write_file;
+#[path = "support/player_write.rs"]
+mod player_write;
+use self::player_write::write_file;
 
 use serde_json::json;
 use worldrunner_unity_import::player_plan::plan_player_scene;
@@ -80,6 +79,12 @@ fn carries_authored_rendering_layer_names_separately_from_ordinary_layers() {
         json["rendering_layers"],
         json!(["Default", "Effects", "Characters"])
     );
+}
+
+#[test]
+fn an_absent_tag_manager_leaves_rendering_names_unconfigured() {
+    let json = plan(&[], None, &[]);
+    assert!(json.get("rendering_layers").is_none());
 }
 
 #[test]

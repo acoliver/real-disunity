@@ -353,10 +353,14 @@ fn ssr_blend_frozen_plan_accepts_a_caller_after_transparency() {
 
 #[test]
 fn ssr_blend_frozen_plan_allows_a_colour_only_writer_after_alpha() {
-    use worldrunner_render_post::GamePlace;
+    use worldrunner_render_post::{GameFeatureId, GamePassId};
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let writer = PassSlot::Game(GamePlace::AfterOpaqueSnapshots);
+    let writer = PassSlot::Game(GamePassId {
+        feature: GameFeatureId::new("ssr-schedule"),
+        pass: "snapshot-overlay",
+        index: 0,
+    });
     encode_with_caller(&context, writer, CallerOutput::SceneColor).unwrap();
     crate::compositor::plan_trace::move_after_stock_alpha(writer);
     assert_recorded_after(
@@ -390,10 +394,14 @@ fn ssr_blend_frozen_plan_accepts_caller_radiance_sampling_into_its_own_target() 
 
 #[test]
 fn ssr_blend_frozen_plan_allows_a_game_depth_writer_after_snapshot() {
-    use worldrunner_render_post::{GamePlace, PassEntry};
+    use worldrunner_render_post::{GameFeatureId, GamePassId, PassEntry};
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let writer = PassSlot::Game(GamePlace::AfterOpaqueSnapshots);
+    let writer = PassSlot::Game(GamePassId {
+        feature: GameFeatureId::new("ssr-schedule"),
+        pass: "snapshot-overlay",
+        index: 0,
+    });
     encode_with_caller(&context, writer, CallerOutput::SceneDepth).unwrap();
     let snapshot = PassEntry::new(PassSlot::BeforeAlphaDepth);
     crate::compositor::plan_trace::move_after(writer, snapshot);
@@ -562,7 +570,7 @@ fn ssr_blend_pending_frame_excludes_disabling_mesh_alpha_until_submit() {
     settings.mesh_alpha = false;
     assert!(matches!(
         frame.reconfigure(&context, settings.clone()),
-        Err(ConfigurationError::Submission(SubmitError::Busy))
+        Err(ConfigurationError::Submission(SubmitError::Busy(_)))
     ));
     assert!(frame.configuration().mesh_alpha);
     pending.submit().unwrap();

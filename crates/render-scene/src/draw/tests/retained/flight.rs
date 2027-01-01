@@ -158,6 +158,6 @@ fn encode_frame(
         uniform,
         expected,
         frame_bytes: expected_frame.to_bytes().to_vec(),
-        uniform_buffer: gpu.frame_buffer.clone(),
+        uniform_buffer: gpu.frame_buffer.resource(),
     }
 }

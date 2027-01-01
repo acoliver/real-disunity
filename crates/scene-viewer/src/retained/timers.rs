@@ -87,7 +87,7 @@ impl Timers {
         self.generation = self
             .generation
             .checked_add(1)
-            .expect("timer generation exhausted");
+            .ok_or(TimerError::DeadlineOverflow)?;
         self.live
             .insert(self.generation, Entry { deadline, interval });
         Ok(self.handle(self.generation))

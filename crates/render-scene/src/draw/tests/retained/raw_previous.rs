@@ -52,7 +52,8 @@ impl Fixture {
             .authority
             .prepare(self.context.device(), |encoder, _| {
                 self.gpu
-                    .flush_instances_encoded(self.context.device(), encoder)?;
+                    .flush_instances_encoded(self.context.device(), encoder)
+                    .unwrap();
                 record_raw(encoder, &self.gpu, &self.pipelines, &self.targets)?;
                 Ok::<_, TransactionError>(())
             })
@@ -67,7 +68,8 @@ impl Fixture {
         self.authority
             .prepare(self.context.device(), |encoder, _| {
                 self.gpu
-                    .flush_instances_encoded(self.context.device(), encoder)?;
+                    .flush_instances_encoded(self.context.device(), encoder)
+                    .unwrap();
                 Ok::<_, TransactionError>(())
             })
             .unwrap()
@@ -151,6 +153,7 @@ impl Fixture {
 fn temporal_frame() -> FrameUniform {
     let mut frame = frame_from(pose());
     frame.temporal = Some(crate::frame::temporal::TemporalView {
+        scene_view: frame.scene_view,
         unjittered_view_projection: frame.view_projection,
         previous_view_projection: frame.view_projection,
         jitter_pixels: [0.0; 2],
@@ -163,28 +166,33 @@ fn temporal_frame() -> FrameUniform {
 }
 
 fn attachments(context: &GpuContext) -> [TextureView; 3] {
+    let depth = depth_texture(
+        context.device(),
+        context.submission().census(),
+        Viewport {
+            width: TARGET,
+            height: TARGET,
+        },
+    )
+    .unwrap();
+    let depth_view = depth.create_view(&TextureViewDescriptor::default());
     [
         color_texture(
             context.device(),
             "raw history colour",
             [TARGET, TARGET],
             HDR,
-        ),
+        )
+        .create_view(&TextureViewDescriptor::default()),
         color_texture(
             context.device(),
             "raw history velocity",
             [TARGET, TARGET],
             TextureFormat::Rg16Float,
-        ),
-        depth_texture(
-            context.device(),
-            Viewport {
-                width: TARGET,
-                height: TARGET,
-            },
-        ),
+        )
+        .create_view(&TextureViewDescriptor::default()),
+        depth_view,
     ]
-    .map(|texture| texture.create_view(&TextureViewDescriptor::default()))
 }
 
 fn record_raw(
@@ -274,7 +282,8 @@ fn repeated_encoded_flush_restores_submitted_transform_before_raw_colour() {
         .prepare(context.device(), |encoder, _| {
             for x in [250, 0] {
                 gpu.set_instance_transform(*handle, moved(x)).unwrap();
-                gpu.flush_instances_encoded(context.device(), encoder)?;
+                gpu.flush_instances_encoded(context.device(), encoder)
+                    .unwrap();
                 if x == 250 {
                     intermediate_content = gpu.instances.content_generation();
                 }
@@ -334,7 +343,8 @@ fn repeated_encoded_flush_restores_submitted_skin_descriptor() {
                     .next()
                     .unwrap()
                     .set_skin(0, descriptor);
-                gpu.flush_instances_encoded(context.device(), encoder)?;
+                gpu.flush_instances_encoded(context.device(), encoder)
+                    .unwrap();
             }
             Ok::<_, TransactionError>(())
         })
@@ -368,7 +378,8 @@ fn cancelling_repeated_flushes_keeps_the_unsubmitted_current_upload_pending() {
     authority
         .prepare(context.device(), |encoder, _| {
             for _ in 0..2 {
-                gpu.flush_instances_encoded(context.device(), encoder)?;
+                gpu.flush_instances_encoded(context.device(), encoder)
+                    .unwrap();
             }
             record_raw(encoder, gpu, pipelines, targets)
         })
@@ -568,7 +579,11 @@ fn raw_colour_requires_its_history_key_in_the_capture_write_contract() {
                 let pass = raw_pass(encoder, &fixture.targets)?;
                 assert_eq!(
                     fixture.gpu.draw(pass, &fixture.pipelines),
-                    Err(WriteError::Undeclared(key))
+                    Err(worldrunner_render_post::FrameError::ResourceContract(
+                        worldrunner_render_post::contracts::ContractError::CaptureWrite(
+                            WriteError::Undeclared(key)
+                        ),
+                    ))
                 );
                 Ok::<_, TransactionError>(())
             });
@@ -599,7 +614,8 @@ fn an_edit_after_a_passing_raw_draw_in_the_same_transaction_is_refused() {
     authority
         .prepare(context.device(), |encoder, _| {
             gpu.set_instance_transform(*handle, moved(250)).unwrap();
-            gpu.flush_instances_encoded(context.device(), encoder)?;
+            gpu.flush_instances_encoded(context.device(), encoder)
+                .unwrap();
             record_raw(encoder, gpu, pipelines, targets)?;
             gpu.set_instance_transform(*handle, moved(500)).unwrap();
             refusal = Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(

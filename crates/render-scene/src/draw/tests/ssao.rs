@@ -167,7 +167,7 @@ fn source_with_policy(
         width: 1,
         height: 1,
         mips: 1,
-        bytes: Box::new([180, 140, 110, alpha]),
+        bytes: [180, 140, 110, alpha].into(),
     };
     RenderScene::new(SceneParts {
         resources: SceneResources::new(
@@ -362,6 +362,7 @@ pub(super) fn read_texture(
 ) -> Vec<u8> {
     Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size, texture.format(), 1),
         1_000_000,
     )

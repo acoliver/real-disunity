@@ -45,6 +45,7 @@ public sealed class Construction : IDisposable
         DisunityHost.ThrowIfError(NativeBindings.disunity_construction_activate(_world, _handle, &work));
         _closed = true;
         foreach (var owner in _objects) RectDimensionMessages.MarkOwner(owner);
+        ParticleSystem.ObjectsPublished();
         DisunityHost.Drain(work);
     }
 

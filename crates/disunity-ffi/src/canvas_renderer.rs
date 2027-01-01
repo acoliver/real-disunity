@@ -144,6 +144,7 @@ pub unsafe extern "C" fn disunity_canvas_renderer_create(
     let desc = ComponentDesc::CanvasRenderer(CanvasRenderer::default());
     match crate::physics::create(world, object, desc) {
         Ok(id) => {
+            // SAFETY: The caller guarantees `output` is writable for one component id, and the null check above rejects null.
             unsafe { *output = id };
             DisunityResult::ok()
         }
@@ -164,6 +165,7 @@ pub unsafe extern "C" fn disunity_canvas_renderer_read(
     }
     mutate(world, |s| {
         let (_, value) = renderer(s, handle)?;
+        // SAFETY: The caller guarantees `output` is writable for one renderer record, and the null check above rejects null.
         unsafe { *output = DisunityCanvasRenderer::from_native(value) };
         Ok(())
     })
@@ -181,6 +183,7 @@ pub unsafe extern "C" fn disunity_canvas_renderer_write(
     if value.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `value` is readable for one renderer record, and the null check above rejects null.
     let value = unsafe { *value };
     mutate(world, |s| {
         let (id, current) = renderer(s, handle)?;
@@ -223,6 +226,7 @@ pub unsafe extern "C" fn disunity_canvas_renderer_material_read(
         if index >= count {
             return Err("canvas renderer material index is past the count".into());
         }
+        // SAFETY: The caller guarantees `output` is writable for one u64, and the null check above rejects null.
         unsafe { *output = slots[index as usize] };
         Ok(())
     })
@@ -230,7 +234,8 @@ pub unsafe extern "C" fn disunity_canvas_renderer_material_read(
 
 /// Writes one material identity (0 for none); `pop` and `index` are as for the read.
 /// `world_material` is the world material of the slot (0 for none), which the presentation draws
-/// a graphic with. Only main slot 0 holds one: a non-zero value for any other slot is rejected.
+/// a graphic or pop with. Only slot 0 of each list holds one: a non-zero value for any other
+/// slot is rejected.
 /// A world material that is destroyed later is no material when the frame is prepared.
 #[unsafe(no_mangle)]
 pub extern "C" fn disunity_canvas_renderer_material_write(
@@ -269,6 +274,7 @@ pub unsafe extern "C" fn disunity_canvas_renderer_depths(
     mutate(world, |s| {
         let id = component(s, handle)?;
         let (a, r) = s.native.canvas_renderer_depths(id)?;
+        // SAFETY: The caller guarantees `absolute` and `relative` are writable for one i32 each, and the checks above reject null and aliasing.
         unsafe {
             *absolute = a;
             *relative = r;
@@ -292,6 +298,7 @@ pub unsafe extern "C" fn disunity_canvas_renderer_inherited_alpha(
     }
     mutate(world, |s| {
         let (id, _) = renderer(s, handle)?;
+        // SAFETY: The caller guarantees `output` is writable for one f32, and the null check above rejects null.
         unsafe { *output = inherited_alpha(&s.native, id)? };
         Ok(())
     })

@@ -117,8 +117,10 @@ fn unavailable_execution_modes_are_rejected_without_consuming_request_ids() {
     assert_eq!(host.request_capture(0).unwrap(), 0);
 }
 
+mod recipe_pool;
+
 use super::*;
-use crate::{RetainedHost, RetainedUpdate};
+use crate::{RetainedHost, RetainedInput, RetainedUpdate};
 
 fn host() -> RetainedHost {
     RetainedHost::new(crate::tests::scene(false), crate::tests::options())
@@ -352,23 +354,13 @@ fn ao_capture_budget_uses_requested_generations_native_format() {
     assert_eq!(host.render.captures.reservations[&id], 2840);
 }
 
-#[test]
-fn capture_completion_keeps_submitted_readiness_and_generation() {
-    let mut host = host();
-    let id = host.request_capture(0).unwrap();
+fn submitted_scene() -> super::super::statistics::SceneStatistics {
     let pages = super::super::statistics::TerrainPageStatistics {
         requested: 4,
         resident: 1,
         pending: 3,
     };
-    let image = RgbaImage {
-        viewport: worldrunner_render_scene::Viewport {
-            width: 1,
-            height: 1,
-        },
-        pixels: vec![0; 4],
-    };
-    let scene = super::super::statistics::SceneStatistics {
+    super::super::statistics::SceneStatistics {
         terrain_pages: pages,
         passes: worldrunner_render_scene::draw::PassDrawStatistics {
             opaque_objects: super::super::statistics::ObjectDraws {
@@ -383,7 +375,21 @@ fn capture_completion_keeps_submitted_readiness_and_generation() {
         decals_visible: 1,
         decals_total: 4,
         ..Default::default()
+    }
+}
+
+#[test]
+fn capture_completion_keeps_submitted_readiness_and_generation() {
+    let mut host = host();
+    let id = host.request_capture(0).unwrap();
+    let image = RgbaImage {
+        viewport: worldrunner_render_scene::Viewport {
+            width: 1,
+            height: 1,
+        },
+        pixels: vec![0; 4],
     };
+    let scene = submitted_scene();
     let generation = host.render.captures.waiting.front().unwrap().1;
     host.render.captures.complete(
         id,
@@ -517,10 +523,12 @@ fn paired_plain_cannot_reappear_after_cancel_or_event_delivery() {
         id: delivered,
         generation: 0,
         outcome: RetainedCaptureOutcome::Cancelled,
+        record: None,
     });
     host.take_capture_event().unwrap();
     host.render.captures.waiting.push_back(removed);
     host.render.captures.outstanding.insert(delivered, 0);
+    host.capture_counts.undelivered += 1;
     assert!(!host.render.captures.paired_plain_waiting(delivered, 0));
 }
 
@@ -573,4 +581,89 @@ fn paired_recipe_gate_ignores_accumulated_metadata_without_waiting_row() {
     host.request_capture_recipe(0, route_recipe(1)).unwrap();
     assert!(host.render.captures.recipes.contains_key(&recipe));
     assert!(!host.render.captures.has_waiting_accumulated_recipe());
+}
+
+fn request_srgb(host: &mut RetainedHost) -> Result<u64, CaptureRequestError> {
+    let recipe = RetainedCaptureRecipe::new(
+        1,
+        1,
+        CaptureJitter::None,
+        false,
+        vec![CaptureOutput::Srgb8],
+        20_480,
+    )
+    .unwrap();
+    host.request_capture_recipe(0, recipe)
+}
+
+fn display_change(host: &mut RetainedHost, physical_size: [u32; 2], scale_factor: f64) {
+    let change = RetainedInput::DisplayChanged {
+        scale_factor,
+        physical_size,
+    };
+    assert_eq!(host.input(change.clone()), [change]);
+    assert_eq!(host.size(), physical_size);
+}
+
+fn assert_returned_resize(
+    host: &mut RetainedHost,
+    events: &[RetainedInput],
+    physical_size: [u32; 2],
+    scale_factor: f64,
+) {
+    assert_eq!(host.size(), physical_size);
+    assert_eq!(
+        events,
+        [
+            RetainedInput::DisplayChanged {
+                scale_factor,
+                physical_size
+            },
+            RetainedInput::Resized(physical_size),
+        ]
+    );
+    assert!(host.input(RetainedInput::Resized(physical_size)).is_empty());
+}
+
+#[test]
+fn returning_resize_after_display_change_admits_exact_fit() {
+    let mut host = host();
+    let exact = [32, 32];
+    host.input(RetainedInput::Resized(exact));
+    assert_eq!(host.size(), exact);
+    assert_eq!(request_srgb(&mut host), Ok(0));
+    display_change(&mut host, [64, 64], 2.5);
+    assert_eq!(
+        request_srgb(&mut host),
+        Err(CaptureRequestError::RecipeBudget {
+            required: 49_152,
+            limit: 20_480,
+        })
+    );
+
+    let events = host.input(RetainedInput::Resized(exact));
+    assert_eq!(request_srgb(&mut host), Ok(1));
+    assert_returned_resize(&mut host, &events, exact, 2.5);
+}
+
+#[test]
+fn returning_resize_after_display_change_refuses_oversized_capture() {
+    let mut host = host();
+    let large = [64, 64];
+    let refusal = Err(CaptureRequestError::RecipeBudget {
+        required: 49_152,
+        limit: 20_480,
+    });
+    host.input(RetainedInput::Resized(large));
+    assert_eq!(host.size(), large);
+    assert_eq!(request_srgb(&mut host), refusal);
+    display_change(&mut host, [32, 32], 1.5);
+
+    let events = host.input(RetainedInput::Resized(large));
+    assert_eq!(request_srgb(&mut host), refusal);
+    assert_returned_resize(&mut host, &events, large, 1.5);
+    display_change(&mut host, large, 2.5);
+    let events = host.input(RetainedInput::Resized([32, 32]));
+    assert_eq!(request_srgb(&mut host), Ok(0));
+    assert_returned_resize(&mut host, &events, [32, 32], 2.5);
 }

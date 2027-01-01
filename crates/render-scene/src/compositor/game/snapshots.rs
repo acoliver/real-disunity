@@ -1,20 +1,20 @@
 //! The opaque snapshots of the frame in flight, lent to a game's features to sample.
 //!
 //! The frame copies its lit opaque colour and its opaque depth after the last Opaque entry and
-//! the game's passes placed [`GamePlace::AfterOpaque`], and before the water and every other
-//! transparent pass. A game pass placed at [`GamePlace::AfterOpaqueSnapshots`] samples the copies
+//! the game's passes declared at [`FrameState::OverOpaque`], and before the water and every other
+//! transparent pass. A game pass declared at [`FrameState::OverSnapshots`] samples the copies
 //! through [`FrameSnapshotHandle`], which is how a forward pass draws refraction or depth fade
 //! over the opaque scene without owning a copy of it.
 //!
 //! The frame also writes the depth after the water and the other transparent passes, the
-//! post-water depth. A game pass placed at [`GamePlace::AfterTransparent`] samples it, which is how
-//! a pass that follows the transparent passes finds the frame's final depth, including the depth
-//! a game pass wrote at `AfterOpaqueSnapshots`, without owning a copy of it. The frame plans it
+//! post-water depth. A game pass declared at [`FrameState::OverTransparency`] samples it, which
+//! lets a pass after the transparent passes find the frame's final depth, including the depth
+//! a game pass wrote at `OverSnapshots`, without owning a copy of it. The frame plans it
 //! for such a pass even when the stock passes draw no water.
 //!
-//! [`GamePlace::AfterTransparent`]: worldrunner_render_post::GamePlace::AfterTransparent
-//! [`GamePlace::AfterOpaque`]: worldrunner_render_post::GamePlace::AfterOpaque
-//! [`GamePlace::AfterOpaqueSnapshots`]: worldrunner_render_post::GamePlace::AfterOpaqueSnapshots
+//! [`FrameState::OverTransparency`]: worldrunner_render_post::FrameState::OverTransparency
+//! [`FrameState::OverOpaque`]: worldrunner_render_post::FrameState::OverOpaque
+//! [`FrameState::OverSnapshots`]: worldrunner_render_post::FrameState::OverSnapshots
 use crate::compositor::FrameRenderer;
 use crate::water::planning::SnapshotRequest;
 use crate::water::snapshots::{
@@ -43,12 +43,12 @@ pub struct SnapshotReads {
     /// It implies the linear depth, which the same pass writes.
     pub device_depth: bool,
     /// The frame's depth after the stock water and every other pass before the game's
-    /// [`GamePlace::AfterTransparent`] passes, and which forms of it are read. Only a pass
-    /// placed at `AfterTransparent` can read it. It is the frame's own depth buffer at that
-    /// point, so it holds the depth a game pass wrote at `AfterOpaqueSnapshots` and the depth the
+    /// [`FrameState::OverTransparency`] passes, and which forms of it are read. Only a pass
+    /// declared at `OverTransparency` or `Final` can read it. It is the frame's own depth buffer
+    /// at that point, so it holds the depth a game pass wrote at `OverSnapshots` and the depth the
     /// stock water wrote when it draws.
     ///
-    /// [`GamePlace::AfterTransparent`]: worldrunner_render_post::GamePlace::AfterTransparent
+    /// [`FrameState::OverTransparency`]: worldrunner_render_post::FrameState::OverTransparency
     pub post_water_depth: PostWaterDepth,
 }
 
@@ -150,11 +150,10 @@ pub struct SnapshotImage {
 }
 
 impl SnapshotImage {
-    pub(crate) fn of(texture: &wgpu::Texture) -> Self {
-        Self {
-            view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
-            texture: texture.clone(),
-        }
+    /// The image of `texture` through the view it was created with, so a slot's view stays
+    /// identical across frames.
+    pub(crate) fn from_view(texture: wgpu::Texture, view: wgpu::TextureView) -> Self {
+        Self { texture, view }
     }
 }
 
@@ -163,7 +162,8 @@ impl SnapshotImage {
 /// A field is present when the frame wrote that snapshot, which it does whenever a pass of the
 /// frame declared a read of it (the stock water and reflections declare some too), so a pass that
 /// declared its reads finds them all here. Every snapshot is the frame's extent, taken after the
-/// last Opaque entry and every game pass placed [`AfterOpaque`](worldrunner_render_post::GamePlace::AfterOpaque).
+/// last Opaque entry and every game pass declared at
+/// [`FrameState::OverOpaque`](worldrunner_render_post::FrameState::OverOpaque).
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct FrameSnapshots {
@@ -178,10 +178,10 @@ pub struct FrameSnapshots {
     /// smaller. A multisampled frame keeps the smallest sample, the nearest, of each pixel.
     pub device_depth: Option<SnapshotImage>,
     /// Positive view-space metres of the frame's depth after the stock water and every pass
-    /// before [`AfterTransparent`](worldrunner_render_post::GamePlace::AfterTransparent), from the
+    /// before [`OverTransparency`](worldrunner_render_post::FrameState::OverTransparency), from the
     /// nearest sample of each pixel. It includes the depth a game pass wrote at
-    /// `AfterOpaqueSnapshots` and the depth the stock water wrote, if it draws. Only a pass at
-    /// `AfterTransparent` can read it.
+    /// `OverSnapshots` and the depth the stock water wrote, if it draws. Only a pass at
+    /// `OverTransparency` or `Final` can read it.
     pub post_water_depth: Option<SnapshotImage>,
     /// The depth buffer's own values at the same point, in the convention of
     /// [`device_depth`](Self::device_depth).
@@ -189,6 +189,20 @@ pub struct FrameSnapshots {
 }
 
 impl FrameSnapshots {
+    /// Whether `texture` is one of these snapshots.
+    pub(super) fn holds(&self, texture: &wgpu::Texture) -> bool {
+        [
+            &self.color,
+            &self.linear_depth,
+            &self.device_depth,
+            &self.post_water_depth,
+            &self.post_water_device_depth,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|image| image.texture == *texture)
+    }
+
     /// Whether the frame wrote any snapshot.
     pub(crate) const fn any(&self) -> bool {
         self.color.is_some()
@@ -233,8 +247,8 @@ struct Published {
 ///
 /// A pass samples a snapshot only after declaring the read with
 /// [`GamePassSpec::reading_snapshots`](super::GamePassSpec::reading_snapshots): the declaration
-/// is what orders the pass after the snapshot writers. Placing the pass at
-/// [`GamePlace::AfterOpaqueSnapshots`](worldrunner_render_post::GamePlace::AfterOpaqueSnapshots)
+/// is what orders the pass after the snapshot writers. Declaring the pass at
+/// [`FrameState::OverSnapshots`](worldrunner_render_post::FrameState::OverSnapshots)
 /// keeps it ahead of the transparent passes.
 #[derive(Clone, Debug, Default)]
 pub struct FrameSnapshotHandle(Arc<parking_lot::RwLock<Option<Published>>>);
@@ -281,55 +295,74 @@ pub struct SnapshotStatistics {
     pub post_water_device_depth_slots: usize,
 }
 
+/// The depth snapshot a frame lends when its schedule requested one, which the bank must hold.
+fn lent_depth(
+    requested: bool,
+    held: Option<&crate::water::snapshots::SnapshotTarget>,
+) -> Result<Option<SnapshotImage>, FrameError> {
+    if !requested {
+        return Ok(None);
+    }
+    let target = held.ok_or(FrameError::UnsupportedEffect(
+        "a requested depth snapshot is not allocated",
+    ))?;
+    Ok(Some(SnapshotImage::from_view(
+        target.texture.clone(),
+        target.view.clone(),
+    )))
+}
+
 impl FrameRenderer {
-    /// Allocates the snapshots the game's factories declared they read, in every frame slot, and
-    /// gives the slots the device depth copies when a factory reads them. It does nothing for a
-    /// renderer whose game reads none, so such a renderer allocates no snapshot of its own.
-    pub(crate) fn ensure_game_snapshots(&mut self, device: &wgpu::Device) {
-        let reads = self.game.snapshot_reads;
-        if !reads.any() {
+    pub(crate) fn ensure_snapshots(&mut self, device: &wgpu::Device, request: SnapshotRequest) {
+        let game = crate::water::planning::snapshot_request(&self.game.snapshot_reads.resources());
+        let request = request.union(game);
+        if !request.any() {
             return;
         }
         let config = self.targets().config();
         let slots = self.snapshots.get_or_insert_with(|| {
             std::array::from_fn(|_| crate::water::snapshots::Snapshots::new(device, config))
         });
-        let post_water_device = reads.post_water_depth == PostWaterDepth::LinearAndDevice;
-        if reads.device_depth || post_water_device {
-            for slot in slots.iter_mut() {
-                *slot = slot.with_device_depths(device, reads.device_depth, post_water_device);
-            }
+        for slot in slots {
+            request.ensure_depths(slot, device, config);
         }
     }
 
     /// Lends the snapshots the frame's schedule `request`s to the game's features. A renderer with
     /// no game features, or a frame that writes none of the snapshots a game can read, publishes
     /// nothing.
-    pub(crate) fn publish_game_snapshots(&self, request: SnapshotRequest) {
+    pub(crate) fn publish_game_snapshots(
+        &self,
+        request: SnapshotRequest,
+    ) -> Result<(), FrameError> {
         let Some(slots) = self.snapshots.as_ref().filter(|_| self.game.features > 0) else {
-            return;
+            return Ok(());
         };
         let bank = &slots[self.frame_slot];
         let lent = FrameSnapshots {
-            color: request.color.then(|| SnapshotImage::of(&bank.color)),
-            linear_depth: request.depth.then(|| SnapshotImage::of(bank.depth())),
+            color: request
+                .color
+                .then(|| SnapshotImage::from_view(bank.color.clone(), bank.color_view.clone())),
+            linear_depth: lent_depth(request.depths.linear, bank.linear_depth.as_ref())?,
             device_depth: bank
                 .device_depth
                 .as_ref()
                 .filter(|_| request.device.opaque)
-                .map(|depth| SnapshotImage::of(&depth.texture)),
-            post_water_depth: request
-                .final_depth
-                .then(|| SnapshotImage::of(bank.final_depth())),
+                .map(|depth| SnapshotImage::from_view(depth.texture.clone(), depth.view.clone())),
+            post_water_depth: lent_depth(
+                request.depths.post_water,
+                bank.post_water_depth.as_ref(),
+            )?,
             post_water_device_depth: bank
                 .final_device_depth
                 .as_ref()
                 .filter(|_| request.device.post_water)
-                .map(|depth| SnapshotImage::of(&depth.texture)),
+                .map(|depth| SnapshotImage::from_view(depth.texture.clone(), depth.view.clone())),
         };
         if lent.any() {
             self.game.snapshots.publish(lent);
         }
+        Ok(())
     }
 
     /// What snapshot storage this renderer holds now.

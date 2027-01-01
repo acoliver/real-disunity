@@ -7,12 +7,35 @@ use worldrunner_render_post::{
     PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_scene::compositor::{
-    GameBuild, GameFeatureFactory, GamePasses, TargetDeclaration, TargetExtent,
+    GameBuild, GameFeatureFactory, GamePasses, StockReplacement, TargetDeclaration, TargetExtent,
 };
 
 /// A game that owns one 64 KiB target and draws nothing, counting how often it is built.
 struct Counting {
     builds: Arc<Mutex<u32>>,
+}
+
+struct Replacement(StockReplacement);
+
+impl GameFeatureFactory for Replacement {
+    fn name(&self) -> &'static str {
+        "synthetic stock replacement"
+    }
+
+    fn replaces_stock(&self) -> StockReplacement {
+        self.0
+    }
+
+    fn build(&self, _context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
+        Ok(Box::new(Nothing))
+    }
+}
+
+pub(crate) fn replacing(stock: StockReplacement) -> crate::GameRendering {
+    crate::GameRendering {
+        passes: GamePasses::new().with(Arc::new(Replacement(stock))),
+        declared: None,
+    }
 }
 
 pub(crate) struct Nothing;
@@ -51,7 +74,7 @@ impl GameFeatureFactory for Counting {
     fn name(&self) -> &'static str {
         "counting game"
     }
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![
             TargetDeclaration::new(
                 "game lookup",
@@ -72,6 +95,7 @@ fn game(builds: &Arc<Mutex<u32>>) -> crate::GameRendering {
         passes: GamePasses::new().with(Arc::new(Counting {
             builds: builds.clone(),
         })),
+        declared: None,
     }
 }
 
@@ -79,7 +103,6 @@ fn policy(game: crate::GameRendering) -> PresentationPolicy {
     PresentationPolicy {
         receiver_gradients:
             worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-        budget: crate::PresentationBudget::default().into(),
         capture_pool: crate::CapturePoolPolicy::default(),
         recipes: false,
         game,
@@ -96,11 +119,11 @@ fn the_inventory_counts_the_games_targets_and_carries_its_passes() {
     let settings =
         RendererConfiguration::new([65, 49], COLOR, worldrunner_render_post::ToneMap::Clamp);
     let (plain, _) = policy(crate::GameRendering::default())
-        .inventory(settings.clone(), size, &limits)
+        .inventory(settings.clone(), size, &limits, None)
         .unwrap();
     let builds = Arc::new(Mutex::new(0));
     let (with_game, _) = policy(game(&builds))
-        .inventory(settings, size, &limits)
+        .inventory(settings, size, &limits, None)
         .unwrap();
     let bytes =
         |settings: &RendererConfiguration| settings.allocations().validate(&limits).unwrap();

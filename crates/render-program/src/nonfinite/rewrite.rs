@@ -106,7 +106,7 @@ impl Rewrite<'_> {
             .position(|i| i.class.opcode != Op::Variable)
             .unwrap_or(head.len());
         let tail = head.split_off(variables);
-        let stores = take_initializers(&mut head, &renamed);
+        let stores = take_initializers(&mut head, &renamed)?;
         entry.instructions = [built.variables, head, built.values, stores, tail].concat();
         for i in function
             .blocks
@@ -130,24 +130,24 @@ struct Built {
 fn take_initializers(
     variables: &mut [Instruction],
     renamed: &BTreeMap<u32, u32>,
-) -> Vec<Instruction> {
+) -> Result<Vec<Instruction>, ModuleError> {
     let mut stores = Vec::new();
     for variable in variables {
         let initial = variable.operands.get(1).and_then(id);
         if let Some(value) = initial.and_then(|initial| renamed.get(&initial)) {
             variable.operands.truncate(1);
+            let variable_id = variable
+                .result_id
+                .ok_or_else(|| malformed("function variable without a result ID"))?;
             stores.push(instruction(
                 Op::Store,
                 None,
                 None,
-                vec![
-                    Operand::IdRef(variable.result_id.unwrap()),
-                    Operand::IdRef(*value),
-                ],
+                vec![Operand::IdRef(variable_id), Operand::IdRef(*value)],
             ));
         }
     }
-    stores
+    Ok(stores)
 }
 
 fn rename(i: &mut Instruction, renamed: &BTreeMap<u32, u32>) {
@@ -209,6 +209,10 @@ pub(super) fn rewrite(module: &mut Module, scan: &Scan) -> Result<(), ModuleErro
     };
     module.annotations.retain(|i| !removed(i));
     module.debug_names.retain(|i| !removed(i));
-    module.header.as_mut().unwrap().bound = rewrite.declarations.bound();
+    let header = module
+        .header
+        .as_mut()
+        .ok_or_else(|| malformed("module without a header"))?;
+    header.bound = rewrite.declarations.bound();
     Ok(())
 }

@@ -14,10 +14,10 @@ fn uploads_only_positions_and_reuses_all_source_allocations() {
     let source = LayeredGpuSource::new(&terrain, &resources).unwrap();
     let device = context.device();
     let mut registry = ResourceRegistry::default();
-    let (_, first) = source
+    let (_, first, _) = source
         .operations(device, context.submission(), &mut registry, &[[0.0; 2]])
         .unwrap();
-    let (_, second) = source
+    let (_, second, _) = source
         .operations(device, context.submission(), &mut registry, &[[1.0; 2]])
         .unwrap();
     for operations in [&first, &second] {
@@ -36,7 +36,7 @@ fn uploads_only_positions_and_reuses_all_source_allocations() {
             second[1].buffers[index].view.allocation()
         );
     }
-    for (a, b) in first[1].textures.iter().zip(&second[1].textures) {
+    for (a, b) in first[1].textures.iter().zip(second[1].textures.iter()) {
         assert_eq!(a.view.allocation(), b.view.allocation());
     }
 }
@@ -132,7 +132,7 @@ pub(super) fn compressed(format: u32, size: u32, mips: u32, block: &[u8]) -> Sce
     SceneTexture::Encoded {
         encoding: TextureEncoding::DdsContainer,
         color_space: TextureColorSpace::Linear,
-        bytes: header.into_boxed_slice(),
+        bytes: header.into(),
     }
 }
 

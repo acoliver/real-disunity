@@ -152,12 +152,21 @@ pub fn pack_layout(
     min_len: usize,
 ) -> Result<PackedConstants, ConstantError> {
     let neutral = neutral_layout(layout, names, min_len)?;
-    let converted = same_number(&neutral, layers);
+    pack_neutral_layout(&neutral, layers, min_len)
+}
+
+/// Packs layers against a neutral layout whose declaration checks already succeeded.
+pub(super) fn pack_neutral_layout(
+    neutral: &ConstantLayout,
+    layers: &[&PropertySet],
+    min_len: usize,
+) -> Result<PackedConstants, ConstantError> {
+    let converted = same_number(neutral, layers);
     let layers: Vec<&PropertySet> = std::iter::once(&converted)
         .chain(layers.iter().copied())
         .collect();
     Ok(pack_constants(
-        &neutral,
+        neutral,
         &layers,
         min_len.next_multiple_of(REGISTER),
     )?)
@@ -189,16 +198,46 @@ pub fn packed_members<'a>(layout: &BufferLayout, bytes: &'a [u8]) -> Vec<(String
 const FLOAT_EXACT: u32 = 1 << 24;
 
 /// `value` as a float, when the float is the same number.
-#[allow(clippy::cast_precision_loss)] // exact up to `FLOAT_EXACT`, which the check enforces
 fn float_of(value: i32) -> Option<f32> {
-    (value.unsigned_abs() <= FLOAT_EXACT).then_some(value as f32)
+    let magnitude = value.unsigned_abs();
+    if magnitude > FLOAT_EXACT {
+        return None;
+    }
+    if magnitude == 0 {
+        return Some(0.0);
+    }
+    let exponent = u32::BITS - 1 - magnitude.leading_zeros();
+    let significand = if exponent <= 23 {
+        magnitude << (23 - exponent)
+    } else {
+        magnitude >> (exponent - 23)
+    };
+    let sign = u32::from(value < 0) << 31;
+    Some(f32::from_bits(
+        sign | ((exponent + 127) << 23) | (significand & 0x7f_ffff),
+    ))
 }
 
 /// `value` as an integer, when it is a whole number an `i32` holds.
-#[allow(clippy::cast_possible_truncation)] // a whole number inside the range, checked first
 fn integer_of(value: f32) -> Option<i32> {
     let limit = 2_147_483_648.0_f32;
-    (value.fract() == 0.0 && (-limit..limit).contains(&value)).then_some(value as i32)
+    if value.fract() != 0.0 || !(-limit..limit).contains(&value) {
+        return None;
+    }
+    let bits = value.to_bits();
+    let exponent_field = (bits >> 23) & 0xff;
+    if exponent_field < 127 {
+        return Some(0);
+    }
+    let exponent = exponent_field - 127;
+    let significand = (bits & 0x7f_ffff) | (1 << 23);
+    let magnitude = if exponent < 23 {
+        significand >> (23 - exponent)
+    } else {
+        significand << (exponent - 23)
+    };
+    let signed = i64::from(magnitude) * if bits >> 31 == 0 { 1 } else { -1 };
+    i32::try_from(signed).ok()
 }
 
 /// The values a scalar member takes from a property of the other number kind. Unity holds one
@@ -240,7 +279,7 @@ fn same_number(layout: &ConstantLayout, layers: &[&PropertySet]) -> PropertySet 
 /// The neutral layout of `layout`, whose size is a whole number of registers. Every member is
 /// checked against the buffer here, in member order, so the first member Unity cannot write or
 /// place is the error named, whichever way it fails.
-fn neutral_layout(
+pub(super) fn neutral_layout(
     layout: &BufferLayout,
     names: &[(String, i32)],
     min_len: usize,
@@ -330,29 +369,7 @@ fn member(
         usize::from(width) * 4
     };
     let offset = i64::from(member.offset);
-    let (start, count, stride) = match within {
-        None => (
-            offset,
-            usize::try_from(member.array_size).unwrap_or(0).max(1),
-            if member.matrix { one } else { REGISTER },
-        ),
-        Some(placement) => {
-            let fits = usize::try_from(offset).is_ok_and(|o| o + one <= placement.stride);
-            if !fits {
-                return Err(ConstantError::MemberOutsideStruct {
-                    name: name.to_owned(),
-                    offset,
-                    size: one,
-                    struct_size: placement.stride,
-                });
-            }
-            (
-                offset + i64::try_from(placement.start).unwrap_or(i64::MAX),
-                placement.count,
-                placement.stride,
-            )
-        }
-    };
+    let (start, count, stride) = placement(member, within, offset, one, name)?;
     let extent = (count - 1) * stride + one;
     let end = usize::try_from(start)
         .ok()
@@ -381,4 +398,36 @@ fn member(
             stride: REGISTER_BYTES,
         }),
     })
+}
+
+fn placement(
+    member: &BufferMember,
+    within: Option<StructPlacement>,
+    offset: i64,
+    one: usize,
+    name: &str,
+) -> Result<(i64, usize, usize), ConstantError> {
+    match within {
+        None => Ok((
+            offset,
+            usize::try_from(member.array_size).unwrap_or(0).max(1),
+            if member.matrix { one } else { REGISTER },
+        )),
+        Some(placement) => {
+            let fits = usize::try_from(offset).is_ok_and(|o| o + one <= placement.stride);
+            if !fits {
+                return Err(ConstantError::MemberOutsideStruct {
+                    name: name.to_owned(),
+                    offset,
+                    size: one,
+                    struct_size: placement.stride,
+                });
+            }
+            Ok((
+                offset + i64::try_from(placement.start).unwrap_or(i64::MAX),
+                placement.count,
+                placement.stride,
+            ))
+        }
+    }
 }

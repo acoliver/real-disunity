@@ -16,6 +16,8 @@ use super::{FORWARD, MESH, draw, drawing, placed, scene, shaders, snapshot, with
 fn bump_renderer_revision(snapshot: &mut GraphicsSnapshot, index: usize) {
     let revisions = snapshot.renderer_revisions.make_mut();
     revisions[index] = revisions[index].saturating_add(1);
+    let content_revisions = snapshot.renderer_content_revisions.make_mut();
+    content_revisions[index] = content_revisions[index].saturating_add(1);
 }
 
 fn scene_of(specs: &[(Vec<Option<usize>>, Option<i32>)]) -> GraphicsSnapshot {
@@ -113,6 +115,7 @@ fn a_moved_renderer_replaces_only_its_own_entry() {
     }
     let mut moved = current.clone();
     moved.renderers.make_mut()[3].local_to_world[13] = 5.0;
+    moved.renderer_revisions.make_mut()[3] += 1;
     let after = step(&mut storage, &moved, |_| {});
     assert_eq!(after.renderer_remaps, 0);
     assert_eq!(after.renderer_entries_replaced, 1);
@@ -241,6 +244,8 @@ fn a_gap_that_opens_in_a_view_maps_again() {
     assert_eq!(report.renderer_remaps, 1);
     let mut replaced = current;
     replaced.renderers.make_mut()[1].materials[1] = replaced.renderers[0].materials[0];
+    // Twice, so that its revision differs from the one `edited` was given.
+    bump_renderer_revision(&mut replaced, 1);
     bump_renderer_revision(&mut replaced, 1);
     let report = step(&mut storage, &replaced, |_| {});
     assert!(report.renderer_remaps >= 1);
@@ -271,6 +276,8 @@ fn queued_material_ids_renumbered_between_updates_map_as_an_uncached_adapt_does(
     // Swapped in order.
     let mut swapped = current;
     swapped.renderers.make_mut().swap(1, 2);
+    swapped.renderer_revisions.make_mut().swap(1, 2);
+    swapped.renderer_content_revisions.make_mut().swap(1, 2);
     step(&mut storage, &swapped, |_| {});
     step(&mut storage, &swapped, |_| {});
 }

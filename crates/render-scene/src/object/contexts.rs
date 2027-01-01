@@ -1,6 +1,6 @@
 //! What each constructor of an object shader context knows when it builds the context, as
 //! plain values. A constructor passes only its own inputs; [`enumeration`] derives every
-//! constructor's value from one whole configuration, for the stock digest and admission.
+//! constructor's value from one whole configuration.
 
 use std::sync::Arc;
 
@@ -126,7 +126,8 @@ impl EntryClass {
     /// The class of `entry`. Celestial contexts are not object contexts.
     pub(crate) fn of(entry: &Entry) -> Self {
         match entry {
-            Entry::Forward => Self::Forward,
+            // A G-buffer context is its pass's forward context drawing game-declared programs.
+            Entry::Forward | Entry::Gbuffer => Self::Forward,
             Entry::Blend(kind, depth_write) => Self::Blend(*kind, *depth_write),
             Entry::Contour => Self::Contour,
             Entry::Caster(_) => Self::Caster,

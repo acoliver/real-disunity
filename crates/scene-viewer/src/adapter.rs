@@ -5,13 +5,11 @@ pub use worldrunner_render_gpu::adapter_memory::{AdapterMemory, AdapterMemorySou
 pub use worldrunner_render_scene::device::{AdapterClass, AdapterIdentity};
 
 /// CPU frame settings already owned by `ViewerOptions`.
-/// Samples and render scale are carried by `frame_profile`; the budget policy
-/// sizes presentation storage without choosing an engine quality preset.
+/// Samples and render scale are carried by `frame_profile`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameSettings {
     pub shadows: Option<worldrunner_render_scene::shadows::DirectionalShadowSettings>,
     pub frame_profile: crate::FrameProfile,
-    pub presentation_budget: crate::PresentationBudgetPolicy,
 }
 
 /// Runs once on the calling thread if startup reaches frame settings resolution,
@@ -92,7 +90,7 @@ pub struct SceneContent {
     pub scene: worldrunner_render_plan::RenderScene,
     pub game: crate::GameRendering,
     pub camera: SceneStartCamera,
-    /// `None` keeps the effective frame profile, shadows, and presentation budget.
+    /// `None` keeps the effective frame profile, shadows, and census capacity.
     pub settings: Option<FrameSettings>,
 }
 

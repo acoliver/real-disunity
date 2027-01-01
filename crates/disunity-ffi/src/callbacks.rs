@@ -217,6 +217,7 @@ pub unsafe extern "C" fn disunity_callback_read(
             .rev()
             .find(|p| p.script == script)
             .ok_or("script has no suspended callback")?;
+        // SAFETY: The caller provides one writable `output` record and the null check above rejects null.
         unsafe { *output = *value };
         Ok(())
     })
@@ -280,6 +281,7 @@ pub unsafe extern "C" fn disunity_coroutine_start(
             .map_err(crate::errors::AbiError::from)?;
         session.dispatch.next_routine = identity;
         session.dispatch.routines.insert(identity, (id, kind == 1));
+        // SAFETY: The caller provides one writable `output` and the null check above rejects null.
         unsafe { *output = identity };
         Ok(())
     })
@@ -313,6 +315,7 @@ pub unsafe extern "C" fn disunity_coroutine_cancelled(
     }
     let mut more = false;
     let mut result = mutate(world, |session| {
+        // SAFETY: The caller provides one writable `output` and the null check above rejects null.
         unsafe { *output = dequeue_cancelled(session) };
         more = !session.dispatch.cancelled.is_empty();
         Ok(())

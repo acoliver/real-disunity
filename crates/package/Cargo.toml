@@ -8,10 +8,12 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+crc32fast = "1.5.0"
+miniz_oxide = { version = "0.8", default-features = false }
 postcard.workspace = true
 serde.workspace = true
-worldrunner-asset-id = { path = "../asset-id" }
 thiserror.workspace = true
+worldrunner-asset-id = { path = "../asset-id" }
 zstd.workspace = true
 
 [lints]

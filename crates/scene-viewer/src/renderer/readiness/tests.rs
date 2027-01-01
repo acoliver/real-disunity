@@ -317,7 +317,7 @@ fn enqueue_replacement(
         width: 1,
         height: 1,
         mips: 1,
-        bytes: vec![255, 0, 0, 255].into_boxed_slice(),
+        bytes: vec![255, 0, 0, 255].into(),
     };
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     host.preparation_hook = Some(Box::new(move || receive.recv().unwrap()));
@@ -532,6 +532,7 @@ fn stream_overlay(
         sorting_layer: 0,
         sorting_order: 0,
         hierarchy_order: 0,
+        pop_of: None,
         clip_rect: [0, 0, 64, 64],
     });
     if needs_depth {

@@ -3,6 +3,7 @@
 //! second), a normal and a colour, plus the triangle indices of the first sub-mesh.
 //! Graphics retain paired quads and all remaining triangle-list vertices.
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::OnceLock;
 
 use crate::UiError;
 
@@ -63,8 +64,8 @@ pub struct GeometryQuad {
     /// The presentation's `uv_rect`: the `u` of the first corner, the image row (counted from
     /// the top) of the third corner, the `u` of the third corner and the image row of the first.
     pub uv_rect: [f32; 4],
-    /// The colour of the quad's first vertex.
-    pub color: [f32; 4],
+    /// The colour of each vertex, in the order of `positions`.
+    pub colors: [[f32; 4]; 4],
     /// The extra texture coordinates of each vertex, in the order of `positions`.
     pub extra_uv: [UiExtraUv; 4],
 }
@@ -83,6 +84,8 @@ pub struct UiGeometry {
     vertices: Vec<UiVertex>,
     indices: Vec<u32>,
     fingerprint: u64,
+    /// Filled by the first [`Self::quads`]; the mesh never changes after that.
+    paired: OnceLock<GeometryQuads>,
 }
 
 impl PartialEq for UiGeometry {
@@ -121,6 +124,7 @@ impl UiGeometry {
             vertices,
             indices,
             fingerprint,
+            paired: OnceLock::new(),
         })
     }
 
@@ -144,7 +148,11 @@ impl UiGeometry {
     /// as the usual UI quad (triangles 0 1 2 and 2 3 0) does, in either winding. The triangles
     /// of a mesh that do not form such pairs are retained in `triangles`.
     #[must_use]
-    pub fn quads(&self) -> GeometryQuads {
+    pub fn quads(&self) -> &GeometryQuads {
+        self.paired.get_or_init(|| self.pair_quads())
+    }
+
+    fn pair_quads(&self) -> GeometryQuads {
         let mut found = GeometryQuads::default();
         let triangles: Vec<[u32; 3]> = self
             .indices
@@ -196,7 +204,7 @@ impl UiGeometry {
                 corners[2].uv[0],
                 1. - corners[0].uv[1],
             ],
-            color: corners[0].color,
+            colors: corners.map(|vertex| vertex.color),
             extra_uv: corners.map(|vertex| vertex.extra_uv),
         })
     }

@@ -34,15 +34,13 @@ use crate::ViewerError;
 pub(crate) mod planning;
 mod setup;
 
-#[cfg(test)]
-use worldrunner_render_gpu::configuration::AllocationBudget;
+use worldrunner_render_gpu::configuration::ConfigurationError;
 use worldrunner_render_post::{AttachmentView, FrameConfig, ResourceRef};
 use worldrunner_render_scene::Viewport;
 use worldrunner_render_scene::compositor::{ConfiguredFrameRenderer, RendererConfiguration};
 
 #[derive(Clone)]
 pub(crate) struct PresentationPolicy {
-    pub budget: crate::PresentationBudgetPolicy,
     pub recipes: bool,
     pub capture_pool: crate::CapturePoolPolicy,
     pub receiver_gradients: worldrunner_render_scene::compositor::ReceiverGradientReservation,
@@ -76,18 +74,16 @@ impl PresentationPolicy {
         mut settings: RendererConfiguration,
         capture_size: Viewport,
         limits: &wgpu::Limits,
+        route: Option<&worldrunner_render_scene::compositor::RouteHandle>,
     ) -> Result<(RendererConfiguration, Option<u64>), ViewerError> {
         settings.receiver_gradients = self.receiver_gradients;
         settings.game_passes = self.game.passes.clone();
         let pool = self.pool_bytes(&settings)?;
         settings.additional = planning::additional(capture_size, pool);
-        let required = settings
-            .allocations()
+        settings
+            .allocations_with_route(route)?
             .validate(limits)
-            .map_err(worldrunner_render_gpu::configuration::ConfigurationError::Invalid)?;
-        self.budget
-            .allocation_policy()
-            .resolve::<worldrunner_render_post::PostError>(required)?;
+            .map_err(ConfigurationError::Invalid)?;
         Ok((settings, pool))
     }
 }
@@ -106,7 +102,7 @@ pub(super) struct Presentation {
 
 pub(crate) struct SceneReservations {
     pub transient: worldrunner_render_gpu::configuration::AllocationReservation,
-    pub resident: worldrunner_render_gpu::configuration::AllocationReservation,
+    pub resident: worldrunner_render_scene::draw::ResourceReservations,
 }
 
 pub(super) struct Targets {
@@ -130,14 +126,17 @@ impl PresentationPlan {
         [size, capture_size]: [Viewport; 2],
         profile: crate::FrameProfile,
         effects: Option<&worldrunner_render_plan::SceneEffects>,
-        policy: &PresentationPolicy,
+        (policy, route): (
+            &PresentationPolicy,
+            Option<&worldrunner_render_scene::compositor::RouteHandle>,
+        ),
         ui_depth: bool,
     ) -> Result<Self, ViewerError> {
         let (mut settings, scale) =
             setup::configuration(context.device().features(), format, size, profile, effects)?;
         settings.ui_depth = ui_depth;
         let (settings, capture_pool) =
-            policy.inventory(settings, capture_size, &context.device().limits())?;
+            policy.inventory(settings, capture_size, &context.device().limits(), route)?;
         Ok(Self {
             settings,
             scale,
@@ -148,6 +147,7 @@ impl PresentationPlan {
 }
 
 impl Presentation {
+    #[cfg(test)]
     pub fn new(
         context: &worldrunner_render_scene::device::GpuContext,
         format: wgpu::TextureFormat,
@@ -162,14 +162,28 @@ impl Presentation {
             [size, capture_size],
             profile,
             effects,
-            policy,
+            (policy, None),
             false,
         )?;
+        Self::from_plan(context, plan, size, None, None)
+    }
+
+    /// Builds the first renderer generation. `route` lends it the deferred route's targets of the
+    /// scene it will draw, so a game target of the same name is the route's texture.
+    pub fn from_plan(
+        context: &worldrunner_render_scene::device::GpuContext,
+        plan: PresentationPlan,
+        size: Viewport,
+        route: Option<worldrunner_render_scene::compositor::RouteHandle>,
+        scene: Option<worldrunner_render_scene::compositor::GameSceneInstance>,
+    ) -> Result<Self, ViewerError> {
         let native_rcas = plan.settings.post.native_rcas;
-        let scheduler = ConfiguredFrameRenderer::new(
+        let scheduler = ConfiguredFrameRenderer::new_with_route(
             context,
             plan.settings,
-            policy.budget.allocation_policy(),
+            worldrunner_render_gpu::configuration::AllocationBudget(u64::MAX),
+            route,
+            scene,
         )?;
         let targets = Targets::new(context.device(), &scheduler, size);
         Ok(Self {
@@ -205,17 +219,13 @@ impl Presentation {
         &mut self,
         context: &worldrunner_render_scene::device::GpuContext,
         prepared: &worldrunner_render_scene::draw::PreparedScene,
-        budget: Option<worldrunner_render_gpu::configuration::AllocationBudgetPolicy>,
     ) -> Result<SceneReservations, ViewerError> {
         use worldrunner_render_scene::draw::source_environment;
-        let transient = self.scheduler.reserve(
+        let (transient, resident) = self.scheduler.reserve_scene(
             context,
             source_environment::transient_allocations(prepared.scene())?,
-            budget,
+            prepared,
         )?;
-        let resident = self
-            .scheduler
-            .reserve(context, prepared.resident_allocations(), budget)?;
         Ok(SceneReservations {
             transient,
             resident,
@@ -320,7 +330,7 @@ fn capture_allocations(size: Viewport) -> worldrunner_render_gpu::configuration:
         "capture completed images",
         u64::from(size.width) * u64::from(size.height) * 4 * 3,
     );
-    allocations
+    allocations.counted_at_creation()
 }
 
 impl Targets {
@@ -387,12 +397,14 @@ impl Extents {
         if size.iter().any(|&side| side > device_limit) {
             return Err(ViewerError::SurfaceExtent { size, device_limit });
         }
+        let render = bounded_viewport(size, device_limit)
+            .ok_or(ViewerError::SurfaceExtent { size, device_limit })?;
         Ok(Some(Self {
             surface: Viewport {
                 width: size[0],
                 height: size[1],
             },
-            render: bounded_viewport(size, device_limit).expect("nonzero supported extent"),
+            render,
         }))
     }
 }
@@ -400,7 +412,7 @@ impl Extents {
 /// Uniformly downscale attachments, not the native surface. Round each side to
 /// the nearest pixel; projection uses the physical aspect, so rounding cannot
 /// change scene geometry's apparent aspect after the full-surface blit.
-fn bounded_viewport(size: [u32; 2], device_limit: u32) -> Option<Viewport> {
+pub(super) fn bounded_viewport(size: [u32; 2], device_limit: u32) -> Option<Viewport> {
     let longest = *size.iter().max()?;
     let limit = device_limit.min(4096);
     if size.contains(&0) || limit == 0 {
@@ -409,12 +421,12 @@ fn bounded_viewport(size: [u32; 2], device_limit: u32) -> Option<Viewport> {
     let denominator = u64::from(longest.max(limit));
     let scale = |side| {
         u32::try_from((u64::from(side) * u64::from(limit) + denominator / 2) / denominator)
-            .expect("scaled dimension is at most 4096")
-            .max(1)
+            .ok()
+            .map(|value| value.max(1))
     };
     Some(Viewport {
-        width: scale(size[0]),
-        height: scale(size[1]),
+        width: scale(size[0])?,
+        height: scale(size[1])?,
     })
 }
 

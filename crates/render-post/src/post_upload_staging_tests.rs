@@ -128,7 +128,12 @@ struct Rig {
 impl Rig {
     fn new() -> Self {
         let (device, queue, authority) = noop();
-        let post = HdrPost::new(&device, &adaptive_settings()).unwrap();
+        let post = HdrPost::new(
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            &adaptive_settings(),
+        )
+        .unwrap();
         let readable = |len: usize| destination(&device, u64::try_from(len).unwrap());
         Self {
             taa: readable(TAA_UNIFORM_BYTES),
@@ -369,7 +374,11 @@ fn an_invalid_temporal_block_fails_the_frame_and_stages_nothing() {
 fn factory(device: &wgpu::Device) -> ToneMapOutput {
     ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
         .unwrap()
-        .with_effects(device, adaptive_settings())
+        .with_effects(
+            device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            adaptive_settings(),
+        )
         .unwrap()
 }
 

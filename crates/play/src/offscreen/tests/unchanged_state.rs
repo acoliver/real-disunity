@@ -1,6 +1,6 @@
 //! Commands that leave the running state as it was build no new state. A global written with the
 //! value it already holds adds no globals record and copies nothing, and the draws under one view
-//! setup share one view layer, which a setup, a new target size or a different destination
+//! setup share one view layer, which a setup with another view or projection or a new target size
 //! replaces.
 //!
 //! What a draw sees is read back from the frame the way the build reads it: the last globals
@@ -180,6 +180,27 @@ fn a_changed_global_still_orders_before_the_draw_that_sees_it() {
             true, false, false, true, false, false, true, false, true, false, false, true, false
         ]
     );
+}
+
+#[test]
+fn each_global_state_changed_between_draws_has_its_own_revision() {
+    let mut rig = rig();
+    set_global_in_earlier_take(&mut rig.world, PropertyValue::Float(X.into(), 1.0));
+    rig.bind();
+    rig.draw_mesh();
+    set_x(&mut rig, 2.0);
+    rig.draw_mesh();
+    keyword(&mut rig, "LATE", true);
+    rig.draw_mesh();
+    let adapted = rig.run();
+    let seen = seen_by_draws(&adapted);
+    let values: Vec<_> = seen.iter().map(|state| x_of(state)).collect();
+    assert_eq!(values, [Some(1.0), Some(2.0), Some(2.0)]);
+    let revisions: Vec<_> = seen.iter().map(|state| state.revision).collect();
+    assert!(revisions.iter().all(|&revision| revision != 0));
+    assert_ne!(revisions[0], revisions[1], "a changed value");
+    assert_ne!(revisions[1], revisions[2], "a changed keyword");
+    assert_ne!(revisions[0], revisions[2]);
 }
 
 #[test]
@@ -445,7 +466,7 @@ fn a_target_of_another_size_rebuilds_the_view_layer() {
 }
 
 #[test]
-fn a_camera_setup_for_another_destination_rebuilds_the_view_layer() {
+fn camera_setups_for_a_texture_and_the_screen_share_one_view_layer() {
     let mut rig = rig();
     let destination = render_texture(&mut rig.world, [8, 8]);
     rig.bind();
@@ -467,9 +488,9 @@ fn a_camera_setup_for_another_destination_rebuilds_the_view_layer() {
     let adapted = rig.run();
     let layers = draw_lists(&adapted);
     assert_eq!(layers.len(), 3);
-    assert_ne!(*layers[0], *layers[2], "texture and screen projections");
     assert_eq!(*layers[0], *layers[1]);
-    assert_eq!(adapted.report.view_layers_built, 2);
+    assert_eq!(*layers[0], *layers[2], "shared camera projection");
+    assert_eq!(adapted.report.view_layers_built, 1);
 }
 
 fn partial_camera(world: &mut World) -> worldrunner_world_simulation::ComponentHandle {

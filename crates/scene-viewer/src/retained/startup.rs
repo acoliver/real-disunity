@@ -4,7 +4,6 @@ mod tests;
 use super::{RenderScene, RetainedHost, ViewerError, ViewerOptions, readiness};
 use crate::scene_content::validate_scene_content;
 use crate::{FrameSettings, InitialContext, SceneContent, SceneStartCamera};
-use std::sync::Arc;
 
 pub(super) type Supplier =
     Box<dyn FnOnce(InitialContext<'_>) -> Result<SceneContent, String> + Send>;
@@ -53,6 +52,9 @@ impl RetainedHost {
             changed_inputs: super::render_host::ChangedInputs::default(),
             statistics: None,
             capture_events: std::collections::VecDeque::new(),
+            capture_record: None,
+            capture_counts: super::capture::CaptureCounts::default(),
+            game_facts: super::game_facts::GameFacts::default(),
             remote: None,
             remote_flight: None,
             finished_frames: std::collections::VecDeque::new(),
@@ -70,21 +72,19 @@ impl RetainedHost {
             replacement_events: std::collections::VecDeque::new(),
             published: readiness::Publication::of(&initial_readiness(scene.as_ref(), &options)),
             refused_settings: None,
+            refusal_shown: None,
+            refusal_applied: 0,
             clipboard: super::clipboard::HostClipboard::default(),
             accessibility: super::accessibility::Accessibility::default(),
             picking: super::picking::Picking::default(),
             work: super::work::WorkServices::default(),
             timers: super::timers::Timers::default(),
             audio: super::AudioService::default(),
-            render: super::RenderHost::new(
-                capture_pool,
-                &options,
-                initial_readiness(scene.as_ref(), &options),
-                scene.is_some(),
-            ),
+            render: initial_render(capture_pool, &options, scene.as_ref()),
             initial_scene: scene.clone(),
             scene,
             preparation_limit: 64,
+            live_game_edits: std::sync::Arc::default(),
             initial_content: supplier,
             objects: super::BTreeMap::new(),
             visible: super::BTreeMap::new(),
@@ -99,14 +99,16 @@ impl RetainedHost {
             window_level: winit::window::WindowLevel::Normal,
             #[cfg(test)]
             texture_tier_memory_override: None,
+            #[cfg(test)]
+            census_capacity_override: None,
         };
-        if let Some(scene) = &host.scene {
-            host.derive_maps(Arc::new(scene.clone()));
+        if let Some(scene) = host.scene.clone() {
+            host.derive_maps(&scene);
         }
         host
     }
 
-    pub(super) fn derive_maps(&mut self, scene: Arc<RenderScene>) {
+    pub(super) fn derive_maps(&mut self, scene: &RenderScene) {
         self.visible.clear();
         self.objects = scene
             .geometry()
@@ -123,7 +125,7 @@ impl RetainedHost {
             .enumerate()
             .map(|(index, decal)| (index as u64, decal))
             .collect();
-        self.picking.initialize(scene, &self.objects);
+        self.picking.initialize(scene.pick_tables(), &self.objects);
     }
 
     pub(crate) fn resolve_initial_content(
@@ -143,15 +145,11 @@ impl RetainedHost {
                 self.initial_scene = Some(bundle.scene);
                 let candidate = candidate?;
                 self.options = candidate.options;
-                let options = self.options.clone();
                 self.capture_pool = candidate.capture_pool;
-                let render = self.lent();
-                render.capture_pool = candidate.capture_pool;
-                render
-                    .captures
-                    .resolve_frame(&options, candidate.capture_pool)?;
+                self.lent().capture_pool = candidate.capture_pool;
             }
-            return Ok(());
+            // Concrete hosts already checked features against each request's generation.
+            return self.reserve_initial_captures(context.surface_extent);
         }
         let supplier = self
             .initial_content
@@ -166,11 +164,12 @@ impl RetainedHost {
         self.lent().capture_pool = candidate.capture_pool;
         self.capture_pool = candidate.capture_pool;
         self.validate_initial_captures()?;
+        self.reserve_initial_captures(context.surface_extent)?;
         self.size = context.surface_extent;
         self.input_state.surface_extent = Some(context.surface_extent);
         self.initial_scene = Some(scene.clone());
         self.scene = Some(scene.clone());
-        self.derive_maps(Arc::new(scene));
+        self.derive_maps(&scene);
         Ok(())
     }
 
@@ -209,6 +208,19 @@ fn concrete_content(
         game: options.game.clone(),
         settings,
     }
+}
+
+fn initial_render(
+    capture_pool: u64,
+    options: &ViewerOptions,
+    scene: Option<&RenderScene>,
+) -> super::RenderHost {
+    super::RenderHost::new(
+        capture_pool,
+        options,
+        initial_readiness(scene, options),
+        scene.is_some(),
+    )
 }
 
 pub(super) fn initial_readiness(

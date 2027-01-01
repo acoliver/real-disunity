@@ -47,7 +47,9 @@ fn a_quad_tint_is_clamped_to_what_the_renderer_accepts() {
         ..renderer(unit_quad())
     };
     let found = drawn_with(hostile, Some(0.5));
-    near(&found[0].quads[0].color, &[0., 0., 3., 0.5]);
+    for color in found[0].quads[0].colors {
+        near(&color, &[0., 0., 3., 0.5]);
+    }
 }
 
 #[test]
@@ -57,12 +59,13 @@ fn infinite_and_overflowing_channels_become_finite() {
         alpha: f32::INFINITY,
         ..renderer(unit_quad())
     };
-    let color = drawn_with(hostile, None)[0].quads[0].color;
-    assert!(renderable(color), "{color:?}");
-    assert_eq!(
-        color.map(f32::to_bits),
-        [MAX, MAX, 0., 1.].map(f32::to_bits)
-    );
+    for color in drawn_with(hostile, None)[0].quads[0].colors {
+        assert!(renderable(color), "{color:?}");
+        assert_eq!(
+            color.map(f32::to_bits),
+            [MAX, MAX, 0., 1.].map(f32::to_bits)
+        );
+    }
 
     let mut vertices = quad_vertices([0., 1.], [0., 1.]);
     for vertex in &mut vertices {
@@ -72,10 +75,12 @@ fn infinite_and_overflowing_channels_become_finite() {
         color: [MAX; 4],
         ..renderer(geometry(vertices, vec![0, 1, 2, 2, 3, 0]))
     };
-    assert_eq!(
-        drawn_with(big, None)[0].quads[0].color.map(f32::to_bits),
-        [MAX, MAX, MAX, 1.].map(f32::to_bits)
-    );
+    for color in drawn_with(big, None)[0].quads[0].colors {
+        assert_eq!(
+            color.map(f32::to_bits),
+            [MAX, MAX, MAX, 1.].map(f32::to_bits)
+        );
+    }
 }
 
 #[test]
@@ -87,8 +92,11 @@ fn vertex_colour_composes_with_renderer_and_group_alpha() {
         alpha: 3.,
         ..renderer(geometry(vertices, vec![0, 1, 2, 2, 3, 0]))
     };
-    let color = drawn_with(tinted, Some(0.5))[0].quads[0].color;
-    near(&color, &[0., 1., 0., 0.25]);
+    let colors = drawn_with(tinted, Some(0.5))[0].quads[0].colors;
+    near(&colors[0], &[0., 1., 0., 0.25]);
+    for color in &colors[1..] {
+        near(color, &[1., 0.5, 1., 0.25]);
+    }
 }
 
 #[test]

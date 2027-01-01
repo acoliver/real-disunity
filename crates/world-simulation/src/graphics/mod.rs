@@ -21,6 +21,7 @@ pub(crate) mod draw_placement;
 pub mod environment;
 mod material;
 mod material_versions;
+mod mesh_versions;
 mod offscreen;
 mod ordered_globals;
 mod properties;
@@ -224,6 +225,9 @@ pub(crate) struct GraphicsState {
     snapshot_rebuilds: Vec<&'static str>,
     graphics_measurements: Option<GraphicsMeasurements>,
     retained_snapshot: snapshot::RetainedSnapshot,
+    /// The last renderer revision given out. It outlives every retained renderer table, so a
+    /// table read from nothing never repeats a revision an earlier snapshot carried.
+    renderer_revision: u64,
     shader_revision: u64,
     material_membership: u64,
     light_settings_revision: u64,
@@ -249,6 +253,8 @@ pub(crate) struct GraphicsState {
     direct_writes: ordered_globals::DirectWrites,
     /// The states of materials that the frame's draws named, apart from the materials' own.
     versions: material_versions::MaterialVersions,
+    /// Draw indices still naming each mesh's own identity.
+    mesh_versions: mesh_versions::MeshVersions,
     /// The scene's ambient light and default reflection.
     environment: Environment,
     offscreen: Vec<OffscreenWork>,
@@ -292,6 +298,7 @@ impl GraphicsState {
         self.direct_writes.clear();
         self.global_start = None;
         self.versions.clear();
+        self.mesh_versions.clear();
         self.handles.clear();
         self.lists.clear();
         self.readbacks.clear();
@@ -305,6 +312,7 @@ impl GraphicsState {
             snapshot_rebuilds: Vec::new(),
             graphics_measurements: None,
             retained_snapshot: snapshot::RetainedSnapshot::new(),
+            renderer_revision: 0,
             shader_revision: 0,
             material_membership: 0,
             light_settings_revision: 0,
@@ -324,6 +332,7 @@ impl GraphicsState {
             global_start: None,
             direct_writes: ordered_globals::DirectWrites::new(),
             versions: material_versions::MaterialVersions::new(),
+            mesh_versions: mesh_versions::MeshVersions::new(),
             environment: Environment::new(),
             offscreen: Vec::new(),
             handles: std::collections::BTreeSet::new(),

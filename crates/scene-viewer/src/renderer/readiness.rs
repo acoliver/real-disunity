@@ -6,8 +6,15 @@ use crate::RenderHost;
 use crate::RetainedHost;
 use crate::retained::readiness::Preparation;
 use crate::retained::readiness::QueuedUpdate;
+use std::sync::Arc;
 use std::task::Poll;
-use worldrunner_render_gpu::configuration::{AllocationReservation, AllocationScope};
+use worldrunner_render_gpu::{
+    census::ResourceClass,
+    configuration::{AllocationReservation, AllocationScope, ConfigurationError},
+};
+
+/// The longest a refused edit waits for the device to finish with retired storage.
+const RETIRE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 mod replacement;
 
@@ -179,6 +186,18 @@ impl Streaming {
         host: &mut RenderHost,
         viewport: Option<Viewport>,
     ) -> Result<(), ViewerError> {
+        let candidate_generation = host.readiness.queue.front().and_then(|front| {
+            matches!(&front.update, QueuedUpdate::ReplaceScene(_)).then_some(front.generation)
+        });
+        if self
+            .replacement_registration
+            .as_ref()
+            .is_some_and(|registration| {
+                !registration_matches(registration.generation, candidate_generation)
+            })
+        {
+            self.replacement_registration = None;
+        }
         let result = self.try_publish(context, resident, presentation, host, viewport);
         if let Err(error) = &result
             && host.reject_settings(error)
@@ -192,8 +211,9 @@ impl Streaming {
         if let Some(pending) = self.preparing.take() {
             self.retired.push_back((serial, pending.resident));
             self.retired_reservations
-                .push_back((serial, vec![pending.transient]));
+                .push_back((serial, vec![Arc::new(pending.transient)]));
         }
+        self.replacement_registration = None;
     }
 
     fn try_publish(
@@ -204,68 +224,108 @@ impl Streaming {
         host: &mut RenderHost,
         viewport: Option<Viewport>,
     ) -> Result<(), ViewerError> {
-        self.collect(context.submission().completed_serial());
+        self.collect_edits(resident, context.submission().completed_serial());
         if host.publication_blocked() {
             return Ok(());
         }
         let Some(front) = host.readiness.queue.front_mut() else {
             return Ok(());
         };
-        if matches!(front.update, QueuedUpdate::ReplaceScene(_)) {
+        if matches!(&front.update, QueuedUpdate::ReplaceScene(_)) {
             if let Some(viewport) = viewport {
                 self.publish_replacement(context, resident, presentation, host, viewport)?;
             }
             return Ok(());
         }
+        if let Some(game) = &front.game
+            && !presentation.scheduler.accepts_game_edit(game.edit.as_ref())
+        {
+            return Err(ViewerError::Post(
+                worldrunner_render_post::PostError::Frame(
+                    worldrunner_render_post::FrameError::FeaturePreparation {
+                        feature: "game edit",
+                        reason: format!(
+                            "generation {} has an incompatible game edit type",
+                            front.generation
+                        ),
+                    },
+                ),
+            ));
+        }
         let serial = context.submission().submitted_serial();
         if !self.advance_preparation(context, Some(resident), (presentation, 0), front)? {
             return Ok(());
         }
-        let shadow_policy = self.shadow_policy();
-        if let Some(pending) = self.preparing.as_mut() {
-            let next = &mut pending.resident;
-            next.apply_shadow_policy(shadow_policy)?;
-            let gpu = next.scene_mut();
-            gpu.finish_retained_terrain();
-            let decals = gpu.decal_placements();
-            gpu.set_decal_placements(
-                front
-                    .decal_ids
-                    .iter()
-                    .copied()
-                    .zip(decals.into_iter().map(|(_, decal)| decal))
-                    .collect(),
-            )?;
-            if let Some(effects) = pending.scene.effects() {
-                super::retained::configure_effects(context, next, presentation, effects)?;
-            }
-            let PreparedResident {
-                resident: mut next_resident,
-                chosen,
-                ..
-            } = self.preparing.take().expect("prepared resident");
-            self.objects.handles = Some(
-                front
-                    .ids
-                    .iter()
-                    .copied()
-                    .zip(next_resident.scene_mut().instance_handles())
-                    .collect(),
-            );
-            self.restore_visibility(next_resident.scene_mut(), &front.visibility)?;
-            let mut old_resident = std::mem::replace(resident, next_resident);
-            self.carried
-                .add(&old_resident.scene_mut().take_statistics());
-            self.retired.push_back((serial, old_resident));
-            self.tiers.chosen = chosen;
+        if self.preparing.is_some() {
+            self.publish_prepared(context, resident, presentation, front, serial)?;
         } else if matches!(
             self.apply_in_place(context, resident, presentation, front)?,
             super::retained::UiPublication::Deferred
         ) {
             return Ok(());
         }
+        if let Some(game) = front.game.take() {
+            presentation
+                .scheduler
+                .publish_game_edit(front.generation, game.edit)
+                .map_err(worldrunner_render_post::PostError::from)?;
+            drop(game.credit);
+        }
         host.publish_front();
         Ok(())
+    }
+
+    fn publish_prepared(
+        &mut self,
+        context: &super::GpuContext,
+        resident: &mut Resident,
+        presentation: &mut Presentation,
+        front: &Preparation,
+        serial: u64,
+    ) -> Result<(), ViewerError> {
+        let shadow_policy = self.shadow_policy();
+        let pending = self.preparing.as_mut().expect("prepared resident");
+        let next = &mut pending.resident;
+        next.apply_shadow_policy(shadow_policy)?;
+        let gpu = next.scene_mut();
+        gpu.finish_retained_terrain();
+        let decals = gpu.decal_placements();
+        gpu.set_decal_placements(
+            front
+                .decal_ids
+                .iter()
+                .copied()
+                .zip(decals.into_iter().map(|(_, decal)| decal))
+                .collect(),
+        )?;
+        if let Some(effects) = pending.scene.effects() {
+            super::retained::configure_effects(context, next, presentation, effects)?;
+        }
+        let PreparedResident {
+            resident: mut next_resident,
+            chosen,
+            ..
+        } = self.preparing.take().expect("prepared resident");
+        self.objects.handles = Some(
+            front
+                .ids
+                .iter()
+                .copied()
+                .zip(next_resident.scene_mut().instance_handles())
+                .collect(),
+        );
+        self.restore_visibility(next_resident.scene_mut(), &front.visibility)?;
+        let mut old_resident = std::mem::replace(resident, next_resident);
+        self.carried
+            .add(&old_resident.scene_mut().take_statistics());
+        self.retired.push_back((serial, old_resident));
+        self.tiers.chosen = chosen;
+        Ok(())
+    }
+
+    fn collect_edits(&mut self, resident: &mut Resident, completed: u64) {
+        self.collect(completed);
+        resident.scene_mut().collect_completed_resources(completed);
     }
 
     /// Reapplies retained visibility after installing a rebuilt GPU resident.
@@ -285,6 +345,37 @@ impl Streaming {
         Ok(())
     }
 
+    /// Waits for viewer-owned retired storage when the shared census cannot fit an edit.
+    fn admit_edit(
+        &mut self,
+        context: &super::GpuContext,
+        presentation: &mut Presentation,
+        edit: &crate::retained::resource_edits::PreparedEdit,
+    ) -> Result<worldrunner_render_scene::draw::ResourceReservations, ViewerError> {
+        let bytes = edit
+            .census_allocations()
+            .validate(&context.device().limits())
+            .map_err(ConfigurationError::Invalid)?;
+        if context
+            .submission()
+            .census()
+            .admits(ResourceClass::Mesh, "scene upload", bytes)
+            .is_err()
+        {
+            let resident = self.retired.back().map(|old| old.0);
+            let reserved = self.retired_reservations.back().map(|old| old.0);
+            if let Some(last) = resident.max(reserved) {
+                let deadline = std::time::Instant::now() + RETIRE_TIMEOUT;
+                context
+                    .submission()
+                    .await_completion_record(context.device(), last, deadline)
+                    .map_err(|error| ViewerError::Gpu(error.to_string()))?;
+                self.collect(context.submission().completed_serial());
+            }
+        }
+        super::resource_edit::admit(context, presentation, edit)
+    }
+
     /// Applies an update that edits the resident scene in place rather than replacing it.
     /// A UI update whose stream planes are all still held is deferred and stays queued.
     fn apply_in_place(
@@ -295,6 +386,9 @@ impl Streaming {
         front: &mut crate::retained::readiness::Preparation,
     ) -> Result<super::retained::UiPublication, ViewerError> {
         super::retained::preflight_preparation(presentation, front)?;
+        if matches!(front.update, QueuedUpdate::GameOnly) {
+            return Ok(super::retained::UiPublication::Applied);
+        }
         let QueuedUpdate::Edit(update) = &front.update else {
             unreachable!("whole-scene replacement cannot publish in place");
         };
@@ -304,14 +398,27 @@ impl Streaming {
             super::retained::apply_world(context, resident, frame)?;
         } else if let crate::RetainedUpdate::Decal(update) = update {
             super::retained::apply_decal(resident.scene_mut(), update)?;
-        } else if front.edit.is_some() {
-            super::resource_edit::publish(
-                context,
-                resident,
-                presentation,
-                &mut front.edit,
-                update,
-            )?;
+        } else if let Some(edit) = front.edit.as_ref() {
+            let result = self
+                .admit_edit(context, presentation, edit)
+                .and_then(|reservation| {
+                    super::resource_edit::publish_admitted(
+                        context,
+                        resident,
+                        &mut front.edit,
+                        update,
+                        reservation,
+                    )
+                });
+            // Either admission can wait for an older submission. Retire its backing and
+            // budget together, even when the new edit still does not fit.
+            self.collect_edits(resident, context.submission().completed_serial());
+            let replaced = result?;
+            if !replaced.is_empty() {
+                presentation.scheduler.empty_scene_lends();
+                self.retired_reservations
+                    .push_back((context.submission().submitted_serial(), replaced));
+            }
         } else {
             let effects = self
                 .objects
@@ -360,25 +467,23 @@ impl Streaming {
     fn stage_resident(
         &mut self,
         context: &super::GpuContext,
-        previous: Option<&mut Resident>,
+        mut previous: Option<&mut Resident>,
         (presentation, beside): (&mut Presentation, u64),
         front: &Preparation,
         mut prepared: worldrunner_render_scene::draw::PreparedScene,
     ) -> Result<(), ViewerError> {
-        let (shadows, profile, budget) = match &front.update {
-            QueuedUpdate::ReplaceScene(candidate) => (
-                candidate.frame.shadows,
-                candidate.frame.frame_profile,
-                Some(candidate.frame.presentation_budget.allocation_policy()),
-            ),
-            QueuedUpdate::Edit(_) => {
+        let (shadows, profile) = match &front.update {
+            QueuedUpdate::ReplaceScene(candidate) => {
+                (candidate.frame.shadows, candidate.frame.frame_profile)
+            }
+            QueuedUpdate::Edit(_) | QueuedUpdate::GameOnly => {
                 super::shared::validate_scene_device(context, prepared.scene(), self.shadows)?;
-                (self.shadows, self.profile, None)
+                (self.shadows, self.profile)
             }
         };
         let chosen = self.tiers.apply(context, &mut prepared, shadows, beside);
         let scene = prepared.scene().clone();
-        let reservation = presentation.prepare_scene(context, &prepared, budget)?;
+        let reservation = presentation.prepare_scene(context, &prepared)?;
         let before = context.submission().submitted_serial();
         let scope = AllocationScope::new(context.device());
         let next = Resident::from_prepared(
@@ -386,12 +491,13 @@ impl Streaming {
             prepared,
             shadows,
             profile,
-            previous.map(Resident::scene_mut).as_deref(),
+            previous.as_deref_mut().map(Resident::scene_mut).as_deref(),
         );
         let validation = scope
             .finish()
             .map_err(worldrunner_render_post::PostError::from);
         if let Ok(mut next) = next {
+            self.register_declared_route(&mut next, front, previous)?;
             next.scene_mut()
                 .retain_resource_reservation(reservation.resident);
             self.preparing = Some(PreparedResident {
@@ -403,12 +509,34 @@ impl Streaming {
         } else {
             let serial = context.submission().submitted_serial();
             if serial != before {
-                self.retired_reservations
-                    .push_back((serial, vec![reservation.resident, reservation.transient]));
+                let mut unused = reservation.resident.into_all();
+                unused.push(Arc::new(reservation.transient));
+                self.retired_reservations.push_back((serial, unused));
             }
             next?;
         }
         validation?;
+        Ok(())
+    }
+
+    fn register_declared_route(
+        &mut self,
+        next: &mut Resident,
+        front: &Preparation,
+        previous: Option<&mut Resident>,
+    ) -> Result<(), ViewerError> {
+        if matches!(&front.update, QueuedUpdate::ReplaceScene(_)) {
+            if let Some(registration) = self.replacement_registration.as_mut()
+                && registration.generation == front.generation
+                && let Some(declared) = registration.declared.take()
+            {
+                declared.install(next)?;
+            }
+        } else if let Some(previous) = previous {
+            next.scene_mut()
+                .retain_declared_route_from(previous.scene_mut())
+                .map_err(|error| ViewerError::DeclaredRegistration(error.to_string()))?;
+        }
         Ok(())
     }
 
@@ -451,6 +579,13 @@ struct PreparedResident {
     chosen: Option<worldrunner_render_scene::texture::TierChoice>,
 }
 
+struct ReplacementRegistration {
+    generation: u64,
+    declared: Option<super::environment::Declared>,
+    route: Option<worldrunner_render_scene::compositor::RouteHandle>,
+    scene: Option<worldrunner_render_scene::compositor::GameSceneInstance>,
+}
+
 pub(super) struct Streaming {
     pub captures: super::capture::Captures,
     pub objects: super::retained::Objects,
@@ -464,7 +599,8 @@ pub(super) struct Streaming {
     pub tiers: TextureTiers,
     pub ui: super::ui_targets::UiStaging,
     preparing: Option<PreparedResident>,
-    retired_reservations: std::collections::VecDeque<(u64, Vec<AllocationReservation>)>,
+    replacement_registration: Option<ReplacementRegistration>,
+    retired_reservations: std::collections::VecDeque<(u64, Vec<Arc<AllocationReservation>>)>,
 }
 impl Streaming {
     pub fn new(
@@ -491,6 +627,7 @@ impl Streaming {
             tiers: TextureTiers::default(),
             ui: super::ui_targets::UiStaging::default(),
             preparing: None,
+            replacement_registration: None,
             retired_reservations: std::collections::VecDeque::new(),
         }
     }
@@ -501,6 +638,9 @@ impl Streaming {
             None => crate::CameraShadowPolicy::Disabled,
         })
     }
+}
+fn registration_matches(registration_generation: u64, candidate_generation: Option<u64>) -> bool {
+    candidate_generation == Some(registration_generation)
 }
 
 /// Upload bytes of residents replaced in the same frame as their successor. Publishing several

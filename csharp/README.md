@@ -2,9 +2,8 @@
 
 Contributors must follow [CONTRIBUTING.md](../CONTRIBUTING.md) and agents must
 follow [AGENTS.md](../AGENTS.md). Player assembly loading can execute listed Unity
-packages, and tools read assembly metadata. These capabilities do not authorize
-inspection of Unity implementation. Inspect only permitted game-specific material;
-stop uncertain manual inspection for Andrew's guidance.
+packages, and tools read assembly metadata. These capabilities do not permit reading
+Unity's implementation. Keep details about a game in that game's private repository.
 
 The generated imports `Disunity/NativeBindings.g.cs`, `Disunity/NativeBindings.2.g.cs`
 and so on, and the records in `Disunity/NativeRecords.g.cs`, are checked in.
@@ -302,9 +301,10 @@ Loading a world installs Unity's main thread `SynchronizationContext`
 any thread, including `await` continuations, runs on the main thread once a frame
 in the native delayed-tasks phase, after Update coroutines and before LateUpdate.
 `disunity_world_delayed_tasks` names the identity that receives that phase as
-message 14. Work posted while the queue runs waits for the next frame, and a
-`Send` from another thread waits until a frame runs it. Work that throws is logged
-with `Debug.LogException` and the rest of the queue runs, as in Unity. Unloading drops
+message 14, animator evaluation as message 13 before script LateUpdate, and the
+post-LateUpdate canvas phase as message 15. Work posted while the queue runs waits
+for the next frame, and a `Send` from another thread waits until a frame runs it.
+Work that throws is logged with `Debug.LogException` and the rest of the queue runs, as in Unity. Unloading drops
 queued work, fails waiting `Send` callers with `ObjectDisposedException`, and drops
 later posts. LoadWorld, Step and UnloadWorld must run on one thread, the main thread.
 

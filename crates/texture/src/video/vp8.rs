@@ -214,10 +214,14 @@ fn yuv420(mut planes: Vec<u8>, [width, height]: [u32; 2]) -> Result<FramePixels,
     };
     let luma = area(width, height).ok_or(VideoError::InvalidHeader)?;
     let chroma = area(width.div_ceil(2), height.div_ceil(2)).ok_or(VideoError::InvalidHeader)?;
-    if planes.len() < luma + 2 * chroma {
+    let chroma_end = luma.checked_add(chroma).ok_or(VideoError::InvalidHeader)?;
+    let expected = chroma_end
+        .checked_add(chroma)
+        .ok_or(VideoError::InvalidHeader)?;
+    if planes.len() < expected {
         return Err(VideoError::InvalidHeader);
     }
-    let v = planes.split_off(luma + chroma);
+    let v = planes.split_off(chroma_end);
     let u = planes.split_off(luma);
     Ok(FramePixels::Yuv420([
         Arc::new(planes),

@@ -1,4 +1,4 @@
-use crate::{BufferReadback, PrepareContext};
+use crate::{BufferReadback, PassDeclaration, PassSlot, PrepareContext};
 
 pub(crate) fn buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
@@ -15,6 +15,12 @@ pub(crate) fn bytes(device: &wgpu::Device, queue: &wgpu::Queue, source: &wgpu::B
     capture.encode(&mut encoder, source).unwrap();
     let submission = queue.submit([encoder.finish()]);
     capture.read_encoded(device, Some(submission)).unwrap()
+}
+
+use crate::game_pass_test_support::declaration;
+
+fn game_declaration(pass: &'static str, index: u32) -> PassDeclaration {
+    declaration(pass, index, crate::FrameState::UnderOpaque)
 }
 
 #[test]
@@ -168,11 +174,11 @@ fn steady_frames_reuse_upload_staging_and_land_every_upload_on_the_gpu() {
 
 #[test]
 fn a_context_reports_the_declaration_of_each_entry_the_frame_opens() {
-    use crate::{FrameError, GamePlace, PassDeclaration, PassEntry, PassSlot};
+    use crate::{FrameError, PassEntry};
     let (device, queue) = crate::gpu_tests::gpu();
     let authority = crate::test_authority(&queue);
     let opaque = PassDeclaration::new(PassSlot::Opaque);
-    let game = PassDeclaration::nth(PassSlot::Game(GamePlace::BeforeOpaque), 2);
+    let game = game_declaration("under-opaque", 2);
     let passes = [game.clone(), opaque];
     let prepared = authority
         .prepare(&device, |encoder, _| {
@@ -188,8 +194,8 @@ fn a_context_reports_the_declaration_of_each_entry_the_frame_opens() {
             assert_eq!(context.pass(absent), Err(FrameError::MissingPass(absent)));
             assert_eq!(
                 game.entry().to_string(),
-                "Game(BeforeOpaque)#2",
-                "an entry names its place and occurrence"
+                "Game(render-post-test/under-opaque#2)",
+                "an entry names its identity"
             );
             context.finish();
             Ok::<_, FrameError>(())
@@ -379,6 +385,17 @@ fn declared(writes: &[crate::ResourceRef]) -> crate::PreparedAccess<'_> {
     crate::PreparedAccess { reads: &[], writes }
 }
 
+fn mismatch(
+    declared: &[crate::ResourceRef],
+    written: &[crate::ResourceRef],
+) -> Result<(), crate::FrameError> {
+    Err(crate::FrameError::PreparedWriteMismatch {
+        label: "transfer",
+        declared: declared.to_vec(),
+        written: written.to_vec(),
+    })
+}
+
 #[test]
 fn prepared_commands_that_write_other_views_than_they_declare_are_refused_by_name() {
     use crate::{AttachmentView, FrameError, PreparedWrite};
@@ -398,15 +415,6 @@ fn prepared_commands_that_write_other_views_than_they_declare_are_refused_by_nam
         Box::new(copy)
     };
     let layer = |texture: &wgpu::Texture, layer: u32| PreparedWrite::layer(texture, 0, layer);
-    let mismatch = |declared: &[crate::ResourceRef],
-                    written: &[crate::ResourceRef]|
-     -> Result<(), FrameError> {
-        Err(FrameError::PreparedWriteMismatch {
-            label: "transfer",
-            declared: declared.to_vec(),
-            written: written.to_vec(),
-        })
-    };
     let prepared = authority
         .prepare(&device, |encoder, _| {
             let mut context = PrepareContext::new(&device, encoder)?;
@@ -477,6 +485,42 @@ fn a_prepared_write_of_a_layer_the_frame_has_no_view_of_is_refused_by_the_frames
                 })
             );
             Ok::<_, FrameError>(())
+        })
+        .unwrap();
+    prepared.cancel();
+}
+
+#[test]
+fn prepared_contains_reports_only_previously_staged_writes() {
+    use crate::{AttachmentView, PreparedAccess, PreparedWrite};
+    let (device, queue) = crate::gpu_tests::gpu();
+    let authority = crate::test_authority(&queue);
+    let texture = layered(&device, "prepared view");
+    let resource = LAYERS[0];
+    let prepared_view = AttachmentView::new(resource, &texture)
+        .unwrap()
+        .with_prepared_contents();
+    let source = buffer(&device, 16);
+    let destination = buffer(&device, 16);
+    let mut copy = CopyCommands::new(&source, &destination, None);
+    copy.writes = vec![PreparedWrite::layer(&texture, 0, 0)];
+    let prepared = authority
+        .prepare(&device, |encoder, _| {
+            let mut context = PrepareContext::new(&device, encoder)?;
+            context.set_views(&[prepared_view]);
+            context.open_preparation();
+            assert!(!context.prepared_contains(resource));
+            context.record_prepared(
+                "copy",
+                PreparedAccess {
+                    reads: &[],
+                    writes: &[resource],
+                },
+                Box::new(copy),
+            )?;
+            assert!(context.prepared_contains(resource));
+            context.finish_preparation()?;
+            Ok::<_, crate::FrameError>(())
         })
         .unwrap();
     prepared.cancel();

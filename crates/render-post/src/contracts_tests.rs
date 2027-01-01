@@ -91,6 +91,7 @@ fn stock_lowering_preserves_exact_clear_load_and_resolve_bytes() {
         let config = crate::FrameConfig::new([4, 4], wgpu::TextureFormat::Rgba8Unorm, samples);
         let direct = crate::FrameTargets::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             crate::TargetOptions::default(),
             crate::SceneDepth::Independent,
@@ -98,6 +99,7 @@ fn stock_lowering_preserves_exact_clear_load_and_resolve_bytes() {
         .unwrap();
         let lowered = crate::FrameTargets::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             crate::TargetOptions::default(),
             crate::SceneDepth::Independent,
@@ -124,6 +126,7 @@ fn stock_lowering_preserves_exact_clear_load_and_resolve_bytes() {
         queue.submit([encoder.finish()]);
         let mut readback = crate::Readback::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             crate::FrameConfig {
                 samples: 1,
                 ..config
@@ -267,21 +270,20 @@ fn mip_layer_validity_is_local_and_discard_invalidates_loads() {
         .unwrap();
     let mut producer = pass("mip producer", std::slice::from_ref(&selected));
     let mut consumer = reader(&device, &mut registry, "read mip");
-    consumer
-        .uses
+    std::sync::Arc::make_mut(&mut consumer.uses)
         .push(ResourceUse::read(selected.clone(), UseKind::Sampled));
     assert!(
         registry
             .compile(&device, &[producer.clone(), consumer.clone()])
             .is_ok()
     );
-    consumer.uses[0].view = view(&registry, key, 1);
+    std::sync::Arc::make_mut(&mut consumer.uses)[0].view = view(&registry, key, 1);
     assert!(
         registry
             .compile(&device, &[producer.clone(), consumer.clone()])
             .is_err()
     );
-    consumer.uses[0].view = selected;
+    std::sync::Arc::make_mut(&mut consumer.uses)[0].view = selected;
     producer.colors[0].as_mut().unwrap().store = wgpu::StoreOp::Discard;
     assert!(registry.compile(&device, &[producer, consumer]).is_err());
     assert!(
@@ -373,9 +375,71 @@ fn pass(name: &'static str, views: &[CheckedView]) -> RasterPass {
             })
             .collect(),
         depth: None,
-        uses: Vec::new(),
+        uses: Vec::new().into(),
         bindings: Vec::new(),
     }
+}
+
+fn assert_invalid_view_ranges(registry: &ResourceRegistry, key: AllocationKey) {
+    assert!(
+        registry
+            .view(key, TextureRange::single(1, 0, wgpu::TextureAspect::All), 0)
+            .is_err()
+    );
+    assert!(
+        registry
+            .view(key, TextureRange::single(0, 1, wgpu::TextureAspect::All), 0)
+            .is_err()
+    );
+    assert!(
+        registry
+            .view(
+                key,
+                TextureRange::single(0, 0, wgpu::TextureAspect::DepthOnly),
+                0
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn census_declared_textures_count_through_registry_and_checked_views() {
+    use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass};
+    let (device, _) = device();
+    let census = MemoryCensus::new();
+    let descriptor = wgpu::TextureDescriptor {
+        label: Some("post declared texture"),
+        size: wgpu::Extent3d {
+            width: 4,
+            height: 4,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
+    };
+    let mut registry = ResourceRegistry::default();
+    let key = registry
+        .create(
+            &device,
+            &census,
+            &descriptor,
+            ResourceLifetime::FrameLocal,
+            Semantic::LinearColor,
+            None,
+        )
+        .unwrap();
+    let checked = registry
+        .view(key, TextureRange::single(0, 0, wgpu::TextureAspect::All), 0)
+        .unwrap();
+    assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), 64);
+    drop(checked);
+    assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), 64);
+    drop(registry);
+    assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), 0);
 }
 
 #[test]
@@ -404,25 +468,7 @@ fn allocation_identity_generation_and_range_are_checked() {
             )
             .unwrap()
     );
-    assert!(
-        registry
-            .view(key, TextureRange::single(1, 0, wgpu::TextureAspect::All), 0)
-            .is_err()
-    );
-    assert!(
-        registry
-            .view(key, TextureRange::single(0, 1, wgpu::TextureAspect::All), 0)
-            .is_err()
-    );
-    assert!(
-        registry
-            .view(
-                key,
-                TextureRange::single(0, 0, wgpu::TextureAspect::DepthOnly),
-                0
-            )
-            .is_err()
-    );
+    assert_invalid_view_ranges(&registry, key);
     let old = view(&registry, key, 0);
     let compiled = registry
         .compile(&device, &[pass("stale", std::slice::from_ref(&old))])
@@ -464,7 +510,7 @@ fn missing_producers_stale_versions_and_aliases_fail() {
         .unwrap();
     let first = view(&registry, key, 1);
     let mut read = reader(&device, &mut registry, "reader");
-    read.uses
+    std::sync::Arc::make_mut(&mut read.uses)
         .push(ResourceUse::read(first.clone(), UseKind::Sampled));
     assert!(registry.compile(&device, &[read.clone()]).is_err());
     let producer = pass("producer", std::slice::from_ref(&first));
@@ -480,7 +526,7 @@ fn missing_producers_stale_versions_and_aliases_fail() {
             .is_err()
     );
     let mut alias = pass("alias", std::slice::from_ref(&first));
-    alias.uses.push(ResourceUse::read(
+    std::sync::Arc::make_mut(&mut alias.uses).push(ResourceUse::read(
         view(&registry, key, 99),
         UseKind::Sampled,
     ));
@@ -517,9 +563,7 @@ fn checked_bindings_reject_sample_semantic_and_undeclared_access() {
     let checked = CheckedBindings::build(&device, &registry, &[binding]).unwrap();
     let mut consumer = pass("consumer", &[]);
     assert!(checked.validate(&registry, &consumer).is_err());
-    consumer
-        .uses
-        .push(ResourceUse::read(input, UseKind::Sampled));
+    std::sync::Arc::make_mut(&mut consumer.uses).push(ResourceUse::read(input, UseKind::Sampled));
     assert!(checked.validate(&registry, &consumer).is_ok());
     let write = pass("illegal write", &[view(&registry, key, 1)]);
     assert!(registry.compile(&device, &[write]).is_err());
@@ -561,18 +605,32 @@ fn authored_shadow_prepass_orders_are_not_sorted() {
     }
 }
 
-#[test]
-fn mrt_resolves_execute_at_one_and_four_samples() {
-    let (device, queue) = device();
-    for samples in [1, 4] {
-        let mut registry = ResourceRegistry::default();
-        let outputs: Vec<_> = (0..3).map(|_| texture(&device, 1)).collect();
-        let output_views: Vec<_> = outputs
-            .iter()
-            .map(|texture| {
+fn execute_mrt_sample_count(device: &wgpu::Device, queue: &wgpu::Queue, samples: u32) {
+    let mut registry = ResourceRegistry::default();
+    let outputs: Vec<_> = (0..3).map(|_| texture(device, 1)).collect();
+    let output_views: Vec<_> = outputs
+        .iter()
+        .map(|texture| {
+            let key = registry
+                .import(
+                    texture,
+                    ResourceLifetime::FrameLocal,
+                    Semantic::LinearColor,
+                    None,
+                    &[],
+                )
+                .unwrap();
+            view(&registry, key, 1)
+        })
+        .collect();
+    let render_views = if samples == 1 {
+        output_views.clone()
+    } else {
+        (0..3)
+            .map(|_| {
                 let key = registry
                     .import(
-                        texture,
+                        &texture(device, samples),
                         ResourceLifetime::FrameLocal,
                         Semantic::LinearColor,
                         None,
@@ -581,48 +639,38 @@ fn mrt_resolves_execute_at_one_and_four_samples() {
                     .unwrap();
                 view(&registry, key, 1)
             })
-            .collect();
-        let render_views = if samples == 1 {
-            output_views.clone()
-        } else {
-            (0..3)
-                .map(|_| {
-                    let key = registry
-                        .import(
-                            &texture(&device, samples),
-                            ResourceLifetime::FrameLocal,
-                            Semantic::LinearColor,
-                            None,
-                            &[],
-                        )
-                        .unwrap();
-                    view(&registry, key, 1)
-                })
-                .collect()
-        };
-        let mut raster = pass("mrt", &render_views);
-        for (index, color) in raster.colors.iter_mut().enumerate() {
-            let color = color.as_mut().unwrap();
-            color.load = AttachmentLoad::ClearColor(
-                [wgpu::Color::RED, wgpu::Color::GREEN, wgpu::Color::BLUE][index],
-            );
-            if samples > 1 {
-                color.resolve = Some(output_views[index].clone());
-            }
+            .collect()
+    };
+    let mut raster = pass("mrt", &render_views);
+    for (index, color) in raster.colors.iter_mut().enumerate() {
+        let color = color.as_mut().unwrap();
+        color.load = AttachmentLoad::ClearColor(
+            [wgpu::Color::RED, wgpu::Color::GREEN, wgpu::Color::BLUE][index],
+        );
+        if samples > 1 {
+            color.resolve = Some(output_views[index].clone());
         }
-        let compiled = registry.compile(&device, &[raster.clone()]).unwrap();
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        compiled.encode(&registry, &mut encoder, |_, _| {}).unwrap();
-        let submission = queue.submit([encoder.finish()]);
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: Some(std::time::Duration::from_secs(10)),
-            })
-            .unwrap();
-        assert_mrt_outputs(&device, &queue, outputs);
-        raster.colors[0].as_mut().unwrap().resolve = Some(render_views[0].clone());
-        assert!(registry.compile(&device, &[raster]).is_err());
+    }
+    let compiled = registry.compile(device, &[raster.clone()]).unwrap();
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    compiled.encode(&registry, &mut encoder, |_, _| {}).unwrap();
+    let submission = queue.submit([encoder.finish()]);
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(std::time::Duration::from_secs(10)),
+        })
+        .unwrap();
+    assert_mrt_outputs(device, queue, outputs);
+    raster.colors[0].as_mut().unwrap().resolve = Some(render_views[0].clone());
+    assert!(registry.compile(device, &[raster]).is_err());
+}
+
+#[test]
+fn mrt_resolves_execute_at_one_and_four_samples() {
+    let (device, queue) = device();
+    for samples in [1, 4] {
+        execute_mrt_sample_count(&device, &queue, samples);
     }
 }
 
@@ -630,6 +678,7 @@ fn assert_mrt_outputs(device: &wgpu::Device, queue: &wgpu::Queue, outputs: Vec<w
     for (index, output) in outputs.into_iter().enumerate() {
         let mut bytes = crate::Readback::new(
             device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             crate::FrameConfig::new([4, 4], wgpu::TextureFormat::Rgba8Unorm, 1),
             4096,
         )

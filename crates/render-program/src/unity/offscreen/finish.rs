@@ -67,9 +67,9 @@ impl Finish<'_> {
         let mut scratch = BindingScratch::default();
         for step in steps {
             operations.push(match step {
-                Step::Ready(operation) => operation,
+                Step::Ready(operation) => *operation,
                 Step::Camera { id, pass, draws } => {
-                    self.camera(id, pass, frame, &frame.camera[draws], &mut scratch)?
+                    self.camera(id, *pass, frame, &frame.camera[draws], &mut scratch)?
                 }
                 Step::Blit(blit) => self.blit(blit, frame, &mut scratch)?,
                 Step::Resample(resample) => self.resample(&resample, &mut scratch.group_key)?,
@@ -116,10 +116,10 @@ impl Finish<'_> {
             id,
             TypedWork::Draws {
                 pass,
-                draws: checked,
+                draws: checked.into(),
             },
         );
-        operation.buffers = reads.finish(self.tracker)?;
+        operation.buffers = reads.finish(self.tracker)?.into();
         scratch.reads = reads;
         operation.recording = self.cache.recording(id);
         Ok(operation)
@@ -300,26 +300,7 @@ impl Finish<'_> {
             instances: draw.instances.clone(),
             indirect: draw.indirect.clone(),
         };
-        let checked = if let Some(checked) = self.cache.draws().get(&key) {
-            *group_handles = key.groups;
-            self.runtime.counters.offscreen_draw_hit();
-            checked
-        } else {
-            let geometry = key
-                .geometry
-                .with_indirect(key.instances.clone(), key.indirect.clone());
-            #[cfg(feature = "test-support")]
-            if let Some(metrics) = self.metrics {
-                metrics
-                    .draw_geometry_clones
-                    .set(metrics.draw_geometry_clones.get() + 1);
-            }
-            let checked =
-                self.pipeline_draw(&request, &fingerprint, &geometry, std::mem::take(bindings))?;
-            self.runtime.counters.draw_prepared();
-            self.cache.draws().insert(key, &checked);
-            checked
-        };
+        let checked = self.cached_draw(key, &request, &fingerprint, bindings, group_handles)?;
         // Dynamic commands always reflect the current draw.
         let checked = match reference {
             Some(reference) => checked.with_stencil_reference(reference),
@@ -333,6 +314,35 @@ impl Finish<'_> {
             Some(rect) => checked.with_scissor(rect),
             None => checked,
         })
+    }
+
+    fn cached_draw(
+        &mut self,
+        key: DrawKey,
+        request: &PipelineRequest<'_>,
+        fingerprint: &super::finish_cache::PipelineFingerprint,
+        bindings: &mut Vec<CheckedBindings>,
+        group_handles: &mut Vec<wgpu::BindGroup>,
+    ) -> Result<CheckedDraw, OffscreenError> {
+        if let Some(checked) = self.cache.draws().get(&key) {
+            *group_handles = key.groups;
+            self.runtime.counters.offscreen_draw_hit();
+            return Ok(checked);
+        }
+        let geometry = key
+            .geometry
+            .with_indirect(key.instances.clone(), key.indirect.clone());
+        #[cfg(feature = "test-support")]
+        if let Some(metrics) = self.metrics {
+            metrics
+                .draw_geometry_clones
+                .set(metrics.draw_geometry_clones.get() + 1);
+        }
+        let checked =
+            self.pipeline_draw(request, fingerprint, &geometry, std::mem::take(bindings))?;
+        self.runtime.counters.draw_prepared();
+        self.cache.draws().insert(key, &checked);
+        Ok(checked)
     }
 
     /// Reuses a prototype for this request and its exact checked bind-group layouts.
@@ -478,7 +488,7 @@ impl Finish<'_> {
             id: step.id,
             colors: vec![Some(step.color.clone())],
             depth: None,
-            uses: step.uses.clone(),
+            uses: step.uses.clone().into(),
             bindings,
         };
         Ok(TypedOperation::new(
@@ -520,7 +530,11 @@ impl Finish<'_> {
             id: blit.id,
             colors: blit.colors,
             depth: None,
-            uses: frame.sampled_uses(blit.plan).cloned().collect(),
+            uses: frame
+                .sampled_uses(blit.plan)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into(),
             bindings,
         };
         let mut operation = TypedOperation::new(
@@ -534,7 +548,7 @@ impl Finish<'_> {
                 }),
             },
         );
-        operation.buffers = buffers;
+        operation.buffers = buffers.into();
         Ok(operation)
     }
 }

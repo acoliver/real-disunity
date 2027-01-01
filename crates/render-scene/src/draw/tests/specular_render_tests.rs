@@ -18,7 +18,7 @@ fn texel(rgba: [u8; 4]) -> SceneTexture {
         width: 1,
         height: 1,
         mips: 1,
-        bytes: Box::new(rgba),
+        bytes: rgba.into(),
     }
 }
 fn selected_scene(kind: u8) -> RenderScene {
@@ -304,6 +304,7 @@ fn reference_draw(
     encoder.finish().submit().unwrap().index().unwrap();
     Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([32, 32], TextureFormat::R32Float, 1),
         100_000,
     )

@@ -33,6 +33,10 @@ fn material(world: u64) -> u64 {
 }
 
 fn store_mesh(world: u64, identity: u64) {
+    store_mesh_x(world, identity, 0.0);
+}
+
+fn store_mesh_x(world: u64, identity: u64, x: f32) {
     let info = DisunityMeshInfo {
         identity,
         vertex_count: 3,
@@ -40,7 +44,10 @@ fn store_mesh(world: u64, identity: u64) {
         submesh_count: 1,
         ..Default::default()
     };
-    let vertices = [DisunityMeshVertex::default(); 3];
+    let vertices = [DisunityMeshVertex {
+        x,
+        ..Default::default()
+    }; 3];
     let indices = [0_u32, 1, 2];
     let submeshes = [DisunityMeshSubMesh {
         slot: 0,
@@ -58,6 +65,34 @@ fn store_mesh(world: u64, identity: u64) {
         );
         assert_eq!(stored.code, 0);
     }
+}
+
+fn read_mesh_x(world: u64, identity: u64) -> f32 {
+    let mut info = DisunityMeshInfo {
+        vertex_count: 3,
+        index_count: 3,
+        submesh_count: 1,
+        ..Default::default()
+    };
+    let mut vertices = [DisunityMeshVertex::default(); 3];
+    let mut indices = [0; 3];
+    let mut submeshes = [DisunityMeshSubMesh::default(); 1];
+    unsafe {
+        // SAFETY: output buffers match the one-triangle mesh stored by this test.
+        assert_eq!(
+            disunity_mesh_read(
+                world,
+                identity,
+                &mut info,
+                vertices.as_mut_ptr(),
+                indices.as_mut_ptr(),
+                submeshes.as_mut_ptr()
+            )
+            .code,
+            0
+        );
+    }
+    vertices[0].x
 }
 
 /// A buffer of 64 bytes.
@@ -167,9 +202,10 @@ fn every_field_reaches_the_frame_as_one_batch_draw() {
                 metadata: vec![
                     ("unity_ObjectToWorld".into(), 0x8000_0010),
                     ("_Color".into(), 0x40),
-                ],
+                ]
+                .into(),
                 visible: vec![2, 0, 1],
-                pass_tags: vec!["UniversalForward".into(), "SRPDefaultUnlit".into()],
+                pass_tags: vec!["UniversalForward".into(), "SRPDefaultUnlit".into()].into(),
                 split_visibility_mask: 3,
                 flags: 2,
             },
@@ -290,5 +326,81 @@ fn a_call_the_pointers_the_names_or_the_world_refuse_records_nothing() {
     }
     assert!(snapshot(world).work.is_empty());
     assert_eq!(call(&good, world), 0, "the good call still records");
+    unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
+}
+
+#[test]
+fn repeated_calls_share_one_metadata_list_and_one_tag_list() {
+    let world = new_world();
+    let (material, buffer) = (material(world), buffer(world));
+    store_mesh(world, FIRST_PLAYER_MESH);
+    let desc = description(buffer, material);
+    let other_words = [0x8000_0020_u32, 0x40];
+    let changed = Lists {
+        words: other_words.as_ptr(),
+        ..lists()
+    };
+    assert_eq!(call(&desc, world), 0);
+    assert_eq!(call(&desc, world), 0);
+    assert_eq!(call_lists(world, &desc, &changed), 0);
+
+    let taken = snapshot(world).work;
+    let batches: Vec<&DrawBatch> = taken
+        .iter()
+        .map(|work| match work {
+            OffscreenWork::DrawMeshBatch { batch, .. } => batch,
+            other => panic!("expected a batch draw, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(batches.len(), 3);
+    assert!(std::sync::Arc::ptr_eq(
+        &batches[0].metadata,
+        &batches[1].metadata
+    ));
+    assert!(std::sync::Arc::ptr_eq(
+        &batches[0].pass_tags,
+        &batches[1].pass_tags
+    ));
+    assert!(std::sync::Arc::ptr_eq(
+        &batches[0].pass_tags,
+        &batches[2].pass_tags
+    ));
+    assert!(!std::sync::Arc::ptr_eq(
+        &batches[0].metadata,
+        &batches[2].metadata
+    ));
+    assert_eq!(
+        batches[2].metadata[..],
+        [
+            ("unity_ObjectToWorld".to_owned(), 0x8000_0020),
+            ("_Color".to_owned(), 0x40)
+        ],
+        "other words keep their own values"
+    );
+    unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
+}
+
+#[test]
+fn batch_draws_redirect_to_the_contents_seen_before_store() {
+    let world = new_world();
+    let material = material(world);
+    let buffer = buffer(world);
+    store_mesh(world, FIRST_PLAYER_MESH);
+    let desc = description(buffer, material);
+    assert_eq!(call(&desc, world), 0);
+    store_mesh_x(world, FIRST_PLAYER_MESH, 8.0);
+    assert_eq!(call(&desc, world), 0);
+    let ids: Vec<_> = snapshot(world)
+        .work
+        .iter()
+        .filter_map(|work| match work {
+            OffscreenWork::DrawMeshBatch { mesh, .. } => Some(*mesh),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    assert_eq!(read_mesh_x(world, ids[0]), 0.0);
+    assert_eq!(read_mesh_x(world, ids[1]), 8.0);
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }

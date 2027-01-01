@@ -4,11 +4,12 @@
 //! An animator plans with its settings and the asset index of its controller, which is an
 //! `AnimatorController` or an `AnimatorOverrideController`. A controller plans with the clips
 //! and parameters it lists, and an override controller with its base controller and clip replacements;
-//! a clip plans as its name only, since the engine plays no animation yet. Each distinct
+//! an imported clip supplies its name only. Each distinct
 //! controller and clip plans once, whoever references it. An avatar is not an asset of the plan:
 //! a skinned renderer with no bones takes its skeleton from the avatar of its animator while the
 //! prefab or scene is planned (see `player_plan`). A controller or clip reference the plan cannot
-//! hold binds null and is listed.
+//! hold binds null and is listed. Scene plans hold the same controller assets as resource plans,
+//! with each dependency planned before the asset that names it.
 
 use serde::Serialize;
 use worldrunner_unity_serialized::{
@@ -20,12 +21,14 @@ use worldrunner_unity_serialized::{
 
 use crate::{
     PlayerError,
-    plan::PlanComponent,
+    plan::{PlanAsset, PlanComponent},
+    player_files::PlayerFiles,
     player_resources::{ObjectKey, Registry, ResourceAsset},
+    player_shader_refs::class_of,
 };
 
 /// A clip of an override controller's base and the clip that replaces it; a null replacement
-/// removes the original.
+/// leaves the original in place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct PlanClipOverride {
     pub original: Option<usize>,
@@ -94,20 +97,170 @@ pub(crate) fn plan_animator(
     }
 }
 
-/// The asset index of the object `pptr` names, or `None` for a null reference and for one the
-/// plan cannot hold, which is noted as `place` references it.
-fn referenced(registry: &mut Registry, key: &ObjectKey, pptr: PPtr, place: &str) -> Option<usize> {
+/// The decoded controller of the animation object `key`, for the plan that holds it.
+pub(crate) enum Decoded {
+    Clip(AnimationClip),
+    Controller(AnimatorController),
+    Override(AnimatorOverrideController),
+}
+
+pub(crate) fn decode_animation(
+    files: &mut PlayerFiles,
+    key: &ObjectKey,
+    class: ClassId,
+) -> Result<Decoded, PlayerError> {
+    let (file, path_id) = key;
+    if class == ClassId::ANIMATION_CLIP {
+        return Ok(Decoded::Clip(files.open_path(file)?.decode(*path_id)?));
+    }
+    if class == ClassId::ANIMATOR_CONTROLLER {
+        return Ok(Decoded::Controller(
+            files.open_path(file)?.decode(*path_id)?,
+        ));
+    }
+    Ok(Decoded::Override(files.open_path(file)?.decode(*path_id)?))
+}
+
+/// The classes a clip reference may name, and those a base controller reference may name. The
+/// first of each is the one a refusal names.
+const CLIP: &[ClassId] = &[ClassId::ANIMATION_CLIP];
+const CONTROLLER: &[ClassId] = &[
+    ClassId::ANIMATOR_CONTROLLER,
+    ClassId::ANIMATOR_OVERRIDE_CONTROLLER,
+];
+
+/// Gives the asset index of a reference from an object in a file, or why the plan cannot hold
+/// it. The last argument lists the classes the reference may name.
+type Resolve<'a> =
+    dyn FnMut(&std::path::Path, PPtr, &'static [ClassId]) -> Result<usize, String> + 'a;
+
+/// Refuses a reference to an object of a class other than those in `expected`, so that a loader
+/// never receives the index of the wrong kind of asset. A reference to an object that no file
+/// holds passes, and resolving it reports why.
+pub(crate) fn check_class(
+    files: &mut PlayerFiles,
+    owner: &std::path::Path,
+    pptr: PPtr,
+    expected: &[ClassId],
+) -> Result<(), String> {
+    let Ok(file) = files.referenced_file(owner, pptr) else {
+        return Ok(());
+    };
+    match class_of(files, &(file, pptr.path_id)) {
+        Some(found) if !expected.contains(&found) => Err(format!(
+            "references {found} object {} of file {}, which is not an {}",
+            pptr.path_id, pptr.file_id, expected[0]
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// A reference from the animation object `key` to one of the `expected` classes, resolved by
+/// `resolve` and noted in `notes` with `place` when it cannot be held; `None` for a null
+/// reference.
+fn resolve_reference(
+    resolve: &mut Resolve<'_>,
+    key: &ObjectKey,
+    pptr: PPtr,
+    expected: &'static [ClassId],
+    place: &str,
+    notes: &mut Vec<String>,
+) -> Option<usize> {
     if pptr.is_null() {
         return None;
     }
-    registry
-        .asset_index(&key.0, pptr)
-        .map_err(|cause| registry.notes.push(format!("{place} {cause}")))
+    resolve(&key.0, pptr, expected)
+        .map_err(|cause| notes.push(format!("{place} {cause}")))
         .ok()
 }
 
+fn plan_clip_override(
+    resolve: &mut Resolve<'_>,
+    key: &ObjectKey,
+    pair: (PPtr, PPtr),
+    place: &str,
+    notes: &mut Vec<String>,
+) -> PlanClipOverride {
+    let (original, replacement) = pair;
+    PlanClipOverride {
+        original: resolve_reference(
+            resolve,
+            key,
+            original,
+            CLIP,
+            &format!("{place} original clip"),
+            notes,
+        ),
+        replacement: resolve_reference(
+            resolve,
+            key,
+            replacement,
+            CLIP,
+            &format!("{place} replacement clip"),
+            notes,
+        ),
+    }
+}
+
+/// The planned controller asset for the decoded animation object `key`, resolving each
+/// reference with `resolve` and noting the ones it cannot hold in `notes`. Dependencies are
+/// resolved before the asset that names them, so a caller that plans as it resolves keeps
+/// them before it. `resolve` is given the classes a reference may name and refuses others.
+pub(crate) fn plan_decoded(
+    key: &ObjectKey,
+    decoded: Decoded,
+    resolve: &mut Resolve<'_>,
+    notes: &mut Vec<String>,
+) -> PlanAsset {
+    match decoded {
+        Decoded::Clip(clip) => PlanAsset::AnimationClip { name: clip.name },
+        Decoded::Controller(controller) => {
+            let place = format!("animator controller {}: clip", controller.name);
+            let clips = controller
+                .clips
+                .iter()
+                .map(|&clip| resolve_reference(resolve, key, clip, CLIP, &place, notes))
+                .collect();
+            PlanAsset::AnimatorController {
+                name: controller.name,
+                clips,
+                parameters: controller.parameters.into_iter().map(Into::into).collect(),
+            }
+        }
+        Decoded::Override(controller) => {
+            let place = format!("animator override controller {}:", controller.name);
+            let base_controller = resolve_reference(
+                resolve,
+                key,
+                controller.base_controller,
+                CONTROLLER,
+                &format!("{place} base controller"),
+                notes,
+            );
+            let overrides = controller
+                .overrides
+                .iter()
+                .map(|pair| {
+                    plan_clip_override(
+                        resolve,
+                        key,
+                        (pair.original, pair.replacement),
+                        &place,
+                        notes,
+                    )
+                })
+                .collect();
+            PlanAsset::AnimatorOverrideController {
+                name: controller.name,
+                base_controller,
+                overrides,
+            }
+        }
+    }
+}
+
 /// The plan asset for the animation object `key` of `class`, which is a clip, a controller or
-/// an override controller.
+/// an override controller, as a resource plan holds it.
 ///
 /// # Errors
 /// Fails when the object does not decode.
@@ -116,51 +269,38 @@ pub(crate) fn plan_animation_asset(
     key: &ObjectKey,
     class: ClassId,
 ) -> Result<ResourceAsset, PlayerError> {
-    let (file, path_id) = key;
-    if class == ClassId::ANIMATION_CLIP {
-        let clip: AnimationClip = registry.files.open_path(file)?.decode(*path_id)?;
-        return Ok(ResourceAsset::AnimationClip { name: clip.name });
-    }
-    if class == ClassId::ANIMATOR_CONTROLLER {
-        let controller: AnimatorController = registry.files.open_path(file)?.decode(*path_id)?;
-        let place = format!("animator controller {}: clip", controller.name);
-        let clips = (controller.clips.iter())
-            .map(|&clip| referenced(registry, key, clip, &place))
-            .collect();
-        return Ok(ResourceAsset::AnimatorController {
-            name: controller.name,
-            clips,
-            parameters: controller.parameters.into_iter().map(Into::into).collect(),
-        });
-    }
-    let controller: AnimatorOverrideController =
-        registry.files.open_path(file)?.decode(*path_id)?;
-    let place = format!("animator override controller {}:", controller.name);
-    let base_controller = referenced(
-        registry,
+    let decoded = decode_animation(&mut registry.files, key, class)?;
+    let mut notes = Vec::new();
+    let asset = plan_decoded(
         key,
-        controller.base_controller,
-        &format!("{place} base controller"),
+        decoded,
+        &mut |owner, pptr, expected| {
+            check_class(&mut registry.files, owner, pptr, expected)?;
+            registry.asset_index(owner, pptr)
+        },
+        &mut notes,
     );
-    let overrides = (controller.overrides.iter())
-        .map(|pair| PlanClipOverride {
-            original: referenced(
-                registry,
-                key,
-                pair.original,
-                &format!("{place} original clip"),
-            ),
-            replacement: referenced(
-                registry,
-                key,
-                pair.replacement,
-                &format!("{place} replacement clip"),
-            ),
-        })
-        .collect();
-    Ok(ResourceAsset::AnimatorOverrideController {
-        name: controller.name,
-        base_controller,
-        overrides,
+    registry.notes.append(&mut notes);
+    Ok(match asset {
+        PlanAsset::AnimationClip { name } => ResourceAsset::AnimationClip { name },
+        PlanAsset::AnimatorController {
+            name,
+            clips,
+            parameters,
+        } => ResourceAsset::AnimatorController {
+            name,
+            clips,
+            parameters,
+        },
+        PlanAsset::AnimatorOverrideController {
+            name,
+            base_controller,
+            overrides,
+        } => ResourceAsset::AnimatorOverrideController {
+            name,
+            base_controller,
+            overrides,
+        },
+        _ => unreachable!("animation planning builds only animation assets"),
     })
 }

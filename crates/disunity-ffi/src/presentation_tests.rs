@@ -203,6 +203,7 @@ fn quad_with(
         texture,
         sorting_layer: 0,
         sorting_order: 0,
+        sort_key: worldrunner_world_simulation::DrawSortKey::ungrouped(0, 0),
     }
 }
 
@@ -517,6 +518,12 @@ mod mesh_objects {
         prepare(world);
         let (_, _, _, slots) = mesh_object(world, 0, 1);
         assert_eq!((slots[0].r, slots[0].a), (0.9, 0.6));
+    }
+
+    #[test]
+    fn a_frame_without_mesh_objects_lists_none() {
+        let world = fixture();
+        assert_eq!(prepare(world).mesh_objects, 0);
     }
 }
 

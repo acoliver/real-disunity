@@ -13,6 +13,8 @@ namespace UnityEngine;
 /// </summary>
 public partial class Mesh : Object
 {
+    private Object? _lifetimeOwner;
+
     private const int UvChannelCount = 8;
 
     private Vector3[] _positions = [];
@@ -34,6 +36,10 @@ public partial class Mesh : Object
     public int vertexCount => _positions.Length;
 
     public bool isReadable => _readable;
+
+    internal void SetLifetimeOwner(Object owner) => _lifetimeOwner = owner;
+
+    internal override bool Destroyed => base.Destroyed || (_lifetimeOwner is { } owner && owner.Destroyed);
 
     /// <summary>The box the renderer culls with. It changes when set, by <see cref="RecalculateBounds"/>, and when
     /// <see cref="triangles"/> or a <c>SetTriangles</c> or <c>SetIndices</c> call asks for it; setting

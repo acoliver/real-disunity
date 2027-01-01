@@ -65,7 +65,7 @@ fn source(size: u32, spacing_mm: u32, cells: Vec<u8>) -> (SceneTerrain, SceneRes
         width: 1,
         height: 1,
         mips: 1,
-        bytes: bytes.into_boxed_slice(),
+        bytes: bytes.into(),
     };
     let resources = SceneResources::new(
         vec![

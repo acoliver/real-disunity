@@ -55,6 +55,52 @@ internal static class RequireComponentTests
     [RequireComponent(typeof(Transform))]
     private sealed class NeedsTransform : MonoBehaviour { }
 
+    private class TwoLevelBase : MonoBehaviour { }
+
+    private sealed class TwoLevelDerived : TwoLevelBase { }
+
+    [RequireComponent(typeof(TwoLevelBase))]
+    private class TwoLevelBaseScript : MonoBehaviour { }
+
+    [RequireComponent(typeof(TwoLevelDerived))]
+    private sealed class TwoLevelDerivedScript : TwoLevelBaseScript { }
+
+    private class ThreeLevelBase : MonoBehaviour { }
+
+    private class ThreeLevelMiddle : ThreeLevelBase { }
+
+    private sealed class ThreeLevelDerived : ThreeLevelMiddle { }
+
+    [RequireComponent(typeof(ThreeLevelBase))]
+    private class ThreeLevelBaseScript : MonoBehaviour { }
+
+    [RequireComponent(typeof(ThreeLevelMiddle))]
+    private class ThreeLevelMiddleScript : ThreeLevelBaseScript { }
+
+    [RequireComponent(typeof(ThreeLevelDerived))]
+    private sealed class ThreeLevelDerivedScript : ThreeLevelMiddleScript { }
+
+    private sealed class UnrelatedBaseReq : MonoBehaviour
+    {
+        private void Awake() => Seen.Add("unrelated-base");
+    }
+
+    private sealed class UnrelatedDerivedReq : MonoBehaviour
+    {
+        private void Awake() => Seen.Add("unrelated-derived");
+    }
+
+    [RequireComponent(typeof(UnrelatedBaseReq))]
+    private class UnrelatedBaseScript : MonoBehaviour { }
+
+    [RequireComponent(typeof(UnrelatedDerivedReq))]
+    private sealed class UnrelatedDerivedScript : UnrelatedBaseScript { }
+
+    [RequireComponent(typeof(Camera))]
+    private class CameraBaseScript : MonoBehaviour { }
+
+    private sealed class NoAttributeDerivedScript : CameraBaseScript { }
+
     [ManagedTest("RequireComponentTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 126)]
 
     public static void Run()
@@ -78,6 +124,16 @@ internal static class RequireComponentTests
             Console.WriteLine("PASS: requirements that name each other add both once");
             UnresolvableRequirements();
             Console.WriteLine("PASS: a RequireComponent attribute that cannot be read logs one error for its level, and the other levels' requirements and the script are still added");
+            DerivedRequirementSatisfiesBaseRequirement();
+            Console.WriteLine("PASS: a derived class's requirement that derives from a base requirement adds one component of the derived type");
+            ThreeLevelsDerivedRequirementSatisfiesAll();
+            Console.WriteLine("PASS: with three class and component levels, one component of the most derived type is added");
+            UnrelatedRequirementsWakeDerivedFirst();
+            Console.WriteLine("PASS: unrelated requirements from derived and base classes are all added, derived waking first");
+            DerivedClassWithoutAttributeKeepsBaseRequirement();
+            Console.WriteLine("PASS: a derived class with no attribute still gets its base class's requirement");
+            CloneHoldsOneDerivedRequirement();
+            Console.WriteLine("PASS: a clone of an object with a derived requirement holds one component of the derived type");
             Expect.Equal(0, new GameObject("plain").GetComponents<Component>().Length - 1, "a plain object has only its transform");
         }
         finally { DisunityHost.UnloadWorld(); }
@@ -211,5 +267,56 @@ internal static class RequireComponentTests
         Expect.Equal(1, own.GetComponents<Camera>().Length, "the base level's requirement was still added");
         Expect.Equal(1, inherited.GetComponents(UnresolvableRequirementTypes.GoodOverBroken).Length, "the script over an unreadable base was added");
         Expect.Equal(1, inherited.GetComponents<Camera>().Length, "the script's own requirement was still added");
+    }
+
+    private static void DerivedRequirementSatisfiesBaseRequirement()
+    {
+        var owner = new GameObject("two-level");
+        owner.AddComponent<TwoLevelDerivedScript>();
+        Expect.Equal(1, owner.GetComponents<TwoLevelBase>().Length, "one component assignable to the base requirement");
+        Expect.That(owner.GetComponent<TwoLevelBase>() is TwoLevelDerived, "GetComponent<Base> returns the derived component");
+        Expect.Equal(1, owner.GetComponents<TwoLevelDerived>().Length, "one derived component");
+        Expect.Equal(1, owner.GetComponents<TwoLevelDerivedScript>().Length, "the script was added");
+    }
+
+    private static void ThreeLevelsDerivedRequirementSatisfiesAll()
+    {
+        var owner = new GameObject("three-level");
+        owner.AddComponent<ThreeLevelDerivedScript>();
+        Expect.Equal(1, owner.GetComponents<ThreeLevelBase>().Length, "one component assignable to the base requirement");
+        Expect.That(owner.GetComponent<ThreeLevelBase>() is ThreeLevelDerived, "GetComponent<Base> returns the most derived component");
+        Expect.Equal(1, owner.GetComponents<ThreeLevelMiddle>().Length, "one middle component");
+        Expect.Equal(1, owner.GetComponents<ThreeLevelDerived>().Length, "one most-derived component");
+        Expect.Equal(1, owner.GetComponents<ThreeLevelDerivedScript>().Length, "the script was added");
+    }
+
+    private static void UnrelatedRequirementsWakeDerivedFirst()
+    {
+        Seen.Clear();
+        var owner = new GameObject("unrelated");
+        owner.AddComponent<UnrelatedDerivedScript>();
+        Expect.Equal(1, owner.GetComponents<UnrelatedBaseReq>().Length, "the base requirement was added");
+        Expect.Equal(1, owner.GetComponents<UnrelatedDerivedReq>().Length, "the derived requirement was added");
+        Expect.Equal(1, owner.GetComponents<UnrelatedDerivedScript>().Length, "the script was added");
+        Expect.Sequence(["unrelated-derived", "unrelated-base"], Seen, "the derived requirement wakes before the base requirement");
+    }
+
+    private static void DerivedClassWithoutAttributeKeepsBaseRequirement()
+    {
+        var owner = new GameObject("no-attribute");
+        owner.AddComponent<NoAttributeDerivedScript>();
+        Expect.Equal(1, owner.GetComponents<Camera>().Length, "the base class requirement was added");
+        Expect.Equal(1, owner.GetComponents<NoAttributeDerivedScript>().Length, "the script was added");
+    }
+
+    private static void CloneHoldsOneDerivedRequirement()
+    {
+        var owner = new GameObject("two-level-clone-source");
+        owner.AddComponent<TwoLevelDerivedScript>();
+        var clone = UnityEngine.Object.Instantiate(owner);
+        Expect.Equal(1, clone.GetComponents<TwoLevelBase>().Length, "the clone holds one component assignable to the base requirement");
+        Expect.That(clone.GetComponent<TwoLevelBase>() is TwoLevelDerived, "the clone's base requirement is the derived component");
+        Expect.Equal(1, clone.GetComponents<TwoLevelDerived>().Length, "the clone holds one derived component");
+        Expect.Equal(1, clone.GetComponents<TwoLevelDerivedScript>().Length, "the clone holds the script");
     }
 }

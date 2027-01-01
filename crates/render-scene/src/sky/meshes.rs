@@ -1,6 +1,8 @@
 //! Camera-relative celestial meshes reuse scene vertices, materials and lighting.
 use super::lighting::{Composition, Raster};
 use glam::{Mat4, Quat, Vec3};
+use worldrunner_render_gpu::census::{MemoryCensus, MemoryRefusal};
+use worldrunner_render_gpu::submission::SubmitError;
 use worldrunner_render_plan::{SceneCelestialMesh, SceneRotation};
 #[cfg(test)]
 mod test_hooks;
@@ -111,6 +113,7 @@ pub(crate) struct Meshes {
         parking_lot::RwLock<std::collections::BTreeMap<super::Variant, wgpu::RenderPipeline>>,
     samples: u32,
     layout: wgpu::BindGroupLayout,
+    census: MemoryCensus,
     target: parking_lot::RwLock<Option<super::mesh_target::Target>>,
     /// How `draw_geometry` records, for the captures that compare the live draw with no draw at
     /// all.
@@ -120,12 +123,16 @@ pub(crate) struct Meshes {
 impl Meshes {
     pub fn new(
         device: &wgpu::Device,
+        census: &MemoryCensus,
         pipelines: &crate::renderer::ScenePipelines,
         draws: Vec<MeshDraw>,
-        physical: bool,
-        separate: bool,
-        object_exposure: bool,
+        composition: Composition,
     ) -> Self {
+        let Composition {
+            physical,
+            separate,
+            object_exposure,
+        } = composition;
         let variant = pipelines.sky_variant();
         let (composite, layout) = super::mesh_target::pipeline(device, pipelines, variant);
         Self {
@@ -142,6 +149,7 @@ impl Meshes {
             recorder: crossbeam_utils::atomic::AtomicCell::default(),
             samples: pipelines.samples,
             layout,
+            census: census.clone(),
             target: parking_lot::RwLock::new(None),
             draws,
         }
@@ -153,33 +161,48 @@ impl Meshes {
         passes: &mut Vec<worldrunner_render_post::PassDeclaration>,
         views: &mut Vec<worldrunner_render_post::AttachmentView>,
         declaration: &mut worldrunner_render_post::FeatureDeclaration,
-    ) {
-        self.prepare_target(device, size);
+    ) -> Result<(), MemoryRefusal> {
+        self.prepare_target(device, size)?;
         self.target
             .read()
             .as_ref()
             .expect("allocated visibility")
             .schedule(passes, views, declaration);
+        Ok(())
     }
-    fn prepare_target(&self, device: &wgpu::Device, size: [u32; 2]) {
+    /// A refused target leaves the previous one in its slot.
+    fn prepare_target(&self, device: &wgpu::Device, size: [u32; 2]) -> Result<(), MemoryRefusal> {
         let mut target = self.target.write();
         if target.as_ref().is_none_or(|t| t.color.size() != size) {
             *target = Some(super::mesh_target::Target::new(
                 device,
+                &self.census,
                 size,
                 self.samples,
                 &self.layout,
-            ));
+            )?);
         }
+        Ok(())
     }
-    pub fn capture_textures(&self, device: &wgpu::Device, size: [u32; 2]) -> [wgpu::Texture; 2] {
-        self.prepare_target(device, size);
+    /// Keeps the target the frame of `encoder` draws counted until that frame completes,
+    /// however soon another size replaces it.
+    pub fn hold_target(&self, encoder: &wgpu::CommandEncoder) -> Result<(), SubmitError> {
+        self.target.read().as_ref().map_or(Ok(()), |target| {
+            crate::frame_hold::hold_for_frame(encoder, target.counted.clone())
+        })
+    }
+    pub fn capture_textures(
+        &self,
+        device: &wgpu::Device,
+        size: [u32; 2],
+    ) -> Result<[wgpu::Texture; 2], MemoryRefusal> {
+        self.prepare_target(device, size)?;
         let target = self.target.read();
         let target = target.as_ref().expect("allocated visibility");
-        [
+        Ok([
             target.color.texture().clone(),
             target.depth.texture().clone(),
-        ]
+        ])
     }
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, variant: super::Variant) {
         let target = self.target.read();
@@ -412,9 +435,18 @@ mod tests {
         )
         .unwrap();
         let family = scene.object_context().family();
-        let authority = context.submission();
         for physical in [false, true] {
-            let meshes = Meshes::new(context.device(), &scene, Vec::new(), physical, false, false);
+            let meshes = Meshes::new(
+                context.device(),
+                context.submission().census(),
+                &scene,
+                Vec::new(),
+                Composition {
+                    physical,
+                    separate: false,
+                    object_exposure: false,
+                },
+            );
             assert_eq!(meshes.physical, physical);
             for roughness in 0..3 {
                 for visibility in 0..2 {
@@ -431,7 +463,7 @@ mod tests {
                             .with_objects(
                                 RuntimeTarget {
                                     device: context.device(),
-                                    authority,
+                                    authority: context.submission(),
                                 },
                                 |runtime| {
                                     for key in crate::pipeline::PipelineKey::ALL {

@@ -2,7 +2,7 @@
 use crate::abi::{DisunityResult, result_code};
 use std::collections::BTreeMap;
 use std::sync::{
-    Mutex,
+    Mutex, PoisonError,
     atomic::{AtomicU64, Ordering},
 };
 
@@ -44,10 +44,12 @@ pub unsafe extern "C" fn disunity_error_take(
             detail: 0,
         };
     };
+    // The map is complete between its single insert and remove calls.
     BUFFERS
         .lock()
-        .expect("buffer ownership panicked")
+        .unwrap_or_else(PoisonError::into_inner)
         .insert(handle, bytes);
+    // SAFETY: The caller guarantees `output` is writable for one descriptor, and the null check above rejects null.
     unsafe { *output = DisunityBuffer { handle, length } };
     DisunityResult::ok()
 }
@@ -65,11 +67,19 @@ pub unsafe extern "C" fn disunity_buffer_copy(
     if written.is_null() || (output.is_null() && capacity != 0) {
         return DisunityResult::invalid_argument();
     }
-    let buffers = BUFFERS.lock().expect("buffer ownership panicked");
+    // The map is complete between its single insert and remove calls.
+    let buffers = BUFFERS.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(bytes) = buffers.get(&handle) else {
         return DisunityResult::invalid_handle();
     };
-    unsafe { *written = u32::try_from(bytes.len()).expect("bounded on allocation") };
+    let Ok(length) = u32::try_from(bytes.len()) else {
+        return DisunityResult {
+            code: result_code::BUDGET,
+            detail: 0,
+        };
+    };
+    // SAFETY: The caller guarantees `written` is writable for one u32, and the null check above rejects null.
+    unsafe { *written = length };
     if bytes.len() > capacity as usize {
         return DisunityResult {
             code: result_code::BUDGET,
@@ -77,6 +87,7 @@ pub unsafe extern "C" fn disunity_buffer_copy(
         };
     }
     if !bytes.is_empty() {
+        // SAFETY: The capacity check proves `output` has room for `bytes`, the initial check rejects null for nonzero capacity, and `bytes` stays alive under the map lock.
         unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), output, bytes.len()) };
     }
     DisunityResult::ok()
@@ -84,9 +95,10 @@ pub unsafe extern "C" fn disunity_buffer_copy(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn disunity_buffer_free(handle: u64) -> DisunityResult {
+    // The map is complete between its single insert and remove calls.
     if BUFFERS
         .lock()
-        .expect("buffer ownership panicked")
+        .unwrap_or_else(PoisonError::into_inner)
         .remove(&handle)
         .is_some()
     {

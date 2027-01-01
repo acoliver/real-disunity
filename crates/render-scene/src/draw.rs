@@ -1,6 +1,7 @@
 //! Retained scene uploads, pipeline-compatible batches, and draw submission.
 use crossbeam_utils::atomic::AtomicCell;
 use std::array;
+use worldrunner_jobs::JobSystem;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 
 use wgpu::BindGroup;
@@ -20,30 +21,32 @@ use worldrunner_render_plan::TextureHandle;
 
 use crate::frame::FRAME_UNIFORM_BYTES;
 use crate::frame::FrameUniform;
-use crate::geometry::GeometryError;
 use crate::geometry::pack_indices;
 use crate::geometry::pack_vertices;
+use crate::object::prepared::declared::DeclaredUnpack;
 use crate::renderer::ScenePipelines;
-use crate::terrain::TerrainError;
 use crate::terrain::build_terrain_mesh;
-use crate::terrain_uniform::TerrainUniformError;
 use crate::terrain_uniform::TerrainUniformState;
 use crate::texture::PreparedTexture;
-use crate::texture::TextureError;
 use crate::texture::prepare_texture;
 use crate::upload::FRAME_GROUP;
-use crate::upload::placeholder_with_view;
 use crate::upload::upload_palette_array;
 use crate::upload::upload_texture;
 use crate::upload::upload_type_grid;
 use worldrunner_render_gpu::resource::upload_buffer;
 
 mod admission;
+mod error;
+pub use error::DrawError;
 mod append;
+mod game_inputs;
+mod retired;
 pub use append::PreparedAppend;
-pub use append::PreparedMeshReplacement;
-pub use append::PreparedTextureReplacement;
+pub use append::PreparedReplacements;
 pub use append::ResourceBase;
+mod resource_storage;
+pub use resource_storage::ResourceAllocations;
+pub use resource_storage::ResourceReservations;
 mod blend_summary;
 mod caster_edits;
 mod celestial;
@@ -53,6 +56,12 @@ pub(crate) use compaction::cull::outside_clip;
 mod contact;
 mod contours;
 pub(crate) mod decals;
+pub(crate) mod deferred;
+pub(crate) use deferred::GbufferFrame;
+pub use deferred::{
+    DeclaredChoiceConstants, DeclaredFrame, DeclaredFrameSource, DeclaredFrameView,
+    DeclaredPoseLookup, DeferredRoute, DeferredSlot,
+};
 pub(crate) mod local_light_diagnostics;
 pub(crate) mod local_lights;
 mod skin_poses;
@@ -122,6 +131,7 @@ pub use streaming::TerrainGeometryRequest;
 pub(crate) use streaming::await_builds;
 #[cfg(test)]
 pub(crate) use terrain_runtime::paths as terrain_paths;
+mod view_queries;
 mod visibility;
 pub use crate::instances::InstanceError;
 pub use crate::instances::InstanceHandle;
@@ -148,160 +158,12 @@ thread_local! {
     pub(crate) static STREAMING_PREPARATIONS: std::cell::RefCell<Option<Vec<StreamingPreparation>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Why one scene could not be turned into GPU resources.
-#[derive(Debug, thiserror::Error)]
-pub enum DrawError {
-    #[error("layered terrain is unsupported by the device limits")]
-    LayeredLimit,
-    #[error(transparent)]
-    TerrainPages(
-        #[from]
-        worldrunner_render_gpu::configuration::ConfigurationError<
-            worldrunner_render_gpu::configuration::DriverAllocationError,
-        >,
-    ),
-    #[error(transparent)]
-    LayeredGpu(#[from] crate::terrain::pages::layered_gpu::LayeredGpuError),
-    #[error(transparent)]
-    Layered(#[from] crate::terrain::pages::layered::LayeredError),
-    #[error(transparent)]
-    Atmosphere(#[from] crate::sky::preparation::PreparationError),
-    /// The selected terrain contact samples cannot be sized in GPU address space.
-    #[error("terrain contact height buffer byte size overflow")]
-    ContactHeightSizeOverflow,
-    /// Exact triangle source exceeds the device's buffer or storage binding limit.
-    #[error("terrain triangle source needs {required} bytes, device limit is {limit}")]
-    TerrainPlaneLimit { required: u64, limit: u64 },
-    #[error("terrain instance buffer byte size overflow")]
-    TerrainInstanceSizeOverflow,
-    /// Terrain instances exceed the device's vertex buffer size limit.
-    #[error("terrain instances need {required} bytes, device buffer limit is {limit}")]
-    TerrainInstanceLimit { required: u64, limit: u64 },
-    /// Contact samples exceed the device buffer or storage binding limit.
-    #[error("terrain contact needs {required} bytes, device limit is {limit}")]
-    ContactHeightLimit {
-        /// Bytes required by the selected terrain geometry.
-        required: u64,
-        /// Smaller of the buffer and storage binding limits.
-        limit: u64,
-    },
-    /// The device refused to create a buffer or texture of a scene upload, almost always because
-    /// it is out of memory.
-    #[error("the device could not allocate {bytes} bytes for {label}: {reason}")]
-    DeviceAllocation {
-        /// What the allocation was for.
-        label: &'static str,
-        /// Bytes the allocation asked for.
-        bytes: u64,
-        /// What the driver reported.
-        reason: String,
-    },
-    /// The upload would not fit the device's free memory beside what is resident.
-    #[error("the scene upload does not fit the device: {0}")]
-    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
-    /// The scene's skin palettes need more entries than the shader indexes with 32 bits.
-    #[error("skin palettes need {entries} entries, beyond the 32-bit palette index")]
-    SkinPalette {
-        /// Entries the palettes of every pose need.
-        entries: u64,
-    },
-    /// A replacement mesh has a material slot outside the resident table.
-    #[error("mesh {mesh} does not fit the resident material table: {source}")]
-    MeshMaterialReference {
-        /// Table index of the mesh.
-        mesh: usize,
-        /// The out-of-range material handle.
-        #[source]
-        source: worldrunner_render_plan::SceneValidationError,
-    },
-    /// A mesh's skin references do not fit the resident skeleton and pose tables.
-    #[error("mesh {mesh} does not fit the resident skin tables: {source}")]
-    SkinReference {
-        /// Table index of the mesh.
-        mesh: usize,
-        /// What does not fit.
-        #[source]
-        source: SkinMeshError,
-    },
-    /// The device cannot hold the skin palette or read it from the vertex stage.
-    #[error(transparent)]
-    SkinAdmission(#[from] crate::skinning::admission::SkinAdmissionError),
-    #[error(transparent)]
-    Submission(#[from] worldrunner_render_gpu::submission::SubmitError),
-    /// The environmental profile requests an unsupported stock effect.
-    #[error(transparent)]
-    Frame(#[from] crate::frame::FrameError),
-    #[error(transparent)]
-    Upload(#[from] worldrunner_render_gpu::texture::UploadError),
-    /// One texture payload could not be read as an uploadable container.
-    #[error("scene texture {index} could not be prepared: {source}")]
-    Texture {
-        /// Index of the offending texture in the scene texture table.
-        index: usize,
-        /// The underlying container or format failure.
-        #[source]
-        source: TextureError,
-    },
-    /// One mesh level could not be packed into vertex bytes.
-    #[error("mesh {mesh} level {level} could not be packed: {source}")]
-    Geometry {
-        /// Index of the offending mesh in the scene mesh table.
-        mesh: usize,
-        /// Level index within that mesh's chain.
-        level: usize,
-        /// The underlying packing failure.
-        #[source]
-        source: GeometryError,
-    },
-    /// An appended or replaced resource depends on state the whole resident scene shares, so
-    /// only a full replacement can take it.
-    #[error("{item} {index} needs the resident scene rebuilt: {reason}")]
-    NeedsRebuild {
-        /// Which kind of resource: texture, material, mesh or append.
-        item: &'static str,
-        /// Its table index.
-        index: usize,
-        /// What it depends on.
-        reason: &'static str,
-    },
-    /// The terrain heightfield could not be tessellated into its mesh.
-    #[error("the scene terrain could not be tessellated: {source}")]
-    Terrain {
-        /// The underlying tessellation failure.
-        #[source]
-        source: TerrainError,
-    },
-    /// The terrain grid and surface table could not be encoded for the shader.
-    #[error("the scene terrain could not be encoded into its uniform: {source}")]
-    TerrainUniform {
-        /// The underlying encoding failure.
-        #[source]
-        source: TerrainUniformError,
-    },
-    /// A terrain palette layer was missing a map the blend requires.
-    ///
-    /// Terrain samples all three maps unconditionally, so a layer that lacks
-    /// one cannot be substituted with the placeholder the way an object
-    /// material's optional map can: every layer of an array texture must agree
-    /// on format and extent, and the placeholder agrees with neither.
-    #[error("terrain palette layer {layer} has no {map} map")]
-    TerrainPaletteMap {
-        /// Index of the offending layer in the palette arrays.
-        layer: usize,
-        /// Which map the layer's material failed to provide.
-        map: &'static str,
-    },
-}
-
 /// One terrain level held as the buffer pair a draw needs.
 #[derive(Clone, Debug)]
 pub(crate) struct GpuLod {
-    pub(crate) vertices: Buffer,
-    pub(crate) indices: Buffer,
+    pub(crate) vertices: worldrunner_render_gpu::census::Tracked<Buffer>,
+    pub(crate) indices: worldrunner_render_gpu::census::Tracked<Buffer>,
     pub(crate) index_count: u32,
-    /// The census count of a streamed level's buffers, released with its last clone; `None` for
-    /// a level counted elsewhere.
-    pub(crate) _counted: Option<worldrunner_render_gpu::census::CensusEntry>,
 }
 
 /// The terrain surface, as the one draw it has become.
@@ -314,7 +176,7 @@ pub(crate) struct GpuLod {
 struct GpuTerrain {
     lod: Option<GpuLod>,
     streaming: Option<streaming::Streaming>,
-    instances: Buffer,
+    instances: worldrunner_render_gpu::census::Tracked<Buffer>,
     bounds: visibility::Bounds,
     page_bounds: [f32; 4],
     page_elevation: [f32; 2],
@@ -341,7 +203,7 @@ struct GpuTerrain {
 /// implied by another crate's internals.
 #[derive(Debug)]
 struct Retained {
-    contact_heights: Buffer,
+    contact_heights: worldrunner_render_gpu::census::Tracked<Buffer>,
     /// Scene textures, counted under `ResourceClass::Texture` while resident.
     textures: Vec<worldrunner_render_gpu::census::Tracked<Texture>>,
     /// The table as the game's passes are lent it, made on first use and dropped whenever
@@ -349,15 +211,17 @@ struct Retained {
     lent_textures: parking_lot::RwLock<Option<std::sync::Arc<[Texture]>>>,
     /// The mesh table as the game's passes are lent it, kept the same way.
     lent_meshes: parking_lot::RwLock<Option<std::sync::Arc<[lent_meshes::LentMesh]>>>,
-    placeholder: Texture,
+    placeholder: worldrunner_render_gpu::census::Tracked<Texture>,
     sampler: Sampler,
-    material_uniforms: Vec<Buffer>,
+    material_uniforms: Vec<worldrunner_render_gpu::census::Tracked<Buffer>>,
 }
 
 /// One scene resident on the GPU, ready to draw. Every pass of a frame may read it from the
 /// thread that records the pass.
 #[derive(Debug)]
 pub struct SceneGpu {
+    device: Device,
+    census: worldrunner_render_gpu::census::MemoryCensus,
     pub(crate) pass_counters: pass_statistics::PassCounters,
     effect_statistics: std::sync::Arc<crossbeam_utils::atomic::AtomicCell<EffectStatistics>>,
     resource_counters: statistics::ResourceCounters,
@@ -365,17 +229,22 @@ pub struct SceneGpu {
     decals: decals::Decals,
     sky: Option<crate::sky::Sky>,
     celestial: Option<crate::sky::meshes::Meshes>,
+    /// The scene's deferred route, which plans the engine G-buffer pass.
+    deferred: Option<deferred::Deferred>,
+    declared_resources: Option<crate::compositor::GameResources>,
+    declared_programs: Option<crate::object::GameMaterialPrograms>,
+    declared_route: Option<deferred::DeferredRoute>,
     casters: caster_edits::CasterEdits,
     pub(crate) ssao: Option<worldrunner_render_plan::SceneSsao>,
     pub(crate) post: worldrunner_render_post::HdrPostSettings,
     pub(crate) ssr: Option<worldrunner_render_plan::SceneSsr>,
     pub(crate) water: Vec<worldrunner_render_plan::SceneWaterBody>,
     pub(crate) water_inputs: Vec<[Option<TextureView>; 3]>,
-    frame_buffer: Buffer,
+    frame_buffer: worldrunner_render_gpu::census::Tracked<Buffer>,
     frame_group: BindGroup,
     local_lights: local_lights::PackedLights,
     light_capture: std::sync::Weak<local_light_diagnostics::Capture>,
-    frame_slots: Vec<(Buffer, BindGroup)>,
+    frame_slots: Vec<resources::FrameSlot>,
     /// The committed frame group and the frame slot whose uniform it binds.
     committed_frame_group: std::sync::Arc<parking_lot::RwLock<decals::FrameBinding>>,
     /// What the program runtime draws objects with: the resources each material lends, and the
@@ -385,7 +254,7 @@ pub struct SceneGpu {
     arena: MeshArena,
     meshes: Vec<GpuMesh>,
     mesh_selection: Vec<MeshSelection>,
-    instances: Instances,
+    pub(crate) instances: Instances,
     instance_history:
         std::sync::Arc<parking_lot::RwLock<Vec<crate::instances::history::Candidate>>>,
     frame: std::sync::Arc<crossbeam_utils::atomic::AtomicCell<Option<FrameUniform>>>,
@@ -407,8 +276,8 @@ pub struct SceneGpu {
     /// What every view's selection reads of each batch that holds while no placement or table
     /// changes.
     placement_rows: parking_lot::RwLock<visibility::PlacementRows>,
-    /// The render task pool a frame's view selection runs on.
-    tasks: std::sync::Arc<worldrunner_render_gpu::tasks::RenderTasks>,
+    /// The shared job system a frame's view selection runs on.
+    tasks: &'static JobSystem,
     /// The instance mirror and pipelines every view's compaction gathers with.
     gather: compaction::Shared,
     terrain: Option<GpuTerrain>,
@@ -417,6 +286,9 @@ pub struct SceneGpu {
     /// Whether the device runs indirect draws, from the negotiated device at upload; a test
     /// override replaces it so the direct path can be exercised on a capable device.
     pub(crate) indirect_draws: crossbeam_utils::atomic::AtomicCell<bool>,
+    /// Whether cascades cull their casters on the GPU; only a test turns it off.
+    #[cfg(test)]
+    cascade_culling: crossbeam_utils::atomic::AtomicCell<bool>,
     pub(crate) overlay: Option<std::sync::Arc<overlay::OverlayGpu>>,
     // Scene replacements can share buffers until one of the two scenes is dropped.
     overlay_lineage: std::sync::Arc<parking_lot::RwLock<crate::dynamic::StreamResidency>>,
@@ -424,6 +296,7 @@ pub struct SceneGpu {
     player: programs::PlayerWork,
     unlit: crate::dynamic::UnlitRuntime,
     retained: Retained,
+    retired: retired::RetiredResources,
 }
 
 const _: () = worldrunner_render_post::assert_send_sync::<SceneGpu>();
@@ -437,70 +310,7 @@ fn mesh_selections(scene: &RenderScene) -> Vec<MeshSelection> {
         .collect()
 }
 
-fn upload_skin_palette(device: &Device, palette: &crate::skinning::ScenePalette) -> Option<Buffer> {
-    // Written in place when the host updates a pose.
-    (!palette.is_empty()).then(|| {
-        upload_buffer(
-            device,
-            "scene skin palette",
-            BufferUsages::STORAGE | BufferUsages::COPY_DST,
-            palette.bytes(),
-        )
-    })
-}
-
-fn upload_scene_materials(
-    device: &Device,
-    scene: &RenderScene,
-    views: &[TextureView],
-    placeholder: &TextureView,
-    heights: &Buffer,
-) -> resources::MaterialUpload {
-    resources::upload_materials(
-        device,
-        scene,
-        &resources::MaterialBindings {
-            views,
-            placeholder,
-            heights,
-        },
-    )
-}
-
-fn material_sampler(device: &Device) -> Sampler {
-    device.create_sampler(&crate::upload::material_sampler_descriptor(
-        worldrunner_render_plan::TextureAnisotropy::default(),
-    ))
-}
-
-fn upload_sky(
-    device: &Device,
-    authority: &SubmissionAuthority,
-    scene: &RenderScene,
-    pipelines: &ScenePipelines,
-    views: &[TextureView],
-    white: &TextureView,
-) -> Result<Option<crate::sky::Sky>, DrawError> {
-    crate::sky::Sky::upload(device, scene, pipelines, views, white, authority).map_err(|error| {
-        match error {
-            crate::sky::preparation::PreparationError::Memory(memory) => DrawError::Memory(memory),
-            error => DrawError::Atmosphere(error),
-        }
-    })
-}
-
 impl SceneGpu {
-    /// The full-resolution terrain type grid for game programs, when terrain is resident.
-    pub fn terrain_type_grid(&self) -> Option<(&wgpu::TextureView, [u32; 2])> {
-        self.terrain.as_ref().map(|terrain| {
-            let scene = terrain.resources.scene.as_ref();
-            (
-                &terrain.resources.grid_view,
-                [scene.columns(), scene.rows()],
-            )
-        })
-    }
-
     /// Every resident scene texture by table index, as one shared snapshot that stays the same
     /// object until an append or a texture replacement changes the table.
     pub(crate) fn lent_textures(&self) -> std::sync::Arc<[Texture]> {
@@ -517,105 +327,15 @@ impl SceneGpu {
             .clone()
     }
 
-    /// Uploads every texture, material, mesh and placement of one CPU-prepared scene, sharing
-    /// unchanged streamed chunk buffers with `previous`, the preceding retained generation.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DrawError`] for unsupported profiles or GPU upload constraints.
-    pub fn upload(
-        device: &Device,
-        authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
-        prepared: PreparedScene,
-        pipelines: &ScenePipelines,
-        previous: Option<&Self>,
-    ) -> Result<Self, DrawError> {
-        let scene = &prepared.scene;
-        prepared.validate_device(device, pipelines)?;
-        admission::admit(device, authority.census(), &prepared.resident_allocations())?;
-        let contact_heights = contact::height_buffer(device, &prepared.contact)?;
-        let (textures, views) = upload_textures(device, authority, &prepared.textures)?;
-        let (placeholder, placeholder_view) = placeholder_with_view(device, authority);
-        let sampler = material_sampler(device);
-        let (material_uniforms, material_imports) =
-            upload_scene_materials(device, scene, &views, &placeholder_view, &contact_heights);
-        let arena =
-            MeshArena::new(mesh_arena::MAX_CHUNK_BYTES.min(device.limits().max_buffer_size));
-        let meshes = arena.upload(device, authority.census(), &prepared.meshes)?;
-        let palette = upload_skin_palette(device, &prepared.palette);
-        let objects = crate::object::prepared::PreparedObjects::new(
-            authority.clone(),
-            material_imports,
-            palette,
-        );
-        objects.warm(pipelines.object_context());
-        let terrain = resources::upload_terrain(device, authority, &prepared, &sampler, previous)?;
-        let (decals, frame_slots) =
-            decals::Decals::allocate(device, authority, &prepared, pipelines.frame_layout())?;
-        let gpu = Self {
-            pass_counters: pass_statistics::PassCounters::default(),
-            effect_statistics: std::sync::Arc::default(),
-            resource_counters: statistics::ResourceCounters::new(&prepared),
-            decal_counts: std::sync::Arc::default(),
-            committed_frame_group: std::sync::Arc::new(parking_lot::RwLock::new(decals.binding())),
-            decals,
-            celestial: celestial::upload(device, authority, scene, pipelines, &meshes)?,
-            sky: upload_sky(
-                device,
-                authority,
-                scene,
-                pipelines,
-                &views,
-                &placeholder_view,
-            )?,
-            casters: caster_edits::CasterEdits::default(),
-            post: resources::post_settings(scene)?,
-            ssr: scene.effects().and_then(|effects| effects.ssr()).copied(),
-            ssao: scene.effects().and_then(|effects| effects.ssao()).copied(),
-            water: water_bodies(scene),
-            water_inputs: crate::water::surface::inputs(scene, &views),
-            frame_buffer: frame_slots[0].0.clone(),
-            frame_group: frame_slots[0].1.clone(),
-            frame_slots,
-            local_lights: local_lights::PackedLights::new(prepared.scene.local_lights()),
-            light_capture: std::sync::Weak::new(),
-            objects,
-            arena,
-            meshes,
-            mesh_selection: prepared.selection,
-            instances: Instances::new(scene)
-                .tracking_previous(pipelines.writes_velocity())
-                .counted(authority.census().clone()),
-            frame: std::sync::Arc::new(crossbeam_utils::atomic::AtomicCell::new(None)),
-            drawing_frame: parking_lot::RwLock::new(None),
-            instance_history: std::sync::Arc::default(),
-            views: Default::default(),
-            caster_fits: selection_reuse::CasterFits::default(),
-            drawn_pair_memo: parking_lot::RwLock::default(),
-            blend_summary: blend_summary::BlendSummary::default(),
-            sink_scratch: object_runtime::ScratchPool::default(),
-            placement_rows: parking_lot::RwLock::default(),
-            tasks: std::sync::Arc::clone(authority.tasks()),
-            gather: compaction::Shared::default(),
-            terrain,
-            terrain_surface_replaced: AtomicCell::new(prepared.terrain_surface_replaced),
-            indirect_draws: AtomicCell::new(authority.supports_indirect_draws()),
-            overlay: previous.and_then(|gpu| gpu.overlay.clone()),
-            overlay_lineage: overlay::lineage(device, authority, previous),
-            dynamic: crate::dynamic::DynamicGpu::default(),
-            player: programs::PlayerWork::default(),
-            unlit: crate::dynamic::UnlitRuntime::default(),
-            retained: Retained {
-                contact_heights,
-                textures,
-                lent_textures: parking_lot::RwLock::new(None),
-                lent_meshes: parking_lot::RwLock::new(None),
-                placeholder,
-                sampler,
-                material_uniforms,
-            },
-        };
-        gpu.finish_upload(device, authority, scene)
+    /// How far the vertices of `material` may move from rest, which widens its caster bounds.
+    #[cfg(test)]
+    pub(crate) fn wind_extent(&self, material: usize) -> glam::Vec3 {
+        self.instances.wind_extent(material)
+    }
+
+    /// Drops replaced storage after its last submitted use has completed.
+    pub fn collect_completed_resources(&mut self, completed: u64) {
+        self.retired.collect(completed);
     }
 
     /// Writes the per-frame uniform the next draw will read.
@@ -642,12 +362,13 @@ impl SceneGpu {
         pass: &mut RenderPass<'_>,
         pipelines: &ScenePipelines,
         group: &BindGroup,
-    ) -> DrawnObjects {
+    ) -> Result<DrawnObjects, worldrunner_render_post::FrameError> {
         // Both passes consume the same camera selection, compacted instances and terrain stream.
         // The forward-only draws are appended after that paired prefix.
         pass.set_bind_group(3, group, &[]);
-        self.draw_color_pass(pass, pipelines, None, Route::Prepass)
-            .drawn
+        Ok(self
+            .draw_color_pass(pass, pipelines, None, Route::Prepass)?
+            .drawn)
     }
 
     /// The forward pass's draws after terrain and objects.
@@ -678,7 +399,7 @@ impl SceneGpu {
         pass: &mut RenderPass<'_>,
         pipelines: &ScenePipelines,
         shadow: &BindGroup,
-    ) -> ColorDraw {
+    ) -> Result<ColorDraw, worldrunner_render_post::FrameError> {
         self.draw_color(pass, pipelines, Some(shadow))
     }
 
@@ -687,8 +408,9 @@ impl SceneGpu {
         pass: &mut RenderPass<'_>,
         pipelines: &ScenePipelines,
         shadow: Option<&BindGroup>,
-    ) {
-        self.draw_color_pass(pass, pipelines, shadow, Route::Capture);
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        self.draw_color_pass(pass, pipelines, shadow, Route::Capture)?;
+        Ok(())
     }
 
     pub(crate) fn draw_color(
@@ -696,7 +418,7 @@ impl SceneGpu {
         pass: &mut RenderPass<'_>,
         pipelines: &ScenePipelines,
         shadow: Option<&BindGroup>,
-    ) -> ColorDraw {
+    ) -> Result<ColorDraw, worldrunner_render_post::FrameError> {
         self.draw_color_pass(pass, pipelines, shadow, Route::Forward)
     }
 
@@ -738,7 +460,7 @@ impl SceneGpu {
         pipelines: &ScenePipelines,
         shadow: Option<&BindGroup>,
         route: Route,
-    ) -> ColorDraw {
+    ) -> Result<ColorDraw, worldrunner_render_post::FrameError> {
         if pipelines.depth != crate::renderer::depth::DepthMode::Independent {
             pass.set_stencil_reference(crate::renderer::depth::STENCIL_REFERENCE);
         }
@@ -757,14 +479,14 @@ impl SceneGpu {
             pass,
             diagnostic_group.as_ref().unwrap_or(&frame_group),
             lit.object_context(),
-        );
+        )?;
         let (terrain, terrain_bound) = self.draw_terrain_runtime(pass, lit, shadow);
         let sky_count = if route == Route::Forward {
             self.draw_forward_tail(pass, &frame_group, &selected)
         } else {
             DrawCount::default()
         };
-        ColorDraw {
+        Ok(ColorDraw {
             drawn,
             terrain,
             sky: sky_count,
@@ -774,60 +496,16 @@ impl SceneGpu {
                 terrain_bound && lit.has_ao_receiver(),
             ),
             light_statistics,
-        }
-    }
-
-    /// Owned statistics from the most recently submitted main-camera pass.
-    pub fn view_stats(&self) -> ViewStats {
-        self.views[selection_reuse::CAMERA]
-            .published
-            .read()
-            .stats
-            .clone()
-    }
-
-    /// Owned statistics from the most recently submitted shadow cascade zero.
-    pub fn shadow_view_stats(&self) -> ViewStats {
-        self.cascade_view_stats(0)
-    }
-
-    /// Owned statistics for one of the four supported shadow view indices.
-    pub fn cascade_view_stats(&self, index: usize) -> ViewStats {
-        self.views[index + 1].published.read().stats.clone()
-    }
-
-    pub(crate) fn has_transmission(&self) -> bool {
-        self.instances.batches.iter().any(|(key, batch)| {
-            batch.has_instances()
-                && (self.instances.transmission[key.2]
-                    || self.mesh_selection[key.1]
-                        .material_slots
-                        .iter()
-                        .flatten()
-                        .flatten()
-                        .any(|slot| self.instances.transmission[slot.material().raw() as usize]))
         })
-    }
-
-    pub(crate) fn has_shadow_receivers(&self) -> bool {
-        self.terrain.is_some()
-            || self
-                .instances
-                .batches
-                .values()
-                .any(crate::instances::batch::InstanceBatch::has_instances)
-    }
-
-    /// Relief fragment-depth equivalence must be proved before consuming its metadata winner.
-    pub(crate) fn has_relief(&self) -> bool {
-        visibility::has_relief(&self.instances, &self.mesh_selection)
     }
 }
 
 use resources::upload_textures;
+
 mod environment;
 mod prepared;
 mod resources;
+mod scene_upload;
 mod selection_reuse;
 mod slice_hull;
 pub(crate) use selection_reuse::ShadowCascade;
@@ -856,3 +534,22 @@ mod fade;
 
 #[cfg(test)]
 mod statistics_tests;
+
+/// The objects of an uploaded scene: what each material lends, the skin palette and the vertex
+/// formats the scene declares, with the object pipelines of `pipelines` built ahead of drawing.
+fn prepared_objects(
+    unpack: DeclaredUnpack,
+    authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
+    (materials, palette): (
+        Vec<crate::object::prepared::LentMaterial>,
+        Option<worldrunner_render_gpu::census::Tracked<Buffer>>,
+    ),
+    scene: &worldrunner_render_plan::RenderScene,
+    pipelines: &ScenePipelines,
+) -> crate::object::prepared::PreparedObjects {
+    let objects =
+        crate::object::prepared::PreparedObjects::new(authority.clone(), materials, palette)
+            .declaring(scene.geometry().declared_formats(), unpack);
+    objects.warm(pipelines.object_context());
+    objects
+}

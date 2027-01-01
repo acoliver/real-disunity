@@ -30,6 +30,8 @@ mod offscreen_refusal;
 mod settings;
 #[path = "retained_screen_tests/stock_scene.rs"]
 mod stock_scene;
+#[path = "retained_screen_tests/windowed_compute.rs"]
+mod windowed_compute;
 #[path = "retained_screen_tests/world_canvas.rs"]
 mod world_canvas;
 #[path = "retained_screen_tests/world_sprite.rs"]
@@ -85,9 +87,8 @@ fn run_frames(
     while !run.is_closed() {
         let drawn_before = run.drawn_frames();
         let before = authority.submitted_serial();
-        // An update window ends only once its frame has been drawn, as on main:
-        // `frame()` also reports a frame merely sent to the render thread, so
-        // `frame_settled()` is what keeps a not-yet-drawn frame in this window.
+        // An update window ends only once its frame has been drawn. `frame()` can return
+        // before that, so `frame_settled()` keeps the frame in this window.
         while !run.is_closed() {
             if run.frame_settled().unwrap() || run.is_closed() {
                 break;
@@ -442,22 +443,8 @@ fn a_capture_is_in_its_file_once_its_frame_is_delivered_and_before_the_run_ends(
     assert!(file.exists());
 }
 
-#[test]
-fn selected_authored_lighting_draw_is_refused_before_capture() {
-    let _turn = fixture_turn();
-    let directory = tempfile::tempdir().unwrap();
-    let request = directory.path().join("authored-lighting.fixture");
-    let resources = directory.path().join("resources.json");
-    let data = directory.path().join("player-data");
-    let output = directory.path().join("frame0.png");
-
-    std::fs::write(&request, "portable-authored-lighting-v1\n").unwrap();
-    crate::shader_fixture::write_objects(
-        &data,
-        crate::shader_fixture::SHADER_FILE,
-        crate::shader_fixture::executable_objects().into(),
-    );
-    let plan = serde_json::json!({
+fn lighting_resource_plan() -> serde_json::Value {
+    serde_json::json!({
         "entries": [
             {"path": "fixture/gbuffer", "class": "Material", "asset": 1},
             {"path": "fixture/lighting", "class": "Material", "asset": 3}
@@ -486,7 +473,25 @@ fn selected_authored_lighting_draw_is_refused_before_capture() {
                 "floats": [], "ints": [], "colors": [], "textures": []
             }
         ]
-    });
+    })
+}
+
+#[test]
+fn selected_authored_lighting_draw_is_refused_before_capture() {
+    let _turn = fixture_turn();
+    let directory = tempfile::tempdir().unwrap();
+    let request = directory.path().join("authored-lighting.fixture");
+    let resources = directory.path().join("resources.json");
+    let data = directory.path().join("player-data");
+    let output = directory.path().join("frame0.png");
+
+    std::fs::write(&request, "portable-authored-lighting-v1\n").unwrap();
+    crate::shader_fixture::write_objects(
+        &data,
+        crate::shader_fixture::SHADER_FILE,
+        crate::shader_fixture::executable_objects().into(),
+    );
+    let plan = lighting_resource_plan();
     std::fs::write(&resources, serde_json::to_vec(&plan).unwrap()).unwrap();
 
     let prepared = PreparedPlayer {

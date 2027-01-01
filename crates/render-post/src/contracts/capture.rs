@@ -29,23 +29,24 @@ impl ResourceRegistry {
     pub fn compile_capture(
         &self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         mut prefix: Vec<TypedOperation>,
         mut suffix: Vec<TypedOperation>,
         suffix_owned: &[AllocationKey],
     ) -> Result<CompiledCapture, ContractError> {
         let boundary = prefix.len();
         prefix.append(&mut suffix);
-        let mut compiled = self.compile_operations(device, prefix)?;
+        let mut compiled = self.compile_operations_with_census(device, census, prefix)?;
+        let suffix_accesses = std::sync::Arc::get_mut(&mut compiled.accesses)
+            .ok_or(ContractError::Pipeline)?
+            .split_off(boundary);
         let suffix = CompiledOperations {
             operations: compiled.operations.split_off(boundary),
             labels: std::sync::OnceLock::new(),
-            accesses: std::sync::Arc::new(
-                std::sync::Arc::get_mut(&mut compiled.accesses)
-                    .expect("newly compiled capture has no program entries")
-                    .split_off(boundary),
-            ),
+            accesses: std::sync::Arc::new(suffix_accesses),
             reads: Vec::new(),
             device: device.clone(),
+            census: compiled.census.clone(),
             staging: std::sync::OnceLock::new(),
             run: std::sync::OnceLock::new(),
         };

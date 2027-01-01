@@ -75,8 +75,13 @@ pub(super) fn snapshot_bank<'a>(
     snapshots.map_or_else(Vec::new, |snapshots| {
         let snapshot = &snapshots[environment.slot];
         let mut bank = vec![&snapshot.color];
-        bank.extend(snapshot.linear_depth.iter());
-        bank.extend(snapshot.post_water_depth.iter());
+        bank.extend(snapshot.linear_depth.iter().map(|target| &target.texture));
+        bank.extend(
+            snapshot
+                .post_water_depth
+                .iter()
+                .map(|target| &target.texture),
+        );
         bank.extend(snapshot.before_alpha.iter());
         bank.extend(snapshot.device_depth.as_ref().map(|depth| &depth.texture));
         bank.extend(
@@ -144,6 +149,60 @@ impl ScreenShape {
     }
 }
 
+/// The deferred route's schedule-relevant shape, carried independently of other pass details.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DeferredShape {
+    pub has_route: bool,
+    pub formats: Vec<wgpu::TextureFormat>,
+    pub has_lighting: bool,
+    pub frame_depth: bool,
+}
+
+impl DeferredShape {
+    pub(crate) fn from_passes(
+        passes: &[worldrunner_render_post::PassDeclaration],
+        frame_depth: bool,
+    ) -> Self {
+        let gbuffer = passes
+            .iter()
+            .find(|pass| pass.slot == PassSlot::DeferredGbuffer);
+        let mut formats = Vec::new();
+        if let Some(pass) = gbuffer {
+            formats.extend(pass.color.as_ref().map(|attachment| attachment.format));
+            formats.extend(
+                pass.additional_colors
+                    .iter()
+                    .map(|attachment| attachment.format),
+            );
+        }
+        Self {
+            has_route: gbuffer.is_some(),
+            formats,
+            has_lighting: passes
+                .iter()
+                .any(|pass| pass.slot == PassSlot::DeferredLighting),
+            frame_depth: gbuffer.is_some() && frame_depth,
+        }
+    }
+
+    pub(crate) fn for_frame(
+        passes: &[worldrunner_render_post::PassDeclaration],
+        metadata: Option<ResourceRef>,
+    ) -> Self {
+        let resource = |slot| {
+            passes
+                .iter()
+                .find(|p| p.entry() == worldrunner_render_post::PassEntry::new(slot))
+                .and_then(|p| p.depth.as_ref())
+                .map(|a| a.resource)
+        };
+        let gb = resource(PassSlot::DeferredGbuffer);
+        let pre = resource(PassSlot::DepthNormalPrepass).or(metadata);
+        let frame_depth = gb.zip(pre).is_some_and(|(g, p)| g == p);
+        Self::from_passes(passes, frame_depth)
+    }
+}
+
 /// What the stock schedule is a function of, short of what the caller authored.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Shape {
@@ -152,6 +211,7 @@ pub(super) struct Shape {
     ssr_requested: Option<SceneSsr>,
     water: Option<std::sync::Arc<[SceneWaterBody]>>,
     screen: Option<ScreenShape>,
+    deferred: DeferredShape,
     overlay_depth: bool,
     allocations: Vec<Descriptor>,
 }
@@ -164,6 +224,7 @@ impl Shape {
             ssr_requested: environment.ssr_requested,
             water: environment.water.map(|water| water.settings.clone()),
             screen: environment.ssao.map(ScreenShape::new),
+            deferred: environment.deferred.clone(),
             overlay_depth: environment.overlay_depth,
             allocations: owned
                 .iter()
@@ -231,6 +292,93 @@ pub(super) fn identities(views: &[AttachmentView]) -> Vec<ViewIdentity> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn gbuffer_pass() -> worldrunner_render_post::PassDeclaration {
+        use worldrunner_render_post::{AttachmentDeclaration, AttachmentLoad, PassDeclaration};
+        let mut pass = PassDeclaration::new(PassSlot::DeferredGbuffer);
+        pass.color = Some(AttachmentDeclaration {
+            resource: ResourceRef::new("albedo"),
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            size: [8, 8],
+            samples: 1,
+            load: AttachmentLoad::ClearColor(wgpu::Color::TRANSPARENT),
+            store: wgpu::StoreOp::Store,
+            read_only: false,
+        });
+        pass
+    }
+
+    #[test]
+    fn frame_depth_only_change_misses_slots() {
+        use super::super::cache::{Counters, Key, Lookup, Probe, Slots};
+        use worldrunner_render_post::{FeatureDeclaration, FrameConfig};
+        let pass = gbuffer_pass();
+        let key = |frame_depth| Key {
+            shape: Shape {
+                config: FrameConfig::new([8, 8], wgpu::TextureFormat::Rgba8Unorm, 1),
+                ssao_requested: None,
+                ssr_requested: None,
+                water: None,
+                screen: None,
+                deferred: DeferredShape::from_passes(std::slice::from_ref(&pass), frame_depth),
+                overlay_depth: false,
+                allocations: Vec::new(),
+            },
+            passes: vec![pass.clone()],
+            mesh_alpha: None,
+            features: Vec::<FeatureDeclaration>::new(),
+            views: Vec::new(),
+            shadow: false,
+        };
+        let probe = |frame_depth| Probe {
+            key: key(frame_depth),
+            identity: Identity {
+                slot: 0,
+                supplied: Vec::new(),
+                owned: Vec::new(),
+            },
+        };
+        let mut slots = Slots::<()>::default();
+        let mut counters = Counters::default();
+        slots.store(&mut counters, probe(false), (), Vec::new());
+        assert!(matches!(slots.lookup(&probe(false)), Lookup::Bound { .. }));
+        assert!(matches!(slots.lookup(&probe(true)), Lookup::Absent));
+    }
+
+    #[test]
+    fn frame_depth_option_changes_the_deferred_plan_shape() {
+        let pass = gbuffer_pass();
+        assert_ne!(
+            DeferredShape::from_passes(std::slice::from_ref(&pass), false),
+            DeferredShape::from_passes(&[pass], true)
+        );
+    }
+
+    #[test]
+    fn deferred_shape_for_frame_tracks_matching_depth_resources() {
+        use worldrunner_render_post::{AttachmentDeclaration, AttachmentLoad, PassDeclaration};
+        let resource = ResourceRef::new("scene depth");
+        let mut gbuffer = gbuffer_pass();
+        gbuffer.depth = Some(AttachmentDeclaration {
+            resource,
+            format: wgpu::TextureFormat::Depth32Float,
+            size: [8, 8],
+            samples: 1,
+            load: AttachmentLoad::Load,
+            store: wgpu::StoreOp::Store,
+            read_only: false,
+        });
+        let mut prepass = PassDeclaration::new(PassSlot::DepthNormalPrepass);
+        prepass.depth = gbuffer.depth.clone();
+        assert!(
+            DeferredShape::for_frame(std::slice::from_ref(&gbuffer), Some(resource)).frame_depth
+        );
+        assert!(DeferredShape::for_frame(&[prepass.clone(), gbuffer.clone()], None).frame_depth);
+        let mut private = gbuffer.clone();
+        private.depth.as_mut().unwrap().resource = ResourceRef::new("private depth");
+        assert!(!DeferredShape::for_frame(&[prepass, private], Some(resource)).frame_depth);
+        assert!(!DeferredShape::for_frame(std::slice::from_ref(&gbuffer), None).frame_depth);
+    }
 
     #[test]
     fn screen_shape_distinguishes_computed_occlusion_from_depth_only_metadata() {

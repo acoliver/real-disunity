@@ -2,19 +2,64 @@
 //! renderer cannot see managed memory, so the host reads them from here.
 use std::collections::BTreeMap;
 
-use crate::{DisunityResult, callbacks::mutate, mesh_channels::StoredChannels};
+use crate::{DisunityResult, callbacks::mutate, mesh_channels::StoredChannels, store::Session};
 
-/// Player meshes take renderer identities from here up, above the player textures (which count up
-/// from 2^40), so the two ranges meet only after 2^40 textures; this is the engine's choice.
+/// Script mesh identities start here. Reserved mesh versions use 1..2^40, below player textures
+/// and player meshes, and cannot name generated meshes in 2^61..2^62.
 pub const FIRST_PLAYER_MESH: u64 = 1 << 41;
+/// The first identity reserved for per-draw mesh contents.
+pub(crate) const FIRST_MESH_VERSION: u64 = 1;
+/// The exclusive end of the per-draw mesh identity range.
+pub(crate) const END_MESH_VERSIONS: u64 = 1 << 40;
 
 /// The most vertices one stored mesh holds.
 const MAX_VERTICES: u32 = 1 << 24;
+
 /// The most indices one stored mesh holds.
 pub(crate) const MAX_INDICES: u32 = 1 << 26;
+
 /// The most sub-meshes one stored mesh holds.
 pub(crate) const MAX_SUBMESHES: u32 = 1 << 12;
 
+/// Whether an identity belongs to the reserved per-draw mesh version range.
+pub const fn is_mesh_version_identity(identity: u64) -> bool {
+    FIRST_MESH_VERSION <= identity && identity < END_MESH_VERSIONS
+}
+
+/// Preserves stored contents only when a recorded draw still names the live identity.
+pub(crate) fn preserve_mesh_draws(
+    session: &mut Session,
+    identity: u64,
+    move_mesh: bool,
+) -> Result<bool, &'static str> {
+    if !session.native.has_mesh_draws(identity) || !session.meshes.contains_key(&identity) {
+        return Ok(false);
+    }
+    let version = session.mesh_version_candidate()?;
+    let previous = if move_mesh {
+        session.meshes.remove(&identity)
+    } else {
+        session.meshes.get(&identity).cloned()
+    };
+    let Some(mut previous) = previous else {
+        return Ok(false);
+    };
+    if !session.native.freeze_mesh_draws(identity, version) {
+        if move_mesh {
+            session.meshes.insert(identity, previous);
+        }
+        return Ok(false);
+    }
+    session.advance_mesh_version(version);
+    // Readers ask again with the identity a first read reports, so the records must name the version.
+    previous.info.identity = version;
+    if let Some(channels) = &mut previous.channels {
+        channels.set_identity(version);
+    }
+    session.meshes.insert(version, previous);
+    session.mesh_versions.insert(version);
+    Ok(true)
+}
 /// Which attribute channels a stored mesh holds besides positions.
 pub const CHANNEL_NORMALS: u32 = 1;
 pub const CHANNEL_UV0: u32 = 2;
@@ -76,6 +121,7 @@ pub struct DisunityMeshSubMesh {
 }
 
 /// One mesh of a world's session, kept until the world is unloaded.
+#[derive(Clone)]
 pub(crate) struct StoredMesh {
     info: DisunityMeshInfo,
     vertices: Vec<DisunityMeshVertex>,
@@ -106,7 +152,10 @@ fn check_store(
     indices: &[u32],
     submeshes: &[DisunityMeshSubMesh],
 ) -> Result<(), &'static str> {
-    if identity < FIRST_PLAYER_MESH || info.identity != identity {
+    if is_mesh_version_identity(identity)
+        || identity < FIRST_PLAYER_MESH
+        || info.identity != identity
+    {
         return Err(
             "a stored mesh needs a player mesh identity of 2^41 or more, named in its description",
         );
@@ -150,6 +199,7 @@ pub(crate) unsafe fn records<'a, T>(pointer: *const T, count: u32) -> Option<&'a
     } else if pointer.is_null() {
         None
     } else {
+        // SAFETY: The caller guarantees `pointer` is readable for `count` records, and this branch excludes null.
         Some(unsafe { std::slice::from_raw_parts(pointer, count as usize) })
     }
 }
@@ -171,6 +221,7 @@ pub unsafe extern "C" fn disunity_mesh_store(
     if info.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `info` is readable for one value, and the check above rejects null.
     let info = unsafe { *info };
     if info.vertex_count > MAX_VERTICES
         || info.index_count > MAX_INDICES
@@ -179,8 +230,12 @@ pub unsafe extern "C" fn disunity_mesh_store(
         return DisunityResult::invalid_argument();
     }
     let (Some(vertices), Some(indices), Some(submeshes)) = (
+        // SAFETY: The caller guarantees `vertices` is readable for `vertex_count` records or null; `records` rejects
+        // null for a nonzero count.
         unsafe { records(vertices, info.vertex_count) },
+        // SAFETY: As above, for `indices` and `index_count`.
         unsafe { records(indices, info.index_count) },
+        // SAFETY: As above, for `submeshes` and `submesh_count`.
         unsafe { records(submeshes, info.submesh_count) },
     ) else {
         return DisunityResult::invalid_argument();
@@ -191,6 +246,8 @@ pub unsafe extern "C" fn disunity_mesh_store(
             .meshes
             .get(&identity)
             .map_or(1, |held| held.info.generation + 1);
+        preserve_mesh_draws(s, identity, true)?;
+        let _ = s.meshes.remove(&identity);
         let info = DisunityMeshInfo {
             generation,
             present: 1,
@@ -231,6 +288,7 @@ pub unsafe extern "C" fn disunity_mesh_read(
     if info.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `info` is readable for one value, and the check above rejects null.
     let request = unsafe { *info };
     let capacities = [
         request.vertex_count,
@@ -247,6 +305,7 @@ pub unsafe extern "C" fn disunity_mesh_read(
     }
     mutate(world, |s| {
         let Some(held) = s.meshes.get(&identity) else {
+            // SAFETY: The caller guarantees `info` is writable for one value, and the check above rejects null.
             unsafe {
                 *info = DisunityMeshInfo {
                     identity,
@@ -260,6 +319,7 @@ pub unsafe extern "C" fn disunity_mesh_read(
         if copy && !fits(held, capacities) {
             return Err("mesh copy capacity is too small".into());
         }
+        // SAFETY: The caller guarantees `info` is writable for one value, and the check above rejects null.
         unsafe {
             *info = DisunityMeshInfo {
                 changed: u32::from(changed),
@@ -287,6 +347,8 @@ unsafe fn copy_out(
     indices: *mut u32,
     submeshes: *mut DisunityMeshSubMesh,
 ) {
+    // SAFETY: The caller guarantees each pointer is writable for its stored list's length, or null when that
+    // list is empty.
     unsafe {
         copy_records(&held.vertices, vertices);
         copy_records(&held.indices, indices);
@@ -298,6 +360,7 @@ unsafe fn copy_out(
 /// `target` is writable for `source.len()` records, or null when that is zero.
 pub(crate) unsafe fn copy_records<T: Copy>(source: &[T], target: *mut T) {
     if !source.is_empty() {
+        // SAFETY: The caller guarantees a nonempty `source` comes with a `target` writable for as many records.
         unsafe { std::ptr::copy_nonoverlapping(source.as_ptr(), target, source.len()) };
     }
 }

@@ -207,6 +207,28 @@ fn authored_target(size: u32) -> (&'static str, ColorTarget) {
     )
 }
 
+fn expected_authored_targets(index: usize, scratch: ColorTarget) -> Vec<(bool, ColorTarget)> {
+    let square = |size| ColorTarget {
+        extent: [size; 2],
+        levels: 1,
+    };
+    let mut expected = vec![
+        (false, square(8)),
+        (false, square(SIZE)),
+        (true, scratch),
+        (true, square(SIZE)),
+        (true, square(12)),
+        (true, square(SIZE)),
+        (true, scratch),
+        (true, square(SIZE)),
+        (true, scratch),
+    ];
+    if index == 1 {
+        expected.drain(..2);
+    }
+    expected
+}
+
 #[test]
 fn camera_canvas_survives_a_synchronous_flush_at_its_list_draw() {
     let _turn = fixture_turn();
@@ -265,25 +287,11 @@ fn camera_canvas_survives_a_synchronous_flush_at_its_list_draw() {
                 )
             })
             .collect();
-        let square = |size| ColorTarget {
-            extent: [size; 2],
-            levels: 1,
-        };
-        let mut expected = vec![
-            (false, square(8)),
-            (false, square(SIZE)),
-            (true, scratch),
-            (true, square(SIZE)),
-            (true, square(12)),
-            (true, square(SIZE)),
-            (true, scratch),
-            (true, square(SIZE)),
-            (true, scratch),
-        ];
-        if index == 1 {
-            expected.drain(..2);
-        }
-        assert_eq!(draws, expected, "frame {index}");
+        assert_eq!(
+            draws,
+            expected_authored_targets(index, scratch),
+            "frame {index}"
+        );
     }
     assert!(transactions.next().is_none());
 }
@@ -313,8 +321,8 @@ fn camera_canvas_uses_the_last_matching_transparent_draw_before_the_overlay_came
     );
     assert_eq!(
         image.rgb(24, 25),
-        BLACK,
-        "the overlay composites above A and samples tail black"
+        [0, 255, 0],
+        "the overlay samples B's grab at the last UI overlay-list draw"
     );
     assert_eq!(image.rgb(24, 62), [0, 255, 0], "B's scene draw ran");
     let draw_extents: Vec<_> = trace
@@ -330,7 +338,7 @@ fn camera_canvas_uses_the_last_matching_transparent_draw_before_the_overlay_came
     assert_eq!(
         draw_extents,
         [
-            [8; 2], screen, scratch, screen, [12; 2], screen, screen, scratch
+            [8; 2], screen, scratch, screen, [12; 2], screen, scratch, screen
         ]
     );
 }

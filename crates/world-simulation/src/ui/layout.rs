@@ -425,6 +425,8 @@ impl World {
         viewport: UVec2,
     ) -> Result<Vec<RectLayout>, WorldError> {
         let mut output = Vec::new();
+        // Every rectangle under a root canvas is drawn in the root's mode, so they share its camera.
+        let mut projections = BTreeMap::new();
         for &object in rects.keys() {
             let r = resolved[&object];
             let Some((canvas, settings)) = r.canvas else {
@@ -440,7 +442,17 @@ impl World {
             if corners.iter().any(|p| !p.is_finite()) {
                 return Err(UiError::InvalidRect.into());
             }
-            let pixels_from_world = self.pixels_from_world(settings.mode, viewport, canvases)?;
+            let root = r.root_canvas.unwrap_or(canvas);
+            let (pixels_from_world, canvas_camera) = if let Some(&shared) = projections.get(&root) {
+                shared
+            } else {
+                let computed = (
+                    self.pixels_from_world(settings.mode, viewport, canvases)?,
+                    self.canvas_camera(settings.mode, root, viewport)?,
+                );
+                projections.insert(root, computed);
+                computed
+            };
             let screen_corners =
                 pixels_from_world.map(|m| corners.map(|p| m.transform_point3(p).truncate()));
             output.push(RectLayout {
@@ -453,11 +465,7 @@ impl World {
                 screen_corners,
                 pixels_from_world,
                 mode: settings.mode,
-                canvas_camera: self.canvas_camera(
-                    settings.mode,
-                    r.root_canvas.unwrap_or(canvas),
-                    viewport,
-                )?,
+                canvas_camera,
                 sorting_layer: settings.sorting_layer,
                 sorting_order: settings.sorting_order,
                 hierarchy_order: 0,
@@ -480,10 +488,11 @@ impl World {
                 orthographic_size,
                 ..
             } => {
+                #[cfg(test)]
+                super::extraction_tests::count(super::extraction_tests::Work::Projection, None);
                 let inverse = self.ui_camera(camera, canvases)?.inverse();
                 let size = self.camera_plane_size(camera, orthographic_size)?;
-                let pixels_per_unit =
-                    f32::from(u16::try_from(viewport.y).expect("bounded viewport")) / (2. * size);
+                let pixels_per_unit = viewport.as_vec2().y / (2. * size);
                 Some(
                     Mat4::from_translation((viewport.as_vec2() * 0.5).extend(0.))
                         * Mat4::from_scale(Vec3::new(pixels_per_unit, pixels_per_unit, 1.))
@@ -537,19 +546,8 @@ impl World {
                     c.sorting_order = root.sorting_order;
                 }
             } else if c.mode != CanvasMode::WorldSpace {
-                // A screen canvas fills the screen wherever it sits in the hierarchy.
-                let factor = c.scale.factor(viewport)?;
-                placement.size = viewport.as_vec2() / factor;
-                visible = visible && self.camera_canvas_visible(c.mode)?;
-                if visible || c.mode == CanvasMode::ScreenSpaceOverlay {
-                    placement.matrix = self.screen_matrix(
-                        c.mode,
-                        placement.pivot,
-                        viewport,
-                        factor,
-                        projection_canvases,
-                    )?;
-                }
+                visible =
+                    self.fill_screen(c, &mut placement, visible, viewport, projection_canvases)?;
             }
         }
         // A layout group whose padding exceeds its own size gives its children negative sizes, which
@@ -565,6 +563,31 @@ impl World {
                 .or(canvas.map(|_| object)),
             visible,
         })
+    }
+
+    /// A screen canvas fills the screen wherever it sits in the hierarchy. Returns whether it is
+    /// still visible.
+    fn fill_screen(
+        &self,
+        canvas: &Canvas,
+        placement: &mut UiPlacement,
+        visible: bool,
+        viewport: UVec2,
+        projection_canvases: &BTreeMap<ObjectHandle, Canvas>,
+    ) -> Result<bool, WorldError> {
+        let factor = canvas.scale.factor(viewport)?;
+        placement.size = viewport.as_vec2() / factor;
+        let visible = visible && self.camera_canvas_visible(canvas.mode)?;
+        if visible || canvas.mode == CanvasMode::ScreenSpaceOverlay {
+            placement.matrix = self.screen_matrix(
+                canvas.mode,
+                placement.pivot,
+                viewport,
+                factor,
+                projection_canvases,
+            )?;
+        }
+        Ok(visible)
     }
 
     pub(super) fn ui_placement(
@@ -749,5 +772,5 @@ impl World {
 /// World units of a camera canvas plane per viewport pixel: the canvas camera's orthographic
 /// height over the viewport height.
 fn camera_plane_unit(orthographic_size: f32, viewport: UVec2) -> f32 {
-    2. * orthographic_size / f32::from(u16::try_from(viewport.y).expect("bounded viewport"))
+    2. * orthographic_size / viewport.as_vec2().y
 }

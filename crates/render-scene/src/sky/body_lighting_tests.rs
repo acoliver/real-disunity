@@ -280,7 +280,7 @@ fn celestial_emission_color_scales_the_rendered_rgb() {
     let SceneTexture::Texels { bytes, .. } = &mut textures[0] else {
         unreachable!();
     };
-    *bytes = Box::new([255, MASK_CODE, 0, 255]);
+    *bytes = [255, MASK_CODE, 0, 255].into();
     let material = body.resources().materials()[0]
         .with_channels(SceneMaterialChannels {
             self_illumination: TextureChannel::G,

@@ -1,5 +1,6 @@
 //! Authored linear BC6H or half-float reflection radiance, optionally filtered on installation.
 use super::SceneValidationError;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SceneSpecularCubeFormat {
@@ -13,12 +14,12 @@ pub struct SceneSpecularCube {
     size: u32,
     mips: u32,
     format: SceneSpecularCubeFormat,
-    bytes: Box<[u8]>,
+    bytes: Arc<[u8]>,
 }
 impl SceneSpecularCube {
     /// Six faces in +X, -X, +Y, -Y, +Z, -Z order. Each face contains its full
     /// mip chain from largest to smallest; each 4x4 block occupies sixteen bytes.
-    pub fn new(size: u32, bytes: Box<[u8]>) -> Result<Self, SceneValidationError> {
+    pub fn new(size: u32, bytes: Arc<[u8]>) -> Result<Self, SceneValidationError> {
         if !(4..=1024).contains(&size) || !size.is_power_of_two() {
             return Err(SceneValidationError::UnsupportedInput {
                 part: "specular cube size",
@@ -46,7 +47,7 @@ impl SceneSpecularCube {
     pub fn rgba16_float(
         size: u32,
         mips: u32,
-        bytes: Box<[u8]>,
+        bytes: Arc<[u8]>,
     ) -> Result<Self, SceneValidationError> {
         if size == 0
             || size > 1024
@@ -143,7 +144,7 @@ mod tests {
                 bytes.extend(vec![face * 16 + mip; count]);
             }
         }
-        let cube = SceneSpecularCube::new(8, bytes.clone().into_boxed_slice()).unwrap();
+        let cube = SceneSpecularCube::new(8, bytes.clone().into()).unwrap();
         assert_eq!(cube.bytes(), bytes);
         assert_eq!(cube.mip_count(), 4);
         for face in 0_u8..6 {
@@ -160,11 +161,11 @@ mod tests {
     #[test]
     fn malformed_sizes_and_incomplete_or_surplus_mips_fail() {
         for size in [0, 1, 2, 6, 2048] {
-            assert!(SceneSpecularCube::new(size, vec![0; 288].into_boxed_slice()).is_err());
+            assert!(SceneSpecularCube::new(size, vec![0; 288].into()).is_err());
         }
         for length in [0, 96, 287, 289, 384] {
-            assert!(SceneSpecularCube::new(4, vec![0; length].into_boxed_slice()).is_err());
+            assert!(SceneSpecularCube::new(4, vec![0; length].into()).is_err());
         }
-        assert!(SceneSpecularCube::new(4, vec![0; 288].into_boxed_slice()).is_ok());
+        assert!(SceneSpecularCube::new(4, vec![0; 288].into()).is_ok());
     }
 }

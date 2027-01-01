@@ -17,33 +17,59 @@ pub(super) fn check_distance(size: UVec2, pixels: usize) -> Result<(), UiError> 
     Ok(())
 }
 
-pub(super) fn coverage(outline: &OutlinedGlyph, size: UVec2, origin: Vec2) -> Vec<f32> {
-    let mut bitmap =
-        vec![0.; usize::try_from(u64::from(size.x) * u64::from(size.y)).expect("bounded raster")];
+pub(super) fn coverage(
+    outline: &OutlinedGlyph,
+    size: UVec2,
+    origin: Vec2,
+) -> Result<Vec<f32>, UiError> {
+    let count =
+        usize::try_from(u64::from(size.x) * u64::from(size.y)).map_err(|_| UiError::AtlasLimit)?;
+    let mut bitmap = vec![0.; count];
     let bounds = outline.px_bounds();
     outline.draw(|x, y, c| {
         let column = f64::from(bounds.min.x - origin.x) + f64::from(x);
         let row = f64::from(bounds.min.y - origin.y) + f64::from(y);
         if column >= 0. && row >= 0. && column < f64::from(size.x) && row < f64::from(size.y) {
             let p = DVec2::new(column, row).as_uvec2();
-            bitmap[usize::try_from(u64::from(p.y) * u64::from(size.x) + u64::from(p.x))
-                .expect("bounded raster")] = c;
+            let index = usize::try_from(u64::from(p.y) * u64::from(size.x) + u64::from(p.x));
+            if let Ok(index) = index
+                && let Some(pixel) = bitmap.get_mut(index)
+            {
+                *pixel = c;
+            }
         }
     });
-    bitmap
+    Ok(bitmap)
 }
 
 pub(super) fn to_byte(value: f64) -> u8 {
-    u8::try_from(DVec2::splat(value.clamp(0., 255.).round()).as_uvec2().x).expect("byte range")
+    DVec2::splat(value.clamp(0., 255.).round())
+        .as_uvec2()
+        .x
+        .to_le_bytes()[0]
 }
 
-pub(super) fn distance_bytes(coverage: &[f32], size: UVec2, spread: u32) -> Vec<u8> {
-    let scale = usize::try_from(SDF_SCALE).expect("small scale");
-    let width = usize::try_from(size.x).expect("small raster") * scale;
-    let height = usize::try_from(size.y).expect("small raster") * scale;
+pub(super) fn distance_bytes(
+    coverage: &[f32],
+    size: UVec2,
+    spread: u32,
+) -> Result<Vec<u8>, UiError> {
+    let scale = usize::try_from(SDF_SCALE).map_err(|_| UiError::DistanceFieldLimit)?;
+    let width = usize::try_from(size.x)
+        .map_err(|_| UiError::DistanceFieldLimit)?
+        .checked_mul(scale)
+        .ok_or(UiError::DistanceFieldLimit)?;
+    let height = usize::try_from(size.y)
+        .map_err(|_| UiError::DistanceFieldLimit)?
+        .checked_mul(scale)
+        .ok_or(UiError::DistanceFieldLimit)?;
+    let output_len = width
+        .checked_mul(height)
+        .and_then(|area| area.checked_div(scale * scale))
+        .ok_or(UiError::DistanceFieldLimit)?;
     let inside: Vec<bool> = coverage.iter().map(|&c| c >= 0.5).collect();
     let distance = super::sdf::signed_distance(&inside, width, height);
-    let mut bytes = Vec::with_capacity(width * height / (scale * scale));
+    let mut bytes = Vec::with_capacity(output_len);
     for row in 0..height / scale {
         for column in 0..width / scale {
             let cell = (row * scale + scale / 2) * width + column * scale + scale / 2;
@@ -53,5 +79,5 @@ pub(super) fn distance_bytes(coverage: &[f32], size: UVec2, spread: u32) -> Vec<
             ));
         }
     }
-    bytes
+    Ok(bytes)
 }

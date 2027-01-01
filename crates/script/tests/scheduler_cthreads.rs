@@ -135,7 +135,7 @@ fn threads_wake_in_time_order_then_registration_order() {
     );
     assert!(scripts.advance(50).unwrap().is_empty());
     assert_eq!(log(&mut scripts), ["B 10", "C 10", "A 30"]);
-    assert_eq!(scripts.clock_now("game"), Some(50));
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(50));
 }
 
 #[test]
@@ -160,7 +160,10 @@ fn the_two_clocks_tie_real_first_and_a_paused_game_clock_stops() {
     scripts.set_clock_paused("game", true).unwrap();
     scripts.advance(20).unwrap();
     assert_eq!(
-        (scripts.clock_now("real"), scripts.clock_now("game")),
+        (
+            scripts.clock_now("real").unwrap(),
+            scripts.clock_now("game").unwrap()
+        ),
         (Some(30), Some(10))
     );
     assert_eq!(log(&mut scripts).last().unwrap(), "real2");
@@ -243,7 +246,7 @@ fn fractions_truncate_negative_sleeps_wait_and_a_zero_sleep_loop_is_limited() {
     );
     assert_eq!(log(&mut scripts), ["fraction 19"]);
     assert_eq!(
-        scripts.thread_count(),
+        scripts.thread_count().unwrap(),
         1,
         "the negative sleeper still waits"
     );

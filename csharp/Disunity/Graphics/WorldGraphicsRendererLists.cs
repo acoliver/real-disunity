@@ -59,4 +59,7 @@ internal static unsafe partial class WorldGraphics
 
     /// <summary>Records that the list draws into the targets bound at this point of the offscreen list.</summary>
     internal static void RecordDrawList(ulong list) => Check(NativeBindings.disunity_offscreen_draw_renderer_list(World, list));
+
+    /// <summary>Records the position of an overlay UI list in the offscreen command stream.</summary>
+    internal static void RecordDrawUiOverlay() => Check(NativeBindings.disunity_offscreen_draw_ui_overlay(World));
 }

@@ -1,13 +1,13 @@
-//! The presentation budget counts the textures and meshes of a resident scene the same way
-//! whether they were uploaded with the scene or appended to it, and a full rebuild reserves the
-//! rebuilt resource set as a whole.
+//! Retained renderer tests for settings refusal and mesh-alpha configuration.
 use super::resource_edits::large_texture;
 use super::*;
 use crate::presentation::Presentation;
 use crate::renderer::readiness::Streaming;
 use crate::retained::resource_edits::tests::{append, material_on};
 use crate::{RetainedHost, RetainedUpdate};
-use worldrunner_render_plan::SceneAppend;
+use worldrunner_render_gpu::census::ResourceClass;
+use worldrunner_render_plan::{SceneAppend, TextureHandle};
+use worldrunner_render_scene::pipeline::MATERIAL_UNIFORM_BYTES;
 
 struct Budgeted {
     context: GpuContext,
@@ -16,52 +16,45 @@ struct Budgeted {
     streaming: Streaming,
     presentation: Presentation,
     baseline: u64,
+    support: u64,
 }
 
-fn scene_bytes_of(context: &GpuContext, source: &RenderScene) -> u64 {
-    let mut resident = Resident::new(context, source, None, crate::tests::CLAMP).unwrap();
-    resident_payload(&mut resident)
+fn texture_and_mesh_bytes(context: &GpuContext) -> u64 {
+    let counted = context.submission().census().snapshot();
+    counted.get(ResourceClass::Texture) + counted.get(ResourceClass::Mesh)
 }
 
-fn resident_payload(resident: &mut Resident) -> u64 {
+fn resident_scene_bytes(resident: &mut Resident) -> u64 {
     let statistics = resident.scene_mut().statistics();
     statistics.textures.resident_bytes + statistics.mesh_buffers.resident_bytes
 }
 
 /// A presentation configured for the scene's effects, so a rebuild that applies them leaves
-/// the targets alone, with `headroom` bytes of budget above its own storage.
-fn presentation(context: &GpuContext, source: &RenderScene, headroom: u64) -> Presentation {
+/// the targets alone.
+fn presentation(context: &GpuContext, source: &RenderScene) -> Presentation {
     let size = Viewport {
         width: 64,
         height: 64,
     };
-    let make = |budget: u64| {
-        Presentation::new(
-            context,
-            COLOR,
-            [size, size],
-            crate::tests::CLAMP,
-            source.effects(),
-            &crate::presentation::PresentationPolicy {
-                game: crate::GameRendering::default(),
-                receiver_gradients:
-                    worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-                budget: crate::PresentationBudget(budget).into(),
-                capture_pool: crate::CapturePoolPolicy::default(),
-                recipes: false,
-            },
-        )
-        .unwrap()
-    };
-    let own = make(u64::MAX / 2)
-        .scheduler
-        .resident_bytes(&context.device().limits())
-        .unwrap();
-    make(own + headroom)
+    context.submission().census().set_capacity(u64::MAX);
+    Presentation::new(
+        context,
+        COLOR,
+        [size, size],
+        crate::tests::CLAMP,
+        source.effects(),
+        &crate::presentation::PresentationPolicy {
+            game: crate::GameRendering::default(),
+            receiver_gradients:
+                worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
+            capture_pool: crate::CapturePoolPolicy::default(),
+            recipes: false,
+        },
+    )
+    .unwrap()
 }
 
 impl Budgeted {
-    /// `headroom` is the budget left above the presentation's own storage and the initial scene.
     fn new(headroom: u64) -> Self {
         Self::with_source(source(), headroom)
     }
@@ -71,21 +64,26 @@ impl Budgeted {
             wgpu::Features::empty(),
         ))
         .unwrap();
-        let initial = scene_bytes_of(&context, &source);
-        let mut presentation = presentation(&context, &source, initial + headroom);
+        let mut presentation = presentation(&context, &source);
         let baseline = presentation
             .scheduler
             .resident_bytes(&context.device().limits())
             .unwrap();
-        let resident = super::super::environment::new_resident(
+        let mut resident = super::super::environment::new_resident(
             &context,
             &source,
             None,
             crate::tests::CLAMP,
             &mut presentation,
             &mut crate::renderer::texture_tiers::TextureTiers::default(),
+            None,
         )
         .unwrap();
+        let census = context.submission().census();
+        let resident_bytes = u64::try_from(census.snapshot().total()).unwrap();
+        census.set_capacity(resident_bytes + headroom);
+        let scene_bytes = resident_scene_bytes(&mut resident);
+        let support = texture_and_mesh_bytes(&context) - scene_bytes;
         Self {
             host: RetainedHost::new(source, crate::tests::options()).unwrap(),
             streaming: Streaming::new(None, crate::tests::CLAMP),
@@ -93,6 +91,7 @@ impl Budgeted {
             resident,
             presentation,
             baseline,
+            support,
         }
     }
 
@@ -130,16 +129,66 @@ impl Budgeted {
         self.publish()
     }
 
-    fn rebuild(&mut self) {
+    fn apply_without_polling(&mut self, update: RetainedUpdate) -> Result<(), crate::ViewerError> {
+        self.host.apply(update).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
+        let result = self.publish_until_ready_without_polling(deadline);
+        self.host.apply_render_effects();
+        result
+    }
+
+    fn publish_until_ready_without_polling(
+        &mut self,
+        deadline: std::time::Instant,
+    ) -> Result<(), crate::ViewerError> {
+        while self.host.ready_generation() != self.host.accepted_generation() {
+            self.host.stage_render();
+            self.streaming.publish(
+                &self.context,
+                &mut self.resident,
+                &mut self.presentation,
+                &mut self.host.render,
+                None,
+            )?;
+            self.host.apply_render_effects();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        Ok(())
+    }
+
+    fn same_resources(&self) -> RetainedUpdate {
         let scene = self.host.scene();
-        let update = RetainedUpdate::Resources {
+        RetainedUpdate::Resources {
             resources: scene.resources().clone(),
             meshes: scene.geometry().meshes().to_vec(),
-        };
+        }
+    }
+
+    fn rebuild(&mut self) {
+        let update = self.same_resources();
         self.apply(update).unwrap();
     }
 
-    /// Storage the presentation budget holds for scenes, beyond its own targets.
+    fn rebuild_without_polling(&mut self) {
+        let update = self.same_resources();
+        self.apply_without_polling(update).unwrap();
+    }
+
+    /// Texture bytes the census counts on the device, and those the resident scene reports.
+    fn texture_bytes(&mut self) -> (u64, u64) {
+        let counted = self.context.submission().census().snapshot();
+        (
+            counted.get(ResourceClass::Texture),
+            self.resident
+                .scene_mut()
+                .statistics()
+                .textures
+                .resident_bytes,
+        )
+    }
+
+    /// Storage the presentation scheduler reserves for scenes, beyond its own targets.
     fn reserved(&self) -> u64 {
         self.presentation
             .scheduler
@@ -148,8 +197,19 @@ impl Budgeted {
             - self.baseline
     }
 
+    /// Texture and mesh bytes of the scene's current contents.
     fn resident(&mut self) -> u64 {
-        resident_payload(&mut self.resident)
+        resident_scene_bytes(&mut self.resident)
+    }
+
+    /// Texture and mesh bytes of scene storage still counted by the census.
+    fn scene_storage(&self) -> u64 {
+        texture_and_mesh_bytes(&self.context) - self.support
+    }
+
+    fn in_flight(&self) -> bool {
+        let authority = self.context.submission();
+        authority.completed_serial() < authority.submitted_serial()
     }
 
     fn retire(&mut self) {
@@ -160,119 +220,157 @@ impl Budgeted {
             .unwrap();
         self.streaming.collect(u64::MAX);
         self.presentation.scheduler.collect();
+        let completed = self.context.submission().completed_serial();
+        self.resident
+            .scene_mut()
+            .collect_completed_resources(completed);
+    }
+}
+
+fn large_append(texture: u32) -> SceneAppend {
+    SceneAppend {
+        textures: vec![large_texture()],
+        materials: vec![material_on(texture)],
+        meshes: Vec::new(),
     }
 }
 
 #[test]
-fn reserved_scene_bytes_equal_the_resident_bytes_through_append_rebuild_append() {
+fn an_append_one_byte_over_shared_room_stays_pending_until_the_other_owner_releases_it() {
+    const TEXTURE: u64 = 4 * 1024 * 1024;
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let mut fixture = Budgeted::new(2 * TEXTURE);
+    fixture.retire();
+    let census = fixture.context.submission().census().clone();
+    let before = census.snapshot();
+    let reserved = fixture.reserved();
+    let base = fixture.resident.scene_mut().resource_base();
+    let generation = fixture.host.ready_generation();
+    let request = TEXTURE + MATERIAL_UNIFORM_BYTES as u64;
+    let other = census
+        .reserve(
+            ResourceClass::RenderTarget,
+            "other renderer",
+            census.free().unwrap() - (request - 1),
+        )
+        .unwrap();
+    let error = fixture
+        .apply(RetainedUpdate::AppendResources(large_append(1)))
+        .unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            crate::ViewerError::Draw(worldrunner_render_scene::draw::DrawError::Memory(refusal))
+                if refusal.owner == "scene upload" && refusal.cause.is_none()
+                    && refusal.bytes == request && refusal.free == request - 1
+        ),
+        "{error}"
+    );
+    assert_eq!(fixture.host.ready_generation(), generation);
+    let pending = fixture.host.accepted_generation();
+    assert!(pending > generation);
+    assert_eq!(fixture.resident.scene_mut().resource_base(), base);
+    assert_eq!(fixture.reserved(), reserved);
+    assert_eq!(census.snapshot(), before);
+    assert_eq!(census.free(), Some(request - 1));
+
+    drop(other);
+    fixture.publish().unwrap();
+    assert_eq!(fixture.host.ready_generation(), pending);
+    assert_eq!(
+        fixture.resident.scene_mut().resource_base().textures,
+        base.textures + 1
+    );
+    assert_eq!(fixture.reserved(), reserved + TEXTURE);
+}
+
+#[test]
+fn the_census_follows_scene_textures_through_append_rebuild_append_and_refusal() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let mut fixture = Budgeted::new(256 * 1024 * 1024);
-    let initial = fixture.resident();
-    assert_ne!(initial, 0);
-    assert_eq!(fixture.reserved(), initial, "the scene as first uploaded");
+    let (initial_counted, initial_scene) = fixture.texture_bytes();
+    assert_ne!(initial_scene, 0);
 
     fixture
         .apply(RetainedUpdate::AppendResources(append()))
         .unwrap();
-    let appended = fixture.resident();
-    assert!(appended > initial);
-    assert_eq!(fixture.reserved(), appended, "after the first append");
+    fixture.retire();
+    let (counted, scene) = fixture.texture_bytes();
+    assert!(scene > initial_scene);
+    assert_eq!(
+        counted - initial_counted,
+        scene - initial_scene,
+        "first append"
+    );
 
+    let owners = fixture.context.submission().census().snapshot();
+    let support_bytes = ["placeholder", "empty decal array"]
+        .iter()
+        .map(|name| {
+            owners
+                .owners()
+                .iter()
+                .find(|(owner, _)| owner == name)
+                .map_or(0, |(_, bytes)| *bytes)
+        })
+        .sum::<u64>();
+    assert_eq!(
+        support_bytes, 8,
+        "resident support texture owners: {owners}"
+    );
     fixture.rebuild();
-    assert_eq!(fixture.resident(), appended);
-    assert!(
-        fixture.reserved() >= 2 * appended,
-        "the retired resident stays reserved until the queue is done with it"
+    let (both, rebuilt) = fixture.texture_bytes();
+    assert_eq!(rebuilt, scene);
+    assert_eq!(
+        both,
+        counted + scene + support_bytes,
+        "old and new resident before retirement"
     );
     fixture.retire();
-    assert_eq!(fixture.reserved(), appended, "after the rebuild retires");
+    assert_eq!(
+        fixture.texture_bytes(),
+        (counted, scene),
+        "after retirement"
+    );
 
     fixture
-        .apply(RetainedUpdate::AppendResources(SceneAppend {
-            textures: vec![large_texture()],
-            materials: vec![material_on(2)],
-            meshes: Vec::new(),
-        }))
+        .apply(RetainedUpdate::AppendResources(large_append(2)))
         .unwrap();
-    let again = fixture.resident();
-    assert!(again > appended);
-    assert_eq!(fixture.reserved(), again, "after the append that follows");
+    fixture.retire();
+    let (again_counted, again_scene) = fixture.texture_bytes();
+    assert!(again_scene > scene);
+    assert_eq!(
+        again_counted - counted,
+        again_scene - scene,
+        "second append"
+    );
+    assert_append_over_capacity_counts_nothing(&mut fixture);
 }
 
-#[test]
-fn appends_after_a_rebuild_are_admitted_against_the_whole_rebuilt_set() {
-    const MIB: u64 = 1024 * 1024;
-    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
-    let mut fixture = Budgeted::new(9 * MIB);
-    let large = |handle| SceneAppend {
-        textures: vec![large_texture()],
-        materials: vec![material_on(handle)],
-        meshes: Vec::new(),
-    };
-    fixture
-        .apply(RetainedUpdate::AppendResources(large(1)))
-        .unwrap();
-    fixture.rebuild();
-    fixture.retire();
-    fixture
-        .apply(RetainedUpdate::AppendResources(large(2)))
-        .unwrap();
+fn assert_append_over_capacity_counts_nothing(fixture: &mut Budgeted) {
+    let census = fixture.context.submission().census().clone();
+    let total = census.snapshot().total();
+    census.set_capacity(u64::try_from(total).unwrap() + 1024 * 1024);
     let base = fixture.resident.scene_mut().resource_base();
-    let reserved = fixture.reserved();
     let error = fixture
-        .apply(RetainedUpdate::AppendResources(large(3)))
+        .apply(RetainedUpdate::AppendResources(large_append(3)))
         .unwrap_err();
     assert!(
         matches!(
             error,
-            crate::ViewerError::Configuration(
-                worldrunner_render_gpu::configuration::ConfigurationError::Budget { .. }
-            )
+            crate::ViewerError::Draw(worldrunner_render_scene::draw::DrawError::Memory(
+                ref refusal
+            )) if refusal.bytes > refusal.free
         ),
         "{error}"
     );
+    fixture.retire();
     assert_eq!(fixture.resident.scene_mut().resource_base(), base);
     assert_eq!(
-        fixture.reserved(),
-        reserved,
-        "a refused append reserves nothing"
+        census.snapshot().total(),
+        total,
+        "a refused append counts nothing"
     );
-}
-
-pub(crate) fn reflection_source_with_unused_blend() -> RenderScene {
-    use worldrunner_render_plan::{SceneBlend, SceneBlendKind, SceneSsr};
-    let base = source();
-    let mut materials = base.resources().materials().to_vec();
-    materials.push(
-        SceneMaterial::new(SceneMaterialParts {
-            albedo: TextureHandle::from_raw(0),
-            normal: None,
-            roughness_metallic: None,
-            ambient_occlusion: None,
-            self_illumination: None,
-            roughness_micro: 1_000_000,
-            metalness_micro: 0,
-            alpha_mode: SceneAlphaMode::Blend(SceneBlend::new(SceneBlendKind::Straight)),
-            double_sided: false,
-        })
-        .unwrap(),
-    );
-    RenderScene::new(SceneParts {
-        resources: SceneResources::new(base.resources().textures().to_vec(), materials).unwrap(),
-        geometry: base.geometry().clone(),
-        terrain: None,
-        effects: Some(
-            base.effects()
-                .unwrap()
-                .clone()
-                .with_ssr(SceneSsr {
-                    enabled: true,
-                    ..Default::default()
-                })
-                .unwrap(),
-        ),
-    })
-    .unwrap()
 }
 
 #[test]
@@ -329,6 +427,42 @@ fn rejected_opaque_settings_leave_the_live_scheduler_unchanged() {
     );
 }
 
+pub(crate) fn reflection_source_with_unused_blend() -> RenderScene {
+    use worldrunner_render_plan::{SceneBlend, SceneBlendKind, SceneSsr};
+    let base = source();
+    let mut materials = base.resources().materials().to_vec();
+    materials.push(
+        SceneMaterial::new(SceneMaterialParts {
+            albedo: TextureHandle::from_raw(0),
+            normal: None,
+            roughness_metallic: None,
+            ambient_occlusion: None,
+            self_illumination: None,
+            roughness_micro: 1_000_000,
+            metalness_micro: 0,
+            alpha_mode: SceneAlphaMode::Blend(SceneBlend::new(SceneBlendKind::Straight)),
+            double_sided: false,
+        })
+        .unwrap(),
+    );
+    RenderScene::new(SceneParts {
+        resources: SceneResources::new(base.resources().textures().to_vec(), materials).unwrap(),
+        geometry: base.geometry().clone(),
+        terrain: None,
+        effects: Some(
+            base.effects()
+                .unwrap()
+                .clone()
+                .with_ssr(SceneSsr {
+                    enabled: true,
+                    ..Default::default()
+                })
+                .unwrap(),
+        ),
+    })
+    .unwrap()
+}
+
 #[test]
 fn unconfigured_blend_edits_leave_host_and_renderer_unchanged() {
     use worldrunner_render_plan::SceneLodMaterialSlot;
@@ -362,6 +496,10 @@ fn unconfigured_blend_edits_leave_host_and_renderer_unchanged() {
             handle,
             mesh: mesh.clone(),
         },
+        RetainedUpdate::ReplaceResources(worldrunner_render_plan::SceneReplacements {
+            textures: Vec::new(),
+            meshes: vec![(handle, mesh.clone())],
+        }),
         RetainedUpdate::Resources {
             resources: scene.resources().clone(),
             meshes: vec![mesh],
@@ -421,54 +559,55 @@ fn unconfigured_blend_is_a_typed_load_error() {
 }
 
 #[test]
-fn alpha_settings_use_the_configuration_budget_before_publication() {
+fn alpha_settings_use_the_census_before_publication() {
     use worldrunner_render_gpu::configuration::ConfigurationError;
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let scene = reflection_source_with_unused_blend();
-    let probe = Budgeted::with_source(scene.clone(), 0);
-    let limits = probe.context.device().limits();
-    let candidate = worldrunner_render_scene::draw::PreparedScene::new(&scene).unwrap();
-    let resident = candidate.resident_allocations().validate(&limits).unwrap();
-    let transient =
-        worldrunner_render_scene::draw::source_environment::transient_allocations(&scene)
-            .unwrap()
-            .validate(&limits)
-            .unwrap();
-    let headroom = probe.baseline + resident + transient;
-    drop(probe);
-    let mut fixture = Budgeted::with_source(scene.clone(), headroom);
+    let mut fixture = Budgeted::with_source(scene.clone(), 0);
     let before = fixture.presentation.scheduler.generation();
     let ready = fixture.host.ready_generation();
     let next = scene.effects().unwrap().clone().with_mesh_alpha(true);
-    let budget = fixture.presentation.scheduler.budget().0;
+    let capacity = fixture.context.submission().census().capacity().unwrap();
+    let free = fixture
+        .context
+        .submission()
+        .census()
+        .free()
+        .expect("census capacity is stated");
     let active = fixture.reserved();
-    for _ in 0..2 {
-        fixture
-            .host
-            .apply(RetainedUpdate::Settings(Box::new(next.clone())))
-            .unwrap();
-        let result = fixture.publish();
-        assert!(
-            matches!(result,
-            Err(ViewerError::Configuration(ConfigurationError::Budget { required: r, budget: b }))
-            if (r, b) == (budget + 64 * 64 * 4 * 3, budget)),
-            "{result:?}"
-        );
-        assert_eq!(fixture.host.preparations_in_flight(), 0);
-        assert_eq!(fixture.host.scene().effects(), scene.effects());
-        assert_eq!(fixture.presentation.scheduler.generation(), before);
-        assert!(!fixture.presentation.scheduler.configuration().mesh_alpha);
-        assert_eq!(fixture.host.ready_generation(), ready);
-        let Resident::Plain(plain) = &fixture.resident else {
-            panic!("plain scene")
-        };
-        assert_eq!(plain.effects.as_ref(), scene.effects());
-        // The refused upload stays charged until its submission completes. Both
-        // attempts must start with only the active scene reserved.
-        assert_eq!(fixture.reserved(), active + resident + transient);
-        fixture.retire();
-        assert_eq!(fixture.reserved(), active);
-    }
+    fixture
+        .host
+        .apply(RetainedUpdate::Settings(Box::new(next.clone())))
+        .unwrap();
+    let result = fixture.publish();
+    assert!(
+        matches!(result,
+        Err(ViewerError::Configuration(ConfigurationError::Memory(ref refusal)))
+        if refusal.class == worldrunner_render_gpu::census::ResourceClass::RenderTarget
+            && refusal.free == free
+            && refusal.bytes > refusal.free
+            && refusal.bytes <= capacity),
+        "{result:?}"
+    );
+    assert_eq!(fixture.host.scene().effects(), scene.effects());
+    assert_eq!(fixture.presentation.scheduler.generation(), before);
+    assert!(!fixture.presentation.scheduler.configuration().mesh_alpha);
+    assert_eq!(fixture.host.ready_generation(), ready);
+    let Resident::Plain(plain) = &fixture.resident else {
+        panic!("plain scene")
+    };
+    assert_eq!(plain.effects.as_ref(), scene.effects());
+    assert_eq!(fixture.reserved(), active);
+    fixture.retire();
+    assert_eq!(fixture.reserved(), active);
+    fixture.context.submission().census().set_capacity(u64::MAX);
+    let smaller = next.with_mesh_alpha(false);
+    fixture
+        .host
+        .apply(RetainedUpdate::Settings(Box::new(smaller.clone())))
+        .unwrap();
+    fixture.publish().unwrap();
+    assert_eq!(fixture.host.scene().effects(), Some(&smaller));
 }
 
 #[test]
@@ -476,18 +615,7 @@ fn refused_settings_preserve_published_hide_and_do_not_apply_queued_hide() {
     use worldrunner_render_gpu::configuration::ConfigurationError;
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let scene = reflection_source_with_unused_blend();
-    let probe = Budgeted::with_source(scene.clone(), 0);
-    let limits = probe.context.device().limits();
-    let candidate = worldrunner_render_scene::draw::PreparedScene::new(&scene).unwrap();
-    let resident = candidate.resident_allocations().validate(&limits).unwrap();
-    let transient =
-        worldrunner_render_scene::draw::source_environment::transient_allocations(&scene)
-            .unwrap()
-            .validate(&limits)
-            .unwrap();
-    let headroom = probe.baseline + resident + transient;
-    drop(probe);
-    let mut fixture = Budgeted::with_source(scene.clone(), headroom);
+    let mut fixture = Budgeted::with_source(scene.clone(), u64::MAX / 2);
     fixture
         .apply(RetainedUpdate::Objects(vec![crate::SceneObjectEdit::Add {
             id: crate::ObjectId(1),
@@ -502,6 +630,13 @@ fn refused_settings_preserve_published_hide_and_do_not_apply_queued_hide() {
             },
         ]))
         .unwrap();
+    fixture.retire();
+    let total = fixture.context.submission().census().snapshot().total();
+    fixture
+        .context
+        .submission()
+        .census()
+        .set_capacity(u64::try_from(total).unwrap());
 
     fixture
         .host
@@ -520,9 +655,8 @@ fn refused_settings_preserve_published_hide_and_do_not_apply_queued_hide() {
         .unwrap();
     assert!(matches!(
         fixture.publish(),
-        Err(ViewerError::Configuration(
-            ConfigurationError::Budget { .. }
-        ))
+        Err(ViewerError::Configuration(ConfigurationError::Memory(ref refusal)))
+            if refusal.class == ResourceClass::RenderTarget
     ));
     assert!(!fixture.host.visible_for_test(crate::ObjectId(0)));
     assert!(fixture.host.visible_for_test(crate::ObjectId(1)));
@@ -532,3 +666,9 @@ fn refused_settings_preserve_published_hide_and_do_not_apply_queued_hide() {
 }
 
 mod alpha_edits;
+mod cap;
+mod cap_reservations_alpha;
+mod shadow_refusal;
+
+mod batches;
+mod replacement_tests;

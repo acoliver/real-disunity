@@ -1,5 +1,7 @@
 #[cfg(test)]
 mod budget_tests;
+#[cfg(test)]
+mod route_budget_tests;
 mod texture_tiers;
 
 use crate::retained::offscreen_slot::Settlement;
@@ -13,11 +15,14 @@ use worldrunner_render_gpu::surface::{Presenter, SurfaceError, SurfacePolicy};
 mod assembly;
 mod startup;
 use startup::Resolved;
+pub(crate) use startup::Startup;
 mod capture;
 #[cfg(all(test, feature = "test-support"))]
 pub(crate) use capture::ExpectedPending;
 mod encoding;
 mod environment;
+#[cfg(test)]
+mod environment_admission_tests;
 mod execution;
 mod game_screen;
 #[cfg(all(test, feature = "test-support"))]
@@ -33,6 +38,7 @@ pub(crate) use paired_preparation::OriginalGuard;
 #[cfg(all(test, feature = "test-support", target_os = "linux"))]
 pub(crate) use {game_screen::ScreenRoute, paired_overlay_roles::ExpectedRoute};
 mod readback;
+pub(crate) use readback::CAPTURE_READBACK_REQUEST_BYTES;
 mod readiness;
 mod resource_edit;
 mod retained;
@@ -157,8 +163,8 @@ impl Renderer {
             display,
             window,
             shared,
-            |adapter, surface_extent, census| {
-                startup::resolve(host, adapter, surface_extent, monitor, census)
+            |identity, surface_extent, census| {
+                startup::resolve(host, identity, surface_extent, monitor, census)
             },
         )
         .await?;
@@ -172,7 +178,7 @@ impl Renderer {
         window: Arc<Window>,
         shared: Option<Shared>,
         resolve: impl FnOnce(
-            &wgpu::Adapter,
+            &crate::AdapterIdentity,
             [u32; 2],
             Option<&[wgpu::Backend]>,
         ) -> Result<Resolved<'a>, ViewerError>,
@@ -198,11 +204,15 @@ impl Renderer {
         let extents = Extents::for_device(policy.size, context.device())?;
         let initial = extents.unwrap_or_else(Extents::placeholder);
         let viewport = extents.map(|extents| extents.surface);
+        let registered = environment::Declared::register(&context, &resolved.startup.game)?;
+        let declared = registered.declared;
         let mut presentation = assembly::surface_presentation(
             &context,
             policy,
             [initial.render, initial.surface],
             &resolved,
+            registered.route,
+            registered.scene,
         )?;
         let Resolved {
             scene,
@@ -222,6 +232,7 @@ impl Renderer {
             profile,
             &mut presentation,
             &mut streaming.tiers,
+            declared,
         )?;
         let execution = execution::SurfaceExecution::new(
             presenter,
@@ -262,6 +273,11 @@ impl Renderer {
         self.execution.flight()
     }
 
+    #[cfg(test)]
+    pub(crate) fn census_for_test(&self) -> &worldrunner_render_gpu::census::MemoryCensus {
+        self.context.submission().census()
+    }
+
     /// Draws the host's view when a frame is admitted. The view is resolved once, after admission
     /// and publication, so a frame that is not admitted resolves no camera.
     fn render_admitted(
@@ -294,8 +310,18 @@ impl Renderer {
             .map(Some)
     }
 
-    /// Shows the game's screen and UI layers the host offered, if any.
+    /// Shows the game's screen, UI textures and UI layers the host offered, if any. Every frame
+    /// that draws the overlay calls this, capture samples included.
     fn offer_host_screens(&mut self, host: Option<&crate::RenderHost>) -> Result<(), ViewerError> {
+        if let Some(host) = host {
+            self.streaming.ui.offer(
+                &self.context,
+                &mut self.resident,
+                &mut self.presentation,
+                &host.ui_targets,
+                host.readiness.overlay.as_ref(),
+            )?;
+        }
         let render = host;
         self.game_screen
             .offer(render.and_then(|render| render.game_screen.as_ref()));
@@ -313,21 +339,15 @@ impl Renderer {
         dispatch: HostDispatch<'_>,
     ) -> Result<FrameOutput, ViewerError> {
         let execution::AdmittedFrame { admission, output } = admitted;
+        if let Some(host) = host.as_deref_mut() {
+            host.game_facts.current = false;
+        }
         let _ = &dispatch;
         self.prepare_admitted_scene(view, admission.slot(), host.as_deref())?;
         let (shape, frame) = output.into_parts();
         let output = frame.view();
         // The offer comes first: capture preparation refuses what a screen frame cannot supply,
         // and it does so before the frame takes the host's queued operations.
-        if let Some(host) = host.as_deref() {
-            self.streaming.ui.offer(
-                &self.context,
-                &mut self.resident,
-                &mut self.presentation,
-                &host.ui_targets,
-                host.readiness.overlay.as_ref(),
-            )?;
-        }
         self.offer_host_screens(host.as_deref())?;
         let capture::HostCapture {
             request: mut retained_capture,
@@ -369,6 +389,7 @@ impl Renderer {
             view,
             target::FrameTarget {
                 view: &output,
+                lease: Some(&frame.lease),
                 presents: frame.presents,
             },
             game_screen::ScreenWork {
@@ -440,7 +461,7 @@ impl Renderer {
             actual_format: self.presentation.output_format(),
             expected_format: crate::presentation::COLOR,
             exact_offscreen_backing: self.execution.owns_offscreen_texture(backing),
-            original_view_backing: output.texture() == backing,
+            original_view_backing: output.texture() == &**backing,
             no_surface_frame: !frame.presents,
         })
         .map_err(|reason| {
@@ -482,16 +503,13 @@ impl Renderer {
         &mut self,
         view: &SceneView,
         offscreen: Option<PendingOffscreen>,
-        output: &wgpu::TextureView,
+        target: target::FrameTarget<'_>,
         retained: Option<&mut capture::Products>,
         misses: game_screen::ViewMisses,
     ) -> Result<worldrunner_render_gpu::submission::PreparedFrame, ViewerError> {
         self.encode_frame_preparation(
             view,
-            target::FrameTarget {
-                view: output,
-                presents: false,
-            },
+            target,
             retained,
             game_screen::ScreenWork {
                 operations: offscreen,
@@ -824,7 +842,7 @@ impl WindowedStart {
         window: Arc<Window>,
         shared: Option<Shared>,
         resolve: impl FnOnce(
-            &wgpu::Adapter,
+            &crate::AdapterIdentity,
             [u32; 2],
             Option<&[wgpu::Backend]>,
         ) -> Result<startup::Resolved<'a>, ViewerError>,
@@ -845,49 +863,6 @@ const _: () = {
     const fn send<T: Send>() {}
     send::<WindowedStart>();
 };
-
-#[derive(Clone, Debug)]
-pub(crate) struct Startup {
-    pub(crate) presentation_budget: crate::PresentationBudgetPolicy,
-    pub(crate) capture_pool: u64,
-    pub(crate) recipes: bool,
-    pub(crate) texture_tiers: Option<worldrunner_render_scene::texture::TextureTierPolicy>,
-    pub(crate) game: crate::GameRendering,
-    frames_in_flight: usize,
-    gpu_timing: bool,
-    present_mode: wgpu::PresentMode,
-    desired_maximum_frame_latency: u32,
-}
-impl From<&crate::ViewerOptions> for Startup {
-    fn from(options: &crate::ViewerOptions) -> Self {
-        Self {
-            presentation_budget: options.presentation_budget,
-            capture_pool: 256 * 1024 * 1024,
-            recipes: false,
-            texture_tiers: options.texture_tiers,
-            game: options.game.clone(),
-            frames_in_flight: options.frames_in_flight,
-            gpu_timing: options.gpu_timing,
-            present_mode: options.present_mode,
-            desired_maximum_frame_latency: options.desired_maximum_frame_latency,
-        }
-    }
-}
-impl From<usize> for Startup {
-    fn from(frames_in_flight: usize) -> Self {
-        Self {
-            presentation_budget: crate::PresentationBudget::default().into(),
-            capture_pool: 256 * 1024 * 1024,
-            recipes: false,
-            texture_tiers: None,
-            game: crate::GameRendering::default(),
-            frames_in_flight,
-            gpu_timing: false,
-            present_mode: wgpu::PresentMode::Fifo,
-            desired_maximum_frame_latency: 2,
-        }
-    }
-}
 
 #[cfg(test)]
 mod adapter_tests;

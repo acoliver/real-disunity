@@ -20,6 +20,7 @@ fn continuation_upload_drives_dynamic_mesh_binding() {
     let capture = registry
         .compile_capture(
             &device,
+            authority.census(),
             vec![prefix],
             vec![upload(vec![0; 16]), draw_op.clone()],
             &[effective.allocation()],
@@ -85,12 +86,13 @@ fn continuation_draw(
         raster.id,
         TypedWork::Draws {
             pass: raster,
-            draws: vec![mesh(device, fixture.geometry, bindings, false).unwrap()],
+            draws: vec![mesh(device, fixture.geometry, bindings, false).unwrap()].into(),
         },
     );
-    draw_op.buffers = fixture.declarations;
-    *draw_op.buffers.last_mut().unwrap() =
-        BufferUse::read(effective.clone(), BufferUseKind::Uniform);
+    draw_op.buffers = fixture.declarations.into();
+    *std::sync::Arc::make_mut(&mut draw_op.buffers)
+        .last_mut()
+        .unwrap() = BufferUse::read(effective.clone(), BufferUseKind::Uniform);
     (effective, draw_op, output)
 }
 

@@ -2,6 +2,7 @@
 //! records they become. The worlds are synthetic; each test predicts the draws.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use glam::{Mat4, Quat, Vec3};
 use worldrunner_render_program::unity::offscreen::frame::{DrawList, ListDraw, Record};
@@ -177,7 +178,7 @@ fn setup(world: &mut World, camera: ComponentHandle, view: Mat4, target: TargetR
         .unwrap();
 }
 
-pub(super) fn cull(world: &mut World, id: u64, mask: u32, planes: Vec<[f32; 4]>) {
+pub(crate) fn cull(world: &mut World, id: u64, mask: u32, planes: Vec<[f32; 4]>) {
     let object = super::support::object(world, 0, Vec3::ZERO, Quat::IDENTITY);
     let camera = world
         .add_component(object, ComponentDesc::Camera(Camera::default()))
@@ -224,6 +225,7 @@ pub(crate) fn with_modes(
     for (id, info) in &mut available.shaders {
         let name = &snapshot.shaders[id].name;
         let (_, modes, untagged) = MODES.iter().find(|(held, ..)| held == name).unwrap();
+        let info = Arc::make_mut(info);
         info.light_modes = modes.iter().map(|mode| (*mode).to_owned()).collect();
         info.has_untagged = *untagged;
     }
@@ -335,6 +337,7 @@ fn list_mapping_records_opt_in_attribution_without_changing_draws() {
     let plain = map();
     assert_eq!(plain.report.renderer_list_calls, 0);
     assert_eq!(plain.report.renderer_list_ns, 0);
+    assert_eq!(plain.report.retained_drop_ns, 0);
 
     let profile = crate::update_timing::Profile::begin().unwrap();
     let adapted = map();

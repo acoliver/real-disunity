@@ -238,11 +238,13 @@ fn extent_boundaries_are_checked_on_each_axis_before_generation() {
         assert!(generate_world_with_hash(&request).is_ok());
         let extent = 4_294_967_000;
         assert_eq!(
-            millimeters_to_centered_meters(0, extent).to_bits(),
+            millimeters_to_centered_meters(0, extent).unwrap().to_bits(),
             (-2_147_483.5_f64).to_bits()
         );
         assert_eq!(
-            millimeters_to_centered_meters(extent - 1, extent).to_bits(),
+            millimeters_to_centered_meters(extent - 1, extent)
+                .unwrap()
+                .to_bits(),
             2_147_483.499_f64.to_bits()
         );
         for meters in [4_294_968, 50_000_000] {

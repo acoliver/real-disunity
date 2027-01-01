@@ -129,8 +129,7 @@ fn indexed_instanced_mesh_dynamic_offset_and_stock_share_one_pass() {
     let output = texture(&device, wgpu::TextureFormat::Rgba8Unorm, 1, 1);
     let target = view(&mut registry, &output, 0, 1);
     let mut mixed = pass("geometry mixed providers", target);
-    mixed
-        .uses
+    std::sync::Arc::make_mut(&mut mixed.uses)
         .push(ResourceUse::read(source.clone(), UseKind::Sampled));
     let draws = vec![
         CopyOutput::checked_draw(&device, &registry, source, 1).unwrap(),
@@ -142,18 +141,24 @@ fn indexed_instanced_mesh_dynamic_offset_and_stock_share_one_pass() {
         )
         .unwrap(),
     ];
-    let mut operation = TypedOperation::new(mixed.id, TypedWork::Draws { pass: mixed, draws });
+    let mut operation = TypedOperation::new(
+        mixed.id,
+        TypedWork::Draws {
+            pass: mixed,
+            draws: draws.into(),
+        },
+    );
     assert!(
         registry
             .compile_operations(&device, vec![operation.clone()])
             .is_err()
     );
-    operation.buffers = fixture.declarations.clone();
+    operation.buffers = fixture.declarations.clone().into();
     let initialize = TypedOperation::new(
         init.id,
         TypedWork::Draws {
             pass: init,
-            draws: vec![],
+            draws: vec![].into(),
         },
     );
     execute(
@@ -180,7 +185,7 @@ fn geometry_negatives(
     initialize: TypedOperation,
     mut operation: TypedOperation,
 ) {
-    operation.buffers[0].view = registry
+    std::sync::Arc::make_mut(&mut operation.buffers)[0].view = registry
         .buffer_view(operation.buffers[0].view.allocation(), 8..40, 1)
         .unwrap();
     assert!(
@@ -188,7 +193,8 @@ fn geometry_negatives(
             .compile_operations(device, vec![initialize.clone(), operation.clone()])
             .is_err()
     );
-    operation.buffers[0].view = fixture.geometry.vertex_buffers[0].clone();
+    std::sync::Arc::make_mut(&mut operation.buffers)[0].view =
+        fixture.geometry.vertex_buffers[0].clone();
     let compiled = registry
         .compile_operations(device, vec![initialize, operation])
         .unwrap();
@@ -235,17 +241,17 @@ fn depth_only_mesh_selects_array_layer() {
             store: wgpu::StoreOp::Store,
             read_only: false,
         }),
-        uses: vec![],
+        uses: vec![].into(),
         bindings: vec![],
     };
     let mut draw = TypedOperation::new(
         pass.id,
         TypedWork::Draws {
             pass,
-            draws: vec![mesh(&device, fixture.geometry, fixture.bindings, true).unwrap()],
+            draws: vec![mesh(&device, fixture.geometry, fixture.bindings, true).unwrap()].into(),
         },
     );
-    draw.buffers = fixture.declarations;
+    draw.buffers = fixture.declarations.into();
     let output = texture(&device, wgpu::TextureFormat::Rgba8Unorm, 1, 1);
     let target = view(&mut registry, &output, 0, 1);
     let group = CheckedBindings::build(
@@ -270,7 +276,7 @@ fn depth_only_mesh_selects_array_layer() {
         snapshot.id,
         TypedWork::Draws {
             pass: snapshot,
-            draws: vec![packet],
+            draws: vec![packet].into(),
         },
     );
     execute(&device, &authority, &registry, &[draw, snapshot]);
@@ -278,7 +284,7 @@ fn depth_only_mesh_selects_array_layer() {
 }
 fn pass_for_depth(target: CheckedView, source: CheckedView) -> RasterPass {
     let mut pass = pass("depth layer snapshot", target);
-    pass.uses.push(ResourceUse::read(source, UseKind::Sampled));
+    std::sync::Arc::make_mut(&mut pass.uses).push(ResourceUse::read(source, UseKind::Sampled));
     pass
 }
 

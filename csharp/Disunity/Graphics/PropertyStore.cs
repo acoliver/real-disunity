@@ -21,6 +21,7 @@ internal sealed partial class PropertyStore
     internal readonly PropertyMap<float> Floats;
     internal readonly PropertyMap<int> Ints;
     internal readonly PropertyMap<Vector4> Vectors;
+    internal readonly Dictionary<int, Color> MaterialColors = [];
     internal readonly PropertyMap<Matrix4x4> Matrices;
     internal readonly PropertyMap<TextureBinding> Textures;
     internal readonly PropertyMap<Vector2> Offsets;
@@ -61,7 +62,7 @@ internal sealed partial class PropertyStore
     internal void Clear()
     {
         Floats.Clear(); Ints.Clear(); Vectors.Clear(); Matrices.Clear(); Textures.Clear(); Offsets.Clear(); Scales.Clear();
-        FloatArrays.Clear(); VectorArrays.Clear(); ColorArrays.Clear(); MatrixArrays.Clear(); Buffers.Clear(); ConstantBuffers.Clear();
+        FloatArrays.Clear(); VectorArrays.Clear(); ColorArrays.Clear(); MatrixArrays.Clear(); Buffers.Clear(); ConstantBuffers.Clear(); MaterialColors.Clear();
         Cleared?.Invoke();
     }
 
@@ -76,7 +77,8 @@ internal sealed partial class PropertyStore
     {
         foreach (var (id, value) in other.Floats) Floats[id] = value;
         foreach (var (id, value) in other.Ints) Ints[id] = value;
-        foreach (var (id, value) in other.Vectors) Vectors[id] = value;
+        foreach (var (id, value) in other.Vectors) { Vectors[id] = value; MaterialColors.Remove(id); }
+        foreach (var (id, value) in other.MaterialColors) MaterialColors[id] = value;
         foreach (var (id, value) in other.Matrices) Matrices[id] = value;
         foreach (var (id, value) in other.Textures) Textures[id] = value;
         foreach (var (id, value) in other.Offsets) Offsets[id] = value;
@@ -93,8 +95,7 @@ internal sealed partial class PropertyStore
     internal static T[] Copy<T>(T[]? values, string member)
     {
         ArgumentNullException.ThrowIfNull(values);
-        if (values.Length == 0) throw new ArgumentException($"{member}: the array needs at least one element", nameof(values));
-        if (values.Length > MaxArray) throw new ArgumentException($"{member}: the array has {values.Length} elements, Unity allows {MaxArray}", nameof(values));
+        CheckLength(values, member);
         return (T[])values.Clone();
     }
 
@@ -104,38 +105,46 @@ internal sealed partial class PropertyStore
         return Copy(values.ToArray(), member);
     }
 
+    private static T[] Snapshot<T>(List<T>? values, string member)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        var snapshot = values.ToArray();
+        CheckLength(snapshot, member);
+        return snapshot;
+    }
+
     /// <summary>A copy of a vector array to store or record: <see cref="Copy{T}(T[], string)"/> and every component finite. The
     /// world holds finite values only, and an array is refused rather than changed.</summary>
-    internal static Vector4[] CopyChecked(Vector4[]? values, string member)
+    internal static Vector4[] CopyChecked(Vector4[]? values, string member) => CheckFinite(Copy(values, member), member);
+
+    internal static Vector4[] CopyChecked(List<Vector4>? values, string member) => CheckFinite(Snapshot(values, member), member);
+
+    internal static Matrix4x4[] CopyChecked(Matrix4x4[]? values, string member) => CheckFinite(Copy(values, member), member);
+
+    internal static Matrix4x4[] CopyChecked(List<Matrix4x4>? values, string member) => CheckFinite(Snapshot(values, member), member);
+
+    private static void CheckLength<T>(T[] values, string member)
     {
-        var copy = Copy(values, member);
-        for (var index = 0; index < copy.Length; index++)
-            if (!(float.IsFinite(copy[index].x) && float.IsFinite(copy[index].y) && float.IsFinite(copy[index].z) && float.IsFinite(copy[index].w)))
+        if (values.Length == 0) throw new ArgumentException($"{member}: the array needs at least one element", nameof(values));
+        if (values.Length > MaxArray) throw new ArgumentException($"{member}: the array has {values.Length} elements, Unity allows {MaxArray}", nameof(values));
+    }
+
+    private static Vector4[] CheckFinite(Vector4[] values, string member)
+    {
+        for (var index = 0; index < values.Length; index++)
+            if (!(float.IsFinite(values[index].x) && float.IsFinite(values[index].y) && float.IsFinite(values[index].z) && float.IsFinite(values[index].w)))
                 throw new ArgumentException($"{member}: element {index} has a component that is not finite", nameof(values));
-        return copy;
+        return values;
     }
 
-    internal static Vector4[] CopyChecked(List<Vector4>? values, string member)
+    private static Matrix4x4[] CheckFinite(Matrix4x4[] values, string member)
     {
-        ArgumentNullException.ThrowIfNull(values);
-        return CopyChecked(values.ToArray(), member);
-    }
-
-    internal static Matrix4x4[] CopyChecked(Matrix4x4[]? values, string member)
-    {
-        var copy = Copy(values, member);
-        for (var index = 0; index < copy.Length; index++)
+        for (var index = 0; index < values.Length; index++)
             for (var row = 0; row < 4; row++)
                 for (var column = 0; column < 4; column++)
-                    if (!float.IsFinite(copy[index][row, column]))
+                    if (!float.IsFinite(values[index][row, column]))
                         throw new ArgumentException($"{member}: element {index} has a component that is not finite", nameof(values));
-        return copy;
-    }
-
-    internal static Matrix4x4[] CopyChecked(List<Matrix4x4>? values, string member)
-    {
-        ArgumentNullException.ThrowIfNull(values);
-        return CopyChecked(values.ToArray(), member);
+        return values;
     }
 
     internal static T[]? Clone<T>(T[]? values) => (T[]?)values?.Clone();

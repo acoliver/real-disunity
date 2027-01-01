@@ -393,32 +393,35 @@ have no surface.
 
 ## Game rendering
 
-`ViewerOptions::game` carries a `GameRendering` into every renderer the viewer builds: the `GamePasses` inventory from `worldrunner-render-scene`. The viewer registers the inventoried factories when it allocates the renderer and again after every reconfiguration, so a game's persistent targets survive replacement while their declarations are unchanged. The targets belong to the viewer's renderer: a replacement the factory refuses leaves them as they were. The default adds nothing and frames are the stock frames. A factory that draws the scene's terrain surface or water itself declares it with `GameFeatureFactory::replaces_stock`, and the renderers the viewer builds then skip the stock draws of it. The viewer does not know what the game draws.
+`ViewerOptions::game` carries a `GameRendering` into every renderer the viewer builds: the `GamePasses` inventory from `worldrunner-render-scene`. The viewer registers the inventoried factories when it allocates the renderer and again after every reconfiguration, so a game's persistent targets survive replacement while their declarations are unchanged. The targets belong to the viewer's renderer: a replacement the factory refuses leaves them as they were. The default adds nothing and frames are the stock frames. `GamePasses::stock_replacement` combines all `GameFeatureFactory::replaces_stock` declarations. Replacing terrain skips its stock surface. Replacing water removes its stock draw and water confidence bank. Replacing reflections removes stock SSR, both confidence banks and the specular capture plane.
 
 ```rust,ignore
 let mut options = ViewerOptions::default();
 options.game = GameRendering {
     passes: GamePasses::new().with(Arc::new(MyGame::new())),
+    declared: None,
 };
 ```
+
+`GameRendering::declared` registers the game's own material programs and, if it has one, its deferred route. `DeclaredRegistration::new` wraps a callback, which the viewer runs for each resident scene it prepares. The callback receives a `DeclaredRegistrationContext`: `gpu` is the renderer's device, `resources` holds what the callback declares for that scene, and `scene::<S>()` returns the receiver registered with `GamePasses::with_scene`. It returns a `DeclaredGameRegistration`. An error from the callback is reported as `ViewerError::DeclaredRegistration`. The `render-scene` README describes the programs and instance groups.
 
 Tests: `presentation::game_tests` in this crate and `tests/game_passes.rs` in `render-scene`.
 
 ## Window dimensions
 
-`size` is the initial request, with each dimension in `1..=4096`.
-`window_size_unit: WindowSizeUnit::Logical` preserves logical-pixel creation.
-Select `WindowSizeUnit::Physical` to request exact physical backing dimensions,
-independent of the display scale. The window system may constrain either request.
-Resize events and retained host sizes always use physical pixels. Windowless hosts
-have no display scale, so both units use the supplied pixel dimensions directly.
+`size` requests dimensions in `1..=4096`. `WindowSizeUnit::Logical` uses logical pixels.
+Set `window_size_unit` to `WindowSizeUnit::Physical` to request physical pixels regardless
+of display scale. The window system may constrain either request. Windowless hosts use
+physical pixels for both units. Resize events and retained host sizes use physical pixels.
+After a display change, returning to the previous size updates capture admission and delivers
+`DisplayChanged` with the current scale followed by `Resized`. Duplicate resizes are ignored.
 
 `window_mode` selects the desktop placement. `WindowMode::Windowed` (the default)
 opens a decorated window at `size`. `WindowMode::Maximized` maximizes it, and
 `WindowMode::BorderlessFullscreen` covers the monitor the window opens on at
 desktop resolution. `size` remains the restore size in every mode. The platform
 reports the resulting surface through ordinary resize events, so reconfiguration
-and the presentation budget follow the actual physical size. Retained drivers
+and the presentation follows the actual physical size. Retained drivers
 change the mode at run time with `set_window_mode` on `RetainedHost` or
 `RetainedEventHost`, for example from an Alt+Enter binding, and read the current
 monitor's physical size and scale with `display`. The same `DisplayInfo` reaches
@@ -428,35 +431,21 @@ so an application can choose its render scale from output pixels. Both return
 mode other than `Windowed` at startup and return `WindowControlError::Unsupported`
 from both calls.
 
-## Presentation allocation budget
+## Memory admission
 
-Set `presentation_budget: PresentationBudgetPolicy::default()` for a fixed 1 GiB
-limit, or `PresentationBudget(bytes).into()` for an explicit fixed byte limit.
-`PresentationBudgetPolicy::Derived { headroom_bytes, granularity_bytes, cap_bytes }`
-computes the complete live descriptor inventory at startup and every replacement,
-adds headroom and rounds up to the positive byte granularity. `cap_bytes: Some(n)`
-clamps that result to `n`; an inventory above the cap retains typed budget rejection.
-The peak includes the current and all unretired generations, counting shared
-storage once. Overflow returns a typed configuration error. Zero fixed limits,
-zero granularity and zero caps return
-`ViewerError::InvalidOptions` before window or GPU startup. This limit covers the
-presentation allocation inventory, including CPU capture storage, rather than
-all scene resources or total process memory.
+The device memory census counts live and reserved resources by class and owner. Presentation configuration can return `ViewerError::Configuration(ConfigurationError::Memory(refusal))` and scene upload can return `ViewerError::Draw(DrawError::Memory(refusal))`. `ViewerError::capacity_refusal()` returns the required and available bytes for either capacity refusal. It returns `None` for a device allocation failure with an underlying cause.
+The viewer preserves authored mip levels unless you enable [texture residency tiers](#texture-residency-tiers). The tier policy selects how many top mip levels to drop before upload. A capacity refusal does not trigger a lower-quality retry.
 
-Creation, resize, capture recipes and retained settings changes use the selected
-policy. Rejections remain typed as `ViewerError::Configuration(ConfigurationError::Budget {
-required, budget })`. The required bytes include renderer generations that
-coexist during replacement. No rendering quality is reduced to fit the budget.
-A retained settings edit that enables pre-alpha reflection depth uses the same budget.
-`RetainedHost::apply` may refuse an invalid edit immediately, before changing CPU state or queuing GPU work.
-If a queued settings edit exceeds the presentation budget, the driver receives `RetainedEvent::SettingsRefused` with the generation, required bytes and budget.
-The published scene stays drawable. The viewer discards that edit and later queued work, cancels captures waiting on those generations and lets the next update submit new edits.
-The refused attempt submits no frame. A windowless session returns `Ok(false)` and stays open.
+Device creation prints the census capacity and source to stderr, for example `GPU memory census: capacity 7516192768 bytes (macOS)`. Sources are `sysfs`, `nvidia-smi`, `macOS`, `declared` and `assumed because unknown`. The census assumes 8 GiB of device-local memory when `gpu_usable_memory()` is absent or zero, including software, virtual and unclassified adapters. A positive `MemoryCensus::set_capacity` overrides the derived capacity. `set_capacity(0)` clears the override.
 
-Desktop and windowless retained hosts reserve the configured capture-recipe pool in
-the initial inventory, reducing the headroom available to renderer targets even
-when no capture is requested. This host-wide pool is counted once across renderer
-generations. Admitting a recipe reserves storage without replacing targets.
+The census is the only limit on the viewer's device memory. It counts frame targets, GPU
+readback buffers, shadow maps, the scene's resources, older generations until they retire, and
+storage held by other users of the device. CPU copies of capture images, the padded CPU
+readback and the capture-recipe pool are host memory and take no device capacity.
+
+Desktop and windowless retained hosts reserve the configured capture-recipe pool
+even when no capture is requested. Renderer generations share this one host-wide pool.
+Admitting a recipe reserves storage without replacing targets.
 Executing accumulated recipes can replace targets for their raster footprint or
 RCAS selection; restoring ordinary presentation uses the same admission policy.
 Ordinary desktop presentation does not reserve that pool. Attachment
@@ -468,29 +457,26 @@ replacement peak must fit.
 `ViewerOptions::capture_pool` defaults to `CapturePoolPolicy::Fixed(256 * 1024 * 1024)`.
 Choose a positive fixed capacity or `CapturePoolPolicy::Derived { recipes,
 max_extent, headroom_bytes, granularity_bytes, cap_bytes }`. Supply a nonempty
-recipe set and a nonzero maximum physical surface extent. At host creation, the
-largest declared recipe's storage requirement at `max_extent` gets the same
-checked headroom, rounding and optional cap as the presentation budget. Recipe
-storage includes staging, decoded products and accumulation storage. The initial
-frame samples and AO format determine the derived capacity.
+recipe set and a nonzero maximum physical surface extent. At startup the viewer
+sizes each declaration at `max_extent` using the initial frame samples and AO format.
+It counts staging, decoded products and accumulation storage even if the recipe's
+`max_bytes` would prevent a capture at that extent. It applies checked headroom,
+rounding and the optional cap to the largest storage requirement.
 
-The pool stays constant for the host's lifetime, including physical resize,
-effect reconfiguration and temporary supersampled raster extents. Replacement
-inventories count the same shared CPU descriptor once, while target allocations
-count every unretired generation. The pool reserves descriptor bytes without
-eagerly allocating its capacity. `RetainedFrameStatistics::capture_pool_bytes`
-reports that constant capacity.
+Ordinary captures charge `Srgb8` at display size. `LinearHdr` uses the scene raster, bounded to
+4096 pixels on its longest side before render scaling. Accumulation uses the full recipe raster
+for both. Resize, effect changes and supersampling preserve capacity. A replacement scene installs
+its derived capacity at publication. Inventories count shared CPU storage once and include targets
+from every unretired generation. The pool reserves descriptor bytes without allocating them up front.
+`RetainedFrameStatistics::capture_pool_bytes` reports the current capacity.
 
-A declaration sizes capacity, rather than restricting which requests are legal.
-Concurrent requests must fit together. Derived-policy queued requests reserve
-the larger of current-extent storage and storage at `max_extent`, so resizing
-within that extent cannot overcommit the pool. The recipe's own `max_bytes` is
-checked only at the current extent, not at the hypothetical maximum. Execution
-updates each reservation to its frozen extent and checks `max_bytes` again;
-active and undelivered results keep their charge until delivery. Requests above
-the declared extent are accepted only if their storage fits the constant pool.
-Growth beyond the declared extent or the recipe's own byte limit after admission
-can still fail execution with `ViewerError::Driver`, as with a fixed pool.
+Declarations size the pool. Any recipe can run if concurrent requests fit. The derived policy reserves
+whichever needs more storage: the current extent or `max_extent`. Admission checks `max_bytes` at the
+current extent. Execution resizes the reservation to the frozen extent and checks `max_bytes` again.
+Growth beyond the pool or the recipe limit can fail execution with `ViewerError::Driver`.
+Each completed image keeps its frozen reservation in transit and in the host queue until delivery
+or drop. Cancellation frees its bytes at handoff to the host. Both notifications count against
+`with_capture_limit` until the driver callback returns, including when it returns an error.
 
 Requests exceeding the pool or their own `max_bytes` fail synchronously with
 `CaptureRequestError::RecipeBudget { required, limit }`; planning returns the same
@@ -500,16 +486,16 @@ exceed it. Zero capacities, maximum-extent dimensions, granularity or caps, and
 empty recipe declarations fail option validation. Storage arithmetic overflow
 fails with `CaptureRequestError::InvalidRecipe`.
 
-`plan_presentation` returns an `AllocationSet` without a device or backing storage.
-Pass the physical extent, viewer settings, effective scene effects, selected device
-limits and features, and `PresentationPlanning` with the capture mode
-(`PresentationCapture::Ordinary`, `Retained`, or `Recipe(&recipe)`) and retained
-effect history. Set `retained_effect_history` to false at startup; for replacements
-use `ConfiguredFrameRenderer::has_effect_history()`. History persists after disabling
-post-processing or restoring ordinary presentation after a native-RCAS recipe.
-Recipe plans include their supersampled raster footprint and native RCAS override. Call `validate(limits)` to obtain descriptor bytes. To plan a
-replacement peak, extend one inventory with each live generation before validating;
-shared entries are counted once. The planner does not allocate or reduce quality.
+`plan_presentation` returns an `AllocationSet` without allocating or reducing quality. Pass the
+physical extent, viewer settings, effective scene effects, device limits and features, and
+`PresentationPlanning`. Choose `PresentationCapture::Ordinary`, `Retained`, or `Recipe(&recipe)`.
+Set `retained_effect_history` to false at startup and `ConfiguredFrameRenderer::has_effect_history()`
+for replacements. History persists after disabling post-processing or restoring ordinary presentation
+after a native-RCAS recipe. Planning and admission check auxiliary outputs before storage.
+Depth fitting alone provides depth and normals. Ambient occlusion requires SSAO or active stock SSR.
+Missing effects give `FeatureUnavailable`; unsupported accumulation gives `UnsupportedRecipe`.
+Each padded, sample-packed readback must fit both the device buffer limit and 256 MiB.
+For peak bytes, combine live inventories before `validate(limits)` so shared entries count once.
 A derived plan describes startup sizing with the supplied effects. When planning
 replacement effects for an existing host, pass `CapturePoolPolicy::Fixed` with
 that host's `capture_pool_bytes` statistic to preserve its lifetime capacity.
@@ -518,8 +504,10 @@ that host's `capture_pool_bytes` statistic to preserve its lifetime capacity.
 
 Set `ViewerOptions::texture_tiers` to `Some(TextureTierPolicy { budget_fraction_micro,
 max_dropped_levels })` to reduce declared scene textures at upload. `None` preserves
-the authored chains. The fraction is in millionths of the selected adapter's
-device-local memory. Unknown adapter memory preserves the authored chains.
+the authored chains. The fraction is in millionths of the device census
+capacity: the adapter's usable memory less 512 MiB, or the capacity set with
+`MemoryCensus::set_capacity`. When the usable memory is unknown, the census assumes
+8 GiB before driver headroom. The tiers then use a capacity of 7.5 GiB.
 
 Only handles in `SceneResources::reducible_textures()` participate. The scene
 validates that these handles have no fixed-level or authored-size consumers.
@@ -529,19 +517,20 @@ smallest count that fits the budget. Each texture retains a base of at least
 directly, without resampling. If the maximum reduction still exceeds the budget,
 the maximum is used and the reported choice has `fits: false`.
 
-The choice includes incoming fixed-size scene textures, the device census at
-preparation time, and what the incoming scene allocates besides its textures
-before any of it exists: meshes, environment storage, terrain layer sources, the
-terrain page pool, the shadow depth map, and what the game passes may hold: the
-sum of every `GameFeatureFactory::resource_budget` (`GamePasses::resource_budget_bytes`),
-the ceiling the engine holds each factory's runtime and declared resources to. Their sum uses `u128`; a total above the `u64::MAX` budget cap
-cannot fit. During replacement, previous textures remain counted until their
-resident generation retires. This is a texture sizing policy, separate from
-presentation allocation admission. Driver
-overhead are outside its estimate. With a policy enabled, retained texture
-replacements and appends containing textures prepare a complete replacement scene,
-so the global tier and its byte totals are recalculated together. Other resource
-edits keep their in-place upload path.
+The chooser counts all live and reserved bytes, including retiring textures and game pass storage,
+even above capacity. With unknown capacity it reports those bytes and keeps the authored chains.
+It counts fixed textures, meshes, material uniforms, terrain sources and pages, shadow depth and
+each specular cube once.
+Runtime filtering also needs the source cube, GPU staging buffer and filtering workspace.
+Replacement adds the new renderer's GPU allocations, including readback buffers. Host staging,
+capture images, padded CPU reads and the recipe pool consume no device capacity.
+The estimate excludes future game pass allocations and driver overhead. It sums in `u128`;
+a total above `u64::MAX` cannot fit a known budget.
+
+With a policy enabled, retained texture replacements and appends containing
+textures prepare a complete replacement scene, so the global tier and its byte
+totals are recalculated together. Other resource edits keep their in-place
+upload path.
 
 `RetainedFrameStatistics::texture_tier` reports the resident scene's choice:
 `dropped_levels`, `authored_bytes`, `kept_bytes`, and `saved_bytes()`. Byte counts
@@ -556,10 +545,12 @@ Set `adapter_callback: Some(AdapterCallback::new(...))` to observe an
 Classes map directly from wgpu's device type: `Integrated`, `Discrete`, `Virtual`,
 `Software` (CPU adapters), or `Other`. No classification is inferred from a name.
 The backend reports the selected graphics API independently of hardware class.
-`memory` is the adapter's `AdapterMemory` where the platform publishes it: on Linux,
+`memory` is the adapter's `AdapterMemory` where the platform publishes it: Linux
 DRM drivers with `mem_info_*` files in sysfs (amdgpu) give device-local, host-visible
-and GTT totals. It is `None` elsewhere and for software adapters, so a host that
-chooses settings from it must handle the unknown case.
+and GTT totals; macOS reports two thirds of `hw.memsize` for integrated Apple GPUs.
+It is `None` on platforms without a reader. Software adapters can have a reported
+`memory`, but `gpu_usable_memory()` returns `None` for them. The device
+census then assumes 8 GiB, and texture tiers use the census capacity.
 `GpuContext::adapter_identity()` exposes the same identity in the scene renderer.
 
 The configured callback or initial content supplier runs once if startup reaches
@@ -567,9 +558,9 @@ resolution, after desktop surface compatibility and backend census checks. The
 callback runs on the calling thread. Resolution precedes GPU scene preparation.
 The viewer creates a device afterward on owned paths and uses an existing device
 on shared paths. It does not select a second adapter.
-Return `Ok(Some(FrameSettings { frame_profile, presentation_budget, shadows }))`
-to choose the initial frame profile (including samples and render scale),
-presentation sizing policy and directional shadow settings. These fields have
+Return `Ok(Some(FrameSettings { frame_profile, shadows }))`
+to choose the initial frame profile (including samples and render scale)
+and directional shadow settings. These fields have
 the same types as in `ViewerOptions`. `Ok(None)` or no callback preserves the
 supplied options. A callback error aborts startup as `ViewerError::Driver`.
 
@@ -582,8 +573,7 @@ windowless startup and when the platform cannot identify the monitor.
 
 `game` supplies the complete `GameRendering` pass inventory, which can be empty.
 `camera` supplies the pose, lens and view convention as a `SceneStartCamera`.
-`settings: None` keeps the frame profile, shadows and presentation budget in
-`ViewerOptions`. The scene's camera and pass inventory come from the supplier.
+`settings: None` keeps the frame profile and shadows in `ViewerOptions`. The scene's camera and pass inventory come from the supplier.
 `RetainedHost::new` derives them from `ViewerOptions` and uses the same CPU validation.
 
 Desktop startup supplies `Some` for `presentable_backends` even without monitor
@@ -616,19 +606,18 @@ retried, even if it or a later startup step fails.
 
 Before startup, a supplier host has no scene: object queries are empty, `view()`
 returns `Ok(None)`, and all scene edits return `InitialSceneUnavailable`.
-Generation-zero capture requests queue within the configured admission bound;
-recipe features, page dependencies and pool reservations are checked against the
-selected content and settings before presentation allocation, and before device
-creation on owned paths. Input and exit controls remain available. Concrete-scene
-construction keeps its synchronous validation and pre-start editing behavior.
+Generation-zero captures queue within the request limit. Startup checks recipe features and page
+requirements against the selected content. Both host types check recipe limits and reserve pool bytes
+at the physical size before presentation allocation and owned device creation. While minimized, startup
+and new requests budget at the configured size. Drawing stays suspended until resize, then execution
+rechecks the physical size. Input, exit and concrete scene validation and pre-start edits remain available.
 
 Desktop and windowless retained startup apply the decision before presentation
 target allocation, scene preparation or residency. They use the existing option,
-selected-adapter capability and presentation-budget validation, with the same
-`ViewerError::InvalidOptions` and `ViewerError::Configuration` errors. No quality
-reduction or budget fallback is performed. Every prequeued retained settings
-generation is revalidated against the resolved profile before presentation
-allocation, and before device creation on owned paths; incompatible effects fail
+selected-adapter capability and census admission, with the same
+`ViewerError::InvalidOptions` and `ViewerError::Configuration` errors. Startup checks
+every queued settings generation against the resolved profile before presentation
+allocation and, on owned paths, before device creation. Incompatible effects fail
 as `ViewerError::UnsupportedScene`, even if a later generation removes them.
 Derived capture-pool capacity uses the resolved sample count and ambient occlusion format. `RetainedHost::options()`
 exposes the effective settings from the first driver update.
@@ -642,24 +631,24 @@ admission. Earlier edits run first. Only UI edits without scene dependencies can
 behind a pending replacement. Other edits and ordinary captures of the unresolved replacement
 or UI behind it return `PendingScene`. A rejected generation never becomes capturable.
 
-`RetainedEvent::SceneReplacement` reports the terminal outcome before the next driver
-update. `Published` means the renderer and host exchanged the scene together. It does
-not signal GPU completion. `Rejected { reason }` leaves the previous scene active, and
-`Cancelled` reports a pending request at shutdown.
+`RetainedEvent::SceneReplacement` reports the outcome before the next driver update. `Published`
+means the renderer and host exchanged the scene together, before any guarantee of GPU completion.
+`Rejected { reason }` keeps the old scene. Shutdown reports `Cancelled` for a pending replacement.
+Once the host is exiting it refuses further edits without queuing work or advancing the generation.
 
 The renderer validates the candidate on the running device and plans it for the latest
 admitted physical extent. It waits while the surface is suspended or the old generation
 has unfinished capture samples. Readbacks already submitted can complete after publication.
-The presentation budget covers the overlapping live, staged and retiring allocations.
+The census covers the overlapping live, staged and retiring allocations.
 A replacement starts with fresh game targets and render history, preserves the published
 UI overlay, and withdraws the offered `GameScreen`. The replacement camera starts with a cut.
 
 ### First native drawable readback
 
-In `RetainedDriver::update`, queue the replacement, read `host.accepted_generation()`,
-and call `host.request_first_presented_drawable(generation)` before returning. The
-request arms that exact queued generation, including a replacement still preparing.
-The host allows one outstanding request through submission and pixel mapping.
+After queuing a replacement in `RetainedDriver::update`, pass `host.accepted_generation()` to
+`host.request_first_presented_drawable` while that generation is queued. Only one request may be
+outstanding through submission and mapping. If rejection reaches the renderer before the request,
+the host reports `Failed(Superseded)` once. The next replacement can then request its own drawable.
 
 `RetainedEvent::FirstPresentedDrawable` returns the requested generation and an
 outcome. On success, `frame` uses the ordinary frame statistics sequence and `image`
@@ -692,11 +681,9 @@ latest `RetainedFrameStatistics`. It is absent before the first ordinary
 submission and replaced before each `Presented` or `RenderedOffscreen` callback. A snapshot identifies
 its renderer submission frame and published accepted scene generation. Frame IDs
 share the capture/timing sequence; capture-only subframes can leave gaps between
-ordinary snapshots. `presentation_budget_bytes` reports the
-effective presentation admission budget, including the admitted replacement peak.
-`resident_bytes` is the device's GPU memory census at submission, by resource class
-(textures, meshes, instances, shadow maps and the rest); classes the engine does not count
-yet read zero. Individual class counts are `u64`, and `total()` sums them as `u128`.
+ordinary snapshots. `resident_bytes` reports live GPU bytes at submission. Untracked classes read
+zero. Individual class and owner reports saturate at `u64::MAX`. `total()` sums the full `u128`
+class counts before that limit applies. The snapshot excludes outstanding reservations.
 `upload_staging` counts the device's reusable upload staging since startup:
 chunks created and held, uploads and uploaded bytes. Steady frames reuse chunks, so
 `chunks_created` stops growing once the frames in flight have settled. Polling, capture-only work and queued
@@ -714,7 +701,8 @@ frustum culling, priority selection and the 32-volume shader limit;
 `decals_total` includes all authored volumes in that submitted frame.
 
 `textures` covers the authored texture table and `mesh_buffers` covers vertex,
-index and transition payloads. Resident bytes exclude driver overhead, staging
+index and transition payloads. Data that declared meshes of one upload share counts once,
+until the last mesh that reads it is replaced. Resident bytes exclude driver overhead, staging
 padding, instance buffers, internal textures and terrain resources. Uploaded
 bytes are reported once per resident scene generation, including initial
 residency; an unchanged subsequent frame reports zero uploaded bytes.
@@ -885,7 +873,9 @@ per frame. When full,
 a new measurement is dropped while rendering continues. Mapping is asynchronous;
 normal nonblocking device polls deliver completions. Reading retains only the
 newest completed sample and never waits or consumes it. Resize and settings
-changes preserve the timing ring and its unread samples.
+changes preserve the timing ring and its unread samples. The device
+census already counts the ring, so replacement checks need no extra space for it. Both old and
+new render targets count until the old generation retires.
 
 ## Scene antialiasing
 
@@ -988,12 +978,21 @@ the operations; a later call checks compatibility before rendering.
 
 `SharedGpu` is the same instance, adapter and device without a window: `SharedGpu::headless` makes one, and `RetainedHost::windowless(driver, Some(gpu))` runs a windowless session on its device, refusing a scene feature the device lacks as a window does. `WindowlessRetained::is_closed` says when the session has ended, because the driver asked to exit or `shutdown` ran, so a loop that calls `frame` and `poll` knows when to stop.
 
-A windowless `frame()` can return `Ok(false)` while the renderer submits a
-sample for an accumulated capture. Read `submitted_recipe_sample()` after each
-successful `frame()` to get that sample's logical frame number. Ordinary frames,
-blocked requests and page warmup return `None` from the accessor. `poll()` does
-not clear it. The next `frame()` replaces it, so repeated polls do not count as
-new submissions. Use the capture outcome to identify the completed image.
+A windowless `frame()` returns `Ok(true)` once for each ordinary frame that has
+finished drawing, including frames completed by `poll()` since the previous call.
+It returns `Ok(false)` when admission has no room, when the frame it sent is still
+being drawn and no earlier draw is left to report, or when the submitted work is a
+capture-only subframe. With no capture outstanding, a call does not wait for the
+render thread. While any capture is outstanding, `frame()` waits for its submitted
+frame so that the draw event is delivered before the next update. While a capture
+still waits for the frame that takes it, `frame()` returns `Ok(false)` and later
+calls report the draws finished before it. A caller with a stall timeout should
+count `Presented` and `RenderedOffscreen` events as progress, because they arrive
+for every drawn frame during that wait. For an accumulated recipe sample, read
+`submitted_recipe_sample()` immediately after
+`frame()`; that call returns false and the accessor gives the sample's logical
+frame number. Ordinary frames, blocked requests and page warmup return `None`.
+Polling for readback does not clear the accessor; the next `frame()` replaces it.
 
 ## World-space procedural triangles
 

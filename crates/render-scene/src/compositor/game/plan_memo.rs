@@ -2,25 +2,25 @@
 //! specs, source attachments and targets rarely change between frames, so the plan a pass
 //! computes once can be reused while its inputs are unchanged and it remains cached.
 //!
-//! One memo belongs to one renderer generation's target store, shared by every clone of its
-//! [`GameTargets`](super::GameTargets), so the ordinary and the depth-prefix feature of one
-//! generation share it. Each cached occurrence retains only its latest successful plan. A moving
-//! camera can change the sampled layers every frame without adding occurrences. A hit requires
-//! equality of the entire key, and places the same outputs as a fresh plan:
-//! views of the targets it attaches and samples into the frame's binding table, then the pass
-//! declaration into the list, returning the feature pass. The frame's ordering, load
-//! reconciliation and validation then run over them exactly as they do over a fresh plan.
+//! One memo belongs to one renderer generation's target store and is shared by every clone of
+//! its [`GameTargets`](super::GameTargets). The ordinary and depth-prefix features of one
+//! generation therefore share it. Each pass identity retains only its latest successful plan.
+//! A moving camera can change sampled layers without adding entries. A hit requires equality of
+//! the entire key and produces the same outputs as a fresh plan: it adds attachment and sampled
+//! target views to the frame's binding table, adds the pass declaration to the list, and returns
+//! the feature pass. Frame ordering, load reconciliation and validation then proceed as usual.
 //!
 //! # The key, input by input
 //!
 //! `plan_pass` reads exactly these, and nothing else:
 //!
-//! - The spec: every field of the [`GamePassSpec`](super::GamePassSpec), which names the place,
-//!   the occurrence, the colour outputs, the depth access, the layer, mip, frame and snapshot
-//!   reads.
-//! - The source pass and its attachments. Both the fitted prefix and full frame use the same
-//!   source. Other passes affect ordering and load reconciliation after placement, not the walk.
-//!   Selecting the source first checks that the feature owns this pass even on a memo hit.
+//! - The spec: every field of [`GamePassSpec`](super::GamePassSpec), including its identity,
+//!   state and feature order, colour outputs, depth access, target layer and mip reads, frame
+//!   reads and snapshots.
+//! - The selected source pass and its colour and depth attachments. The prefix plan uses the
+//!   prepass; an ordinary plan uses Opaque. Other passes affect ordering and load reconciliation,
+//!   but do not affect this planning walk. The source is selected before lookup, including on a
+//!   memo hit.
 //! - The targets: each backing of the generation's store, in order, by its declaration (name,
 //!   format, layers, mips, lifetime, usage) and the extent it resolved to, which follows a frame
 //!   resize, and the written state the frame's queries answer with: the frame's start flags of
@@ -41,12 +41,13 @@ use super::plan::PlannedPass;
 use super::snapshots::SnapshotReads;
 use super::targets::{Backing, GameTargets};
 use super::{GamePassSpec, TargetLifetime};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use worldrunner_render_post::{
-    AttachmentDeclaration, AttachmentLoad, FeaturePass, FrameError, PassDeclaration, PassEntry,
-    PassSlot, PlanningViews, ResourceRef,
+    AttachmentDeclaration, AttachmentLoad, FeaturePass, FrameError, FrameState, PassDeclaration,
+    PassEntry, PassSlot, PlanningViews, ResourceRef,
 };
 
 /// The written state the frame's queries answer with, in store order: each persistent backing's
@@ -65,8 +66,8 @@ struct Key {
     spec: GamePassSpec,
 }
 
-/// The source pass of the place as the key holds it: the slot and occurrence the planning walk
-/// finds by, and the colour and depth attachment declarations a plan copies into its own.
+/// The selected source pass as the key holds it: its slot, occurrence and colour and depth
+/// attachment declarations, which the planning walk copies into its own declaration.
 #[derive(Clone, PartialEq, Eq)]
 struct PassShape {
     slot: PassSlot,
@@ -98,7 +99,7 @@ enum LoadShape {
 
 /// One declared target's backing as the key holds it.
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct TargetShape {
+pub(crate) struct TargetShape {
     name: &'static str,
     format: wgpu::TextureFormat,
     extent: [u32; 2],
@@ -261,6 +262,43 @@ impl TargetShape {
             usage: declaration.usage.bits(),
         }
     }
+
+    /// A route target the store borrows: one layer and one mip, no lifetime or usage of its
+    /// own, at the extent the route last planned. A resize changes the extent and replans.
+    pub(super) fn route(name: &'static str, format: wgpu::TextureFormat, extent: [u32; 2]) -> Self {
+        Self {
+            name,
+            format,
+            extent,
+            layers: 1,
+            mips: 1,
+            lifetime: TargetLifetime::PerFrame,
+            usage: 0,
+        }
+    }
+}
+
+/// Returns the declaration used to plan a game pass, including the lit frame colour for a
+/// `UnderOpaque` frame writer when deferred lighting is present.
+pub(super) fn source_for_plan<'a>(
+    targets: &GameTargets,
+    spec: &GamePassSpec,
+    passes: &'a [PassDeclaration],
+) -> Result<Cow<'a, PassDeclaration>, FrameError> {
+    let source = targets.source_pass(passes)?;
+    if spec.state != Some(FrameState::UnderOpaque) {
+        return Ok(Cow::Borrowed(source));
+    }
+    let Some(lighting_color) = passes
+        .iter()
+        .find(|pass| pass.slot == PassSlot::DeferredLighting)
+        .and_then(|pass| pass.color.as_ref())
+    else {
+        return Ok(Cow::Borrowed(source));
+    };
+    let mut adjusted = source.clone();
+    adjusted.color = Some(lighting_color.clone());
+    Ok(Cow::Owned(adjusted))
 }
 
 /// Plans one pass through the memo: the memoized plan when the key matches, and the planning
@@ -274,8 +312,8 @@ pub(super) fn plan_pass(
     passes: &mut Vec<PassDeclaration>,
     views: &mut PlanningViews<'_>,
 ) -> Result<FeaturePass, FrameError> {
-    let source = targets.source_pass(spec, passes)?;
-    let key = Key::of(targets, source, spec);
+    let frame_source = source_for_plan(targets, spec, passes)?;
+    let key = Key::of(targets, &frame_source, spec);
     let memo = targets.plan_memo();
     let hit = memo
         .entries
@@ -285,7 +323,7 @@ pub(super) fn plan_pass(
     if let Some(planned) = hit {
         return planned.place(passes, views);
     }
-    let planned = targets.plan_pass_uncached(spec, source)?;
+    let planned = targets.plan_pass_uncached(spec, &frame_source)?;
     memo.insert(key, planned.clone());
     planned.place(passes, views)
 }

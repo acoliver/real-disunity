@@ -1,44 +1,16 @@
-//! The textures a shader names as the default of a texture property.
+//! A texture property with no material binding uses the shader's exact default name and
+//! dimension. Empty or unknown names and unsupported dimensions stay unresolved. The table
+//! supplies each colour as a 2D texel, a six-face cube, a one-layer array and a one-slice
+//! volume. There is no cube-array source.
 //!
-//! A shader declares each texture property with the name of a default and a dimension, and a
-//! material that sets no texture for the property reads that default, in the property's
-//! dimension. In the Old World player (Unity 6000.3.15f1) the declared names are `white` (221
-//! properties), `black` (23), `bump` (18), `grey` (12), `linearGrey` (1) and the empty name (43).
-//!
-//! The recognised names are `white`, `black`, `gray`, `grey`, `linearGrey` and `bump`. They are
-//! matched exactly as written, the names as the shaders declare them, so `White` is not a
-//! default. The empty name and any other name are not a default this host supplies: a property
-//! declared with one stays missing, and the draw is left out and counted. The texels are this
-//! engine's choices:
-//!
-//! * `white` is every channel at 1 and `black` has every colour channel at 0, alpha 1 for both.
-//!   The alpha of `black` is an assumption: nothing in the player's data or our runs shows it.
-//! * `gray`, `grey` and `linearGrey` are one texel, RGBA (0.5, 0.5, 0.5, 1), as bytes
-//!   (128, 128, 128, 255). The host uploads every default as 8-bit linear (`GraphicsFormat` 8), so
-//!   a sampled grey is 0.5 for each name. Whether `linearGrey` should sample differently is not
-//!   measured.
-//! * `bump` is RGBA (0.5, 0.5, 1, 0.5), as bytes (128, 128, 255, 128). Its RGB is the flat
-//!   tangent-space normal under the `2 * rgb - 1` decode, which gives (0, 0, 1). Its alpha is not
-//!   established: how the game's shaders read the alpha of an unset normal map is not known here
-//!   and is to be settled from what game runs show. 0.5 is stored as 128, the nearest byte
-//!   (127.5 rounds up).
-//!
-//! A default exists in the four dimensions a draw can sample, the property's own declared
-//! dimension in the serialized shader data: 2D, cube (the texel on all six faces), 2D array (one
-//! layer) and 3D (one slice). A cube-array property gets none: the offscreen state uploads no
-//! cube-array source, so such a declared default stays missing. The four colours and four shapes
-//! make one table of 16 textures, and each is nameable by a shader.
-//!
-//! Two rows serve slots beyond the declared ones. A shader program can reflect a cube slot that
-//! nothing sets and the shader does not declare, such as the `_BlitCubeTexture` beside the 2D
-//! source of the URP blit program (Old World, 180 draws a run), and a 3D slot likewise, such as
-//! `_3DNoiseTexture`. Each reads a default of its own dimension. The player's data does not give
-//! their colour, so each is assumed to be the 2D grey: RGBA (0.5, 0.5, 0.5, 1) in every texel of
-//! all six faces, or in the one texel. They are the (grey, cube) and (grey, 3D) rows, the same
-//! textures a declared `grey` cube or volume reads.
+//! The texels are engine defaults in linear RGBA8. `gray`, `grey` and `linearGrey` share one
+//! texel. The bump RGB encodes a flat tangent-space normal under `2 * rgb - 1`. Black alpha
+//! and bump alpha are assumptions. Reflected slots without a declared property can use the
+//! registered grey texture of the matching dimension (2D, cube or volume).
 
 use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_render_program::unity::offscreen::frame::{SourceDimension, SourceTexture};
+use worldrunner_unity_import::HDR_COLOR_FLAG;
 use worldrunner_unity_serialized::shader::Shader;
 
 use super::ids;
@@ -333,10 +305,34 @@ pub fn declared(shader: &Shader) -> Vec<(String, DefaultTexture)> {
 }
 
 /// `value` as an integer, when it is a whole number an `i32` holds.
-#[allow(clippy::cast_possible_truncation)] // a whole number inside the range, checked first
-fn whole_number(value: f32) -> Option<i32> {
-    let limit = 2_147_483_648.0_f32;
-    (value.fract() == 0.0 && (-limit..limit).contains(&value)).then_some(value as i32)
+pub(super) fn whole_number(value: f32) -> Option<i32> {
+    if value == 0.0 {
+        return Some(0);
+    }
+    let bits = value.to_bits();
+    let negative = bits >> 31 != 0;
+    let exponent = i32::try_from((bits >> 23) & 0xff).ok()? - 127;
+    let fraction = bits & 0x7f_ff_ff;
+    if !(0..=31).contains(&exponent) {
+        return None;
+    }
+    if (0..23).contains(&exponent)
+        && u64::from(fraction) & ((1_u64 << u32::try_from(23 - exponent).ok()?) - 1) != 0
+    {
+        return None;
+    }
+    let significand = (1_u64 << 23) | u64::from(fraction);
+    let magnitude = if exponent < 23 {
+        significand >> u32::try_from(23 - exponent).ok()?
+    } else {
+        significand.checked_shl(u32::try_from(exponent - 23).ok()?)?
+    };
+    let signed = if negative {
+        -i64::try_from(magnitude).ok()?
+    } else {
+        i64::try_from(magnitude).ok()?
+    };
+    i32::try_from(signed).ok()
 }
 
 /// What a shader declares that fills the properties a material does not set.
@@ -404,7 +400,9 @@ pub fn declared_fill(shader: &Shader) -> ShaderFill {
                 continue;
             }
             COLOR_PROPERTY => {
-                fill.colours.push(property.name.clone());
+                if property.flags & HDR_COLOR_FLAG == 0 {
+                    fill.colours.push(property.name.clone());
+                }
                 PropertyValue::Vector(default)
             }
             VECTOR_PROPERTY => PropertyValue::Vector(default),

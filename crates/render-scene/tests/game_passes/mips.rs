@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_gpu::tolerance_test_support::{assert_code_within, encoded_steps};
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PlanningViews, PrepareContext, PreparedAccess, PreparedFeature, ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration,
+    PlanningViews, PrepareContext, PreparedAccess, PreparedFeature, ResourceRef,
 };
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -194,7 +194,7 @@ impl GameFeatureFactory for MipGame {
         "mips"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![declaration()]
     }
 
@@ -271,9 +271,14 @@ struct MipFeature {
 }
 
 fn reader_spec() -> GamePassSpec {
-    GamePassSpec::new(GamePlace::BeforeOpaque, 0)
-        .writing([ColorOutput::Frame])
-        .reading([declaration().layer(LAYER)])
+    GamePassSpec::new(worldrunner_render_post::GamePassId {
+        feature: worldrunner_render_post::GameFeatureId::new("mips"),
+        pass: "draw",
+        index: 0,
+    })
+    .at(worldrunner_render_post::FrameState::UnderOpaque)
+    .writing([ColorOutput::Frame])
+    .reading([declaration().layer(LAYER)])
 }
 
 impl FrameFeature for MipFeature {

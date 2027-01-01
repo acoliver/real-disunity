@@ -150,7 +150,8 @@ fn batch(data: &Data, transform: u32, color: u32, visible: Vec<u32>) -> ListDraw
     batch.metadata = vec![
         (METADATA.to_owned(), 0x8000_0000 | transform),
         ("_Color".to_owned(), 0x8000_0000 | color),
-    ];
+    ]
+    .into();
     item
 }
 
@@ -213,7 +214,7 @@ fn storage_ranges(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<std::ops::Range<
     operations
         .operations()
         .iter()
-        .flat_map(|op| &op.buffers)
+        .flat_map(|op| op.buffers.iter())
         .filter(|use_| use_.kind == BufferUseKind::Storage)
         .map(|use_| use_.view.range())
         .collect()

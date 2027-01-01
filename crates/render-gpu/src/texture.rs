@@ -64,6 +64,9 @@ pub enum UploadError {
     DeviceLimit,
     #[error("texture format requires disabled device features {0:?}")]
     MissingFeatures(wgpu::Features),
+    /// The device's free memory cannot hold the texture.
+    #[error(transparent)]
+    Memory(#[from] crate::census::MemoryRefusal),
 }
 
 fn block_layout(format: TextureFormat) -> Result<(u32, u32, u32), UploadError> {
@@ -156,6 +159,37 @@ fn validate_count(width: u32, height: u32, count: usize) -> Result<(), UploadErr
     Ok(())
 }
 
+fn validate_layer(
+    image: TextureLayer<'_>,
+    first: TextureLayer<'_>,
+    layer: usize,
+) -> Result<(), UploadError> {
+    if image.format != first.format
+        || image.width != first.width
+        || image.height != first.height
+        || image.mips.len() != first.mips.len()
+    {
+        return Err(UploadError::LayerMismatch { layer });
+    }
+    for (level, mip) in image.mips.iter().enumerate() {
+        let width = (image.width >> level).max(1);
+        let height = (image.height >> level).max(1);
+        let (pitch, rows, expected) = layout(image.format, width, height)?;
+        if (mip.width, mip.height, mip.bytes_per_row, mip.rows) != (width, height, pitch, rows) {
+            return Err(UploadError::MipLayout { layer, level });
+        }
+        if mip.bytes.len() != expected {
+            return Err(UploadError::Payload {
+                layer,
+                level,
+                expected,
+                actual: mip.bytes.len(),
+            });
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 pub struct TextureUpload<'a> {
     layers: Vec<TextureLayer<'a>>,
@@ -184,31 +218,7 @@ impl<'a> TextureUpload<'a> {
             return Err(UploadError::CubeLayers);
         }
         for (layer, image) in layers.iter().enumerate() {
-            if image.format != first.format
-                || image.width != first.width
-                || image.height != first.height
-                || image.mips.len() != first.mips.len()
-            {
-                return Err(UploadError::LayerMismatch { layer });
-            }
-            for (level, mip) in image.mips.iter().enumerate() {
-                let width = (image.width >> level).max(1);
-                let height = (image.height >> level).max(1);
-                let (pitch, rows, expected) = layout(image.format, width, height)?;
-                if (mip.width, mip.height, mip.bytes_per_row, mip.rows)
-                    != (width, height, pitch, rows)
-                {
-                    return Err(UploadError::MipLayout { layer, level });
-                }
-                if mip.bytes.len() != expected {
-                    return Err(UploadError::Payload {
-                        layer,
-                        level,
-                        expected,
-                        actual: mip.bytes.len(),
-                    });
-                }
-            }
+            validate_layer(*image, first, layer)?;
         }
         let width = (first.width >> base_mip).max(1);
         let height = (first.height >> base_mip).max(1);
@@ -233,7 +243,25 @@ impl<'a> TextureUpload<'a> {
         authority: &crate::submission::SubmissionAuthority,
         label: &str,
         extra_usage: wgpu::TextureUsages,
-    ) -> Result<wgpu::Texture, UploadError> {
+    ) -> Result<crate::census::Tracked<wgpu::Texture>, UploadError> {
+        self.upload_counted(device, authority, authority.census(), label, extra_usage)
+    }
+
+    /// Creates the texture through `census`, counting its backing bytes under `label`, then
+    /// writes every mip. The census is the authority's in normal use; callers that count
+    /// uploads against a census of their own pass it here.
+    ///
+    /// # Errors
+    /// [`UploadError::Memory`] when the census refuses the texture, and the validation errors
+    /// of [`upload`](Self::upload).
+    pub fn upload_counted(
+        &self,
+        device: &wgpu::Device,
+        authority: &crate::submission::SubmissionAuthority,
+        census: &crate::census::MemoryCensus,
+        label: &str,
+        extra_usage: wgpu::TextureUsages,
+    ) -> Result<crate::census::Tracked<wgpu::Texture>, UploadError> {
         let first = self.layers[0];
         let width = (first.width >> self.base_mip).max(1);
         let height = (first.height >> self.base_mip).max(1);
@@ -251,7 +279,32 @@ impl<'a> TextureUpload<'a> {
         if !missing.is_empty() {
             return Err(UploadError::MissingFeatures(missing));
         }
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
+        let descriptor = self.descriptor(label, extra_usage)?;
+        let texture = census.create_texture(
+            device,
+            label,
+            crate::census::ResourceClass::Texture,
+            &descriptor,
+        )?;
+        self.write_mips(authority, &texture)?;
+        Ok(texture)
+    }
+
+    /// The descriptor `upload` creates, so a caller that admits the texture through the
+    /// census first can create it counted and write into it with [`Self::write`].
+    ///
+    /// # Errors
+    /// [`UploadError`] when the mip count overflows.
+    pub fn descriptor<'b>(
+        &self,
+        label: &'b str,
+        extra_usage: wgpu::TextureUsages,
+    ) -> Result<wgpu::TextureDescriptor<'b>, UploadError> {
+        let first = self.layers[0];
+        let width = (first.width >> self.base_mip).max(1);
+        let height = (first.height >> self.base_mip).max(1);
+        let layer_count = u32::try_from(self.layers.len()).map_err(|_| UploadError::Overflow)?;
+        Ok(wgpu::TextureDescriptor {
             label: Some(label),
             size: Extent3d {
                 width,
@@ -267,9 +320,16 @@ impl<'a> TextureUpload<'a> {
                 | wgpu::TextureUsages::COPY_DST
                 | extra_usage,
             view_formats: &[],
-        });
-        self.write_mips(authority, &texture)?;
-        Ok(texture)
+        })
+    }
+
+    /// Writes every mip into an already created texture, as `upload` does.
+    pub fn write(
+        &self,
+        authority: &crate::submission::SubmissionAuthority,
+        texture: &wgpu::Texture,
+    ) -> Result<(), UploadError> {
+        self.write_mips(authority, texture)
     }
 
     fn write_mips(
@@ -307,5 +367,83 @@ impl<'a> TextureUpload<'a> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod census_tests {
+    use super::*;
+
+    #[test]
+    fn texture_upload_counts_in_the_census_until_it_drops() {
+        let gpu =
+            crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
+                .unwrap();
+        let authority = crate::submission::SubmissionAuthority::new(gpu.queue.clone());
+        let census = crate::census::MemoryCensus::new();
+        let bytes = [
+            17u8, 83, 201, 255, 17, 83, 201, 255, 17, 83, 201, 255, 17, 83, 201, 255,
+        ];
+        let mips = packed_mips(wgpu::TextureFormat::Rgba8Unorm, 2, 2, 1, &bytes).unwrap();
+        let upload = TextureUpload::new(
+            &[TextureLayer {
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                width: 2,
+                height: 2,
+                mips: &mips,
+            }],
+            0,
+            TextureKind::D2,
+        )
+        .unwrap();
+        let texture = upload
+            .upload_counted(
+                &gpu.device,
+                &authority,
+                &census,
+                "census texture",
+                wgpu::TextureUsages::empty(),
+            )
+            .unwrap();
+        assert_eq!(
+            census.snapshot().get(crate::census::ResourceClass::Texture),
+            16
+        );
+        drop(texture);
+        assert_eq!(census.snapshot().total(), 0);
+    }
+
+    #[test]
+    fn texture_upload_refuses_when_the_census_has_no_room() {
+        let gpu =
+            crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
+                .unwrap();
+        let authority = crate::submission::SubmissionAuthority::new(gpu.queue.clone());
+        let census = crate::census::MemoryCensus::new();
+        census.set_device_local(crate::census::HEADROOM_BYTES + 4);
+        let bytes = [
+            17u8, 83, 201, 255, 17, 83, 201, 255, 17, 83, 201, 255, 17, 83, 201, 255,
+        ];
+        let mips = packed_mips(wgpu::TextureFormat::Rgba8Unorm, 2, 2, 1, &bytes).unwrap();
+        let upload = TextureUpload::new(
+            &[TextureLayer {
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                width: 2,
+                height: 2,
+                mips: &mips,
+            }],
+            0,
+            TextureKind::D2,
+        )
+        .unwrap();
+        let refused = upload.upload_counted(
+            &gpu.device,
+            &authority,
+            &census,
+            "census texture",
+            wgpu::TextureUsages::empty(),
+        );
+        assert!(matches!(refused, Err(UploadError::Memory(_))));
+        assert_eq!(census.snapshot().total(), 0);
     }
 }

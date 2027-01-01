@@ -30,6 +30,10 @@ fn list() -> Record {
 
 fn frame(records: Vec<Record>) -> OffscreenFrame {
     OffscreenFrame {
+        globals: Arc::new(crate::unity::offscreen::frame::GlobalState {
+            revision: 1,
+            ..Default::default()
+        }),
         records,
         render_textures: vec![target(SCREEN)],
         ..Default::default()
@@ -46,6 +50,9 @@ fn measure(rig: &mut Rig, frame: &OffscreenFrame, kind: BuildKind) -> ReplayMetr
             frame,
             BuildOffer {
                 kind,
+                record_offset: 0,
+                record_slots: None,
+                retain_selections: false,
                 replay: Some(&replay),
             },
             None,
@@ -63,6 +70,14 @@ fn measure(rig: &mut Rig, frame: &OffscreenFrame, kind: BuildKind) -> ReplayMetr
     assert_eq!(
         counts.stamp_list,
         counts.stamp_list_shape + counts.stamp_list_draws + counts.stamp_list_values
+    );
+    assert_eq!(
+        counts.stamp_globals,
+        counts.stamp_globals_reads
+            + counts.stamp_globals_rest
+            + counts.stamp_globals_no_plan
+            + counts.stamp_globals_repack
+            + counts.stamp_globals_effects
     );
     assert_eq!(
         (counts.disabled
@@ -88,7 +103,7 @@ fn drawn_frame() -> OffscreenFrame {
     inputs.renderers.insert(
         RENDERER,
         Renderer {
-            revision: 0,
+            revision: 1,
             mesh: MeshId(9),
             materials: Arc::default(),
             layer: 0,
@@ -157,6 +172,7 @@ fn replay_metrics_alternating_kinds_keep_one_book_each_and_never_grow() {
         measure(&mut rig, &ordinary, Ordinary),
         ReplayMetrics {
             eligible: 3,
+            global_diffs: 1,
             ..Default::default()
         }
     );
@@ -164,6 +180,7 @@ fn replay_metrics_alternating_kinds_keep_one_book_each_and_never_grow() {
         measure(&mut rig, &sync, Sync),
         ReplayMetrics {
             eligible: 1,
+            global_diffs: 1,
             ..Default::default()
         }
     );

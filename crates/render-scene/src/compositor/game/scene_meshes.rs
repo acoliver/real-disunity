@@ -19,8 +19,6 @@ pub enum FrameSceneMeshError {
         level: usize,
         levels: usize,
     },
-    #[error("level {level} of scene mesh {mesh} is skinned, and its palette is not lent")]
-    Skinned { mesh: u32, level: usize },
     #[error("indices {range:?} are outside the {count} of level {level} of scene mesh {mesh}")]
     IndexRange {
         mesh: u32,
@@ -37,28 +35,21 @@ pub struct SceneMeshSlot {
     pub indices: Range<u32>,
 }
 
-/// The resident meshes of the scene the frame in flight draws, indexed by scene mesh handle:
-/// every mesh of the scene's table, uploaded once, including those appended since. One snapshot
-/// is shared by every frame until the table changes.
-///
-/// A mesh is a chain of levels of detail, finest first, and each level has a vertex buffer and
-/// an index buffer of its own. The vertices are in the stock layout
-/// ([`geometry::vertex_attributes`](crate::geometry::vertex_attributes), stride
-/// [`geometry::VERTEX_STRIDE`](crate::geometry::VERTEX_STRIDE)): position in metres at location
-/// 0 (in the mesh's own space), normal at 1, texture coordinate at 2, billboard mode at 8,
-/// baked occlusion at 7 and tangent with handedness at 11. Indices are `u32` triangle lists with
-/// a base vertex of zero. A level carries no placement: a game supplies its own transforms.
+/// The resident scene meshes of the frame in flight, indexed by scene mesh handle. One snapshot
+/// is shared until the table changes. Levels may use stock static, stock skinned, or packed
+/// declared vertex layouts. Each has resident vertex and index buffers and no placement; a game
+/// supplies its own transforms.
 #[derive(Clone, Debug)]
 pub struct FrameSceneMeshes(
     Arc<[LentMesh]>,
-    Option<wgpu::Buffer>,
+    Option<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
     Arc<[crate::skinning::PoseRange]>,
 );
 
 impl FrameSceneMeshes {
     pub(crate) fn new(
         meshes: Arc<[LentMesh]>,
-        palette: Option<wgpu::Buffer>,
+        palette: Option<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
         ranges: Arc<[crate::skinning::PoseRange]>,
     ) -> Self {
         Self(meshes, palette, ranges)
@@ -68,7 +59,7 @@ impl FrameSceneMeshes {
     /// consecutive `vec4<f32>` rows of a mesh-local affine transform (pose times inverse
     /// bind, in metres). Returns `None` for a scene without poses.
     pub fn import_skin_palette(&self, semantic: EngineSemantic) -> Option<Import> {
-        Some(Import::buffer(semantic, self.1.clone()?))
+        Some(Import::buffer(semantic, self.1.as_ref()?.resource()))
     }
 
     /// First joint entry of the pose's current palette. Multiply by three to index the
@@ -144,23 +135,31 @@ impl FrameSceneMeshes {
             .collect())
     }
 
-    /// The vertex buffer a level's vertices are in, in the stock vertex layout. Other levels share
-    /// it; [`Self::indices`] gives the base vertex that reaches this level's vertices.
+    /// Vertex input for the level's stock static, stock skinned, or packed declared layout.
+    /// Other levels share the backing buffer; [`Self::indices`] gives the base vertex.
     ///
     /// # Errors
-    /// [`FrameSceneMeshError::Unknown`], [`FrameSceneMeshError::UnknownLevel`] and
-    /// [`FrameSceneMeshError::Skinned`] for a level whose vertices carry skin influences, which
-    /// need the scene's skin palette that is not lent.
+    /// [`FrameSceneMeshError::Unknown`] and [`FrameSceneMeshError::UnknownLevel`].
     pub fn vertex_input(
         &self,
         mesh: MeshHandle,
         level: usize,
     ) -> Result<ImportedVertexInput, FrameSceneMeshError> {
         let lent = self.level(mesh, level)?;
+        if let Some(declared) = &lent.declared {
+            return Ok(ImportedVertexInput {
+                buffer: lent.vertices.clone(),
+                stride: u64::from(declared.format.stride),
+                step: wgpu::VertexStepMode::Vertex,
+                attributes: declared_vertex_attributes(&declared.format),
+            });
+        }
         if lent.skinned {
-            return Err(FrameSceneMeshError::Skinned {
-                mesh: mesh.raw(),
-                level,
+            return Ok(ImportedVertexInput {
+                buffer: lent.vertices.clone(),
+                stride: crate::skinning::SKINNED_VERTEX_BYTES as u64,
+                step: wgpu::VertexStepMode::Vertex,
+                attributes: crate::skinning::skinned_vertex_attributes().to_vec(),
             });
         }
         Ok(ImportedVertexInput {
@@ -169,6 +168,18 @@ impl FrameSceneMeshes {
             step: wgpu::VertexStepMode::Vertex,
             attributes: crate::geometry::vertex_attributes().to_vec(),
         })
+    }
+
+    /// The level's declared unpack parameters, when it uses a packed format.
+    ///
+    /// # Errors
+    /// [`FrameSceneMeshError::Unknown`] and [`FrameSceneMeshError::UnknownLevel`].
+    pub fn declared_unpack(
+        &self,
+        mesh: MeshHandle,
+        level: usize,
+    ) -> Result<Option<[f32; 4]>, FrameSceneMeshError> {
+        Ok(self.level(mesh, level)?.declared.as_ref().map(|d| d.unpack))
     }
 
     /// The indices `range` of a level, as `u32`, offset into the shared index buffer the level is
@@ -204,8 +215,24 @@ impl FrameSceneMeshes {
     /// Whether `other` lends the same meshes, palette buffer and pose offsets.
     /// A palette content update in the same buffer does not invalidate bindings.
     pub fn same_snapshot(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0) && self.1 == other.1 && Arc::ptr_eq(&self.2, &other.2)
+        Arc::ptr_eq(&self.0, &other.0)
+            && self.1.as_deref() == other.1.as_deref()
+            && Arc::ptr_eq(&self.2, &other.2)
     }
+}
+
+fn declared_vertex_attributes(
+    format: &worldrunner_render_plan::DeclaredVertexFormat,
+) -> Vec<wgpu::VertexAttribute> {
+    format
+        .attributes
+        .iter()
+        .map(|attribute| wgpu::VertexAttribute {
+            format: crate::object::declared_layout::vertex_format(attribute.format),
+            offset: u64::from(attribute.offset),
+            shader_location: attribute.location,
+        })
+        .collect()
 }
 
 /// Where a game reads the resident scene meshes of the frame in flight.
@@ -222,6 +249,10 @@ impl FrameSceneMeshesHandle {
 
     pub(crate) fn publish(&self, meshes: impl FnOnce() -> FrameSceneMeshes) {
         self.0.publish_with(meshes);
+    }
+
+    pub(crate) fn empty(&self) {
+        self.0.empty();
     }
 }
 

@@ -192,7 +192,7 @@ fn held_and_unprofiled_ticks_cannot_supply_stale_budget_samples() {
 
 fn screen_clear(host: &mut OffscreenHost, size: [u32; 2]) -> super::OffscreenOperations {
     use crate::offscreen::adapter::build_for;
-    use worldrunner_render_program::unity::offscreen::BuildKind;
+    use worldrunner_render_program::unity::offscreen::BuildOffer;
     use worldrunner_render_program::unity::offscreen::frame::{
         Attachment, Attachments, Clear, Record,
     };
@@ -238,7 +238,10 @@ fn screen_clear(host: &mut OffscreenHost, size: [u32; 2]) -> super::OffscreenOpe
         &mut host.runtime,
         &host.arena,
         &mut adapted,
-        BuildKind::Sync,
+        BuildOffer {
+            kind: worldrunner_render_program::unity::offscreen::BuildKind::Sync,
+            ..BuildOffer::default()
+        },
         None,
     )
     .unwrap()
@@ -249,18 +252,20 @@ fn only_submitted_screen_clears_publish_their_authority_serial() {
     let mut host = host();
     let operations = screen_clear(&mut host, [8, 4]);
     assert_eq!(host.screen_flush_writer(), None);
-    host.submit(Some(operations), None, None, None).unwrap();
+    host.submit(Some(operations), None, None, None, false)
+        .unwrap();
     let first = host.screen_flush_writer().expect("submitted clear");
     assert_eq!(first.0, host.runtime.authority().submitted_serial());
     let (texture, written) = host.screen_texture().unwrap();
     assert!(written);
 
     drop(screen_clear(&mut host, [8, 4]));
-    host.submit(None, None, None, None).unwrap();
+    host.submit(None, None, None, None, false).unwrap();
     assert_eq!(host.screen_flush_writer(), Some(first));
 
     let operations = screen_clear(&mut host, [8, 4]);
-    host.submit(Some(operations), None, None, None).unwrap();
+    host.submit(Some(operations), None, None, None, false)
+        .unwrap();
     let (serial, overwrite) = host.screen_flush_writer().expect("submitted overwrite");
     assert_eq!(serial, host.runtime.authority().submitted_serial());
     assert!(serial > first.0);
@@ -282,7 +287,7 @@ fn only_submitted_screen_clears_publish_their_authority_serial() {
 fn a_refused_second_segment_keeps_the_first_screen_writer() {
     let mut host = host();
     let first = screen_clear(&mut host, [8, 4]);
-    host.submit(Some(first), None, None, None).unwrap();
+    host.submit(Some(first), None, None, None, false).unwrap();
     let published = host.screen_flush_writer().expect("submitted first segment");
     let (texture, written) = host.screen_texture().unwrap();
     assert!(written);
@@ -294,8 +299,8 @@ fn a_refused_second_segment_keeps_the_first_screen_writer() {
     // Exclude new recordings while the first submission may still be in flight.
     let replacement = authority.try_replacement().unwrap();
     assert!(matches!(
-        host.submit(Some(second), None, None, None),
-        Err(super::FlushError::Program(ProgramError::Busy))
+        host.submit(Some(second), None, None, None, false),
+        Err(super::FlushError::Program(ProgramError::Busy(_)))
     ));
     drop(replacement);
     assert_eq!(authority.submitted_serial(), serial);

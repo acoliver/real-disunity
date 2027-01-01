@@ -1,22 +1,23 @@
 //! Builds and submits synchronous segments and resolves their dispatches and reads.
 
-use std::ops::Range;
 use std::time::Instant;
 
 use crate::offscreen::render_textures::RenderTextures;
 use worldrunner_render_program::runtime::RuntimeStats;
-use worldrunner_render_program::unity::offscreen::BuildKind;
 use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
+use worldrunner_render_program::unity::offscreen::{BuildKind, BuildOffer};
 use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
 
+#[cfg(test)]
+use super::{AdaptInputs, Gpu};
 use super::{
-    AdaptInputs, Assets, BufferWrite, DispatchTrace, FlushError, FlushOutcome, FrameWork, Gpu,
-    OffscreenError, OffscreenHost, OffscreenOperations, PixelAnswer, Prepared, Probe, Report,
-    Settling, Wanted, ids, parts,
+    Assets, BufferWrite, DispatchTrace, FlushError, FlushOutcome, FrameWork, OffscreenError,
+    OffscreenHost, OffscreenOperations, PixelAnswer, Prepared, Probe, Report, Settling, Wanted,
+    ids, parts,
 };
 use crate::offscreen::UiBatch;
 use crate::offscreen::adapter::{Reclaiming, build_for};
-use crate::offscreen::compute::ComputeDispatch;
+use crate::offscreen::compute::{ComputeDispatch, ComputePrepareInputs};
 use crate::offscreen::frame::{Adapted, is_test_render};
 use crate::offscreen::pass_notes;
 
@@ -29,17 +30,6 @@ struct Produced {
 /// Whether `record` only sets the state the records after it draw with.
 fn is_state(record: &Record) -> bool {
     matches!(record, Record::Globals(_))
-}
-
-/// `segment` with the last globals record before it in front, unless it starts with one: a
-/// segment is built alone, and the globals in force at its start are set by an earlier segment.
-fn with_globals(before: &[Record], segment: &[Record]) -> Vec<Record> {
-    let mut records = Vec::with_capacity(segment.len() + 1);
-    if !segment.first().is_some_and(is_state) {
-        records.extend(before.iter().rev().find(|record| is_state(record)).cloned());
-    }
-    records.extend_from_slice(segment);
-    records
 }
 
 /// A flush adapted on the caller's thread, before its build: what the build thread needs to
@@ -129,29 +119,7 @@ impl OffscreenHost {
         self.state.bind_as_storage(storage);
         // The materials' buffers go up before the frame is adapted, and a dispatch that binds one
         // of them finds it held.
-        let uploaded = {
-            let _span = crate::update_timing::Profile::span("material_uploads");
-            self.game_buffers
-                .upload_material_buffers(&mut self.runtime, snapshot)
-        };
-        let mut gpu = Gpu {
-            state: &mut self.state,
-            runtime: &mut self.runtime,
-        };
-        let mut adapted = self.adapter.adapt_frame(
-            work,
-            assets,
-            &mut gpu,
-            AdaptInputs {
-                probe: true,
-                buffers: &uploaded.handles,
-                settling: Settling::Wait,
-                producer: None,
-            },
-        );
-        adapted
-            .report
-            .count_many("materialbuffer:BufferUpload", uploaded.refused);
+        let mut adapted = self.adapt_material_work(work, assets, true, Settling::Wait, None);
         let reclaimed = self.adapter.make_room(
             &mut self.state,
             &mut self.runtime,
@@ -228,6 +196,7 @@ impl OffscreenHost {
         let placements = std::mem::take(&mut adapted.placements);
         let records = std::mem::take(&mut adapted.frame.records);
         let result = self.run_parts(snapshot, render_textures, adapted, &placements, &records);
+        self.state.finish_sync_frame(records.len());
         adapted.placements = placements;
         adapted.frame.records = records;
         result
@@ -253,6 +222,11 @@ impl OffscreenHost {
         let mut built = 0;
         let mut from = 0;
         let mut pixels = Vec::new();
+        // Only dispatches write buffers, so the last one's submission can copy them all.
+        let last_dispatch = placements.iter().rposition(|placed| {
+            matches!(snapshot.work[placed.work], OffscreenWork::Dispatch { .. })
+        });
+        let mut buffers = None;
         for (index, until) in placements
             .iter()
             .map(|placed| placed.after)
@@ -262,12 +236,13 @@ impl OffscreenHost {
             // The parts before the last are built and submitted now, so their planned draws are
             // dropped before the next part plans its own.
             let mut parts = parts::split(&adapted.frame, records, from..until, self.draw_budget);
-            let last = parts.pop().unwrap_or(from..until);
+            let last = parts.pop().unwrap_or_else(|| parts::Part::new(from..until));
             built += self.submit_parts(records, &parts, adapted)?;
             from = until;
             // The first build also creates the render textures the dispatches bind.
             let skippable = index > 0 || placements.is_empty();
-            let (mut operations, kept) = self.build_last_part(records, last, skippable, adapted)?;
+            let (mut operations, kept) =
+                self.build_last_part(records, &last, skippable, adapted)?;
             built += kept;
             let work = placements.get(index).map(|placed| placed.work);
             let prepared = work.and_then(|work| {
@@ -280,12 +255,14 @@ impl OffscreenHost {
             let wanted = work.and_then(|work| Wanted::of(&snapshot.work[work]));
             self.reserve_read(wanted, &mut adapted.report);
             let submitted = Instant::now();
-            let result = self.submit(
+            let mut result = self.submit(
                 operations,
                 prepared.as_ref().zip(work),
                 probe.as_ref(),
                 wanted,
+                last_dispatch == Some(index),
             )?;
+            buffers = buffers.or(result.buffers.take());
             adapted.report.phases.submit += submitted.elapsed();
             let _span = crate::update_timing::Profile::span("read_resolve");
             result.resolve(
@@ -297,7 +274,7 @@ impl OffscreenHost {
             );
         }
         adapted.report.built = built;
-        let writes = self.read_back(snapshot, &mut adapted.report.traces)?;
+        let writes = self.read_back(snapshot, &mut adapted.report.traces, buffers)?;
         Ok(Produced { writes, pixels })
     }
 
@@ -307,16 +284,20 @@ impl OffscreenHost {
     fn build_last_part(
         &mut self,
         records: &[Record],
-        part: Range<usize>,
+        part: &parts::Part<'_>,
         skippable: bool,
         adapted: &mut Adapted,
     ) -> Result<(Option<OffscreenOperations>, usize), FlushError> {
-        let segment = with_globals(&records[..part.start], &records[part]);
+        let (segment, record_offset) = part.segment(records);
         if skippable && segment.iter().all(is_state) {
             return Ok((None, 0));
         }
-        let (operations, kept) =
-            self.build_segment(&mut adapted.frame, segment, &mut adapted.report)?;
+        let (operations, kept) = self.build_segment(
+            &mut adapted.frame,
+            segment,
+            record_offset,
+            &mut adapted.report,
+        )?;
         Ok((Some(operations), kept))
     }
 
@@ -325,17 +306,21 @@ impl OffscreenHost {
     fn submit_parts(
         &mut self,
         records: &[Record],
-        parts: &[Range<usize>],
+        parts: &[parts::Part<'_>],
         adapted: &mut Adapted,
     ) -> Result<usize, FlushError> {
         let mut built = 0;
         for part in parts {
-            let segment = with_globals(&records[..part.start], &records[part.clone()]);
-            let (operations, kept) =
-                self.build_segment(&mut adapted.frame, segment, &mut adapted.report)?;
+            let (segment, record_offset) = part.segment(records);
+            let (operations, kept) = self.build_segment(
+                &mut adapted.frame,
+                segment,
+                record_offset,
+                &mut adapted.report,
+            )?;
             built += kept;
             let submitted = Instant::now();
-            self.submit(Some(operations), None, None, None)?;
+            self.submit(Some(operations), None, None, None, false)?;
             adapted.report.phases.submit += submitted.elapsed();
         }
         Ok(built)
@@ -345,6 +330,7 @@ impl OffscreenHost {
         &mut self,
         frame: &mut OffscreenFrame,
         segment: Vec<Record>,
+        record_offset: usize,
         report: &mut Report,
     ) -> Result<(OffscreenOperations, usize), FlushError> {
         with_segment(frame, segment, |part| {
@@ -353,7 +339,12 @@ impl OffscreenHost {
                 &mut self.runtime,
                 &self.arena,
                 part,
-                BuildKind::Sync,
+                BuildOffer {
+                    kind: BuildKind::Sync,
+                    record_offset,
+                    retain_selections: true,
+                    ..BuildOffer::default()
+                },
                 Some(Reclaiming {
                     adapter: &mut self.adapter,
                     settling: Settling::Wait,
@@ -390,68 +381,21 @@ impl OffscreenHost {
             return None;
         };
         let mut trace = DispatchTrace::default();
-        let prepared = self.compute.prepare(
-            &mut self.runtime,
-            &self.state,
+        let prepared = self.compute.prepare(ComputePrepareInputs {
+            runtime: &mut self.runtime,
+            state: &self.state,
             snapshot,
-            &mut self.game_buffers,
-            ComputeDispatch {
+            buffers: &mut self.game_buffers,
+            dispatch: ComputeDispatch {
                 shader: *shader,
                 kernel: *kernel,
                 groups: *groups,
                 bindings,
                 render_textures,
             },
-            &mut trace,
-        );
-        for texture in &mut trace.textures {
-            for list in report
-                .list_draws
-                .iter()
-                .filter(|list| Some(list.target) == texture.texture)
-            {
-                texture.camera_renders += 1;
-                texture.camera_draws += list.drawn;
-                texture.camera_unmatched += list.unmatched;
-                texture.camera_missing_texture += list.missing_texture;
-                texture.camera_missing_channel += list.missing_channel;
-            }
-            for (camera, pass) in report
-                .camera_draws
-                .iter()
-                .zip(&report.camera_passes)
-                .filter(|(camera, _)| Some(camera.target) == texture.texture)
-            {
-                texture.camera_renders += 1;
-                texture.camera_draws += camera.drawn;
-                texture.camera_unmatched += camera.unmatched;
-                texture.camera_missing_texture += camera.missing_texture;
-                texture.camera_missing_channel += camera.missing_channel;
-                texture.camera_notes.push(format!(
-                    "camera {:?} drew {} into color {:?} depth {:?}, states {:?}, without a \
-                     value {:?}",
-                    camera.camera,
-                    camera.drawn,
-                    pass.color,
-                    pass.depth,
-                    pass.states,
-                    pass.without_value
-                ));
-                texture.camera_notes.extend(pass_notes::notes(pass));
-                for source in pass_notes::sampled(pass) {
-                    if !texture
-                        .sampled
-                        .iter()
-                        .any(|held| held.texture == source.texture)
-                    {
-                        texture.sampled.push(source);
-                    }
-                }
-            }
-        }
-        for pairing in &trace.pairings {
-            *report.census.entry(pairing.clone()).or_default() += 1;
-        }
+            trace: &mut trace,
+        });
+        add_camera_trace(&mut trace, report);
         let outcome = match prepared {
             Ok(prepared) => Some(prepared),
             Err(name) => {
@@ -469,6 +413,57 @@ impl OffscreenHost {
         };
         report.traces.push(trace);
         outcome
+    }
+}
+
+fn add_camera_trace(trace: &mut DispatchTrace, report: &mut Report) {
+    for texture in &mut trace.textures {
+        for list in report
+            .list_draws
+            .iter()
+            .filter(|list| Some(list.target) == texture.texture)
+        {
+            texture.camera_renders += 1;
+            texture.camera_draws += list.drawn;
+            texture.camera_unmatched += list.unmatched;
+            texture.camera_missing_texture += list.missing_texture;
+            texture.camera_missing_channel += list.missing_channel;
+        }
+        for (camera, pass) in report
+            .camera_draws
+            .iter()
+            .zip(&report.camera_passes)
+            .filter(|(camera, _)| Some(camera.target) == texture.texture)
+        {
+            texture.camera_renders += 1;
+            texture.camera_draws += camera.drawn;
+            texture.camera_unmatched += camera.unmatched;
+            texture.camera_missing_texture += camera.missing_texture;
+            texture.camera_missing_channel += camera.missing_channel;
+            texture.camera_notes.push(format!(
+                "camera {:?} drew {} into color {:?} depth {:?}, states {:?}, without a \
+                     value {:?}",
+                camera.camera,
+                camera.drawn,
+                pass.color,
+                pass.depth,
+                pass.states,
+                pass.without_value
+            ));
+            texture.camera_notes.extend(pass_notes::notes(pass));
+            for source in pass_notes::sampled(pass) {
+                if !texture
+                    .sampled
+                    .iter()
+                    .any(|held| held.texture == source.texture)
+                {
+                    texture.sampled.push(source);
+                }
+            }
+        }
+    }
+    for pairing in &trace.pairings {
+        *report.census.entry(pairing.clone()).or_default() += 1;
     }
 }
 

@@ -76,10 +76,15 @@ pub(super) fn reference(
     );
     encoder.finish().submit().unwrap().index().unwrap();
     let limit = 8 * u64::from(big[0]) * u64::from(big[1]) + (1 << 20);
-    let bytes = Readback::new(device, FrameConfig::new(big, HDR, 1), limit)
-        .unwrap()
-        .read(device, context.submission(), &color)
-        .unwrap();
+    let bytes = Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        FrameConfig::new(big, HDR, 1),
+        limit,
+    )
+    .unwrap()
+    .read(device, context.submission(), &color)
+    .unwrap();
     box_average(&bytes, big[0] as usize, factor as usize)
 }
 

@@ -22,6 +22,7 @@ worldrunner-render-program = { path = "../render-program", features = ["unity"] 
 worldrunner-unity-serialized = { path = "../unity-serialized" }
 
 [dev-dependencies]
+allocation-counter = "0.8.1"
 naga = { version = "30.0.0", features = ["spv-in", "spv-out", "wgsl-in"] }
 tempfile.workspace = true
 worldrunner-render-program = { path = "../render-program", features = ["test-support"] }

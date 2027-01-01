@@ -49,7 +49,8 @@ impl GlobalReads {
         }
     }
 
-    /// Called only when exact global equality failed. The verdict belongs to this list alone.
+    /// Called when the revisions do not show the two states equal. The verdict belongs to this
+    /// list alone. A list with unknown reads needs every global to be as it was.
     /// The build's `memo` holds the pair's global diff, computed once for every list.
     pub(super) fn compare(
         &self,
@@ -58,6 +59,7 @@ impl GlobalReads {
         current: &GlobalState,
     ) -> ReadChange {
         match self {
+            Self::All if memo.diff(held, current).is_empty() => ReadChange::Same,
             Self::All => ReadChange::Differs,
             Self::Names(names) => names.compare(&memo.diff(held, current)),
         }
@@ -277,7 +279,12 @@ impl ReadNames {
         for name in member_names(layout) {
             let name = name?;
             match overrides.and_then(|overrides| overrides.member(layout, name)) {
-                Some(UniformOverride::Visibility | UniformOverride::Metadata(_)) => continue,
+                Some(UniformOverride::Visibility) => {
+                    remember(&mut self.constants, "unity_LightData");
+                    self.add_value(layers, "unity_LightData");
+                    continue;
+                }
+                Some(UniformOverride::Metadata(_)) => continue,
                 Some(UniformOverride::Builtin(suffix)) => {
                     let alias = dots::builtin_name(builtin, suffix);
                     remember(&mut self.constants, alias);

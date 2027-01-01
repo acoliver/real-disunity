@@ -26,12 +26,8 @@ const BACKGROUND_DEPTH: f64 = 0.8;
 const FAR_DEPTH: f64 = 0.5;
 const NEAR_DEPTH: f64 = 0.3;
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "frame indices of a test sequence are far below 2^52"
-)]
 fn frames(frame: u64) -> f64 {
-    frame as f64
+    f64::from(u32::try_from(frame).unwrap())
 }
 
 /// Half size of the bar at `frame`.
@@ -62,12 +58,10 @@ pub(crate) fn distance(p: [f64; 2]) -> f64 {
 }
 
 fn checker(p: [f64; 2]) -> f64 {
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "cell indices of a 160 x 96 canvas are tiny"
-    )]
-    let cell = |v: f64| (v / CELL).floor() as i64;
-    CHECKER[usize::from((cell(p[0]) + cell(p[1])).rem_euclid(2) == 1)]
+    let x_cell = (p[0] / CELL).floor();
+    let y_cell = (p[1] / CELL).floor();
+    let parity = (x_cell + y_cell).rem_euclid(2.0);
+    CHECKER[usize::from(parity > 0.5)]
 }
 
 /// Scene-referred value at canvas position `p` when the bar has half size `half`.

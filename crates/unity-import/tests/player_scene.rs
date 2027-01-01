@@ -1,9 +1,8 @@
 use std::path::Path;
 
-#[path = "support/player_file.rs"]
-#[allow(dead_code)] // Other player integration tests use the remaining fixture helpers.
-mod player_file;
-use player_file::ptr;
+#[path = "support/player_ptr.rs"]
+mod player_ptr;
+use self::player_ptr::ptr;
 use worldrunner_unity_import::{PlayerError, player_objects::OpenFile};
 
 use worldrunner_unity_import::{player_objects::decode_census, player_scene::read_scene_hierarchy};

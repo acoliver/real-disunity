@@ -1,4 +1,5 @@
-use crate::{TimeSpan, World, WorldError};
+use crate::clock::FixedPhase;
+use crate::{TimeError, TimeSpan, World, WorldError};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 mod pointer;
 mod text;
@@ -78,41 +79,46 @@ impl InputView {
             if event.timestamp > cutoff {
                 break;
             }
-            match event.action.clone() {
-                InputAction::Focus(focused) => {
-                    self.focused = focused;
-                    if !focused {
-                        self.up.extend(std::mem::take(&mut self.held));
-                        self.device_axes.clear();
-                        self.smoothed.clear();
-                        self.pointer.accept(PointerEvent::Cancel);
-                        self.text.push(TextInput::Cancel);
-                    }
-                }
-                InputAction::Pointer(event) if self.focused || event == PointerEvent::Cancel => {
-                    self.pointer.accept(event);
-                }
-                InputAction::Text(text) if self.focused => self.text.push(text),
-                InputAction::Key(key, pressed) if self.focused => {
-                    if pressed {
-                        if self.held.insert(key) {
-                            self.down.insert(key);
-                        }
-                    } else if self.held.remove(&key) {
-                        self.up.insert(key);
-                    }
-                }
-                InputAction::Axis(axis, value) if self.focused => {
-                    self.device_axes.insert(axis, value);
-                }
-                InputAction::Text(_)
-                | InputAction::Pointer(_)
-                | InputAction::Key(_, _)
-                | InputAction::Axis(_, _) => {}
-            }
+            self.project_action(event.action.clone());
             self.cursor = id;
         }
         self.cutoff = cutoff;
+    }
+    fn project_action(&mut self, action: InputAction) {
+        match action {
+            InputAction::Focus(focused) => self.project_focus(focused),
+            InputAction::Pointer(event) if self.focused || event == PointerEvent::Cancel => {
+                self.pointer.accept(event);
+            }
+            InputAction::Text(text) if self.focused => self.text.push(text),
+            InputAction::Key(key, pressed) if self.focused => self.project_key(key, pressed),
+            InputAction::Axis(axis, value) if self.focused => {
+                self.device_axes.insert(axis, value);
+            }
+            InputAction::Text(_)
+            | InputAction::Pointer(_)
+            | InputAction::Key(_, _)
+            | InputAction::Axis(_, _) => {}
+        }
+    }
+    fn project_focus(&mut self, focused: bool) {
+        self.focused = focused;
+        if !focused {
+            self.up.extend(std::mem::take(&mut self.held));
+            self.device_axes.clear();
+            self.smoothed.clear();
+            self.pointer.accept(PointerEvent::Cancel);
+            self.text.push(TextInput::Cancel);
+        }
+    }
+    fn project_key(&mut self, key: KeyCode, pressed: bool) {
+        if pressed {
+            if self.held.insert(key) {
+                self.down.insert(key);
+            }
+        } else if self.held.remove(&key) {
+            self.up.insert(key);
+        }
     }
 }
 #[derive(Clone, Default)]
@@ -127,11 +133,27 @@ pub(crate) struct Input {
     pub(crate) dynamic: InputView,
 }
 impl Input {
-    pub(crate) fn project(&mut self, phase: InputPhase, cutoff: TimeSpan) {
-        let previous = match phase {
-            InputPhase::Fixed => self.fixed.cutoff,
-            InputPhase::Dynamic => self.dynamic.cutoff,
-        };
+    /// The unscaled time each projection of a planned frame covers: every fixed cutoff since the
+    /// one before it, and the dynamic cutoff since the last frame's. Two valid cutoffs can be an
+    /// interval apart that `TimeSpan` cannot hold, so the frame is admitted only if all fit.
+    pub(crate) fn intervals(
+        &self,
+        phases: &[FixedPhase],
+        dynamic: TimeSpan,
+    ) -> Result<(Vec<TimeSpan>, TimeSpan), TimeError> {
+        let mut previous = self.fixed.cutoff;
+        let fixed = phases
+            .iter()
+            .map(|phase| {
+                let elapsed = phase.cutoff.checked_sub(previous);
+                previous = phase.cutoff;
+                elapsed
+            })
+            .collect::<Result<_, _>>()?;
+        Ok((fixed, dynamic.checked_sub(self.dynamic.cutoff)?))
+    }
+    /// Projects one view up to `cutoff`, `elapsed` after its last one.
+    pub(crate) fn project(&mut self, phase: InputPhase, cutoff: TimeSpan, elapsed: TimeSpan) {
         match phase {
             InputPhase::Fixed => self.fixed.project(&self.queue, cutoff),
             InputPhase::Dynamic => self.dynamic.project(&self.queue, cutoff),
@@ -152,11 +174,7 @@ impl Input {
             .collect();
         view.axes
             .extend(view.device_axes.iter().map(|(&id, &value)| (id, value)));
-        crate::input_axes::project_named(
-            view,
-            &self.named,
-            cutoff.checked_sub(previous).expect("ordered cutoffs"),
-        );
+        crate::input_axes::project_named(view, &self.named, elapsed);
         self.published = Some(self.published.map_or(cutoff, |old| old.max(cutoff)));
         let consumed = self.fixed.cursor.min(self.dynamic.cursor);
         while self.queue.front().is_some_and(|(id, _)| *id <= consumed) {
@@ -164,6 +182,20 @@ impl Input {
         }
     }
 }
+fn validate_action(action: &InputAction) -> Result<(), WorldError> {
+    let valid = match action {
+        InputAction::Axis(_, value) => value.is_finite() && (-1.0..=1.0).contains(value),
+        InputAction::Pointer(pointer) => pointer.valid(),
+        InputAction::Text(text) => text.valid(),
+        InputAction::Key(_, _) | InputAction::Focus(_) => true,
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err(WorldError::InvalidInput)
+    }
+}
+
 impl World {
     pub fn set_input_axes(
         &mut self,
@@ -207,21 +239,7 @@ impl World {
             {
                 return Err(WorldError::InputOrder);
             }
-            if let InputAction::Axis(_, value) = event.action
-                && (!value.is_finite() || !(-1.0..=1.0).contains(&value))
-            {
-                return Err(WorldError::InvalidInput);
-            }
-            if let InputAction::Pointer(pointer) = event.action
-                && !pointer.valid()
-            {
-                return Err(WorldError::InvalidInput);
-            }
-            if let InputAction::Text(text) = &event.action
-                && !text.valid()
-            {
-                return Err(WorldError::InvalidInput);
-            }
+            validate_action(&event.action)?;
             timestamp = event.timestamp;
         }
         for event in events.iter().cloned() {

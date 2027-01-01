@@ -91,36 +91,84 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
-        let game_object = r.pptr()?;
-        let enabled = r.bool()?;
-        let settings = RendererSettings::read(r)?;
-        r.align()?;
-        let force_mesh_lod = r.i16()?;
-        r.align()?;
+    pub(crate) fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        let (game_object, enabled, settings, force_mesh_lod) = read_renderer_header(r)?;
+        let tail = read_renderer_tail(r)?;
         Ok(Self {
             game_object,
             enabled,
             settings,
             force_mesh_lod,
-            mesh_lod_selection_bias: r.f32()?,
-            rendering_layer_mask: r.u32()?,
-            renderer_priority: r.i32()?,
-            lightmap_index: r.u16()?,
-            lightmap_index_dynamic: r.u16()?,
-            lightmap_tiling_offset: r.floats()?,
-            lightmap_tiling_offset_dynamic: r.floats()?,
-            materials: r.pptrs("material")?,
-            static_batch: [r.u16()?, r.u16()?],
-            static_batch_root: r.pptr()?,
-            probe_anchor: r.pptr()?,
-            light_probe_volume_override: r.pptr()?,
-            sorting_layer_id: r.i32()?,
-            sorting_layer: r.i16()?,
-            sorting_order: r.i16()?,
-            mask_interaction: r.i32()?,
+            mesh_lod_selection_bias: tail.mesh_lod_selection_bias,
+            rendering_layer_mask: tail.rendering_layer_mask,
+            renderer_priority: tail.renderer_priority,
+            lightmap_index: tail.lightmap_index,
+            lightmap_index_dynamic: tail.lightmap_index_dynamic,
+            lightmap_tiling_offset: tail.lightmap_tiling_offset,
+            lightmap_tiling_offset_dynamic: tail.lightmap_tiling_offset_dynamic,
+            materials: tail.materials,
+            static_batch: tail.static_batch,
+            static_batch_root: tail.static_batch_root,
+            probe_anchor: tail.probe_anchor,
+            light_probe_volume_override: tail.light_probe_volume_override,
+            sorting_layer_id: tail.sorting_layer_id,
+            sorting_layer: tail.sorting_layer,
+            sorting_order: tail.sorting_order,
+            mask_interaction: tail.mask_interaction,
         })
     }
+}
+
+fn read_renderer_header(
+    r: &mut ObjectReader<'_>,
+) -> Result<(PPtr, bool, RendererSettings, i16), SerializedError> {
+    let game_object = r.pptr()?;
+    let enabled = r.bool()?;
+    let settings = RendererSettings::read(r)?;
+    r.align()?;
+    let force_mesh_lod = r.i16()?;
+    r.align()?;
+    Ok((game_object, enabled, settings, force_mesh_lod))
+}
+
+struct RendererTail {
+    mesh_lod_selection_bias: f32,
+    rendering_layer_mask: u32,
+    renderer_priority: i32,
+    lightmap_index: u16,
+    lightmap_index_dynamic: u16,
+    lightmap_tiling_offset: [f32; 4],
+    lightmap_tiling_offset_dynamic: [f32; 4],
+    materials: Vec<PPtr>,
+    static_batch: [u16; 2],
+    static_batch_root: PPtr,
+    probe_anchor: PPtr,
+    light_probe_volume_override: PPtr,
+    sorting_layer_id: i32,
+    sorting_layer: i16,
+    sorting_order: i16,
+    mask_interaction: i32,
+}
+
+fn read_renderer_tail(r: &mut ObjectReader<'_>) -> Result<RendererTail, SerializedError> {
+    Ok(RendererTail {
+        mesh_lod_selection_bias: r.f32()?,
+        rendering_layer_mask: r.u32()?,
+        renderer_priority: r.i32()?,
+        lightmap_index: r.u16()?,
+        lightmap_index_dynamic: r.u16()?,
+        lightmap_tiling_offset: r.floats()?,
+        lightmap_tiling_offset_dynamic: r.floats()?,
+        materials: r.pptrs("material")?,
+        static_batch: [r.u16()?, r.u16()?],
+        static_batch_root: r.pptr()?,
+        probe_anchor: r.pptr()?,
+        light_probe_volume_override: r.pptr()?,
+        sorting_layer_id: r.i32()?,
+        sorting_layer: r.i16()?,
+        sorting_order: r.i16()?,
+        mask_interaction: r.i32()?,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -400,30 +448,67 @@ pub struct Texture2D {
     pub stream: StreamingInfo,
 }
 
+struct TextureHeader {
+    name: String,
+    is_alpha_channel_optional: bool,
+    width: i32,
+    height: i32,
+    complete_image_size: u32,
+    format: i32,
+    is_readable: bool,
+    is_pre_processed: bool,
+    mipmaps: Mipmaps,
+}
+
+fn read_texture_header(r: &mut ObjectReader<'_>) -> Result<TextureHeader, SerializedError> {
+    let name = r.string()?;
+    let is_alpha_channel_optional = r.bool()?;
+    r.align()?;
+    let [width, height] = [r.i32()?, r.i32()?];
+    let complete_image_size = r.u32()?;
+    let [stripped, format, count] = [r.i32()?, r.i32()?, r.i32()?];
+    let [is_readable, is_pre_processed, ignore_limit] = [r.bool()?, r.bool()?, r.bool()?];
+    r.align()?;
+    let limit_group = r.string()?;
+    let streaming = r.bool()?;
+    r.align()?;
+    let mipmaps = Mipmaps {
+        stripped,
+        count,
+        ignore_limit,
+        limit_group,
+        streaming,
+        streaming_priority: r.i32()?,
+    };
+    r.align()?;
+    Ok(TextureHeader {
+        name,
+        is_alpha_channel_optional,
+        width,
+        height,
+        complete_image_size,
+        format,
+        is_readable,
+        is_pre_processed,
+        mipmaps,
+    })
+}
+
 impl Layout for Texture2D {
     const CLASS: ClassId = ClassId::TEXTURE_2D;
 
     fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
-        let name = r.string()?;
-        let is_alpha_channel_optional = r.bool()?;
-        r.align()?;
-        let [width, height] = [r.i32()?, r.i32()?];
-        let complete_image_size = r.u32()?;
-        let [stripped, format, count] = [r.i32()?, r.i32()?, r.i32()?];
-        let [is_readable, is_pre_processed, ignore_limit] = [r.bool()?, r.bool()?, r.bool()?];
-        r.align()?;
-        let limit_group = r.string()?;
-        let streaming = r.bool()?;
-        r.align()?;
-        let mipmaps = Mipmaps {
-            stripped,
-            count,
-            ignore_limit,
-            limit_group,
-            streaming,
-            streaming_priority: r.i32()?,
-        };
-        r.align()?;
+        let TextureHeader {
+            name,
+            is_alpha_channel_optional,
+            width,
+            height,
+            complete_image_size,
+            format,
+            is_readable,
+            is_pre_processed,
+            mipmaps,
+        } = read_texture_header(r)?;
         Ok(Self {
             name,
             is_alpha_channel_optional,

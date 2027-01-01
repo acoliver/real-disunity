@@ -1,4 +1,4 @@
-//! Dividing one frame's selection among the render task pool's threads.
+//! Dividing one frame's selection among shared job-system workers.
 //!
 //! A view's selection is a walk over each batch, and views differ greatly in how much of it
 //! they do: a cascade may keep several times the placements the camera does. Splitting the
@@ -7,7 +7,7 @@
 //! threads take chunks until none remain.
 use std::ops::Range;
 
-use worldrunner_render_gpu::tasks::RenderTasks;
+use worldrunner_jobs::JobSystem;
 
 /// Threads that select a frame at most. The walks share memory and the machine's other work, so
 /// each thread beyond the first adds less: measured on a busy sixteen-thread machine, a frame
@@ -28,7 +28,7 @@ const MIN_CHUNK_WORK: usize = 256;
 const CHUNKS_PER_THREAD: usize = 64;
 
 /// The threads a frame may select on: the pool's, within `MAX_THREADS`.
-pub(in crate::draw) fn available(tasks: &RenderTasks) -> usize {
+pub(in crate::draw) fn available(tasks: &JobSystem) -> usize {
     tasks.threads().min(MAX_THREADS)
 }
 

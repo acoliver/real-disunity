@@ -104,7 +104,13 @@ pub(crate) fn write_resource(
     bytes: &[u8],
 ) -> Result<(), PlayerError> {
     let target = output.join(relative);
-    let parent = target.parent().expect("resource files have a directory");
+    let parent = target.parent().ok_or_else(|| PlayerError::Io {
+        path: target.clone(),
+        source: std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "resource path has no parent",
+        ),
+    })?;
     std::fs::create_dir_all(parent).map_err(io_error(parent))?;
     std::fs::write(&target, bytes).map_err(io_error(&target))
 }
@@ -137,7 +143,7 @@ pub(crate) fn plan_texture(
     let open = registry.files.open_path(file)?;
     let texture: Texture2D = open.decode(*path_id)?;
     let data = if texture.stream.path.is_empty() {
-        let object = *open.file.object(*path_id).expect("decoded objects exist");
+        let object = open.object(*path_id)?;
         let bytes = open.bytes(&object)?;
         let pixels = bytes.get(texture.image_data.clone()).ok_or_else(|| {
             invalid(
@@ -209,7 +215,7 @@ pub(crate) fn scene_pixels(
         return locate_stream(file, stream, what);
     }
     let open = files.open_path(file)?;
-    let object = *open.file.object(*path_id).expect("decoded objects exist");
+    let object = open.object(*path_id)?;
     if image_data.end > object.size as usize {
         return Err(invalid(file, format!("{what}: image data lies outside it")));
     }

@@ -1,10 +1,11 @@
 //! The texture identities that the slow-changing sections of a snapshot name.
 //!
-//! The materials, renderers, global state and environment of consecutive snapshots are usually
-//! the same shared sections, because the world copies a section only when it edits it. Walking
-//! them names every texture of every material and of every renderer's property blocks, which is
-//! the largest part of the per-frame reference scan in a scene with tens of thousands of
-//! renderers, so the result is kept for as long as the sections are the same ones.
+//! The materials, renderer content revisions, global state and environment of consecutive
+//! snapshots are usually the same shared sections, because the world copies a section only when
+//! it edits that content. Walking them names every texture of every material and of every
+//! renderer's property blocks, which is the largest part of the per-frame reference scan in a
+//! scene with tens of thousands of renderers, so the result is kept for as long as the sections
+//! are the same ones.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -15,18 +16,26 @@ use worldrunner_world_simulation::graphics::{
 };
 
 /// What one walk of the sections named: stored assets and render textures, the latter not yet
-/// filtered to the ones that exist.
-#[derive(Clone, Default)]
+/// filtered to the ones that exist. The sets are shared with the frames that reuse the walk, which
+/// add their own names with [`add_name`].
+#[derive(Clone)]
 pub(super) struct SectionNames {
-    pub(super) stored: BTreeSet<u64>,
-    pub(super) targets: BTreeSet<RenderTextureId>,
+    pub(super) stored: Arc<BTreeSet<u64>>,
+    pub(super) targets: Arc<BTreeSet<RenderTextureId>>,
+}
+
+/// Adds `name` to a set that may be shared, which is copied only when it lacks the name.
+pub(super) fn add_name<T: Copy + Ord>(names: &mut Arc<BTreeSet<T>>, name: T) {
+    if !names.contains(&name) {
+        Arc::make_mut(names).insert(name);
+    }
 }
 
 /// The sections a walk read. Holding a clone keeps the section alive, so a freed address reused
 /// by a later section cannot pass for it in the pointer comparison.
 struct Sections {
     materials: SharedSection<BTreeMap<MaterialId, Arc<WorldMaterial>>>,
-    renderers: SharedSection<Vec<RendererView>>,
+    renderer_content_revisions: SharedSection<Vec<u64>>,
     global: SharedSection<Option<GlobalShaderState>>,
     environment: SharedSection<Environment>,
 }
@@ -35,7 +44,7 @@ impl Sections {
     fn of(snapshot: &GraphicsSnapshot) -> Self {
         Self {
             materials: snapshot.materials.clone(),
-            renderers: snapshot.renderers.clone(),
+            renderer_content_revisions: snapshot.renderer_content_revisions.clone(),
             global: snapshot.global.clone(),
             environment: snapshot.environment.clone(),
         }
@@ -43,7 +52,9 @@ impl Sections {
 
     fn are_those_of(&self, snapshot: &GraphicsSnapshot) -> bool {
         self.materials.ptr_eq(&snapshot.materials)
-            && self.renderers.ptr_eq(&snapshot.renderers)
+            && self
+                .renderer_content_revisions
+                .ptr_eq(&snapshot.renderer_content_revisions)
             && self.global.ptr_eq(&snapshot.global)
             && self.environment.ptr_eq(&snapshot.environment)
     }
@@ -81,7 +92,8 @@ impl SectionReferences {
 }
 
 fn walk(snapshot: &GraphicsSnapshot) -> SectionNames {
-    let mut names = SectionNames::default();
+    let mut stored = BTreeSet::new();
+    let mut targets = BTreeSet::new();
     for properties in snapshot
         .materials
         .values()
@@ -92,10 +104,10 @@ fn walk(snapshot: &GraphicsSnapshot) -> SectionNames {
         for (_, slot) in &properties.textures {
             match &slot.texture {
                 TextureRef::Asset(identity) => {
-                    names.stored.insert(*identity);
+                    stored.insert(*identity);
                 }
                 TextureRef::Render(id) => {
-                    names.targets.insert(*id);
+                    targets.insert(*id);
                 }
                 _ => {}
             }
@@ -104,7 +116,10 @@ fn walk(snapshot: &GraphicsSnapshot) -> SectionNames {
     if let Some(reflection) = &snapshot.environment.reflection
         && let TextureRef::Asset(identity) = reflection.source()
     {
-        names.stored.insert(*identity);
+        stored.insert(*identity);
     }
-    names
+    SectionNames {
+        stored: Arc::new(stored),
+        targets: Arc::new(targets),
+    }
 }

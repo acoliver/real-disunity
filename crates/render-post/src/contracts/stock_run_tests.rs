@@ -16,6 +16,7 @@ fn unadmitted(device: &wgpu::Device, operations: Vec<TypedOperation>) -> Compile
         accesses: std::sync::Arc::new(accesses),
         reads: Vec::new(),
         device: device.clone(),
+        census: worldrunner_render_gpu::census::MemoryCensus::new(),
         staging: std::sync::OnceLock::new(),
         run: std::sync::OnceLock::new(),
     }
@@ -36,6 +37,7 @@ fn outcome(rig: &Rig, packet: &CompiledOperations, reference: bool) -> Result<us
         &[],
         &[],
         &mut rig.registry.clone(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
     );
     set_reference_walk(false);
     result

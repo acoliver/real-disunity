@@ -186,7 +186,39 @@ fn check_edges(
                 package.name, dependency.name
             ));
         }
+        check_engine_wgpu_declaration(package, layer, dependency, errors);
     }
+}
+
+fn check_engine_wgpu_declaration(
+    package: &Package,
+    layer: Layer,
+    dependency: &crate::metadata::Dependency,
+    errors: &mut Vec<String>,
+) {
+    if dependency.name != "wgpu" || !is_engine_crate_package(package) {
+        return;
+    }
+    if layer == Layer::Graphics
+        || matches!(
+            package.name.as_str(),
+            "worldrunner-scene-viewer" | "worldrunner-play"
+        )
+    {
+        return;
+    }
+    errors.push(format!(
+        "engine package {} ({layer:?}) declares a direct wgpu dependency",
+        package.name
+    ));
+}
+
+fn is_engine_crate_package(package: &Package) -> bool {
+    package
+        .manifest_path
+        .parent()
+        .and_then(|dir| dir.parent())
+        .is_some_and(|parent| parent.file_name().is_some_and(|name| name == "crates"))
 }
 
 pub fn forbidden(rules: &LayerRules, name: &str) -> bool {

@@ -13,7 +13,7 @@ use worldrunner_render_plan::{SceneTexture, TextureSampler};
 #[derive(Clone, Debug, Default)]
 pub(super) struct OverlayTextureCache {
     samplers: HashMap<TextureSampler, Sampler>,
-    transparent: Option<Texture>,
+    transparent: Option<worldrunner_render_gpu::census::Tracked<Texture>>,
 }
 
 #[derive(Clone, Copy)]
@@ -25,7 +25,7 @@ pub(crate) struct OverlayImages<'a> {
 }
 
 enum StillImage<'a> {
-    Resident(Texture),
+    Resident(worldrunner_render_gpu::census::Tracked<Texture>),
     Upload(crate::texture::PreparedTexture<'a>),
 }
 
@@ -185,7 +185,7 @@ impl OverlayTextureCache {
                     let transparent = self
                         .transparent
                         .get_or_insert_with(|| transparent_texel(device, authority));
-                    (transparent.clone(), TextureSampler::default())
+                    (transparent.resource(), TextureSampler::default())
                 });
                 ExternalTexture {
                     texture,
@@ -196,7 +196,10 @@ impl OverlayTextureCache {
     }
 }
 
-fn transparent_texel(device: &Device, authority: &SubmissionAuthority) -> Texture {
+fn transparent_texel(
+    device: &Device,
+    authority: &SubmissionAuthority,
+) -> worldrunner_render_gpu::census::Tracked<Texture> {
     use worldrunner_render_plan::{TexelFormat, TextureColorSpace};
     let texel = SceneTexture::Texels {
         format: TexelFormat::Rgba8Unorm,

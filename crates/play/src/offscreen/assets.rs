@@ -288,6 +288,40 @@ pub fn sampler_of_stored(sampler: &TextureSampler) -> SamplerState {
     )
 }
 
+/// The render-plan sampler of a stored texture's sampler, mapping wrap modes and filters the
+/// way [`sampler_of_stored`] does. The render-plan sampler carries only wrap along u and v and
+/// a filter, so the wrap along w and the anisotropy are dropped.
+#[must_use]
+pub fn sampler_of_stored_plan(sampler: &TextureSampler) -> worldrunner_render_plan::TextureSampler {
+    plan_sampler(sampler_of_stored(sampler))
+}
+
+/// The render-plan sampler of a render texture's sampler; see [`sampler_of_stored_plan`].
+#[must_use]
+pub fn sampler_of_world_plan(sampler: &WorldSampler) -> worldrunner_render_plan::TextureSampler {
+    plan_sampler(sampler_of_world(sampler))
+}
+
+fn plan_sampler(state: SamplerState) -> worldrunner_render_plan::TextureSampler {
+    worldrunner_render_plan::TextureSampler {
+        filter: match state.filter {
+            Filter::Point => worldrunner_render_plan::TextureFilter::Point,
+            Filter::Bilinear => worldrunner_render_plan::TextureFilter::Bilinear,
+            Filter::Trilinear => worldrunner_render_plan::TextureFilter::Trilinear,
+        },
+        wrap_u: plan_wrap(state.wrap_u),
+        wrap_v: plan_wrap(state.wrap_v),
+    }
+}
+
+fn plan_wrap(wrap: Wrap) -> worldrunner_render_plan::TextureWrap {
+    match wrap {
+        Wrap::Repeat => worldrunner_render_plan::TextureWrap::Repeat,
+        Wrap::Clamp => worldrunner_render_plan::TextureWrap::Clamp,
+        Wrap::Mirror => worldrunner_render_plan::TextureWrap::Mirror,
+    }
+}
+
 /// The sampler state of a render texture's sampler; see [`sampler_of_stored`].
 #[must_use]
 pub fn sampler_of_world(sampler: &WorldSampler) -> SamplerState {

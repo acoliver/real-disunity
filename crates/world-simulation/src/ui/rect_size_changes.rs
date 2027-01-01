@@ -56,7 +56,9 @@ impl World {
             }
         }
         for (object, revisit) in state.dirty.drain() {
-            let previous = state.sizes.get_mut(&object).expect("watched owner");
+            let Some(previous) = state.sizes.get_mut(&object) else {
+                continue;
+            };
             match self.ui_extent(viewport, object) {
                 Ok(Some(extent)) if revisit || *previous != Some(extent.size) => {
                     *previous = Some(extent.size);

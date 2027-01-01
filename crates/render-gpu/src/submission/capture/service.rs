@@ -1,8 +1,9 @@
 use super::{
     Any, Arc, CaptureError, CaptureObserver, CaptureWrites, Lease, PreparedFrame, PreparedPrefix,
-    SubmissionAuthority, SubmitError, WriteKey, WriteScope,
+    SubmissionAuthority, WriteKey, WriteScope,
 };
 use crate::submission::Publications;
+use crate::submission::busy::{self, Hold, HoldKind};
 use std::collections::BTreeSet;
 
 pub(in crate::submission) struct Cleanup {
@@ -37,10 +38,12 @@ impl SubmissionAuthority {
     }
     /// Shutdown waits for submitted capture work, including an abandoned prefix.
     /// A still-owned continuation remains exclusive and returns Busy.
+    #[track_caller]
     pub fn drain_captures(
         &self,
         device: &wgpu::Device,
     ) -> Result<(), CaptureError<std::convert::Infallible>> {
+        let at = std::panic::Location::caller();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         let pending = {
             let state = self.0.state.lock().unwrap();
@@ -60,9 +63,12 @@ impl SubmissionAuthority {
         }
         self.retire_capture();
         self.check_device()?;
-        if self.0.state.lock().unwrap().preparing {
-            return Err(SubmitError::Busy.into());
-        }
+        let state = self.0.state.lock().unwrap();
+        let recording = state
+            .hold
+            .as_ref()
+            .filter(|hold| matches!(hold.kind, HoldKind::Frame | HoldKind::Capture));
+        busy::admit(recording, 0, "drain_captures", at)?;
         Ok(())
     }
     /// Waits until every submission up to `serial` has finished its completion bookkeeping
@@ -95,9 +101,10 @@ impl SubmissionAuthority {
             .is_some_and(|cleanup| lost || self.completed_serial() >= cleanup.serial)
         {
             state.capture_cleanup = None;
-            state.preparing = false;
+            state.hold = None;
         }
     }
+    #[track_caller]
     pub fn begin_capture<F: Send + Sync + 'static, E>(
         &self,
         device: &wgpu::Device,
@@ -105,17 +112,14 @@ impl SubmissionAuthority {
         frozen: F,
         prepare: impl FnOnce(&mut wgpu::CommandEncoder, &mut Publications, &F) -> Result<(), E>,
     ) -> Result<PreparedPrefix<F>, CaptureError<E>> {
+        let at = std::panic::Location::caller();
         self.retire_capture();
         self.check_device()?;
         {
             let mut state = self.0.state.lock().unwrap();
-            if state.preparing
-                || state.configuring
-                || self.0.in_flight.load(std::sync::atomic::Ordering::Acquire) != 0
-            {
-                return Err(SubmitError::Busy.into());
-            }
-            state.preparing = true;
+            let in_flight = self.0.in_flight.load(std::sync::atomic::Ordering::Acquire);
+            busy::admit(state.hold.as_ref(), in_flight, "begin_capture", at)?;
+            state.hold = Some(Hold::new(HoldKind::Capture, at));
         }
         let frozen = Arc::new(frozen);
         let lease = Lease {
@@ -140,12 +144,18 @@ impl SubmissionAuthority {
             }
         };
         Ok(PreparedPrefix {
-            frame,
+            record: frame,
             lease,
             frozen,
             writes,
         })
     }
+}
+
+#[derive(Debug)]
+pub(super) struct RecordedFrame {
+    frame: PreparedFrame,
+    scope: Arc<WriteScope>,
 }
 pub(super) fn record<E>(
     authority: &SubmissionAuthority,
@@ -153,7 +163,7 @@ pub(super) fn record<E>(
     allowed: BTreeSet<WriteKey>,
     active: Arc<std::sync::atomic::AtomicBool>,
     prepare: impl FnOnce(&mut wgpu::CommandEncoder, &mut Publications) -> Result<(), E>,
-) -> Result<PreparedFrame, CaptureError<E>> {
+) -> Result<RecordedFrame, CaptureError<E>> {
     authority.check_device()?;
     let scope = Arc::new(WriteScope::new(allowed, active));
     let mut recording = authority.record(device, Some(scope.clone()), false);
@@ -162,15 +172,18 @@ pub(super) fn record<E>(
     prepare(&mut recording, &mut publications).map_err(CaptureError::Preparation)?;
     scope.result()?;
     authority.check_device()?;
-    Ok(recording.finish())
+    Ok(RecordedFrame {
+        frame: recording.finish(),
+        scope,
+    })
 }
 pub(super) fn submit<E>(
-    frame: &mut PreparedFrame,
+    record: &mut RecordedFrame,
     lease: &mut Lease,
-) -> Result<(), CaptureError<E>> {
-    frame.publications.scope.as_ref().unwrap().result()?;
-    let submission = frame.push(None, None)?;
-    lease.submitted(submission);
-    frame.commit();
-    Ok(())
+) -> Result<crate::submission::Submitted, CaptureError<E>> {
+    record.scope.result()?;
+    let submission = record.frame.push(None, None)?;
+    lease.submitted(submission.clone());
+    record.frame.commit();
+    Ok(submission)
 }

@@ -255,7 +255,6 @@ impl ObjectContextId {
         Self::Caster,
     ];
 
-    /// The context name written into the digest's context map and pipeline-state table.
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::ForwardConstructed => "forward_constructed",

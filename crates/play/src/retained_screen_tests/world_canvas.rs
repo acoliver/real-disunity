@@ -144,75 +144,103 @@ fn retained_world_canvas_draws_in_the_camera_stack() {
     assert_pixels(&captures);
 }
 
+type PixelSample = (u64, u32, u32, [u8; 3], &'static str);
+
 fn assert_pixels(captures: &[Capture]) {
-    const RED: [u8; 3] = [255, 0, 0];
-    const BLUE: [u8; 3] = [0, 0, 255];
-    const GREEN: [u8; 3] = [0, 255, 0];
-    const WHITE: [u8; 3] = [255, 255, 255];
-    const MAGENTA: [u8; 3] = [255, 0, 255];
-    let samples = [
+    let failures: Vec<_> = pixel_samples()
+        .into_iter()
+        .filter_map(|(frame, x, y, expected, reason)| {
+            sample_failure(captures, frame, x, y, expected, reason)
+        })
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn pixel_samples() -> Vec<PixelSample> {
+    frame_zero_samples()
+        .into_iter()
+        .chain(frame_one_samples())
+        .chain(frame_two_samples())
+        .collect()
+}
+
+fn frame_zero_samples() -> [PixelSample; 5] {
+    [
         (
             0,
             14,
             42,
-            RED,
+            [255, 0, 0],
             "explicit yellow multiplied by magenta vertex colour",
         ),
-        (0, 32, 48, WHITE, "closer opaque geometry"),
-        (0, 6, 27, BLUE, "above the local clip rectangle"),
+        (0, 32, 48, [255, 255, 255], "closer opaque geometry"),
+        (0, 6, 27, [0, 0, 255], "above the local clip rectangle"),
         (
             0,
             43,
             19,
-            BLUE,
+            [0, 0, 255],
             "second triangle excluded by the camera layer mask",
         ),
-        (0, 16, 24, GREEN, "separate screen canvas"),
-        (1, 14, 42, RED, "inside the writer's opaque texels"),
+        (0, 16, 24, [0, 255, 0], "separate screen canvas"),
+    ]
+}
+
+fn frame_one_samples() -> [PixelSample; 4] {
+    [
+        (1, 14, 42, [255, 0, 0], "inside the writer's opaque texels"),
         (
             1,
             23,
             42,
-            BLUE,
+            [0, 0, 255],
             "inside the writer geometry at a transparent texel",
         ),
         (
             1,
             2,
             42,
-            BLUE,
+            [0, 0, 255],
             "writer has no colour output outside the triangle",
         ),
         (
             1,
             14,
             54,
-            BLUE,
+            [0, 0, 255],
             "inside the triangle outside the stencil geometry",
         ),
+    ]
+}
+
+fn frame_two_samples() -> [PixelSample; 2] {
+    [
         (
             2,
             14,
             42,
-            MAGENTA,
+            [255, 0, 255],
             "the instance samples its replacement Alpha8 texture after clearing the override",
         ),
         (
             2,
             34,
             42,
-            BLUE,
+            [0, 0, 255],
             "the transparent side of the replacement atlas",
         ),
-    ];
-    let failures: Vec<_> = samples
-        .into_iter()
-        .filter_map(|(frame, x, y, expected, reason)| {
-            let got = capture_of(captures, frame).rgb(x, y);
-            (got != expected).then(|| {
-                format!("frame {frame} ({x},{y}) {reason}: expected {expected:?}, got {got:?}")
-            })
-        })
-        .collect();
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    ]
+}
+
+fn sample_failure(
+    captures: &[Capture],
+    frame: u64,
+    x: u32,
+    y: u32,
+    expected: [u8; 3],
+    reason: &str,
+) -> Option<String> {
+    let got = capture_of(captures, frame).rgb(x, y);
+    (got != expected)
+        .then(|| format!("frame {frame} ({x},{y}) {reason}: expected {expected:?}, got {got:?}"))
 }

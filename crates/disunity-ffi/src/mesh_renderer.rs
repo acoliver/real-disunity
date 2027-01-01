@@ -149,6 +149,7 @@ fn filter(
 fn created(world: u64, object: u64, desc: ComponentDesc, output: *mut u64) -> DisunityResult {
     match crate::physics::create(world, object, desc) {
         Ok(id) => {
+            // SAFETY: The caller guarantees `output` is writable for one component id, and each caller rejects null.
             unsafe { *output = id };
             DisunityResult::ok()
         }
@@ -197,6 +198,7 @@ pub unsafe extern "C" fn disunity_mesh_renderer_read(
     }
     mutate(world, |s| {
         let (_, value) = renderer(s, handle)?;
+        // SAFETY: The caller guarantees `output` is writable for one renderer record, and the null check above rejects null.
         unsafe { *output = DisunityMeshRenderer::from_native(value) };
         Ok(())
     })
@@ -214,6 +216,7 @@ pub unsafe extern "C" fn disunity_mesh_renderer_write(
     if value.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `value` is readable for one renderer record, and the null check above rejects null.
     let value = unsafe { *value };
     mutate(world, |s| {
         let (id, current) = renderer(s, handle)?;
@@ -257,6 +260,7 @@ pub unsafe extern "C" fn disunity_mesh_filter_read(
     }
     mutate(world, |s| {
         let (_, value) = filter(s, handle)?;
+        // SAFETY: The caller guarantees `output` is writable for one u64, and the null check above rejects null.
         unsafe { *output = value.mesh };
         Ok(())
     })
@@ -319,17 +323,19 @@ pub unsafe extern "C" fn disunity_mesh_filter_drawn_read(
     }
     mutate(world, |s| {
         let (_, value) = filter(s, handle)?;
+        // SAFETY: The caller guarantees `output` is writable for one u64, and the null check above rejects null.
         unsafe { *output = value.drawn_mesh };
         Ok(())
     })
 }
 
-/// Names the mesh a skinned renderer draws and the root bone that places it. `drawn_mesh` is 0 for
+/// Names the mesh a skinned or particle renderer draws and a skinned one's root bone. `drawn_mesh` is 0 for
 /// none or a player mesh identity. `root_bone` is the object id of the root bone, a live object of
 /// this world, with `root_bind_pose` the root bone's bind pose as 16 finite column-major floats.
 /// A renderer whose skeleton is not in the world passes 0 and a null pose and is left out of
 /// frames. A bone without a pose, or a pose without a bone, is refused. The renderer must be a
-/// skinned one. A rejected call changes nothing.
+/// skinned one or a particle one; a particle renderer names the mesh of its particles and takes no
+/// root bone. A rejected call changes nothing.
 ///
 /// # Safety
 /// `root_bind_pose` is null or readable for 16 floats.
@@ -346,16 +352,17 @@ pub unsafe extern "C" fn disunity_skinned_renderer_write(
     }
     let pose = (!root_bind_pose.is_null()).then(|| {
         let mut values = [0.0; 16];
+        // SAFETY: The caller guarantees non-null `root_bind_pose` is readable for 16 floats, and the null check above couples its presence to a nonzero root id.
         unsafe { std::ptr::copy_nonoverlapping(root_bind_pose, values.as_mut_ptr(), 16) };
         values
     });
     mutate(world, |s| {
         let (id, mut current) = renderer(s, handle)?;
-        if current.kind != RendererKind::Skinned {
-            return Err("only a skinned mesh renderer has a skin".into());
+        if current.kind == RendererKind::Mesh {
+            return Err("only a skinned mesh or particle renderer names its own mesh".into());
         }
         if drawn_mesh != 0 && drawn_mesh < FIRST_PLAYER_MESH {
-            return Err("a skinned renderer draws a player mesh identity or none".into());
+            return Err("a renderer draws a player mesh identity or none".into());
         }
         let root = match pose {
             Some(bind_pose) => Some(SkinRoot {

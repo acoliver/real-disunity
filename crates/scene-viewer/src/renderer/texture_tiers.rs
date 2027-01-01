@@ -40,10 +40,8 @@ impl TextureTiers {
         planned: u64,
     ) -> Option<TierChoice> {
         let memory = census.capacity();
-        let held = census.capacity().map_or(0, |capacity| {
-            capacity.saturating_sub(census.free().unwrap_or(0))
-        });
-        self.prepare(prepared, memory, u128::from(held), planned)
+        let held = census.held_bytes();
+        self.prepare(prepared, memory, held, planned)
     }
 
     fn prepare(
@@ -54,8 +52,15 @@ impl TextureTiers {
         planned: u64,
     ) -> Option<TierChoice> {
         let policy = self.policy?;
-        let reducible = prepared.scene().resources().reducible_textures().to_vec();
-        let fixed = prepared.texture_bytes_where(|handle| !reducible.contains(&handle));
+        let resources = prepared.scene().resources();
+        // The environment plan already owns every cube output, even an unbound cube.
+        let material = |handle: worldrunner_render_plan::TextureHandle| {
+            !resources.textures()[handle.raw() as usize].is_specular_cube()
+        };
+        let mut reducible = resources.reducible_textures().to_vec();
+        reducible.retain(|handle| material(*handle));
+        let fixed =
+            prepared.texture_bytes_where(|handle| material(handle) && !reducible.contains(&handle));
         let other = held + u128::from(fixed) + u128::from(planned);
         Some(
             prepared.apply_texture_tier(Some(policy), memory, other, |handle| {
@@ -85,4 +90,4 @@ fn planned_bytes(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

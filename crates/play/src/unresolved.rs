@@ -63,6 +63,7 @@ mod tests {
             texture,
             sorting_layer: 0,
             sorting_order: 0,
+            sort_key: worldrunner_world_simulation::DrawSortKey::ungrouped(0, 0),
         }
     }
 
@@ -90,7 +91,7 @@ mod tests {
             width: 1,
             height: 1,
             mips: 1,
-            bytes: Box::new([255; 4]),
+            bytes: [255; 4].into(),
         };
         BTreeMap::from([(2, Arc::new(one))])
     }

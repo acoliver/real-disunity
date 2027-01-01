@@ -51,7 +51,7 @@ mod android_flag_tests {
 pub struct SharedGpu {
     instance: wgpu::Instance,
     backends: wgpu::Backends,
-    adapter: Option<wgpu::Adapter>,
+    adapter: Option<(wgpu::Adapter, crate::AdapterIdentity)>,
     context: Option<worldrunner_render_scene::device::GpuContext>,
 }
 
@@ -92,13 +92,27 @@ impl SharedGpu {
     /// # Errors
     /// Fails when there is no adapter.
     pub fn adapter(&mut self) -> Result<wgpu::Adapter, ViewerError> {
+        self.adapter_with_identity().map(|(adapter, _)| adapter)
+    }
+
+    /// Selects the adapter once and keeps its memory reading for device creation and reporting.
+    ///
+    /// # Errors
+    /// Fails when there is no adapter.
+    pub fn adapter_with_identity(
+        &mut self,
+    ) -> Result<(wgpu::Adapter, crate::AdapterIdentity), ViewerError> {
         if self.adapter.is_none() {
-            self.adapter = Some(pollster::block_on(
+            let adapter = pollster::block_on(
                 self.instance
                     .request_adapter(&wgpu::RequestAdapterOptions::default()),
-            )?);
+            )?;
+            let identity = adapter.get_info().into();
+            self.adapter = Some((adapter, identity));
         }
-        Ok(self.adapter.clone().expect("made above"))
+        self.adapter.clone().ok_or_else(|| {
+            ViewerError::Driver("adapter selection did not produce an adapter".into())
+        })
     }
 
     /// The device, made once for the viewer's needs under `options` combined with `caller`'s, with
@@ -112,12 +126,19 @@ impl SharedGpu {
         caller: &DeviceRequirements,
     ) -> Result<(wgpu::Device, SubmissionAuthority), ViewerError> {
         if self.context.is_none() {
-            let adapter = self.adapter()?;
+            let (adapter, identity) = self.adapter_with_identity()?;
             self.context = Some(pollster::block_on(
-                crate::renderer::timing::shared_context(adapter, options.gpu_timing, caller),
+                crate::renderer::timing::shared_context(
+                    adapter,
+                    identity,
+                    options.gpu_timing,
+                    caller,
+                ),
             )?);
         }
-        let context = self.context.as_ref().expect("made above");
+        let context = self.context.as_ref().ok_or_else(|| {
+            ViewerError::Driver("device creation did not produce a context".into())
+        })?;
         Ok((context.device().clone(), context.submission().clone()))
     }
 

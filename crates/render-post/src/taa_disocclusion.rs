@@ -16,6 +16,23 @@ pub(super) struct Lookup {
     pub(super) camera_only: bool,
 }
 
+/// The nearest and farthest stored depth over the 2x2 texels from `base`.
+fn depth_interval(stored: &super::Depth, base: [f64; 2]) -> (f64, f64) {
+    let [x, y] =
+        [0, 1].map(|axis| crate::taa_history_reference::pixel_base(base[axis], stored.size[axis]));
+    let texels = [
+        stored.load(x, y),
+        stored.load(x + 1, y),
+        stored.load(x, y + 1),
+        stored.load(x + 1, y + 1),
+    ];
+    texels
+        .into_iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), depth| {
+            (lo.min(depth), hi.max(depth))
+        })
+}
+
 impl Frame<'_> {
     /// Linear view depth of device depth `z`, or 0 when the depth terms are unset.
     pub(super) fn linear_depth(&self, z: f64) -> f64 {
@@ -47,14 +64,7 @@ impl Frame<'_> {
             (lookup.uv[0] * size[0] - 0.5).floor(),
             (lookup.uv[1] * size[1] - 0.5).floor(),
         ];
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "bounded by the image extent"
-        )]
-        let texels = (0..4).map(|i| stored.load(base[0] as i32 + i % 2, base[1] as i32 + i / 2));
-        let (lo, hi) = texels.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), d| {
-            (lo.min(d), hi.max(d))
-        });
+        let (lo, hi) = depth_interval(stored, base);
         predicted < lo * (1.0 - DEPTH_TOLERANCE) || predicted > hi * (1.0 + DEPTH_TOLERANCE)
     }
 }

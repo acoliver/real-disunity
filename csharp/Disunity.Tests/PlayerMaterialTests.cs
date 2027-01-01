@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Disunity.Hosting;
 using UnityEngine;
@@ -37,6 +38,7 @@ internal static class PlayerMaterialTests
             APrefabRendererHoldsThePlannedMaterials();
         });
         ScenePlansBuildTheirMaterials();
+        AMaterialKeepsNumbersThatAreNotFinite();
     }
 
     private static JsonArray Floats(params float[] values) => new(values.Select(v => (JsonNode)JsonValue.Create(v)!).ToArray());
@@ -90,7 +92,7 @@ internal static class PlayerMaterialTests
         File.WriteAllText(Path.Combine(directory, "rock.json"), ScenePlan([], new JsonArray(PlannedObject(Renderer(2, null, 4)))).ToJsonString());
         var assets = new JsonArray
         {
-            new JsonObject { ["type"] = "Shader", ["name"] = LitShader, ["render_queue"] = 3000, ["pass_count"] = 2, ["pass_names"] = new JsonArray("", ""), ["subshader_count"] = 1, ["tags"] = new JsonArray(), ["fallback"] = "" },
+            new JsonObject { ["type"] = "Shader", ["name"] = LitShader, ["render_queue"] = 3000, ["pass_count"] = 2, ["keyword_names"] = new JsonArray(), ["pass_names"] = new JsonArray("", ""), ["subshader_count"] = 1, ["tags"] = new JsonArray(), ["fallback"] = "" },
             new JsonObject
             {
                 ["type"] = "Texture2D", ["name"] = "Albedo", ["width"] = 8, ["height"] = 8, ["format"] = 4, ["mip_count"] = 1, ["readable"] = true,
@@ -144,6 +146,23 @@ internal static class PlayerMaterialTests
         Console.WriteLine("PASS: a planned material carries its name, shader, queue, keywords, tags, passes and properties");
     }
 
+    private static void AMaterialKeepsNumbersThatAreNotFinite()
+    {
+        using var plan = JsonDocument.Parse("""
+            {"type":"Material","name":"Unbounded","shader":null,"render_queue":-1,"keywords":[],"tags":[],"disabled_passes":[],
+             "floats":[["_Cutoff",0.5],["_Far","-Infinity"]],"ints":[],"colors":[["_Tint",[0,0,0,"Infinity"]]],"vectors":[["_Fade",[0,"NaN",0,2]]],
+             "textures":[{"name":"_MainTex","texture":null,"unsent":false,"scale":["NaN",2],"offset":[0.5,"Infinity"]}]}
+            """);
+        var material = PlayerMaterials.Build(plan.RootElement, _ => throw new InvalidOperationException("no references"));
+        Expect.That(material.GetFloat("_Cutoff") == 0.5f && float.IsNegativeInfinity(material.GetFloat("_Far")), "floats keep their values");
+        Expect.That(float.IsPositiveInfinity(material.GetColor("_Tint").a), "a color keeps an infinite alpha");
+        var fade = material.GetVector("_Fade");
+        Expect.That(fade.x == 0f && float.IsNaN(fade.y) && fade.z == 0f && fade.w == 2f, "a vector keeps its NaN and its other components");
+        var (scale, offset) = (material.GetTextureScale("_MainTex"), material.GetTextureOffset("_MainTex"));
+        Expect.That(float.IsNaN(scale.x) && scale.y == 2f && offset.x == 0.5f && float.IsPositiveInfinity(offset.y), "a slot keeps its scale and offset");
+        Console.WriteLine("PASS: a planned material keeps numbers that are not finite");
+    }
+
     private static void AMaterialWithoutAShaderGetsTheFallback()
     {
         var bare = Resources.Load<Material>("materials/bare")!;
@@ -182,7 +201,7 @@ internal static class PlayerMaterialTests
 
     private static void ScenePlansBuildTheirMaterials()
     {
-        var shader = new JsonObject { ["type"] = "Shader", ["name"] = "Test/PlayerMaterials/SceneLit", ["render_queue"] = 2000, ["pass_count"] = 1, ["pass_names"] = new JsonArray(""), ["subshader_count"] = 1, ["tags"] = new JsonArray(), ["fallback"] = "" };
+        var shader = new JsonObject { ["type"] = "Shader", ["name"] = "Test/PlayerMaterials/SceneLit", ["render_queue"] = 2000, ["pass_count"] = 1, ["keyword_names"] = new JsonArray(), ["pass_names"] = new JsonArray(""), ["subshader_count"] = 1, ["tags"] = new JsonArray(), ["fallback"] = "" };
         var material = Lit(0, null);
         material["textures"] = new JsonArray(Slot("_MainTex", null));
         var scripted = new JsonObject

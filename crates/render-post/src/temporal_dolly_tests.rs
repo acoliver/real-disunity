@@ -82,13 +82,8 @@ fn run(gpu: &(wgpu::Device, wgpu::Queue), render: [u32; 2], mode: Run) -> f64 {
     let frames = CYCLES * u64::from(rig.jitter.length());
     let mut sum = 0.0;
     for index in 0..frames {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "frame indices of a test sequence are far below 2^52"
-        )]
-        let advance = STEP * index as f64;
-        #[expect(clippy::cast_possible_truncation, reason = "the GPU block is f32")]
-        let tail = [advance as f32, 0.0, 0.0, 0.0];
+        let advance = STEP * f64::from(u32::try_from(index).unwrap());
+        let tail = [crate::taa::narrow(advance), 0.0, 0.0, 0.0];
         let camera = match mode {
             Run::Depth | Run::Reset => dolly_camera(),
             Run::ZeroedDepth => zeroed_depth(dolly_camera()),

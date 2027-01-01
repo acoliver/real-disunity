@@ -19,14 +19,16 @@ enum Request {
 
 impl GameScripts {
     /// The time of the default clock, in milliseconds.
-    pub fn now(&self) -> u64 {
-        self.scheduler().lock().expect("scheduler").now()
+    pub fn now(&self) -> Result<u64, ScriptError> {
+        Ok(crate::error::lock(self.scheduler(), "scheduler")?.now())
     }
 
     /// The time of the clock called `name`, if the scheduler has one.
-    pub fn clock_now(&self, name: &str) -> Option<u64> {
-        let scheduler = self.scheduler().lock().expect("scheduler");
-        Some(scheduler.clocks[scheduler.clock_index(name)?].now)
+    pub fn clock_now(&self, name: &str) -> Result<Option<u64>, ScriptError> {
+        let scheduler = crate::error::lock(self.scheduler(), "scheduler")?;
+        Ok(scheduler
+            .clock_index(name)
+            .map(|index| scheduler.clocks[index].now))
     }
 
     /// Sets the time of the clock called `name`. Threads already waiting keep their wake times.
@@ -52,7 +54,7 @@ impl GameScripts {
     ///
     /// Returns [`ScriptError::Sandbox`] with `no clock named {name}` for an unknown clock.
     pub fn clock_pause_mask(&self, name: &str) -> Result<u32, ScriptError> {
-        let scheduler = self.scheduler().lock().expect("scheduler");
+        let scheduler = crate::error::lock(self.scheduler(), "scheduler")?;
         let index = scheduler
             .clock_index(name)
             .ok_or_else(|| ScriptError::Sandbox {
@@ -109,7 +111,7 @@ impl GameScripts {
         name: &str,
         change: impl FnOnce(&mut super::state::ClockState) -> R,
     ) -> Result<R, ScriptError> {
-        let mut scheduler = self.scheduler().lock().expect("scheduler");
+        let mut scheduler = crate::error::lock(self.scheduler(), "scheduler")?;
         let index = scheduler
             .clock_index(name)
             .ok_or_else(|| ScriptError::Sandbox {
@@ -119,15 +121,15 @@ impl GameScripts {
     }
 
     /// Threads waiting to run, including ones sleeping until woken.
-    pub fn thread_count(&self) -> usize {
-        self.scheduler().lock().expect("scheduler").queued()
+    pub fn thread_count(&self) -> Result<usize, ScriptError> {
+        Ok(crate::error::lock(self.scheduler(), "scheduler")?.queued())
     }
 
     /// Makes a thread in a wait due now and resumes it with `values`, as a native bound to the
     /// policy's `wake` does. Returns whether the thread was in a wait.
-    pub fn wake_thread(&self, thread: &Thread, values: Vec<Value>) -> bool {
+    pub fn wake_thread(&self, thread: &Thread, values: Vec<Value>) -> Result<bool, ScriptError> {
         let values = MultiValue::from_iter(values);
-        let mut scheduler = self.scheduler().lock().expect("scheduler");
+        let mut scheduler = crate::error::lock(self.scheduler(), "scheduler")?;
         scheduler.wake(thread, Some(values))
     }
 
@@ -144,10 +146,7 @@ impl GameScripts {
     /// order or creation order for ties, just as in [`Self::advance`]. Interrupts end the step
     /// at the interrupting thread's time. An unknown clock or clock overflow is an error.
     pub fn advance_clock(&self, name: &str, ms: u64) -> Result<Vec<ThreadFailure>, ScriptError> {
-        let index = self
-            .scheduler()
-            .lock()
-            .expect("scheduler")
+        let index = crate::error::lock(self.scheduler(), "scheduler")?
             .clock_index(name)
             .ok_or_else(|| refused(&format!("no clock named {name}")))?;
         self.advance_clocks(ms, Some(index))
@@ -159,7 +158,7 @@ impl GameScripts {
         only: Option<usize>,
     ) -> Result<Vec<ThreadFailure>, ScriptError> {
         let start = {
-            let mut scheduler = self.scheduler().lock().expect("scheduler");
+            let mut scheduler = crate::error::lock(self.scheduler(), "scheduler")?;
             scheduler
                 .begin_advance(ms, only)
                 .ok_or_else(|| refused("the scheduler clock overflowed"))?
@@ -167,24 +166,18 @@ impl GameScripts {
         let mut failures = Vec::new();
         let mut elapsed = 0;
         loop {
-            let due = self
-                .scheduler()
-                .lock()
-                .expect("scheduler")
-                .next_due(&start, ms, elapsed);
+            let due =
+                crate::error::lock(self.scheduler(), "scheduler")?.next_due(&start, ms, elapsed)?;
             let Some((waiting, at)) = due else { break };
             elapsed = at;
             if let Some(failure) = self.resume(waiting)? {
                 failures.push(failure);
             }
-            if self.scheduler().lock().expect("scheduler").interrupted {
+            if crate::error::lock(self.scheduler(), "scheduler")?.interrupted {
                 return Ok(failures);
             }
         }
-        self.scheduler()
-            .lock()
-            .expect("scheduler")
-            .set_elapsed(&start, ms);
+        crate::error::lock(self.scheduler(), "scheduler")?.set_elapsed(&start, ms);
         Ok(failures)
     }
 
@@ -195,7 +188,8 @@ impl GameScripts {
             return Ok(std::mem::take(&mut waiting.args));
         };
         let (timeout, hook) = {
-            let scheduler = self.scheduler().lock().expect("scheduler");
+            let scheduler =
+                crate::error::lock(self.scheduler(), "scheduler").map_err(mlua::Error::external)?;
             let spec = &scheduler.waits[kind];
             (spec.timeout.clone(), spec.on_resume.clone())
         };
@@ -211,16 +205,13 @@ impl GameScripts {
     fn resume(&self, mut waiting: Waiting) -> Result<Option<ThreadFailure>, ScriptError> {
         let thread = waiting.thread.clone();
         let args = self.delivery(&mut waiting);
-        self.scheduler()
-            .lock()
-            .expect("scheduler")
-            .begin_run(&waiting);
+        crate::error::lock(self.scheduler(), "scheduler")?.begin_run(&waiting);
         self.instructions().store(0, Ordering::Relaxed);
         let (result, overrun) = match args {
             Ok(args) => self.budget().resume_scheduled(self.lua(), &thread, args),
             Err(error) => (Err(error), None),
         };
-        let mut scheduler = self.scheduler().lock().expect("scheduler");
+        let mut scheduler = crate::error::lock(self.scheduler(), "scheduler")?;
         scheduler.end_run();
         let killed = scheduler.killed_running;
         let ended = result.is_err()

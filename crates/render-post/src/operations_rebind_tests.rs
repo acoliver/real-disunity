@@ -19,10 +19,10 @@ fn two_halves(rig: &mut Rig) -> (Vec<TypedOperation>, CheckedDraw) {
         id("rebind"),
         TypedWork::Draws {
             pass: rig.pass("rebind"),
-            draws: vec![first.clone(), second],
+            draws: vec![first.clone(), second].into(),
         },
     );
-    operation.buffers = reads(&[&red.view, &blue.view], &[&left, &right]);
+    operation.buffers = reads(&[&red.view, &blue.view], &[&left, &right]).into();
     (vec![operation], first)
 }
 
@@ -49,6 +49,8 @@ fn checked_geometry_preserves_generated_ranges_and_empty_range_controls() {
         [Some((wgpu::ColorWrites::ALL, None))]
     );
     assert!(!generated.has_indexed_color_write(0));
+    assert!(generated.may_write_color(0));
+    assert!(!generated.may_write_color(1));
 }
 
 #[test]
@@ -74,7 +76,7 @@ fn the_draw_that_was_rebound_keeps_its_own_bindings_and_geometry() {
     let alone = TypedOperation {
         work: TypedWork::Draws {
             pass: pass.clone(),
-            draws: vec![first],
+            draws: vec![first].into(),
         },
         ..operations[0].clone()
     };
@@ -133,7 +135,7 @@ fn rebinding_refuses_bindings_and_geometry_the_pipeline_was_not_made_for() {
 fn a_rebound_draw_is_checked_like_any_other_when_the_list_is_compiled() {
     let mut rig = Rig::new();
     let (mut operations, _) = two_halves(&mut rig);
-    operations[0].buffers.clear();
+    std::sync::Arc::make_mut(&mut operations[0].buffers).clear();
     assert!(matches!(
         underlying(
             rig.registry

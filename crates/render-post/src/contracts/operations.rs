@@ -173,8 +173,6 @@ mod live_draw_tests {
     }
 }
 
-use wgpu::util::DeviceExt;
-
 use super::operation_validation::Accesses;
 
 use super::{
@@ -189,7 +187,7 @@ pub enum TypedWork {
     /// Checked provider packets share exactly one open render pass, in list order.
     Draws {
         pass: RasterPass,
-        draws: Vec<super::CheckedDraw>,
+        draws: std::sync::Arc<Vec<super::CheckedDraw>>,
     },
     /// A separately authored MSAA resolve boundary. The source remains valid.
     Resolve {
@@ -245,8 +243,8 @@ pub enum TypedWork {
 #[derive(Clone, Debug)]
 pub struct TypedOperation {
     pub id: RasterId,
-    pub textures: Vec<ResourceUse>,
-    pub buffers: Vec<BufferUse>,
+    pub textures: std::sync::Arc<Vec<ResourceUse>>,
+    pub buffers: std::sync::Arc<Vec<BufferUse>>,
     pub work: TypedWork,
     /// Bundles of the draw list, shared by clones. Draw work only.
     pub recording: super::DrawRecording,
@@ -255,8 +253,8 @@ impl TypedOperation {
     pub fn new(id: RasterId, work: TypedWork) -> Self {
         Self {
             id,
-            textures: Vec::new(),
-            buffers: Vec::new(),
+            textures: std::sync::Arc::new(Vec::new()),
+            buffers: std::sync::Arc::new(Vec::new()),
             work,
             recording: super::DrawRecording::default(),
         }
@@ -295,7 +293,8 @@ pub struct CompiledOperations {
     pub(super) accesses: std::sync::Arc<Vec<Accesses>>,
     pub(super) reads: Vec<ResourceUse>,
     pub(super) device: wgpu::Device,
-    pub(super) staging: std::sync::OnceLock<Vec<Option<wgpu::Buffer>>>,
+    pub(super) census: worldrunner_render_gpu::census::MemoryCensus,
+    pub(super) staging: std::sync::OnceLock<Result<Vec<Option<StagedUpload>>, ContractError>>,
     /// The packet's net effect on a stock timeline, once a stock schedule has asked for it.
     pub(super) run: std::sync::OnceLock<Option<super::run_summary::RunSummary>>,
 }
@@ -343,24 +342,28 @@ impl CompiledOperations {
     }
 
     /// Empty for upload-free packets; otherwise indexed by original operation position.
-    pub(super) fn upload_buffers(&self) -> &[Option<wgpu::Buffer>] {
+    pub(super) fn upload_buffers(&self) -> Result<&[Option<StagedUpload>], ContractError> {
         self.staging
-            .get_or_init(|| stage_uploads(&self.device, &self.operations))
+            .get_or_init(|| stage_uploads(&self.device, &self.census, &self.operations))
+            .as_ref()
+            .map(Vec::as_slice)
+            .map_err(std::clone::Clone::clone)
     }
 
     /// Stage the packet once for either authored or standalone recording.
     pub(super) fn staged_uploads(
         &self,
-    ) -> impl Iterator<Item = (*const TypedOperation, &wgpu::Buffer)> {
-        self.operations
+    ) -> Result<impl Iterator<Item = (*const TypedOperation, &StagedUpload)>, ContractError> {
+        Ok(self
+            .operations
             .iter()
-            .zip(self.upload_buffers())
+            .zip(self.upload_buffers()?)
             .filter_map(|(op, staging)| {
                 let staging = staging.as_ref()?;
                 #[cfg(test)]
                 STAGED_POINTER_ENTRIES.set(STAGED_POINTER_ENTRIES.get() + 1);
                 Some((std::ptr::from_ref(op), staging))
-            })
+            }))
     }
 
     #[cfg(test)]
@@ -375,51 +378,6 @@ impl CompiledOperations {
                 .get(index)?
                 .observed(self.operations.get(index)?),
         )
-    }
-
-    /// Returns the index, ID and checked view of the final write to this texture cell.
-    /// A final discard leaves no contents, even if an earlier operation stored a value.
-    /// A pass with no draws that loads and stores the cell keeps the earlier writer,
-    /// so a depth-only clear does not take over the colour it carries.
-    #[must_use]
-    pub fn last_texture_writer(
-        &self,
-        texture: &wgpu::Texture,
-        mip: u32,
-        layer: u32,
-    ) -> Option<(usize, RasterId, &super::CheckedView)> {
-        for (index, (operation, accesses)) in self
-            .operations
-            .iter()
-            .zip(self.accesses.iter())
-            .enumerate()
-            .rev()
-        {
-            let drawless =
-                matches!(&operation.work, TypedWork::Draws { draws, .. } if draws.is_empty());
-            let mut last = None;
-            let mut preserved = drawless;
-            for usage in accesses.textures(operation) {
-                let range = usage.view.range();
-                if usage.access != super::AccessMode::Read
-                    && usage.view.view().texture() == texture
-                    && range.mips.contains(&mip)
-                    && range.layers.contains(&layer)
-                {
-                    preserved &= usage.kind == super::UseKind::Attachment
-                        && usage.access == super::AccessMode::ReadWrite
-                        && usage.store;
-                    last = Some(usage);
-                }
-            }
-            if let Some(usage) = last {
-                if preserved {
-                    continue;
-                }
-                return usage.store.then_some((index, operation.id, usage.view));
-            }
-        }
-        None
     }
 
     /// Whether only the named operation writes this buffer, including writes via an alias.
@@ -455,7 +413,8 @@ impl CompiledOperations {
             #[cfg(feature = "test-support")]
             native_trace::refusal();
         })?;
-        let staging = self.upload_buffers();
+        let staging = self.upload_buffers()?;
+        super::leases::hold_staged(encoder, staging.iter().flatten())?;
         let labels = self.labels.get_or_init(|| {
             self.operations
                 .iter()
@@ -472,7 +431,10 @@ impl CompiledOperations {
             let emission = trace
                 .as_ref()
                 .and_then(|trace| trace.begin_emission(encoder));
-            let upload = staging.get(index).and_then(Option::as_ref);
+            let upload = staging
+                .get(index)
+                .and_then(Option::as_ref)
+                .map(|staged| &*staged.buffer);
             operation.encode(
                 encoder,
                 OperationEncoding {
@@ -548,7 +510,7 @@ impl TypedOperation {
                         crate::entry_observation::draw(pass, context);
                     }),
                     None => {
-                        for draw in draws {
+                        for draw in draws.iter() {
                             draw.encode_witnessed(render);
                             #[cfg(feature = "test-support")]
                             crate::entry_observation::draw(pass, context);
@@ -689,7 +651,7 @@ fn resolve_pass(
             resolve: Some(destination.clone()),
         })],
         depth: None,
-        uses: Vec::new(),
+        uses: std::sync::Arc::new(Vec::new()),
         bindings: Vec::new(),
     }
 }
@@ -718,35 +680,48 @@ fn timestamp_boundary(
 }
 fn stage_uploads(
     device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     operations: &[TypedOperation],
-) -> Vec<Option<wgpu::Buffer>> {
+) -> Result<Vec<Option<StagedUpload>>, super::ContractError> {
     let Some(first_upload) = operations
         .iter()
         .position(|operation| matches!(operation.work, TypedWork::Upload { .. }))
     else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    let mut staging = Vec::with_capacity(operations.len());
-    staging.resize_with(first_upload, || None);
-    staging.extend(
-        operations[first_upload..]
-            .iter()
-            .map(|op| stage_upload(device, op)),
-    );
-    staging
+    let mut buffers = Vec::with_capacity(operations.len());
+    buffers.resize_with(first_upload, || None);
+    for operation in &operations[first_upload..] {
+        buffers.push(stage_upload(device, census, operation)?);
+    }
+    Ok(buffers)
 }
 
-fn stage_upload(device: &wgpu::Device, operation: &TypedOperation) -> Option<wgpu::Buffer> {
+/// One staged upload buffer, counted in the census while the tracked owner lives.
+#[derive(Clone)]
+pub(super) struct StagedUpload {
+    pub(super) buffer: worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+}
+
+fn stage_upload(
+    device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+    operation: &TypedOperation,
+) -> Result<Option<StagedUpload>, super::ContractError> {
     let TypedWork::Upload { bytes, .. } = &operation.work else {
-        return None;
+        return Ok(None);
     };
-    Some(
-        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    let buffer = census.create_buffer_init(
+        device,
+        "ordered upload staging",
+        worldrunner_render_gpu::census::ResourceClass::Staging,
+        &wgpu::util::BufferInitDescriptor {
             label: Some("ordered upload staging"),
             contents: bytes,
             usage: wgpu::BufferUsages::COPY_SRC,
-        }),
-    )
+        },
+    )?;
+    Ok(Some(StagedUpload { buffer }))
 }
 
 /// Records one compute dispatch under `label`, binding each checked group in order.

@@ -13,9 +13,8 @@ use worldrunner_render_plan::{
     TextureAnisotropy, TextureColorSpace, TextureHandle,
 };
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
-    ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration,
+    PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature, ResourceRef,
 };
 use worldrunner_render_program::binding::ResourceLayout;
 use worldrunner_render_program::module::StageDeclarations;
@@ -36,7 +35,11 @@ use worldrunner_render_scene::{
 };
 
 pub(super) const OUT: &str = "lent.terrain";
-const ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0);
+const ENTRY: PassEntry = PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+    feature: worldrunner_render_post::GameFeatureId::new("lent-terrain-game"),
+    pass: "draw",
+    index: 0,
+}));
 pub(super) const CHANNELS: [TerrainMaterialChannel; 3] = [
     TerrainMaterialChannel::AlbedoMetallic,
     TerrainMaterialChannel::NormalRoughness,
@@ -274,7 +277,7 @@ impl GameFeatureFactory for Factory {
         self.name
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         if !self.owns_target {
             return Vec::new();
         }
@@ -352,8 +355,13 @@ impl FrameFeature for Game {
         if self.0.ask == Ask::Refusals {
             return Ok(self.declare());
         }
-        let spec = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
-            .writing([ColorOutput::Target(ResourceRef::new(OUT))]);
+        let spec = GamePassSpec::new(worldrunner_render_post::GamePassId {
+            feature: worldrunner_render_post::GameFeatureId::new("lent-terrain-game"),
+            pass: "draw",
+            index: 0,
+        })
+        .at(worldrunner_render_post::FrameState::UnderOpaque)
+        .writing([ColorOutput::Target(ResourceRef::new(OUT))]);
         Ok(FeatureDeclaration {
             passes: vec![self.0.targets.plan_pass(&spec, passes, views)?],
             effects: Vec::new(),

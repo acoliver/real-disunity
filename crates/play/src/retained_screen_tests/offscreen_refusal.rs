@@ -13,6 +13,7 @@ use crate::retained_driver::{
 use std::{path::Path, sync::Arc};
 use worldrunner_render_program::unity::offscreen::OffscreenError;
 use worldrunner_scene_viewer::{OffscreenOutcome, OffscreenReceipt};
+use worldrunner_world_simulation::{PointerEvent, PointerWheel};
 
 #[test]
 fn offscreen_refusal_preserves_the_queued_pair_and_recovers_on_explicit_advance() {
@@ -131,7 +132,6 @@ fn check_mesh_recovery(idle: bool) {
 }
 
 fn edit_scene(driver: &mut PlayerRetainedDriver) {
-    use worldrunner_world_simulation::{PointerEvent, PointerWheel};
     let rows = driver.accepted_base.as_ref().unwrap().objects_for_test();
     if rows.is_empty() {
         let sprite = driver
@@ -369,8 +369,6 @@ fn mesh_row_counter_reports_only_reuse_of_the_accepted_allocation() {
 
 #[test]
 fn refused_managed_take_stays_drained_through_idle_and_fresh_input() {
-    use worldrunner_world_simulation::{PointerEvent, PointerWheel};
-
     let _turn = fixture_turn();
     let (mut viewer, mut driver) = driver_and_viewer("next-take.fixture");
     advance_idle(&mut viewer, &mut driver);
@@ -384,14 +382,7 @@ fn refused_managed_take_stays_drained_through_idle_and_fresh_input() {
 
     // Occupy the remaining storage for one update. Leave the real managed host
     // installed so only the driver can take the wheel's camera and blit.
-    let pressure = {
-        let mut offscreen = driver.gpu.test_offscreen();
-        let runtime = offscreen.runtime_mut();
-        let free = usize::try_from(runtime.budget().0 - runtime.live_bytes()).unwrap();
-        runtime
-            .create_buffer("viewer refusal", &vec![0; free])
-            .unwrap()
-    };
+    let pressure = occupy_remaining_storage(&mut driver);
     edit_scene(&mut driver);
     let error = step_frame(&mut viewer, &mut driver, 1).unwrap_err();
     assert!(
@@ -402,16 +393,7 @@ fn refused_managed_take_stays_drained_through_idle_and_fresh_input() {
     assert!(Arc::ptr_eq(&plan, kept.plan()));
     assert!(Arc::ptr_eq(&rows, kept.objects_for_test()));
     assert_eq!(frame_counts(&driver), (frames + 1, work + 1));
-    {
-        let report = driver.gpu.report();
-        let trace = report.work.last().unwrap();
-        // Both input records reached the adapter. Neither survived storage admission.
-        assert_eq!(
-            (trace.records, trace.built, trace.camera_renders),
-            (2, 0, 0)
-        );
-        assert_eq!(trace.phases.refusals, 1);
-    }
+    assert_refusal_trace(&driver);
     assert_eq!(
         inspect_pending(viewer.queued_offscreen_for_test().unwrap()),
         baseline
@@ -440,18 +422,50 @@ fn refused_managed_take_stays_drained_through_idle_and_fresh_input() {
     let moved = driver.accepted_base.as_ref().unwrap().objects_for_test();
     assert_eq!(moved[0].local_to_world[12..15], [-3., -4., 0.]);
 
+    accept_fresh_input(&mut viewer, &mut driver, frames, work, &earlier);
+}
+
+fn occupy_remaining_storage(
+    driver: &mut PlayerRetainedDriver,
+) -> worldrunner_render_program::runtime::BufferHandle {
+    let mut offscreen = driver.gpu.test_offscreen();
+    let runtime = offscreen.runtime_mut();
+    let free = usize::try_from(runtime.budget().0 - runtime.live_bytes()).unwrap();
+    runtime
+        .create_buffer("viewer refusal", &vec![0; free])
+        .unwrap()
+}
+
+fn assert_refusal_trace(driver: &PlayerRetainedDriver) {
+    let report = driver.gpu.report();
+    let trace = report.work.last().unwrap();
+    // Both input records reached the adapter. Neither survived storage admission.
+    assert_eq!(
+        (trace.records, trace.built, trace.camera_renders),
+        (2, 0, 0)
+    );
+    assert_eq!(trace.phases.refusals, 1);
+}
+
+fn accept_fresh_input(
+    viewer: &mut RetainedHost,
+    driver: &mut PlayerRetainedDriver,
+    frames: u64,
+    work: u64,
+    earlier: &OffscreenReceipt,
+) {
     let at = driver.host.input_time().unwrap() + std::time::Duration::from_nanos(1);
     driver
         .host
         .push_pointer(at, PointerEvent::Wheel(PointerWheel::Lines([2., 0.25])))
         .unwrap();
-    step_frame(&mut viewer, &mut driver, 3).unwrap();
-    assert_eq!(frame_counts(&driver), (frames + 3, work + 2));
+    step_frame(viewer, driver, 3).unwrap();
+    assert_eq!(frame_counts(driver), (frames + 3, work + 2));
     assert!(matches!(earlier.outcome(), OffscreenOutcome::Replaced));
-    assert_fresh_pair(&viewer, &driver);
+    assert_fresh_pair(viewer, driver);
     let drained = driver.host.graphics_snapshot().unwrap();
     assert!(drained.work.is_empty() && drained.record_sets.is_empty());
-    assert_matches_fresh(&mut driver);
+    assert_matches_fresh(driver);
 }
 
 fn assert_fresh_pair(viewer: &RetainedHost, driver: &PlayerRetainedDriver) {

@@ -1,6 +1,6 @@
 use super::{Partition, PreparedUi};
 use crate::ui::UiLimits;
-use crate::ui::contribution::{FrameBudget, TextRow, UiGraphicContribution};
+use crate::ui::contribution::{FrameBudget, TextRow, UiGraphicContribution, graphic_sort_key};
 use crate::ui::{UiLayout, contribution::UiRenderPlan, presentation::UiPresentation};
 use crate::{ComponentHandle, ObjectHandle, WorldError};
 use std::{collections::BTreeMap, sync::Arc};
@@ -22,7 +22,36 @@ pub(super) fn assemble(
     };
     let mut legacy = Vec::new();
     let mut text_rows = Vec::new();
-    for partition in &ordered {
+    merge_partitions(&ordered, &mut plan, &mut legacy, &mut text_rows)?;
+    append_texts(&mut plan, text_rows, limits)?;
+    check_graphic_errors(&ordered)?;
+    sort_plan(&mut plan);
+    sort_legacy(&mut legacy);
+    let graphics = legacy.into_iter().map(|row| row.graphic.clone()).collect();
+    let presentation = Arc::new(UiPresentation::from_plan(&plan));
+    Ok(PreparedUi {
+        presentation,
+        plan,
+        graphics,
+    })
+}
+
+type BudgetRow<'a> = (ComponentHandle, usize, &'a Result<TextRow, WorldError>);
+
+struct LegacyRow<'a> {
+    /// Hierarchy path and preorder, absent when the raw hierarchy has no entry.
+    order: Option<(&'a [ObjectHandle], i32)>,
+    handle: ComponentHandle,
+    graphic: &'a crate::ui::UiGraphic,
+}
+
+fn merge_partitions<'a>(
+    ordered: &[&'a Partition],
+    plan: &mut UiRenderPlan,
+    legacy: &mut Vec<LegacyRow<'a>>,
+    text_rows: &mut Vec<BudgetRow<'a>>,
+) -> Result<(), WorldError> {
+    for partition in ordered {
         let Some(layout) = &partition.layout else {
             continue;
         };
@@ -44,50 +73,55 @@ pub(super) fn assemble(
         for (_, graphic) in &partition.rows.graphics {
             let mut row = graphic.clone();
             row.hierarchy_order += offset;
+            if let Some(mask) = row.pop_of {
+                row.pop_of = Some(mask + offset);
+            }
             plan.graphics.push(row);
         }
-        legacy.extend(partition.rows.graphics.iter().map(|(handle, row)| {
-            let order = partition
-                .legacy_order
-                .then(|| (&partition.path, partition.preorder[&row.graphic.object]));
-            (order, *handle, &row.graphic)
-        }));
+        for (handle, row) in &partition.rows.graphics {
+            if row.pop_of.is_some() {
+                continue;
+            }
+            let order = partition.legacy_order.then(|| {
+                (
+                    partition.path.as_slice(),
+                    partition.preorder[&row.graphic.object],
+                )
+            });
+            legacy.push(LegacyRow {
+                order,
+                handle: *handle,
+                graphic: &row.graphic,
+            });
+        }
     }
-    append_texts(&mut plan, text_rows, limits)?;
+    Ok(())
+}
+
+fn check_graphic_errors(ordered: &[&Partition]) -> Result<(), WorldError> {
     for partition in ordered {
         if let Some(error) = &partition.rows.graphic_error {
             return Err(error.clone());
         }
     }
-    plan.graphics.sort_by_key(|row| {
-        (
-            row.graphic.sorting_layer,
-            row.graphic.sorting_order,
-            row.hierarchy_order,
-        )
-    });
-    plan.texts
-        .sort_by_key(|row| (row.sorting_layer, row.sorting_order, row.hierarchy_order));
-    // Missing raw hierarchy entries sort last and tie by component slot, not by rectangle.
-    legacy.sort_unstable_by(|(a, ah, _), (b, bh, _)| match (a, b) {
-        (Some(a), Some(b)) => a.cmp(b).then(ah.cmp(bh)),
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => ah.cmp(bh),
-    });
-    let graphics = legacy
-        .into_iter()
-        .map(|(_, _, graphic)| graphic.clone())
-        .collect();
-    let presentation = Arc::new(UiPresentation::from_plan(&plan));
-    Ok(PreparedUi {
-        presentation,
-        plan,
-        graphics,
-    })
+    Ok(())
 }
 
-type BudgetRow<'a> = (ComponentHandle, usize, &'a Result<TextRow, WorldError>);
+fn sort_plan(plan: &mut UiRenderPlan) {
+    plan.graphics.sort_by_key(graphic_sort_key);
+    plan.texts
+        .sort_by_key(|row| (row.sorting_layer, row.sorting_order, row.hierarchy_order));
+}
+
+fn sort_legacy(legacy: &mut [LegacyRow<'_>]) {
+    // Missing raw hierarchy entries sort last and tie by component slot, not by rectangle.
+    legacy.sort_unstable_by(|a, b| match (&a.order, &b.order) {
+        (Some(left), Some(right)) => left.cmp(right).then(a.handle.cmp(&b.handle)),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => a.handle.cmp(&b.handle),
+    });
+}
 
 fn append_texts(
     plan: &mut UiRenderPlan,

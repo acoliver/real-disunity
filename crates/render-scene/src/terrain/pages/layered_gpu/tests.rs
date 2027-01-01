@@ -63,7 +63,7 @@ fn resources(channels: TerrainColorizationChannels) -> SceneResources {
         width: 2,
         height: 1,
         mips: 1,
-        bytes: bytes.into_boxed_slice(),
+        bytes: bytes.into(),
     };
     let mut textures = Vec::new();
     for i in 0..3u8 {
@@ -105,7 +105,7 @@ pub(super) fn execute(
     let device = context.device();
 
     let mut registry = ResourceRegistry::default();
-    let (output, mut operations) = source
+    let (output, mut operations, _counted) = source
         .operations(device, context.submission(), &mut registry, positions)
         .unwrap();
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -159,6 +159,28 @@ fn layered_type_grid_uses_one_byte_per_sample() {
             - non_grid_bytes,
         12
     );
+    let raw = source.grid.len() as u64;
+    for (binding, allocation) in [(12, 11), (11, 12)] {
+        let limits = wgpu::Limits {
+            max_storage_buffer_binding_size: binding,
+            max_buffer_size: allocation,
+            ..Default::default()
+        };
+        assert!(matches!(
+            admission::buffer_size(&limits, "grid", raw),
+            Err(LayeredGpuError::BufferLimit {
+                buffer: "grid",
+                required: 12,
+                limit: 11,
+            })
+        ));
+    }
+    let exact = wgpu::Limits {
+        max_storage_buffer_binding_size: 12,
+        max_buffer_size: 12,
+        ..Default::default()
+    };
+    assert!(admission::buffer_size(&exact, "grid", raw).is_ok());
 }
 
 fn high_index_surface(index: u32) -> SceneTerrainSurface {

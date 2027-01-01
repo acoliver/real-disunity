@@ -55,11 +55,8 @@ impl FullscreenVertices {
         Ok(())
     }
     pub(super) fn encode(&self, pass: &mut wgpu::RenderPass<'_>) {
-        for (slot, stream) in self.streams.iter().enumerate() {
-            pass.set_vertex_buffer(
-                u32::try_from(slot).expect("checked vertex slot"),
-                stream.view.buffer.slice(stream.view.range.clone()),
-            );
+        for (slot, stream) in (0_u32..).zip(&self.streams) {
+            pass.set_vertex_buffer(slot, stream.view.buffer.slice(stream.view.range.clone()));
         }
         pass.draw(0..self.count, 0..1);
     }

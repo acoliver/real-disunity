@@ -8,7 +8,8 @@ impl SceneGpu {
     /// Selection and statistics remain unpublished. The pass must belong to a recording frame.
     ///
     /// # Errors
-    /// Returns the capture write error before recording any scene draws.
+    /// Returns the capture write error before recording any scene draws, or why a scene draw
+    /// could not record.
     ///
     /// # Panics
     /// Panics before drawing when instances need preparation, celestial meshes or physical
@@ -17,7 +18,7 @@ impl SceneGpu {
         &self,
         pass: RecordingRenderPass<'_>,
         pipelines: &ScenePipelines,
-    ) -> Result<(), WriteError> {
+    ) -> Result<(), worldrunner_render_post::FrameError> {
         Self::draw_many(pass, &[(self, pipelines)])
     }
 
@@ -26,18 +27,22 @@ impl SceneGpu {
     pub fn draw_many(
         pass: RecordingRenderPass<'_>,
         scenes: &[(&Self, &ScenePipelines)],
-    ) -> Result<(), WriteError> {
+    ) -> Result<(), worldrunner_render_post::FrameError> {
         let (mut pass, owner) = pass.into_recording_parts();
         for &(scene, pipelines) in scenes {
             scene.validate_raw(&owner, pipelines);
-            owner.write(scene.instance_history_key())?;
+            owner
+                .write(scene.instance_history_key())
+                .map_err(capture_write_error)?;
         }
         for &(scene, pipelines) in scenes {
-            let drawn = scene.draw_color(&mut pass, pipelines, None);
+            let drawn = scene.draw_color(&mut pass, pipelines, None)?;
             if let Some(stats) = drawn.light_statistics {
                 scene.record_drawn_light_statistics(stats);
             }
-            scene.stage_instance_history(&owner)?;
+            scene
+                .stage_instance_history(&owner)
+                .map_err(capture_write_error)?;
         }
         Ok(())
     }
@@ -65,4 +70,10 @@ impl SceneGpu {
         self.drawing_uniform();
         self.dynamic.validate_draw(pipelines);
     }
+}
+
+fn capture_write_error(error: WriteError) -> worldrunner_render_post::FrameError {
+    worldrunner_render_post::FrameError::ResourceContract(
+        worldrunner_render_post::contracts::ContractError::CaptureWrite(error),
+    )
 }

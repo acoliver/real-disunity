@@ -1,6 +1,6 @@
 //! Packs the shared scene and overlay streams. Overlay draws compare packed bytes before writing.
 use super::{ExternalTexture, QuadBindings, QuadDraw};
-use crate::dynamic::{DynamicQuad, gpu_work::upload_buffer, unlit::QuadResources};
+use crate::dynamic::{DynamicError, DynamicQuad, gpu_work::upload_buffer, unlit::QuadResources};
 use crate::geometry::{BILLBOARD_FIXED, pack_model_instance, push_f32, push_vec3};
 use crate::pipeline::MATERIAL_UNIFORM_BYTES;
 use crate::upload::material_group;
@@ -10,6 +10,7 @@ use wgpu::{
     BindGroup, BindGroupLayout, Buffer, BufferUsages, Device, Sampler, Texture, TextureView,
     TextureViewDescriptor,
 };
+use worldrunner_render_gpu::census::{MemoryCensus, Tracked};
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 
 #[derive(Debug)]
@@ -69,7 +70,7 @@ impl QuadDraw {
         bindings: &QuadBindings<'_>,
         group: &[&DynamicQuad],
         old: Option<&Self>,
-    ) -> Self {
+    ) -> Result<Self, DynamicError> {
         let quad = group[0];
         let is_overlay = bindings.overlay.is_some();
         let texture = bindings.texture(quad.texture);
@@ -81,15 +82,17 @@ impl QuadDraw {
         };
         if let Some(draw) = upload.carried_over(group, &texture) {
             upload.share_material(&draw);
-            return draw;
+            return Ok(draw);
         }
         let bytes = QuadBytes::pack(group, is_overlay);
-        let resources = upload.resources(quad, &bytes, &texture);
+        let resources = upload.resources(quad, &bytes, &texture)?;
         let material = bindings
             .overlay
             .filter(|_| quad.stream_slot.is_none())
             .map(|overlay| upload.material_group(overlay.layout, &resources, &texture));
-        let distance = is_overlay.then(|| Arc::new(upload.distance_group(quad)));
+        let distance = is_overlay
+            .then(|| upload.distance_group(quad).map(Arc::new))
+            .transpose()?;
         #[cfg(all(feature = "test-support", target_os = "linux"))]
         let vertex_uv_bytes = project_vertex_uvs(&bytes.vertices);
         #[cfg(all(feature = "test-support", target_os = "linux"))]
@@ -101,7 +104,7 @@ impl QuadDraw {
                 corners,
             )
         });
-        Self {
+        Ok(Self {
             resources: Arc::new(resources),
             bytes: is_overlay.then(|| Arc::new(bytes)),
             quads: is_overlay.then(|| group.iter().map(|quad| **quad).collect()),
@@ -128,7 +131,7 @@ impl QuadDraw {
             vertex_uv_bytes,
             #[cfg(all(feature = "test-support", target_os = "linux"))]
             geometry_creation,
-        }
+        })
     }
 }
 
@@ -187,13 +190,13 @@ impl QuadBindings<'_> {
             };
         };
         if let Some(texture) = gpu.textures.get(slot) {
-            let texture = if gpu.layer == Some(slot) {
-                gpu.overlay_atlas.as_ref().unwrap_or(texture)
+            let bound: &Texture = if gpu.layer == Some(slot) {
+                gpu.overlay_atlas.as_ref().unwrap_or(&**texture)
             } else {
                 texture
             };
             return TextureBinding {
-                texture,
+                texture: bound,
                 sampler: &gpu.samplers[slot],
                 view: &self.views[slot],
                 external: false,
@@ -230,7 +233,7 @@ impl TextureBinding<'_> {
     }
 }
 
-type StreamData<'a> = (&'a Buffer, &'a [u8]);
+type StreamData<'a> = (&'a Tracked<Buffer>, &'a [u8]);
 
 struct QuadUpload<'a> {
     device: &'a Device,
@@ -262,8 +265,8 @@ impl QuadUpload<'_> {
             && old.external == source.external
             && resources.albedo == *source.texture
             && resources.sampler == *source.sampler
-            && resources.indices == *self.bindings.indices
-            && resources.material == overlay.material
+            && *resources.indices == **self.bindings.indices
+            && *resources.material == *overlay.material
             && old.distance.as_ref()?.premultiplied == self.premultiplied(group[0]);
         unchanged.then(|| old.carried(self.bindings, group[0]))
     }
@@ -277,36 +280,40 @@ impl QuadUpload<'_> {
         quad: &DynamicQuad,
         bytes: &QuadBytes,
         source: &TextureBinding<'_>,
-    ) -> QuadResources {
+    ) -> Result<QuadResources, DynamicError> {
         let albedo_view = self
             .old
             .filter(|draw| {
                 &draw.resources.albedo == source.texture && draw.external == source.external
             })
             .map_or_else(|| source.view(), |draw| draw.resources.albedo_view.clone());
-        let material = self.material_uniform();
-        QuadResources {
+        let material = self.material_uniform()?;
+        Ok(QuadResources {
             vertices: self.vertex_buffer("dynamic quad", &bytes.vertices, |(r, b)| {
                 Some((&r.vertices, &b.vertices))
-            }),
+            })?,
             instance: self.vertex_buffer("dynamic instances", &bytes.instances, |(r, b)| {
                 Some((&r.instance, &b.instances))
-            }),
+            })?,
             tint: self.vertex_buffer("dynamic tints", &bytes.tints, |(r, b)| {
                 Some((&r.tint, &b.tints))
-            }),
-            corner_colors: bytes.corners.as_deref().map(|corners| {
-                self.vertex_buffer("overlay corner colours", corners, |(r, b)| {
-                    Some((r.corner_colors.as_ref()?, b.corners.as_deref()?))
+            })?,
+            corner_colors: bytes
+                .corners
+                .as_deref()
+                .map(|corners| {
+                    self.vertex_buffer("overlay corner colours", corners, |(r, b)| {
+                        Some((r.corner_colors.as_ref()?, b.corners.as_deref()?))
+                    })
                 })
-            }),
+                .transpose()?,
             material,
             albedo: source.texture.clone(),
             albedo_view,
             sampler: source.sampler.clone(),
             indices: self.bindings.indices.clone(),
             index_count: if quad.triangle_uv.is_some() { 3 } else { 6 },
-        }
+        })
     }
 
     fn vertex_buffer(
@@ -314,15 +321,16 @@ impl QuadUpload<'_> {
         label: &str,
         bytes: &[u8],
         extract: for<'a> fn((&'a QuadResources, &'a QuadBytes)) -> Option<StreamData<'a>>,
-    ) -> Buffer {
+    ) -> Result<Tracked<Buffer>, DynamicError> {
         let old = self
             .old
             .and_then(|draw| extract((draw.resources.as_ref(), draw.bytes.as_ref()?)));
         self.buffer(label, BufferUsages::VERTEX, bytes, old)
     }
 
-    fn material_uniform(&self) -> Buffer {
-        self.bindings
+    fn material_uniform(&self) -> Result<Tracked<Buffer>, DynamicError> {
+        Ok(self
+            .bindings
             .geometry
             .overlay_uniforms
             .as_ref()
@@ -330,13 +338,14 @@ impl QuadUpload<'_> {
                 || {
                     upload_buffer(
                         self.device,
+                        self.authority.census(),
                         "dynamic material",
                         BufferUsages::UNIFORM,
                         &[0; MATERIAL_UNIFORM_BYTES],
                     )
                 },
-                |uniforms| uniforms.material.clone(),
-            )
+                |uniforms| Ok(uniforms.material.clone()),
+            )?)
     }
 
     fn buffer(
@@ -344,11 +353,11 @@ impl QuadUpload<'_> {
         label: &str,
         usage: BufferUsages,
         bytes: &[u8],
-        old: Option<(&Buffer, &[u8])>,
-    ) -> Buffer {
+        old: Option<(&Tracked<Buffer>, &[u8])>,
+    ) -> Result<Tracked<Buffer>, DynamicError> {
         if let Some((buffer, old_bytes)) = old {
             if old_bytes.starts_with(bytes) {
-                return buffer.clone();
+                return Ok(buffer.clone());
             }
             let may_write = self
                 .bindings
@@ -358,10 +367,16 @@ impl QuadUpload<'_> {
                 self.authority.write_buffer(buffer, 0, bytes);
                 #[cfg(all(test, feature = "test-support"))]
                 super::super::gpu_work::observe(|work| work.buffer_writes += 1);
-                return buffer.clone();
+                return Ok(buffer.clone());
             }
         }
-        upload_buffer(self.device, label, usage, bytes)
+        Ok(upload_buffer(
+            self.device,
+            self.authority.census(),
+            label,
+            usage,
+            bytes,
+        )?)
     }
 
     fn material_group(
@@ -432,7 +447,7 @@ impl QuadUpload<'_> {
         }
     }
 
-    fn distance_group(&self, quad: &DynamicQuad) -> DistanceBinding {
+    fn distance_group(&self, quad: &DynamicQuad) -> Result<DistanceBinding, DynamicError> {
         let uniforms = self
             .bindings
             .geometry
@@ -452,8 +467,8 @@ impl QuadUpload<'_> {
             BufferUsages::UNIFORM,
             &bytes,
             old.map(|d| (&d.uniform, d.bytes.as_slice())),
-        );
-        let group = match old.filter(|d| d.uniform == uniform) {
+        )?;
+        let group = match old.filter(|d| *d.uniform == *uniform) {
             Some(old) => old.group.clone(),
             None => self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("UI distance style"),
@@ -464,18 +479,18 @@ impl QuadUpload<'_> {
                 }],
             }),
         };
-        DistanceBinding {
+        Ok(DistanceBinding {
             uniform,
             group,
             bytes,
             premultiplied,
-        }
+        })
     }
 }
 
 #[derive(Debug)]
 pub(super) struct DistanceBinding {
-    uniform: Buffer,
+    uniform: Tracked<Buffer>,
     pub(super) group: BindGroup,
     pub(super) bytes: Vec<u8>,
     premultiplied: bool,
@@ -483,30 +498,36 @@ pub(super) struct DistanceBinding {
 
 #[derive(Clone, Debug)]
 pub(super) struct OverlayUniforms {
-    material: Buffer,
-    heights: Buffer,
+    material: Tracked<Buffer>,
+    heights: Tracked<Buffer>,
     placeholder: TextureView,
     distance_layout: BindGroupLayout,
 }
 
 impl OverlayUniforms {
-    pub(super) fn new(device: &Device, placeholder: &Texture) -> Self {
-        Self {
+    pub(super) fn new(
+        device: &Device,
+        census: &MemoryCensus,
+        placeholder: &Tracked<Texture>,
+    ) -> Result<Self, DynamicError> {
+        Ok(Self {
             material: upload_buffer(
                 device,
+                census,
                 "overlay material",
                 BufferUsages::UNIFORM,
                 &[0; MATERIAL_UNIFORM_BYTES],
-            ),
+            )?,
             heights: upload_buffer(
                 device,
+                census,
                 "overlay contact heights",
                 BufferUsages::STORAGE,
                 &[0; 48],
-            ),
+            )?,
             placeholder: placeholder.create_view(&TextureViewDescriptor::default()),
             distance_layout: super::super::distance::layout(device),
-        }
+        })
     }
 }
 

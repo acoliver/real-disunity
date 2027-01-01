@@ -7,9 +7,9 @@ use super::shadowed::{capture_fit, fitted, lit_scene};
 use std::sync::Arc;
 use std::time::Duration;
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
-    ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext,
+    PreparedFeature, ResourceRef,
 };
 use worldrunner_render_program::module::StageDeclarations;
 use worldrunner_render_program::runtime::{
@@ -177,7 +177,6 @@ fn declare_uploaded(
         texels,
     })
 }
-
 fn ask_transfer(resources: &GameResources) -> Result<Vec<Expected>, GameResourceError> {
     let format = wgpu::TextureFormat::Bc5RgUnorm;
     let uploaded = declare_uploaded(resources, "work.pages", format, ([16, 16], 4))?;
@@ -237,7 +236,6 @@ fn ask_transfer(resources: &GameResources) -> Result<Vec<Expected>, GameResource
         ),
     ])
 }
-
 fn ask_bc4(resources: &GameResources) -> Result<Vec<Expected>, GameResourceError> {
     let format = wgpu::TextureFormat::Bc4RUnorm;
     let uploaded = declare_uploaded(resources, "work.heights", format, ([16, 16], 4))?;
@@ -258,7 +256,6 @@ fn ask_bc4(resources: &GameResources) -> Result<Vec<Expected>, GameResourceError
         ),
     ])
 }
-
 fn ask_formats(resources: &GameResources) -> Result<Vec<Expected>, GameResourceError> {
     let formats = [
         ("work.r32float", wgpu::TextureFormat::R32Float),
@@ -498,7 +495,6 @@ fn ask_odd_moves(resources: &GameResources) -> Result<Vec<Expected>, GameResourc
         ),
     ])
 }
-
 fn ask(
     ask: Ask,
     resources: &GameResources,
@@ -532,7 +528,15 @@ struct Pass {
     draw: parking_lot::RwLock<Option<PreparedProgramDraw>>,
 }
 
-const ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0);
+const fn pass_id(pass: &'static str) -> GamePassId {
+    GamePassId {
+        feature: GameFeatureId::new("transfer-readback"),
+        pass,
+        index: 0,
+    }
+}
+
+const ENTRY: PassEntry = PassEntry::new(PassSlot::Game(pass_id("write")));
 
 #[derive(Clone)]
 struct PassFeature(Arc<Pass>);
@@ -550,11 +554,13 @@ impl FrameFeature for PassFeature {
         passes: &mut Vec<PassDeclaration>,
         views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
-        let spec = GamePassSpec::new(GamePlace::BeforeOpaque, ENTRY.occurrence())
+        let spec = GamePassSpec::new(pass_id("write"))
+            .at(FrameState::UnderOpaque)
             .writing([ColorOutput::Target(WRITTEN)]);
         let mut declared = vec![self.0.targets.plan_pass(&spec, passes, views)?];
         if let Some(read) = self.0.reads {
-            let spec = GamePassSpec::new(GamePlace::BeforeOpaque, ENTRY.occurrence() + 1)
+            let spec = GamePassSpec::new(pass_id("read"))
+                .at(FrameState::UnderOpaque)
                 .writing([ColorOutput::Frame])
                 .reading([read]);
             declared.push(self.0.targets.plan_pass(&spec, passes, views)?);
@@ -632,7 +638,7 @@ impl GameFeatureFactory for WorkGame {
         "transfer and readback"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![
             TargetDeclaration::new(
                 FLOAT,
@@ -671,7 +677,6 @@ impl GameFeatureFactory for WorkGame {
         }))))
     }
 }
-
 fn take(read: GameReadback) -> Result<Option<TargetImage>, GameResourceError> {
     KEPT.with_borrow(|kept| kept.resources.as_ref().unwrap().take_read_back(read))
 }
@@ -756,7 +761,6 @@ fn assert_levels(delivered: &[(Expected, TargetImage)], format: Option<wgpu::Tex
         assert_eq!(Some(&image.bytes), bytes.as_ref(), "{what}: bytes");
     }
 }
-
 #[test]
 fn a_block_transfer_fills_mip_two_of_a_declared_bc5_array_and_reads_back_exactly() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
@@ -764,7 +768,6 @@ fn a_block_transfer_fills_mip_two_of_a_declared_bc5_array_and_reads_back_exactly
     let delivered = frame(Ask::Transfer, false);
     assert_levels(&delivered, Some(wgpu::TextureFormat::Bc5RgUnorm));
 }
-
 #[test]
 fn an_r32float_target_layer_one_reads_back_exactly() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
@@ -781,7 +784,6 @@ fn an_r32float_target_layer_one_reads_back_exactly() {
         .collect();
     assert_eq!(image.bytes, expected, "layer 1 of the float target");
 }
-
 #[test]
 fn a_bc4_mip_three_reads_back_the_uploaded_bytes() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
@@ -789,7 +791,6 @@ fn a_bc4_mip_three_reads_back_the_uploaded_bytes() {
     let delivered = frame(Ask::Bc4, false);
     assert_levels(&delivered, Some(wgpu::TextureFormat::Bc4RUnorm));
 }
-
 #[test]
 fn declared_textures_of_the_diagnostic_formats_read_back_exactly() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
@@ -808,7 +809,6 @@ fn declared_textures_of_the_diagnostic_formats_read_back_exactly() {
         ]
     );
 }
-
 #[test]
 fn every_level_of_block_chains_that_end_inside_a_block_reads_back_exactly() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();

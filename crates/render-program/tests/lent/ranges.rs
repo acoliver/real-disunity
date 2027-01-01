@@ -252,24 +252,14 @@ fn a_storage_sub_range_starts_at_its_offset_and_is_as_long_as_its_size() {
     }
 }
 
-#[test]
-fn a_misaligned_short_or_overrunning_range_is_refused_by_name() {
-    let gpu = Gpu::new();
-    let mut runtime = gpu.runtime();
-    let limits = runtime.device().limits();
-    let (uniform, storage) = (
-        u64::from(limits.min_uniform_buffer_offset_alignment),
-        u64::from(limits.min_storage_buffer_offset_alignment),
-    );
-    eprintln!("offset alignment: uniform {uniform}, storage {storage}");
-    let uniforms = slices_buffer(&gpu, uniform, &SLICES);
-    let storages = gpu.buffer(
-        wgpu::BufferUsages::STORAGE,
-        &vec![0_u8; usize::try_from(2 * storage).unwrap()],
-    );
-    let len = uniforms.size();
-    let tinted = program(&runtime, ("vs_left", "fs_tint"));
-    let tabled = program(&runtime, ("vs_left", "fs_second"));
+fn range_refusal_cases<'a>(
+    (tinted, tabled): (&'a GraphicsProgram, &'a GraphicsProgram),
+    uniforms: &wgpu::Buffer,
+    storages: &wgpu::Buffer,
+    uniform: u64,
+    storage: u64,
+    len: u64,
+) -> Vec<(&'a GraphicsProgram, Import, ProgramError)> {
     let range = |semantic, buffer: &wgpu::Buffer, offset, size| {
         Import::buffer_range(semantic, buffer.clone(), offset, size)
     };
@@ -292,38 +282,66 @@ fn a_misaligned_short_or_overrunning_range_is_refused_by_name() {
         offset,
         alignment,
     };
-    let cases = [
-        // An offset that is not a multiple of the limit for its kind of binding.
+    vec![
+        // Offsets that are not multiples of the alignment for each binding kind.
         (
-            &tinted,
-            range(tint(), &uniforms, uniform / 2, 16),
+            tinted,
+            range(tint(), uniforms, uniform / 2, 16),
             misaligned(0, uniform / 2, uniform),
         ),
         (
-            &tabled,
-            range(table(), &storages, storage / 2, 32),
+            tabled,
+            range(table(), storages, storage / 2, 32),
             misaligned(1, storage / 2, storage),
         ),
-        // Fewer bytes than the declaration asks for, and none at all.
-        (&tinted, range(tint(), &uniforms, 0, 8), too_small(0, 16, 8)),
+        // Fewer bytes than the declaration asks for, including no bytes at all.
+        (tinted, range(tint(), uniforms, 0, 8), too_small(0, 16, 8)),
         (
-            &tabled,
-            range(table(), &storages, 0, 16),
+            tabled,
+            range(table(), storages, 0, 16),
             too_small(1, 32, 16),
         ),
-        (&tinted, range(tint(), &uniforms, 0, 0), too_small(0, 16, 0)),
-        // A range that runs past the end of the buffer, or past what a u64 holds.
+        (tinted, range(tint(), uniforms, 0, 0), too_small(0, 16, 0)),
+        // Ranges past the buffer end, including a size that overflows the range.
         (
-            &tinted,
-            range(tint(), &uniforms, 3 * uniform, 2 * uniform),
+            tinted,
+            range(tint(), uniforms, 3 * uniform, 2 * uniform),
             past(3 * uniform, 2 * uniform),
         ),
         (
-            &tinted,
-            range(tint(), &uniforms, uniform, u64::MAX),
+            tinted,
+            range(tint(), uniforms, uniform, u64::MAX),
             past(uniform, u64::MAX),
         ),
-    ];
+    ]
+}
+
+#[test]
+fn a_misaligned_short_or_overrunning_range_is_refused_by_name() {
+    let gpu = Gpu::new();
+    let mut runtime = gpu.runtime();
+    let limits = runtime.device().limits();
+    let (uniform, storage) = (
+        u64::from(limits.min_uniform_buffer_offset_alignment),
+        u64::from(limits.min_storage_buffer_offset_alignment),
+    );
+    eprintln!("offset alignment: uniform {uniform}, storage {storage}");
+    let uniforms = slices_buffer(&gpu, uniform, &SLICES);
+    let storages = gpu.buffer(
+        wgpu::BufferUsages::STORAGE,
+        &vec![0_u8; usize::try_from(2 * storage).unwrap()],
+    );
+    let len = uniforms.size();
+    let tinted = program(&runtime, ("vs_left", "fs_tint"));
+    let tabled = program(&runtime, ("vs_left", "fs_second"));
+    let cases = range_refusal_cases(
+        (&tinted, &tabled),
+        &uniforms,
+        &storages,
+        uniform,
+        storage,
+        len,
+    );
     for (program, import, want) in cases {
         let refused = prepare(&mut runtime, program, (&[import], &[]));
         assert_eq!(refused.err(), Some(want));

@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rustc_hash::FxHashMap;
 
-use super::{GraphicsMeasurements, OffscreenWork};
+use super::{GraphicsMeasurements, OffscreenWork, SharedSection};
 use crate::presentation_revisions::{
     PresentationChanges, PresentationCursor, PresentationKind, PresentationKinds,
 };
@@ -41,7 +41,7 @@ pub(crate) enum DrawInput {
     /// A mesh renderer of the mesh kind that is enabled and not forced off.
     ShownRenderer,
     /// A skinned mesh renderer that is enabled, not forced off and names a drawn mesh.
-    ShownSkinned,
+    ShownOwnMesh,
     ShownSprite,
     /// A mesh filter that has a drawn mesh. Which mesh it is does not matter to a set: the mesh
     /// is read when the snapshot is taken.
@@ -85,8 +85,9 @@ impl ComponentDesc {
             Self::MeshRenderer(renderer) if !renderer.shows() => None,
             Self::MeshRenderer(renderer) => match renderer.kind {
                 RendererKind::Mesh => Some(DrawInput::ShownRenderer),
-                RendererKind::Skinned => renderer.own_mesh().map(|_| DrawInput::ShownSkinned),
-                RendererKind::Particle => None,
+                RendererKind::Skinned | RendererKind::Particle => {
+                    renderer.own_mesh().map(|_| DrawInput::ShownOwnMesh)
+                }
             },
             Self::Sprite(renderer) if renderer.shows_in_lists() => Some(DrawInput::ShownSprite),
             Self::MeshFilter(filter) => filter_draws(filter).map(|_| DrawInput::MeshedFilter),
@@ -117,8 +118,9 @@ impl ComponentDesc {
 /// fewer than [`MAX_OFFSCREEN_WORK`](super::MAX_OFFSCREEN_WORK) records, which `push_offscreen`
 /// enforces before it numbers one, and no more sets than records. A snapshot lists a renderer at
 /// most once, and the world holds at most `max_components` components, a `u32`.
-pub(super) fn index_of(count: usize) -> u32 {
-    u32::try_from(count).expect("a frame's records, sets and renderers are fewer than 2^32")
+pub(super) fn index_of(count: usize) -> Result<u32, crate::WorldError> {
+    u32::try_from(count)
+        .map_err(|_| crate::WorldError::CapacityExceeded(crate::LimitKind::Graphics))
 }
 
 /// The mesh a mesh filter draws, or `None` when it has none. Which mesh it is does not matter to
@@ -131,6 +133,7 @@ fn filter_draws(filter: &MeshFilter) -> Option<u64> {
 struct Candidate {
     owner: ObjectHandle,
     handle: ComponentHandle,
+    layer: u8,
     kind: CandidateKind,
 }
 
@@ -160,7 +163,7 @@ impl LayerCandidates {
             .published_components()
             .filter_map(|held| world.candidate(held))
         {
-            index.insert(world, candidate);
+            index.insert(candidate);
         }
         index
     }
@@ -184,16 +187,14 @@ impl LayerCandidates {
                     .filter_map(|&handle| world.component(handle).ok())
                     .filter_map(|held| world.candidate(held))
                 {
-                    self.insert(world, candidate);
+                    self.insert(candidate);
                 }
             }
         }
     }
 
-    fn insert(&mut self, world: &World, candidate: Candidate) {
-        let layer = world
-            .object_layer(candidate.owner)
-            .expect("live candidate owner");
+    fn insert(&mut self, candidate: Candidate) {
+        let layer = candidate.layer;
         let slot = candidate.handle.0.slot;
         self.layers[usize::from(layer)].insert(slot, candidate);
         self.owners
@@ -229,18 +230,21 @@ type Ancestry = WorldGraphics;
 #[derive(Clone, Default)]
 struct Ancestry {}
 
+/// A capture, the mask cache and the renderer table can all hold the same ordered list.
+pub(crate) type RenderSet = SharedSection<Vec<ComponentHandle>>;
+
 /// The sets the frame's camera renders drew with, and which record drew with which.
 #[derive(Clone)]
 pub(crate) struct RenderSets {
-    /// The distinct sets, in the order the frame first needed them.
-    sets: Vec<Vec<ComponentHandle>>,
+    /// The immutable distinct sets, in the order the frame first needed them.
+    sets: Vec<RenderSet>,
     /// The set of the camera render at each index of the frame's work.
     records: BTreeMap<u32, u32>,
     /// The sets this frame holds, by culling mask.
     by_mask: BTreeMap<u32, u32>,
     /// The renderers drawable on each culling mask, kept across frames. A frame that needs a
     /// kept mask gets the same handles in the same order, with no walk of the candidates.
-    kept: BTreeMap<u32, Vec<ComponentHandle>>,
+    kept: BTreeMap<u32, RenderSet>,
     /// The `drawable_epoch` that `by_mask` and `kept` belong to.
     epoch: u64,
     candidates: Option<LayerCandidates>,
@@ -252,7 +256,7 @@ pub(crate) struct RenderSets {
 
 /// What a frame's camera renders captured, drained for the snapshot.
 pub(crate) struct CapturedSets {
-    pub(crate) sets: Vec<Vec<ComponentHandle>>,
+    pub(crate) sets: Vec<RenderSet>,
     pub(crate) records: BTreeMap<u32, u32>,
 }
 
@@ -269,10 +273,10 @@ impl RenderSets {
         }
     }
 
-    fn push_set(&mut self, drawn: Vec<ComponentHandle>) -> u32 {
-        let set = index_of(self.sets.len());
+    fn push_set(&mut self, drawn: RenderSet) -> Result<u32, crate::WorldError> {
+        let set = index_of(self.sets.len())?;
         self.sets.push(drawn);
-        set
+        Ok(set)
     }
 
     /// Ends the frame's sets. The kept renderers stay for the next frame.
@@ -290,11 +294,11 @@ impl RenderSets {
     }
 
     /// Keeps `drawn` for later frames. Masks come from scripts, so the number kept is bounded.
-    fn keep(&mut self, mask: u32, drawn: &[ComponentHandle]) {
+    fn keep(&mut self, mask: u32, drawn: RenderSet) {
         if self.kept.len() >= MAX_KEPT_MASKS {
             self.kept.clear();
         }
-        self.kept.insert(mask, drawn.to_vec());
+        self.kept.insert(mask, drawn);
     }
 }
 
@@ -337,27 +341,32 @@ impl World {
     /// the frame's work draws. A camera render uses its camera's culling mask and a culling its
     /// own. A camera render whose camera is not readable keeps no set, and the snapshot gives it no
     /// camera to draw with.
-    pub(super) fn capture_render_set(&mut self, work: &OffscreenWork, record: usize) {
+    pub(super) fn capture_render_set(
+        &mut self,
+        work: &OffscreenWork,
+        record: usize,
+    ) -> Result<(), crate::WorldError> {
         let mask = match work {
             OffscreenWork::CameraRender { camera, .. } => {
                 match self.component(*camera).map(|held| &held.desc) {
                     Ok(ComponentDesc::Camera(settings)) => settings.culling_mask,
-                    _ => return,
+                    _ => return Ok(()),
                 }
             }
             OffscreenWork::Cull { culling_mask, .. } => *culling_mask,
-            _ => return,
+            _ => return Ok(()),
         };
-        let set = self.set_for(mask);
+        let set = self.set_for(mask)?;
         self.graphics
             .render_sets
             .records
-            .insert(index_of(record), set);
+            .insert(index_of(record)?, set);
+        Ok(())
     }
 
     /// The index of the set for `mask`: the one this frame already holds, or a new one made from
     /// the renderers kept since the drawable renderers last changed, or built from the candidates.
-    fn set_for(&mut self, mask: u32) -> u32 {
+    fn set_for(&mut self, mask: u32) -> Result<u32, crate::WorldError> {
         // A staged capture may see uncommitted data. Keep its set, but never reuse it or
         // advance the committed index: rollback drops the pending ledger events.
         if self.staging.is_some() {
@@ -369,7 +378,7 @@ impl World {
                     .filter_map(|held| self.candidate(held)),
                 &mut Ancestry::default(),
             );
-            return self.graphics.render_sets.push_set(drawable);
+            return self.graphics.render_sets.push_set(drawable.into());
         }
         self.sync_layer_candidates();
         if self.graphics.render_sets.epoch != self.graphics.drawable_epoch {
@@ -379,15 +388,14 @@ impl World {
         if let Some(set) = self.graphics.render_sets.by_mask.get(&mask) {
             let set = *set;
             self.count_set(|metrics| &mut metrics.render_set_reuses);
-            return set;
+            return Ok(set);
         }
-        if let Some(drawn) = self.graphics.render_sets.kept.get(&mask) {
-            let drawn = drawn.clone();
+        if let Some(drawn) = self.graphics.render_sets.kept.get(&mask).cloned() {
             let state = &mut self.graphics.render_sets;
-            let set = state.push_set(drawn);
+            let set = state.push_set(drawn)?;
             state.by_mask.insert(mask, set);
             self.count_set(|metrics| &mut metrics.render_set_reuses);
-            return set;
+            return Ok(set);
         }
         self.count_set(|metrics| &mut metrics.render_set_builds);
         let mut ancestry = self
@@ -396,19 +404,22 @@ impl World {
             .ancestry
             .take()
             .unwrap_or_default();
-        let candidates = self
-            .graphics
-            .render_sets
-            .candidates
-            .as_ref()
-            .expect("synced index");
-        let drawn = self.capture_candidates(candidates.selected(mask), &mut ancestry);
+        let candidates = match self.graphics.render_sets.candidates.take() {
+            Some(candidates) => candidates,
+            None => {
+                LayerCandidates::rebuild(self, PresentationCursor(self.next_presentation_change))
+            }
+        };
+        let drawn: RenderSet = self
+            .capture_candidates(candidates.selected(mask), &mut ancestry)
+            .into();
         let state = &mut self.graphics.render_sets;
+        state.candidates = Some(candidates);
         state.ancestry = Some(ancestry);
-        state.keep(mask, &drawn);
-        let set = state.push_set(drawn);
+        state.keep(mask, drawn.clone());
+        let set = state.push_set(drawn)?;
         state.by_mask.insert(mask, set);
-        set
+        Ok(set)
     }
 
     fn sync_layer_candidates(&mut self) {
@@ -482,6 +493,7 @@ impl World {
         Some(Candidate {
             owner,
             handle: component.handle,
+            layer: self.object_layer(owner).ok()?,
             kind,
         })
     }
@@ -500,6 +512,7 @@ impl World {
             owner,
             handle,
             kind,
+            ..
         } in selected
         {
             match kind {
@@ -595,8 +608,8 @@ impl World {
     }
 
     /// The identity of the mesh `renderer` on `object` names, whatever its switches say: a mesh
-    /// renderer's is its object's mesh filter's, a skinned renderer's its own, and a particle
-    /// renderer has none. Every list of drawn renderers asks here, so they agree.
+    /// renderer's is its object's mesh filter's, and a skinned or particle renderer's its own.
+    /// Every list of drawn renderers asks here, so they agree.
     pub(crate) fn renderer_mesh(
         &self,
         object: ObjectHandle,
@@ -604,8 +617,7 @@ impl World {
     ) -> Option<u64> {
         match renderer.kind {
             RendererKind::Mesh => self.filter_mesh(object),
-            RendererKind::Skinned => renderer.own_mesh(),
-            RendererKind::Particle => None,
+            RendererKind::Skinned | RendererKind::Particle => renderer.own_mesh(),
         }
     }
 

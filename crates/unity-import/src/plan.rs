@@ -238,6 +238,26 @@ pub enum PlanComponent {
         #[serde(flatten)]
         renderer: crate::renderers::PlanRenderer,
     },
+    /// A particle system's authored settings in a player scene or prefab.
+    ParticleSystem(Box<crate::player_particles::PlanParticleSystem>),
+    /// A particle renderer's shared and particle-specific settings.
+    ParticleSystemRenderer {
+        #[serde(flatten)]
+        renderer: crate::renderers::PlanRenderer,
+        render_mode: u8,
+        min_particle_size: f32,
+        max_particle_size: f32,
+        camera_velocity_scale: f32,
+        velocity_scale: f32,
+        length_scale: f32,
+        sorting_fudge: f32,
+        alignment: i32,
+        pivot: [f32; 3],
+        meshes: Vec<Option<usize>>,
+        /// Stream codes in authored order.
+        vertex_streams: Vec<u8>,
+        mesh_weights: [f32; 4],
+    },
     /// A skinned mesh renderer of a player scene or prefab: the asset index of its mesh, and
     /// the object index of each bone and of the root bone. A mesh or a bone the plan does not
     /// hold, and a bone slot left empty, is `None`.
@@ -309,11 +329,15 @@ pub enum PlanAsset {
         render_queue: i32,
         pass_count: usize,
         pass_names: Vec<String>,
+        keyword_names: Vec<String>,
         subshader_count: usize,
         tags: Vec<(String, String)>,
         fallback: String,
         file: String,
         path_id: i64,
+        /// Color properties declared with the HDR flag; omitted when the shader declares none.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        hdr_colors: Vec<String>,
     },
     /// A compute shader of a player, as [`crate::player_resources::ResourceAsset::ComputeShader`].
     ComputeShader {
@@ -335,6 +359,10 @@ pub enum PlanAsset {
         #[serde(flatten)]
         material: crate::player_materials::PlanMaterial,
     },
+    /// A built-in mesh described by its shape; it has no imported resource bytes.
+    PrimitiveMesh {
+        shape: crate::player_primitives::PrimitiveShape,
+    },
     /// A cube of six square faces a player scene's render settings name, planned as a 2D texture
     /// is: `format` is the `TextureFormat` value, and the bytes are the six faces in the order
     /// +X, -X, +Y, -Y, +Z, -Z, each with its whole mip chain, named in place.
@@ -352,6 +380,22 @@ pub enum PlanAsset {
     Sprite {
         #[serde(flatten)]
         sprite: crate::player_sprites::SpriteAsset,
+    },
+    /// An imported animation clip, by name only.
+    AnimationClip { name: String },
+    /// An animator controller, its parameters and the clips it lists, as asset indexes
+    /// (null where the plan cannot hold a clip). The clips plan before the controller.
+    AnimatorController {
+        name: String,
+        clips: Vec<Option<usize>>,
+        parameters: Vec<crate::player_animators::PlanAnimatorParameter>,
+    },
+    /// A controller that replaces some clips of its base controller (see
+    /// [`crate::player_animators`]). The base controller and the clips plan before it.
+    AnimatorOverrideController {
+        name: String,
+        base_controller: Option<usize>,
+        overrides: Vec<crate::player_animators::PlanClipOverride>,
     },
 }
 

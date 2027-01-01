@@ -25,6 +25,11 @@ pub(super) fn reordered(original: &GraphicsSnapshot, order: &[usize]) -> Graphic
     let mut moved = original.clone();
     let table = original.renderers.clone();
     *moved.renderers.make_mut() = order.iter().map(|&old| table[old].clone()).collect();
+    let revisions = original.renderer_revisions.clone();
+    *moved.renderer_revisions.make_mut() = order.iter().map(|&old| revisions[old]).collect();
+    let content_revisions = original.renderer_content_revisions.clone();
+    *moved.renderer_content_revisions.make_mut() =
+        order.iter().map(|&old| content_revisions[old]).collect();
     for set in moved.renderer_sets.make_mut() {
         let mut named: Vec<u32> = set
             .iter()

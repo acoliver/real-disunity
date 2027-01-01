@@ -10,10 +10,10 @@ Follow [AGENTS.md](../../../AGENTS.md#source-use-required-boundaries) and
 A first rendered scene is a valid milestone; unit tests alone do not establish
 playability or completion of an arbitrary game port.
 
-1. Select a game you own or have permission to test. Inspect only game material
-   allowed by its license, modding policy or explicit permission. Use original
-   gameplay as the black-box reference. Do not consult Unity documentation or
-   inspect Unity implementation, including bundled libraries. Stop uncertain inspection.
+1. Select a game you own or have permission to test. You may reverse
+   engineer the game, but leave out Unity's own files in its installation. Keep game
+   details in the game's private repository. Use original gameplay as the reference.
+   Do not consult Unity documentation or read Unity source or decompiled libraries.
 2. Build the engine and harness from the revision being reported. Keep original
    scripts, assets and behavior unchanged apart from API binding and harness
    configuration. An optional private `rd-gamename` harness is acceptable.

@@ -15,6 +15,8 @@ pub use draw_bundles::DrawRecording;
 pub use draws::CheckedDraw;
 mod capture;
 pub use capture::CompiledCapture;
+mod contents;
+pub use contents::writes_texture_contents;
 mod async_readback;
 mod bindings;
 mod samplers;
@@ -46,6 +48,7 @@ pub(crate) mod stock;
 #[doc(hidden)]
 pub mod texture_validation_test_support;
 mod transfers;
+pub(crate) use transfers::physical_extent;
 pub mod unused;
 mod validation;
 
@@ -148,6 +151,7 @@ pub struct CheckedView {
     format: wgpu::TextureFormat,
     usage: wgpu::TextureUsages,
     lease: Option<worldrunner_render_gpu::submission::FrameLease>,
+    _owned: Option<worldrunner_render_gpu::census::Tracked<wgpu::Texture>>,
 }
 impl CheckedView {
     pub const fn allocation(&self) -> AllocationKey {
@@ -229,6 +233,8 @@ impl ResourceUse {
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ContractError {
+    #[error(transparent)]
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
     #[error(transparent)]
     Lease(worldrunner_render_gpu::submission::LeaseError),
     #[error(transparent)]

@@ -1,17 +1,33 @@
 //! Allocation of a complete stock renderer generation.
 use super::{RendererConfiguration, install_jitter};
 use crate::compositor::FrameRenderer;
-use crate::compositor::game::TargetStore;
+use crate::compositor::game::SceneInstance;
+use crate::compositor::game::TargetPlan;
 use crate::device::GpuContext;
 use worldrunner_render_post::{PostChain, PostError, Resources, ToneMapOutput};
 
 /// What a generation takes over from the one it replaces: the effect history, the timing state
-/// and the store of the game's targets. None of it is changed by building the replacement.
-#[derive(Default)]
+/// and the planned game targets. None of it is changed by building the replacement.
 pub(super) struct Carried<'a> {
     pub history: Option<&'a ToneMapOutput>,
     pub timing: Option<worldrunner_render_post::TimingState>,
-    pub game: Option<&'a TargetStore>,
+    pub game: TargetPlan,
+    /// The route handle for the scene this generation serves, registered before the game
+    /// inventory installs. `None` when the scene has no deferred route.
+    pub route: Option<crate::compositor::RouteHandle>,
+    pub scene: Option<SceneInstance>,
+}
+
+impl Carried<'_> {
+    pub(super) fn initial(game: TargetPlan) -> Self {
+        Self {
+            history: None,
+            timing: None,
+            game,
+            route: None,
+            scene: None,
+        }
+    }
 }
 
 pub(super) fn allocate(
@@ -42,7 +58,12 @@ fn output(
     history: Option<&ToneMapOutput>,
 ) -> Result<ToneMapOutput, PostError> {
     ToneMapOutput::new(settings.output_format, settings.exposure, settings.tone_map)?
-        .with_retained_effects(context.device(), settings.post, history)
+        .with_retained_effects(
+            context.device(),
+            context.submission().census(),
+            settings.post,
+            history,
+        )
 }
 
 fn new_renderer(
@@ -65,6 +86,8 @@ fn new_renderer(
         game_camera: super::super::FrameCameraHandle::default(),
         game_terrain: super::super::FrameTerrainHandle::default(),
         game_textures: super::super::game::FrameSceneTexturesHandle::default(),
+        capture_state: crate::compositor::snapshot_capture::CaptureState::Idle,
+        capture_retained: Vec::new(),
         chain: scene_chain(context, settings, factory)?,
         environment_conventions: [None; 2],
         water: None,
@@ -102,6 +125,7 @@ fn scene_chain(
     let device = context.device();
     PostChain::new(
         device,
+        context.submission().census(),
         settings.frame,
         Resources::default(),
         factory,
@@ -125,23 +149,17 @@ fn finish_renderer(
     }
     renderer.share_metadata_depth(device);
     install_jitter(renderer, settings)?;
+    // The route registers first: the inventory borrows the route's targets only when the
+    // handle is on the renderer before it installs.
+    renderer.game.route.clone_from(&carried.route);
+    renderer.game.scene.clone_from(&carried.scene);
     // The inventory installs first: what its factories draw decides whether the stock water
     // registers.
     settings
         .game_passes
-        .install(renderer, context, carried.game)?;
+        .install_plan(renderer, context, carried.game)?;
     renderer.install_water_bodies(device, context.submission(), settings.water.clone())?;
     ensure_snapshots(renderer, device, settings);
-    if settings.needs_before_alpha_depth() {
-        let banks = renderer
-            .snapshots
-            .as_mut()
-            .expect("reflection snapshot banks");
-        for bank in banks {
-            bank.ensure_before_alpha_depth(device, settings.frame);
-        }
-    }
-    renderer.ensure_game_snapshots(device);
     restore_timing(renderer, context, settings.timing, carried.timing)?;
     Ok(())
 }
@@ -151,17 +169,7 @@ fn ensure_snapshots(
     device: &wgpu::Device,
     settings: &RendererConfiguration,
 ) {
-    if (settings.ui_depth || renderer.ssr.is_some()) && renderer.snapshots.is_none() {
-        renderer.snapshots = Some(std::array::from_fn(|_| {
-            crate::water::snapshots::Snapshots::new(device, settings.frame)
-        }));
-    }
-    // Water banks hold only the stock passes' depths. The overlay and the game read others,
-    // which are allocated here so that no frame allocates one inside a capture.
-    let depths = super::snapshots::depth_snapshots(settings);
-    for bank in renderer.snapshots.iter_mut().flatten() {
-        bank.ensure_depths(device, settings.frame, depths.linear, depths.post_water);
-    }
+    renderer.ensure_snapshots(device, super::snapshots::reservation(settings));
 }
 
 fn restore_timing(
@@ -175,7 +183,10 @@ fn restore_timing(
     } else {
         renderer
             .configure_timing(context.device(), context.submission(), mode)
-            .map_err(|error| PostError::Allocation(error.to_string()))?;
+            .map_err(|error| match error {
+                worldrunner_render_post::TimingError::Memory(refusal) => PostError::Memory(refusal),
+                error => PostError::Allocation(error.to_string()),
+            })?;
     }
     Ok(())
 }

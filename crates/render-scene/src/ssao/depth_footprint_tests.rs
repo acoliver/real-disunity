@@ -102,10 +102,15 @@ fn bytes(context: &crate::device::GpuContext, target: &wgpu::Texture) -> Vec<u8>
         target.format(),
         1,
     );
-    worldrunner_render_post::Readback::new(context.device(), config, 100_000)
-        .unwrap()
-        .read(context.device(), context.submission(), target)
-        .unwrap()
+    worldrunner_render_post::Readback::new(
+        context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config,
+        100_000,
+    )
+    .unwrap()
+    .read(context.device(), context.submission(), target)
+    .unwrap()
 }
 
 fn legacy_levels(context: &crate::device::GpuContext, seed: &wgpu::Texture) -> Vec<wgpu::Texture> {

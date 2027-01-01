@@ -129,6 +129,9 @@ impl Scene {
         for (i, view) in (0_u8..).zip(current.renderers.make_mut()) {
             view.local_to_world[12] = f32::from(i);
         }
+        for revision in current.renderer_revisions.make_mut() {
+            *revision = revision.saturating_add(1);
+        }
         current
     }
 
@@ -219,6 +222,36 @@ struct Step {
     frame: OffscreenFrame,
 }
 
+fn reorder_renderers(snapshot: &GraphicsSnapshot, order: &[usize]) -> GraphicsSnapshot {
+    let mut reordered = snapshot.clone();
+    let renderers = snapshot.renderers.clone();
+    *reordered.renderers.make_mut() = order
+        .iter()
+        .map(|&index| renderers[index].clone())
+        .collect();
+    let revisions = snapshot.renderer_revisions.clone();
+    *reordered.renderer_revisions.make_mut() =
+        order.iter().map(|&index| revisions[index]).collect();
+    let content_revisions = snapshot.renderer_content_revisions.clone();
+    *reordered.renderer_content_revisions.make_mut() = order
+        .iter()
+        .map(|&index| content_revisions[index])
+        .collect();
+    for set in reordered.renderer_sets.make_mut() {
+        let mut indices: Vec<_> = set
+            .iter()
+            .filter_map(|&old| {
+                let old = usize::try_from(old).ok()?;
+                let new = order.iter().position(|&index| index == old)?;
+                u32::try_from(new).ok()
+            })
+            .collect();
+        indices.sort_unstable();
+        *set = indices;
+    }
+    reordered
+}
+
 fn textured_block(value: f32, texture: RenderTextureId) -> ShaderProperties {
     let mut block = block(value);
     block
@@ -279,6 +312,7 @@ fn moved_renderer_changes_only_its_draw_values() {
     let before = scene.step(&first);
     let mut moved = scene.take();
     moved.renderers.make_mut()[4].local_to_world[13] = 5.0;
+    moved.renderer_revisions.make_mut()[4] += 1;
     let after = scene.step(&moved);
     assert_eq!(after.report.renderer_remaps, 0);
     let changed: Vec<RendererId> = after
@@ -323,6 +357,8 @@ fn edited_property_block_remaps_only_that_renderer() {
     scene.step(&first);
     let mut edited = scene.take();
     edited.renderers.make_mut()[2].property_block = Some(textured_block(2.0, scene.target));
+    edited.renderer_revisions.make_mut()[2] += 1;
+    edited.renderer_content_revisions.make_mut()[2] += 1;
     let after = scene.step(&edited);
     assert_eq!(after.report.renderer_remaps, 1);
     assert!(
@@ -359,13 +395,63 @@ fn removed_renderer_shifts_the_ones_after_it() {
     let mut scene = Scene::new();
     let first = scene.take();
     scene.step(&first);
-    let mut removed = scene.take();
-    removed.renderers.make_mut().remove(3);
+    let removed = reorder_renderers(&scene.take(), &[0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11]);
     let after = scene.step(&removed);
     assert_eq!(after.frame.renderers.len(), 11);
-    assert_eq!(after.report.renderer_remaps, 11);
+    assert_eq!(after.report.renderer_remaps, 0);
     let next = scene.take();
     let _ = scene.step(&next);
+}
+
+#[test]
+fn renderer_joining_at_front_maps_only_the_new_renderer() {
+    let mut scene = Scene::new();
+    let first = scene.take();
+    scene.step(&first);
+    // Renderer 3 has the materials and queue of renderer 0, so the queued material ids stay.
+    let without_front = reorder_renderers(&first, &[3, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11]);
+    let left = scene.step(&without_front);
+    assert_eq!(left.report.renderer_remaps, 0);
+    let joined = reorder_renderers(&first, &[0, 3, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11]);
+    let after = scene.step(&joined);
+    assert_eq!(after.report.renderer_remaps, 1);
+    assert_eq!(after.report.remap_new, 1);
+}
+
+#[test]
+fn same_count_renderer_reorder_keeps_all_mappings() {
+    let mut scene = Scene::new();
+    let first = scene.take();
+    scene.step(&first);
+    let reordered = reorder_renderers(&first, &[3, 2, 1, 0, 4, 5, 6, 7, 8, 9, 10, 11]);
+    let after = scene.step(&reordered);
+    assert_eq!(after.report.renderer_remaps, 0);
+}
+
+#[test]
+fn renderer_that_left_and_returns_is_mapped_again() {
+    let mut scene = Scene::new();
+    let first = scene.take();
+    scene.step(&first);
+    let without = reorder_renderers(&first, &[0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11]);
+    let left = scene.step(&without);
+    assert_eq!(left.report.renderer_remaps, 0);
+    let returned = scene.step(&first);
+    assert_eq!(returned.report.renderer_remaps, 1);
+    assert_eq!(returned.report.remap_new, 1);
+}
+
+/// Queued material ids follow the order in which the update meets them. Without renderer 0 the
+/// first one met has another queue, so every slot list names other ids.
+#[test]
+fn removal_that_renumbers_queued_materials_remaps_by_slots() {
+    let mut scene = Scene::new();
+    let first = scene.take();
+    scene.step(&first);
+    let without_front = reorder_renderers(&first, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    let after = scene.step(&without_front);
+    assert_eq!(after.report.renderer_remaps, 11);
+    assert_eq!(after.report.remap_slots, 11);
 }
 
 #[test]
@@ -390,6 +476,7 @@ fn moved_renderer_builds_only_its_own_per_draw_layer() {
     let before = scene.step(&first);
     let mut moved = scene.take();
     moved.renderers.make_mut()[4].local_to_world[13] = 5.0;
+    moved.renderer_revisions.make_mut()[4] += 1;
     let after = scene.step(&moved);
     assert_eq!(after.report.per_draw_builds, 1);
     let changed: Vec<RendererId> = after
@@ -424,6 +511,7 @@ fn camera_mask_that_changes_the_light_agreement_rebuilds_the_renderers_it_reache
     assert_eq!(after.report.per_draw_builds, 6);
     assert_eq!(light_z(&after.frame, 0), Some(0.0));
     restored.renderers.make_mut()[1].local_to_world[13] = 2.0;
+    restored.renderer_revisions.make_mut()[1] += 1;
     assert_eq!(scene.step(&restored).report.per_draw_builds, 1);
 }
 
@@ -468,10 +556,10 @@ fn repeated_direct_writes_keep_their_order_without_remapping_the_next_start() {
         settled.global.as_ref().unwrap().generation,
         warm.global.as_ref().unwrap().generation + 2
     );
-    assert_eq!(scene.adapt(&settled).report.global_work, [0, 0]);
+    assert_eq!(scene.adapt(&settled).report.global_work, [1, 0]);
     scene.world.clear_global_properties();
     let cleared = scene.take();
-    assert_eq!(
+    assert_ne!(
         cleared.global.as_ref().unwrap().generation,
         settled.global.as_ref().unwrap().generation
     );
@@ -479,7 +567,7 @@ fn repeated_direct_writes_keep_their_order_without_remapping_the_next_start() {
 }
 
 #[test]
-fn starting_globals_check_each_kind_and_value_even_at_the_same_generation() {
+fn starting_globals_changes_with_new_generations_rebuild_once() {
     let mut scene = Scene::new();
     let mut take = scene.take();
     let _ = scene.adapt(&take);
@@ -496,24 +584,23 @@ fn starting_globals_check_each_kind_and_value_even_at_the_same_generation() {
         PropertyValue::MatrixArray("_B".into(), vec![[0.0; 16]]),
         PropertyValue::MatrixArray("_B".into(), vec![[-0.0; 16]]),
     ] {
-        take.global
-            .make_mut()
-            .as_mut()
-            .unwrap()
-            .properties
-            .set(value)
-            .unwrap();
+        let global = take.global.make_mut().as_mut().unwrap();
+        global.properties.set(value).unwrap();
+        global.generation += 1;
         assert_eq!(scene.adapt(&take).report.global_work, [1, 0]);
         assert_eq!(scene.adapt(&take).report.global_work, [0, 0]);
     }
     let global = take.global.make_mut().as_mut().unwrap();
     global.keywords.push("FOG_ON".into());
+    global.generation += 1;
     assert_eq!(scene.adapt(&take).report.global_work, [1, 0]);
-    let props = &mut take.global.make_mut().as_mut().unwrap().properties;
-    props.ints[0].0 = "_Other".into();
+    let global = take.global.make_mut().as_mut().unwrap();
+    global.properties.ints[0].0 = "_Other".into();
+    global.generation += 1;
     assert_eq!(scene.adapt(&take).report.global_work, [1, 0]);
-    let props = &mut take.global.make_mut().as_mut().unwrap().properties;
-    props.textures[0].1.offset[0] = -0.0;
+    let global = take.global.make_mut().as_mut().unwrap();
+    global.properties.textures[0].1.offset[0] = -0.0;
+    global.generation += 1;
     assert_eq!(scene.adapt(&take).report.global_work, [1, 0]);
 }
 
@@ -534,4 +621,26 @@ fn changed_texture_revisions_rebuild_the_starting_globals() {
         [1, 0],
         "the revision the global texture reached changed"
     );
+}
+
+#[test]
+fn light_only_and_environment_only_changes_rebuild_starting_globals() {
+    let mut scene = Scene::lit();
+    let warm = scene.take();
+    assert_eq!(scene.adapt(&warm).report.global_work, [1, 0]);
+    let unchanged = scene.take();
+    assert_eq!(scene.adapt(&unchanged).report.global_work, [0, 0]);
+
+    let mut light_changed = scene.take();
+    light_changed.lights.make_mut()[0].settings.intensity += 1.0;
+    assert_eq!(scene.adapt(&light_changed).report.global_work, [1, 0]);
+
+    let mut environment_changed = scene.take();
+    environment_changed.environment.make_mut().ambient = Some(
+        worldrunner_world_simulation::graphics::environment::Ambient {
+            intensity: 2.0,
+            ..Default::default()
+        },
+    );
+    assert_eq!(scene.adapt(&environment_changed).report.global_work, [1, 0]);
 }

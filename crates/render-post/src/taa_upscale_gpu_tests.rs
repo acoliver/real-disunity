@@ -147,12 +147,14 @@ impl StageFactory for Stage1 {
     fn build(
         &self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         _: &FrameTargets,
         _: &Resources,
     ) -> Result<StageSet, PostError> {
         let mut set = StageSet::default();
         taa_upscale_gpu::append(
             device,
+            census,
             &mut set,
             &Inputs {
                 color: &self.color,
@@ -166,7 +168,8 @@ impl StageFactory for Stage1 {
                 locks: None,
                 mask: None,
             },
-        );
+        )
+        .expect("temporal upscale stages build");
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("temporal upscale test passes"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
@@ -197,10 +200,75 @@ struct Rig {
     queue: wgpu::Queue,
     color: wgpu::Texture,
     uniform: wgpu::Buffer,
-    history: [wgpu::Texture; 2],
+    history: [worldrunner_render_gpu::census::Tracked<wgpu::Texture>; 2],
     parity: HistoryParity,
     chain: PostChain<Stage1>,
     sink: wgpu::TextureView,
+}
+
+fn motion_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    case: &Case,
+    render: [u32; 2],
+) -> wgpu::Texture {
+    let motion = sampled(device, "motion", render, VELOCITY_FORMAT);
+    let field: Vec<u8> = case
+        .motion
+        .iter()
+        .flat_map(|v| f16_bits(*v).to_le_bytes())
+        .cycle()
+        .take(4 * case.color.pixels.len())
+        .collect();
+    write_texture(queue, &motion, &field, 4);
+    motion
+}
+
+fn history_textures(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+    case: &Case,
+    output: [u32; 2],
+    history_format: wgpu::TextureFormat,
+) -> [worldrunner_render_gpu::census::Tracked<wgpu::Texture>; 2] {
+    if history_format == taa_upscale_gpu::FORMAT {
+        let history = [0, 1].map(|_| taa_upscale_gpu::history(device, census, output).unwrap());
+        write_texture(
+            queue,
+            &history[1].resource(),
+            &bytes16(&case.history.pixels),
+            8,
+        );
+        history
+    } else {
+        [0, 1].map(|_| {
+            census
+                .create_texture(
+                    device,
+                    "history probe",
+                    worldrunner_render_gpu::census::ResourceClass::RenderTarget,
+                    &wgpu::TextureDescriptor {
+                        label: Some("history probe"),
+                        size: wgpu::Extent3d {
+                            width: output[0],
+                            height: output[1],
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: history_format,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                            | wgpu::TextureUsages::TEXTURE_BINDING
+                            | wgpu::TextureUsages::COPY_SRC
+                            | wgpu::TextureUsages::COPY_DST,
+                        view_formats: &[],
+                    },
+                )
+                .unwrap()
+        })
+    }
 }
 
 impl Rig {
@@ -217,23 +285,9 @@ impl Rig {
         let render = case.color.size.map(|v| u32::try_from(v).unwrap());
         let output = case.output();
         let color = sampled(&device, "color", render, format);
-        let motion = sampled(&device, "motion", render, VELOCITY_FORMAT);
-        let field: Vec<u8> = case
-            .motion
-            .iter()
-            .flat_map(|v| f16_bits(*v).to_le_bytes())
-            .cycle()
-            .take(4 * case.color.pixels.len())
-            .collect();
-        write_texture(&queue, &motion, &field, 4);
-        let history = if history_format == taa_upscale_gpu::FORMAT {
-            let history = [0, 1].map(|_| taa_upscale_gpu::history(&device, output));
-            write_texture(&queue, &history[1], &bytes16(&case.history.pixels), 8);
-            history
-        } else {
-            // The full-float probe starts with zero history.
-            [0, 1].map(|_| color_texture(&device, "history probe", output, history_format))
-        };
+        let census = worldrunner_render_gpu::census::MemoryCensus::new();
+        let motion = motion_texture(&device, &queue, case, render);
+        let history = history_textures(&device, &queue, &census, case, output, history_format);
         let parity = HistoryParity::default();
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("temporal block"),
@@ -248,6 +302,7 @@ impl Rig {
         });
         let chain = PostChain::new(
             &device,
+            &census,
             FrameConfig::new(output, taa_upscale_gpu::FORMAT, 1),
             Resources::default(),
             Stage1 {
@@ -257,7 +312,7 @@ impl Rig {
                 render,
                 uniform: uniform.clone(),
                 camera,
-                history: history.clone(),
+                history: history.clone().map(|texture| texture.resource()),
                 parity: parity.clone(),
             },
             crate::SceneDepth::Independent,
@@ -594,10 +649,15 @@ fn assert_history_rgb_range(pixels: &[[f64; 4]]) {
 fn probe_red(rig: &Rig, case: &Case, pixel: usize) -> f64 {
     let target = rig.encode(case, false);
     let config = FrameConfig::new(case.output(), target.format(), 1);
-    let bytes = crate::Readback::new(&rig.device, config, 1024)
-        .unwrap()
-        .read(&rig.device, &crate::test_authority(&rig.queue), target)
-        .unwrap();
+    let bytes = crate::Readback::new(
+        &rig.device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config,
+        1024,
+    )
+    .unwrap()
+    .read(&rig.device, &crate::test_authority(&rig.queue), target)
+    .unwrap();
     f64::from(f32::from_le_bytes(
         bytes[pixel * 16..pixel * 16 + 4].try_into().unwrap(),
     ))

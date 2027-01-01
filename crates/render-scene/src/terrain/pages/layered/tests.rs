@@ -41,7 +41,7 @@ fn rotated_fixture(rotation: u32) -> (SceneTerrain, SceneResources) {
         width: 2,
         height: 1,
         mips: 1,
-        bytes: vec![255, 128, 128, 100, 128, 255, 128, 180].into_boxed_slice(),
+        bytes: vec![255, 128, 128, 100, 128, 255, 128, 180].into(),
     };
     (rotated, SceneResources::new(textures, vec![]).unwrap())
 }
@@ -135,7 +135,7 @@ fn quantized_xy_normal_remains_finite_at_positive_x() {
         width: 1,
         height: 1,
         mips: 1,
-        bytes: vec![255, 128, 0, 100].into_boxed_slice(),
+        bytes: vec![255, 128, 0, 100].into(),
     };
     let resources = SceneResources::new(textures, vec![]).unwrap();
     let result = LayeredReference::new(&terrain, &resources)
@@ -314,7 +314,7 @@ fn fixture(filter: TerrainSplatFilter) -> (SceneTerrain, SceneResources) {
         width: 1,
         height: 1,
         mips: 1,
-        bytes: bytes.into_boxed_slice(),
+        bytes: bytes.into(),
     };
     let resources = SceneResources::new(
         vec![
@@ -464,7 +464,7 @@ fn srgb_rgb_decodes_before_filtering_and_metallic_stays_linear() {
         width: 2,
         height: 1,
         mips: 1,
-        bytes: vec![0, 0, 0, 64, 255, 255, 255, 192].into_boxed_slice(),
+        bytes: vec![0, 0, 0, 64, 255, 255, 255, 192].into(),
     };
     let resources = SceneResources::new(textures, vec![]).unwrap();
     let reference = LayeredReference::new(&terrain, &resources).unwrap();

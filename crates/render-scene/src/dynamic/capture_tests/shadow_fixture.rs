@@ -129,10 +129,12 @@ fn bind<const N: usize>(context: &GpuContext, uniforms: [Vec<u8>; N]) -> [BindGr
     uniforms.map(|bytes| {
         let buffer = worldrunner_render_gpu::resource::upload_buffer(
             device,
+            context.submission().census(),
             "capture shadow uniform",
             wgpu::BufferUsages::UNIFORM,
             &bytes,
-        );
+        )
+        .unwrap();
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("capture shadow"),
             layout: &layout,

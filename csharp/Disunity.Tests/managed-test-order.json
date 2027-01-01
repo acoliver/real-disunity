@@ -1,5 +1,5 @@
 {
-  "prelude": ["AbiRevisionTests.Run"],
+  "prelude": ["AbiRevisionTests.Run", "NativeLibraryPathTests.Run"],
   "fullRun": [
     {"entry":"AbiRevisionTests.RunAgainstNative","arguments":""},
     {"entry":"MathTests.Run","arguments":""},
@@ -29,6 +29,7 @@
     {"entry":"RectDimensionQueueTests.Run","arguments":""},
     {"entry":"RectFlushWorkTests.Run","arguments":""},
     {"entry":"RectMatrixReadTests.Run","arguments":""},
+    {"entry":"BeforeParentMessageTests.Run","arguments":""},
     {"entry":"HierarchyMessageTests.Run","arguments":""},
     {"entry":"SteadyRectDimensionTests.SparseLayout","arguments":""},
     {"entry":"RectLayoutPositionTests.Run","arguments":""},
@@ -42,6 +43,13 @@
     {"entry":"SpriteAtlasTests.Run","arguments":""},
     {"entry":"PlayerSpriteTests.Run","arguments":""},
     {"entry":"PlayerTextureStoreTests.Run","arguments":""},
+    {"entry":"PlayerTextureWorldTests.Controls","arguments":""},
+    {"entry":"PlayerTextureWorldTests.Kept","arguments":""},
+    {"entry":"PlayerTextureWorldTests.Layered","arguments":""},
+    {"entry":"PlayerTextureWorldTests.KeptMaterial","arguments":""},
+    {"entry":"PlayerTextureWorldTests.KeptSampler","arguments":""},
+    {"entry":"PlayerTextureWorldTests.KeptSprite","arguments":""},
+    {"entry":"PlayerTextureWorldTests.KeptTile","arguments":""},
     {"entry":"Texture2DArrayWorldTests.Run","arguments":""},
     {"entry":"CubemapWorldTests.Run","arguments":""},
     {"entry":"Texture3DWorldTests.Run","arguments":""},
@@ -92,6 +100,7 @@
     {"entry":"PlayerMaterialTests.Run","arguments":""},
     {"entry":"PlayerSceneSpriteTests.Run","arguments":""},
     {"entry":"PlayerMeshTests.Run","arguments":""},
+    {"entry":"AnimatorBehaviourTests.Run","arguments":""},
     {"entry":"PlayerAnimatorTests.Run","arguments":""},
     {"entry":"PlayerRenderTextureTests.Run","arguments":""},
     {"entry":"Texture2DArrayTests.Run","arguments":""},
@@ -140,6 +149,7 @@
     {"entry":"UnityAttributeTests.Run","arguments":""},
     {"entry":"RequireComponentTests.Run","arguments":""},
     {"entry":"ReflectionCacheTests.Run","arguments":""},
+    {"entry":"SortingGroupTests.DrawOrder","arguments":""},
     {"entry":"SortingGroupTests.Run","arguments":""},
     {"entry":"AssetBundleTests.Run","arguments":""},
     {"entry":"WebRequestTests.Run","arguments":""},
@@ -177,6 +187,7 @@
     {"entry":"RenderTextureTests.Run","arguments":""},
     {"entry":"ShaderMaterialTests.Run","arguments":""},
     {"entry":"ColorSpacePropertyTests.Run","arguments":""},
+    {"entry":"MaterialHdrColorTests.Run","arguments":""},
     {"entry":"MaterialCrcTests.Run","arguments":""},
     {"entry":"ProfilingTests.Run","arguments":""},
     {"entry":"GeometryUtilityTests.Run","arguments":""},
@@ -291,13 +302,19 @@
     {"entry":"KeyEventQueueTests.Run","arguments":""},
     {"entry":"DestroyDisableOrderTests.Run","arguments":""},
     {"entry":"CameraCanvasWorldTests.Run","arguments":""},
+    {"entry":"UiTeardownRegistryTests.Run","arguments":""},
     {"entry":"PlayerSeedTests.Run","arguments":""},
     {"entry":"BatchCullRunTests.Run","arguments":""},
     {"entry":"MenuLabelDrawTests.Run","arguments":""},
     {"entry":"MenuLabelRectTests.Run","arguments":""},
     {"entry":"MenuLabelOrderTests.Run","arguments":""},
     {"entry":"MenuLabelPlanSortingTests.Run","arguments":""},
-    {"entry":"MenuLabelTraceTests.Run","arguments":""}
+    {"entry":"MenuLabelTraceTests.Run","arguments":""},
+    {"entry":"PlayerSceneAnimatorTests.Run","arguments":""},
+    {"entry":"AnimatorRegistrationTests.Run","arguments":""},
+    {"entry":"ParticleSimulationTests.Run","arguments":""},
+    {"entry":"ParticleDrawingTests.Run","arguments":""},
+    {"entry":"PlayerPrimitiveMeshTests.Run","arguments":""}
   ],
   "cliForms": [
     {"arguments":["<library>"],"selects":"all fullRun tests in listed order","name":null},
@@ -310,6 +327,7 @@
     {"arguments":["<library>","camera-registry"],"selects":["CameraRegistryTests.Run"],"library":"before","name":"camera-registry"},
     {"arguments":["<library>","render-object-roster"],"selects":["RenderObjectCallbackTests.Run"],"library":"before","name":"render-object-roster"},
     {"arguments":["<library>","canvas-raycast-inputs"],"selects":["CanvasRaycastInputTests.Run"],"library":"before","name":"canvas-raycast-inputs"},
-    {"arguments":["<library>","rect-flush-work"],"selects":["RectFlushWorkTests.Run"],"library":"before","name":"rect-flush-work"}
+    {"arguments":["<library>","rect-flush-work"],"selects":["RectFlushWorkTests.Run"],"library":"before","name":"rect-flush-work"},
+    {"arguments":["<library>","lifecycle-teardown"],"selects":["UiDestroyLifecycleTests.Run","ClipDestroyCanvasTests.Run","CleanupDestroyCanvasTests.Run","DestroyDisableOrderTests.Run","UiTeardownRegistryTests.Run"],"library":"before","name":"lifecycle-teardown"}
   ]
 }

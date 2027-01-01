@@ -2,13 +2,16 @@
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
     env,
+    ffi::{OsStr, OsString},
     fs::File,
     io::BufWriter,
     path::Path,
 };
 
 use worldrunner::glam::{DMat4, DVec3, Mat4};
-use worldrunner::gltf::{GltfAssetParts, GltfOptions, GltfSpace, load_glb_path};
+use worldrunner::gltf::{
+    GltfAssetParts, GltfOptions, GltfPrimitive, GltfSpace, StockLoss, load_glb_path,
+};
 use worldrunner::scene::{
     camera::{CameraLens, CameraPose, CameraState, ViewConvention, Viewport, resolve},
     gpu::{
@@ -20,7 +23,7 @@ use worldrunner::scene::{
         MaterialHandle, MeshHandle, RenderScene, SceneAmbient, SceneAntiAlias, SceneCamera,
         SceneColor, SceneColorGrading, SceneDirection, SceneEffects, SceneEffectsParts,
         SceneGeometry, SceneMaterial, SceneMesh, SceneObject, SceneParts, SceneResources,
-        SceneShadowCascades, SceneSky, SceneSun, SceneTransform,
+        SceneShadowCascades, SceneSky, SceneSun, SceneTransform, TextureHandle,
     },
 };
 
@@ -33,17 +36,54 @@ const SIZE: Viewport = Viewport {
 const FOV_MDEG: u32 = 38_000;
 const MAX_PLACEMENTS: usize = 100_000;
 
-fn main() -> Result<(), Error> {
-    let mut args = env::args_os().skip(1);
-    let input = args
-        .next()
-        .ok_or("usage: gltf-viewer <file.glb> <capture.png>")?;
-    let output = args
-        .next()
-        .ok_or("usage: gltf-viewer <file.glb> <capture.png>")?;
-    if args.next().is_some() {
-        return Err("usage: gltf-viewer <file.glb> <capture.png>".into());
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Selection {
+    variant: Option<usize>,
+    scene: Option<usize>,
+}
+
+#[cfg(test)]
+fn parse_args(
+    args: impl Iterator<Item = OsString>,
+) -> Result<(OsString, OsString, Option<usize>), Error> {
+    let (input, output, selection) = parse_options(args)?;
+    Ok((input, output, selection.variant))
+}
+
+fn parse_options(
+    mut args: impl Iterator<Item = OsString>,
+) -> Result<(OsString, OsString, Selection), Error> {
+    let usage = "usage: gltf-viewer <file.glb> <capture.png> [variant-index] [--scene N]";
+    let input = args.next().ok_or(usage)?;
+    let output = args.next().ok_or(usage)?;
+    let mut selection = Selection::default();
+    let mut next = args.next();
+    if let Some(arg) = next.take_if(|arg| *arg != "--scene") {
+        selection.variant = Some(parse_index(&arg, "variant")?);
+        next = args.next();
     }
+    if let Some(flag) = next {
+        if flag != "--scene" {
+            return Err(usage.into());
+        }
+        selection.scene = Some(parse_index(&args.next().ok_or(usage)?, "scene")?);
+    }
+    if args.next().is_some() {
+        return Err(usage.into());
+    }
+    Ok((input, output, selection))
+}
+
+fn parse_index(arg: &OsStr, name: &str) -> Result<usize, Error> {
+    arg.to_str()
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .ok_or_else(|| format!("{name} index must contain only decimal digits"))?
+        .parse()
+        .map_err(|_| format!("{name} index is too large").into())
+}
+
+fn main() -> Result<(), Error> {
+    let (input, output, selection) = parse_options(env::args_os().skip(1))?;
     let asset = load_glb_path(
         input,
         GltfOptions {
@@ -51,7 +91,7 @@ fn main() -> Result<(), Error> {
             ..GltfOptions::default()
         },
     )?;
-    let (scene, view) = prepare(asset.into_parts())?;
+    let (scene, view) = prepare_selected(asset.into_parts(), selection)?;
     let context = pollster::block_on(GpuContext::request(&DeviceRequest::default()))?;
     eprintln!("Adapter: {:?}", context.adapter().get_info());
     let capture = capture_scene(&context, &scene, &view)?;
@@ -77,6 +117,7 @@ impl Placement {
         &mut self,
         asset: &mut GltfAssetParts,
         placements: &[(usize, Mat4)],
+        variant: Option<usize>,
     ) -> Result<Vec<Vec<PrimitiveHandles>>, Error> {
         let mut used = vec![false; asset.meshes.len()];
         for &(index, _) in placements {
@@ -88,71 +129,141 @@ impl Placement {
             let mut primitives = Vec::new();
             if used {
                 for primitive in mesh.primitives {
-                    let index = primitive.material;
-                    let material = match index {
-                        Some(i) => &asset.materials[i],
-                        None => asset
-                            .default_material
-                            .as_ref()
-                            .expect("primitive has a material"),
-                    };
-                    let (mesh, stock, dropped) =
-                        primitive.into_stock_with_losses(material, asset.white_texture)?;
-                    for loss in dropped {
-                        let description = match loss {
-                            worldrunner_render_plan::gltf::StockLoss::UnrecognizedExtension {
-                                index,
-                            } => material.extensions.unrecognized[index].clone(),
-                            _ => loss.to_string(),
-                        };
-                        if reported.insert((index, description.clone())) {
-                            eprintln!(
-                                "material {:?} (index {index:?}): stock conversion: {description}",
-                                material.name
-                            );
-                        }
-                    }
-                    let mesh_handle = MeshHandle::from_raw(u32::try_from(self.meshes.len())?);
-                    self.meshes.push(mesh);
-                    let material_handle = match self.material_indices.entry(index) {
-                        Entry::Occupied(entry) => *entry.get(),
-                        Entry::Vacant(entry) => {
-                            let handle =
-                                MaterialHandle::from_raw(u32::try_from(self.materials.len())?);
-                            self.materials.push(stock);
-                            *entry.insert(handle)
-                        }
-                    };
-                    primitives.push((mesh_handle, material_handle));
+                    primitives.push(self.convert_primitive(
+                        asset,
+                        primitive,
+                        variant,
+                        &mut reported,
+                    )?);
                 }
             }
             handles.push(primitives);
         }
         Ok(handles)
     }
-}
 
-fn scene_placements(parts: &GltfAssetParts) -> Vec<(usize, Mat4)> {
-    let mesh_at = |index: usize| {
-        parts.nodes()[index]
-            .mesh
-            .map(|mesh| (mesh, parts.worlds()[index]))
-    };
-    match parts
-        .default_scene()
-        .or_else(|| (!parts.scenes().is_empty()).then_some(0))
-    {
-        Some(scene) => parts
-            .scene_nodes(scene)
-            .expect("validated scene")
-            .filter_map(mesh_at)
-            .collect(),
-        None => (0..parts.nodes().len()).filter_map(mesh_at).collect(),
+    fn convert_primitive(
+        &mut self,
+        asset: &GltfAssetParts,
+        primitive: GltfPrimitive,
+        variant: Option<usize>,
+        reported: &mut HashSet<(Option<usize>, String)>,
+    ) -> Result<PrimitiveHandles, Error> {
+        let index = primitive.material_for_variant(variant);
+        let material = match index {
+            Some(i) => &asset.materials[i],
+            None => asset
+                .default_material
+                .as_ref()
+                .ok_or("a primitive has no material and the GLB has no default material")?,
+        };
+        let (mesh, stock, dropped) =
+            primitive.into_stock_with_losses(material, asset.white_texture)?;
+        for loss in dropped {
+            let description = match loss {
+                StockLoss::UnrecognizedExtension { index } => {
+                    material.extensions.unrecognized[index].clone()
+                }
+                _ => loss.to_string(),
+            };
+            if reported.insert((index, description.clone())) {
+                eprintln!(
+                    "material {:?} (index {index:?}): stock conversion: {description}",
+                    material.name
+                );
+            }
+        }
+        let mesh_handle = MeshHandle::from_raw(u32::try_from(self.meshes.len())?);
+        self.meshes.push(mesh);
+        let material_handle = match self.material_indices.entry(index) {
+            Entry::Occupied(entry) => *entry.get(),
+            Entry::Vacant(entry) => {
+                let handle = MaterialHandle::from_raw(u32::try_from(self.materials.len())?);
+                self.materials.push(stock);
+                *entry.insert(handle)
+            }
+        };
+        Ok((mesh_handle, material_handle))
     }
 }
 
-fn prepare(mut parts: GltfAssetParts) -> Result<(RenderScene, SceneView), Error> {
-    let instances = scene_placements(&parts);
+fn scene_placements(parts: &GltfAssetParts) -> Result<Vec<(usize, Mat4)>, Error> {
+    let scene = parts
+        .default_scene()
+        .or_else(|| (!parts.scenes().is_empty()).then_some(0));
+    match scene {
+        Some(scene) => collect_placements(
+            parts
+                .scene_mesh_placements(scene)
+                .ok_or("the GLB's default scene does not exist")?,
+        ),
+        None => collect_placements(parts.mesh_placements()),
+    }
+}
+
+fn selected_placements(
+    parts: &GltfAssetParts,
+    scene: Option<usize>,
+) -> Result<Vec<(usize, Mat4)>, Error> {
+    match scene {
+        Some(index) => collect_placements(
+            parts
+                .scene_mesh_placements(index)
+                .ok_or("the requested GLB scene does not exist")?,
+        ),
+        None => scene_placements(parts),
+    }
+}
+
+fn collect_placements(
+    placements: impl Iterator<Item = (usize, Mat4)>,
+) -> Result<Vec<(usize, Mat4)>, Error> {
+    // Each mesh has at least one primitive. Bound staging even before counting shared primitives.
+    let mut selected = Vec::new();
+    for placement in placements {
+        if selected.len() == MAX_PLACEMENTS {
+            return Err(placement_limit(MAX_PLACEMENTS));
+        }
+        selected.try_reserve(1)?;
+        selected.push(placement);
+    }
+    Ok(selected)
+}
+
+#[cfg(test)]
+fn prepare(parts: GltfAssetParts) -> Result<(RenderScene, SceneView), Error> {
+    prepare_variant(parts, None)
+}
+
+#[cfg(test)]
+fn prepare_variant(
+    parts: GltfAssetParts,
+    variant: Option<usize>,
+) -> Result<(RenderScene, SceneView), Error> {
+    prepare_selected(
+        parts,
+        Selection {
+            variant,
+            scene: None,
+        },
+    )
+}
+
+fn prepare_selected(
+    mut parts: GltfAssetParts,
+    selection: Selection,
+) -> Result<(RenderScene, SceneView), Error> {
+    let variant = selection.variant;
+    if let Some(index) = variant {
+        let count = parts.variants().len();
+        if index >= count {
+            return Err(format!(
+                "GLB variant index {index} is out of range; the asset defines {count} variants"
+            )
+            .into());
+        }
+    }
+    let instances = selected_placements(&parts, selection.scene)?;
     let count = placement_count(
         instances
             .iter()
@@ -161,8 +272,10 @@ fn prepare(mut parts: GltfAssetParts) -> Result<(RenderScene, SceneView), Error>
     )?;
     let view = frame_asset(&parts, &instances)?;
     let mut placement = Placement::default();
-    let handles = placement.convert_meshes(&mut parts, &instances)?;
-    let mut objects = Vec::with_capacity(count);
+    let handles = placement.convert_meshes(&mut parts, &instances, variant)?;
+    let resources = stock_resources(SceneResources::new(parts.textures, placement.materials)?)?;
+    let mut objects = Vec::new();
+    objects.try_reserve_exact(count)?;
     for (index, world) in instances {
         let transform = SceneTransform::from_matrix(world, 1.0)?;
         objects.extend(
@@ -172,7 +285,7 @@ fn prepare(mut parts: GltfAssetParts) -> Result<(RenderScene, SceneView), Error>
         );
     }
     let scene = RenderScene::new(SceneParts {
-        resources: SceneResources::new(parts.textures, placement.materials)?,
+        resources,
         geometry: SceneGeometry::new(placement.meshes, objects)?,
         terrain: None,
         effects: Some(lighting()?),
@@ -180,15 +293,53 @@ fn prepare(mut parts: GltfAssetParts) -> Result<(RenderScene, SceneView), Error>
     Ok((scene, view))
 }
 
+// Only stock conversion's five slots can keep a GLB texture alive. Start with
+// validated tables so even an unreachable malformed payload still fails.
+fn stock_resources(resources: SceneResources) -> Result<SceneResources, Error> {
+    let mut remap = vec![None; resources.textures().len()];
+    for material in resources.materials() {
+        material.try_map_stock_textures(|handle| {
+            remap[handle.raw() as usize] = Some(handle);
+            Ok::<_, Error>(handle)
+        })?;
+    }
+    if remap.iter().all(Option::is_some) {
+        return Ok(resources);
+    }
+
+    let (mut textures, mut materials) = resources
+        .try_into_tables()
+        .map_err(|_| "the viewer's GLB resource tables are shared")?;
+    // Move each live entry into the next gap in source order. Handles, not
+    // image indices, distinguish colour and data mips of the same image.
+    let mut kept = 0;
+    for (source, destination) in remap.iter_mut().enumerate() {
+        if let Some(handle) = destination {
+            *handle = TextureHandle::from_raw(u32::try_from(kept)?);
+            textures.swap(source, kept);
+            kept += 1;
+        }
+    }
+    textures.truncate(kept);
+    for material in &mut materials {
+        *material = material.try_map_stock_textures(|handle| {
+            remap[handle.raw() as usize].ok_or("missing stock texture mapping")
+        })?;
+    }
+    Ok(SceneResources::new(textures, materials)?)
+}
+
 fn placement_count(counts: impl IntoIterator<Item = usize>, limit: usize) -> Result<usize, Error> {
     counts.into_iter().try_fold(0_usize, |total, count| {
         total
             .checked_add(count)
             .filter(|&n| n <= limit)
-            .ok_or_else(|| {
-                format!("GLB exceeds viewer limit of {limit} primitive placements").into()
-            })
+            .ok_or_else(|| placement_limit(limit))
     })
+}
+
+fn placement_limit(limit: usize) -> Error {
+    format!("GLB exceeds viewer limit of {limit} primitive placements").into()
 }
 
 fn frame_asset(parts: &GltfAssetParts, placements: &[(usize, Mat4)]) -> Result<SceneView, Error> {
@@ -301,6 +452,22 @@ fn write_png(path: &Path, image: &RgbaImage) -> Result<(), Error> {
 mod emission;
 
 #[cfg(test)]
+#[path = "gltf-viewer/instancing.rs"]
+mod instancing;
+
+#[cfg(test)]
+#[path = "gltf-viewer/scenes.rs"]
+mod scenes;
+
+#[cfg(test)]
+#[path = "gltf-viewer/sharing.rs"]
+mod sharing;
+
+#[cfg(test)]
+#[path = "gltf-viewer/variants.rs"]
+mod variants;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::Value;
@@ -318,7 +485,7 @@ mod tests {
         let parts = asset.into_parts();
         assert_eq!(parts.default_scene(), Some(1));
         assert_eq!(parts.scenes().len(), 2);
-        let selected = scene_placements(&parts);
+        let selected = scene_placements(&parts).unwrap();
         assert_eq!(selected.len(), 1);
         // Authored translation [2, 0, 0] becomes 2000 engine-scene millimetres
         // along +X; the node world matrix already carries that translation.
@@ -382,6 +549,7 @@ mod tests {
 
     fn translations(parts: &GltfAssetParts) -> Vec<f32> {
         scene_placements(parts)
+            .unwrap()
             .into_iter()
             .map(|(_, world)| world.w_axis.x)
             .collect()

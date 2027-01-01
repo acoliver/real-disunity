@@ -95,8 +95,8 @@ pub struct Report {
     pub(crate) remap_slots: usize,
     /// Remapped because the textures its blocks name read differently.
     pub(crate) remap_readings: usize,
-    /// 1 when the renderer cache was dropped because the snapshot's renderer count changed, and
-    /// the counts it was kept for and was asked for.
+    /// 1 when a held mapping was dropped because its renderer left the snapshot, and the
+    /// renderer counts the cache was kept for and was asked for.
     pub(crate) renderer_cache_dropped: usize,
     pub(crate) renderer_cache_prev: usize,
     pub(crate) renderer_cache_now: usize,
@@ -121,6 +121,10 @@ pub struct Report {
     /// The view layers built for draws, lists and procedural draws.
     pub view_layers_built: usize,
     pub(crate) renderer_list_ns: u128,
+    pub(crate) retained_lists: usize,
+    pub(crate) retained_candidates: usize,
+    pub(crate) retained_culls: usize,
+    pub(crate) retained_drop_ns: u128,
     pub(crate) renderer_list_calls: usize,
     pub(crate) mesh_list_ns: u128,
     pub(crate) mesh_list_calls: usize,
@@ -257,6 +261,10 @@ pub struct ListReport {
     /// list.
     pub shadow_outside_view: usize,
     pub empty: usize,
+    /// Renderer-list resolutions reused without rebuilding.
+    pub retained_hits: usize,
+    /// Renderer-list resolutions rebuilt, by their first mismatch.
+    pub retained_misses: RetainedMisses,
     /// The draws the lists planned, by the `LightMode` of the pass they draw (or `override pass
     /// N`).
     pub draws_by_tag: BTreeMap<String, usize>,
@@ -265,7 +273,86 @@ pub struct ListReport {
     pub left_out: BTreeMap<String, usize>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RetainedMiss {
+    #[default]
+    NoHeldList,
+    Context,
+    CandidateRevision,
+    Usability,
+    Materials,
+    OverrideMaterial,
+    MeshBounds,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RetainedMisses {
+    pub no_held: usize,
+    pub context: usize,
+    pub candidate_revision: usize,
+    pub usability: usize,
+    pub materials: usize,
+    pub override_material: usize,
+    pub mesh_bounds: usize,
+}
+
+impl RetainedMisses {
+    #[cfg(test)]
+    pub(crate) fn total(&self) -> usize {
+        let Self {
+            no_held,
+            context,
+            candidate_revision,
+            usability,
+            materials,
+            override_material,
+            mesh_bounds,
+        } = self;
+        no_held
+            + context
+            + candidate_revision
+            + usability
+            + materials
+            + override_material
+            + mesh_bounds
+    }
+
+    pub(crate) fn add(&mut self, reason: RetainedMiss) {
+        let count = match reason {
+            RetainedMiss::NoHeldList => &mut self.no_held,
+            RetainedMiss::Context => &mut self.context,
+            RetainedMiss::CandidateRevision => &mut self.candidate_revision,
+            RetainedMiss::Usability => &mut self.usability,
+            RetainedMiss::Materials => &mut self.materials,
+            RetainedMiss::OverrideMaterial => &mut self.override_material,
+            RetainedMiss::MeshBounds => &mut self.mesh_bounds,
+        };
+        *count += 1;
+    }
+
+    pub(crate) fn counters(&self, hits: usize) -> String {
+        format!(
+            "list_hits={} list_miss_no_held={} list_miss_context={} list_miss_candidate_revision={} list_miss_usability={} list_miss_materials={} list_miss_override_material={} list_miss_mesh_bounds={}",
+            hits,
+            self.no_held,
+            self.context,
+            self.candidate_revision,
+            self.usability,
+            self.materials,
+            self.override_material,
+            self.mesh_bounds,
+        )
+    }
+}
+
 impl Report {
+    pub(crate) fn record_retention(&mut self, counts: &super::frame::storage::RetentionCounts) {
+        self.retained_lists = counts.lists;
+        self.retained_candidates = counts.candidates;
+        self.retained_culls = counts.culls;
+        self.retained_drop_ns = counts.drop_ns;
+    }
+
     /// Takes what `operations` counted of the draws it holds.
     pub fn absorb_draws(&mut self, operations: &OffscreenOperations) {
         self.camera_draws.extend(operations.camera_draws());

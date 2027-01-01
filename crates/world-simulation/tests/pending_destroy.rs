@@ -67,12 +67,28 @@ fn pending_subtree_is_readable_writable_and_searchable_until_frame_completion() 
         )
         .unwrap();
     let mutation = world.set_active(object, true).unwrap();
-    world.take_lifecycle_work(mutation).unwrap();
+    let mut lifecycle = world.next_lifecycle(mutation).unwrap();
+    loop {
+        match lifecycle {
+            Advance::Callback(callback) => {
+                lifecycle = world
+                    .resume(
+                        callback.ticket,
+                        worldrunner_world_simulation::CallbackOutcome::Returned,
+                    )
+                    .unwrap();
+            }
+            Advance::LifecycleComplete => break,
+            other => panic!("unexpected activation result: {other:?}"),
+        }
+    }
+    assert!(world.script_active_and_enabled(script).unwrap());
     world.destroy(object, DestroyWhen::EndOfFrame).unwrap();
     world.destroy(object, DestroyWhen::EndOfFrame).unwrap();
     assert!(world.object(object).is_ok());
     assert!(world.component(script).is_ok());
     assert!(!world.script_ready(script).unwrap());
+    assert!(!world.script_active_and_enabled(script).unwrap());
     assert!(!world.coroutine_eligible(script));
     world.set_object_text(object, true, "Ball".into()).unwrap();
     assert_eq!(world.snapshot().objects.len(), 1);

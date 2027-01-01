@@ -44,21 +44,46 @@ public partial class Transform
     public unsafe void SetParent(Transform? parent, bool worldPositionStays)
     {
         var target = parent?.gameObject.NativeHandle ?? 0;
-        var moved = DisunityHost.ParentHandle(gameObject) != target;
-        var from = moved ? this.parent?.gameObject : null;
-        // A rectangle's place comes from its anchored position, so keeping its world position means placing it again.
-        Vector3? keep = moved && worldPositionStays && this is RectTransform ? position : null;
-        DisunityAdvance work;
-        try { DisunityHost.ThrowIfError(NativeParent(target, worldPositionStays, &work)); }
-        catch (DisunityException error) when (worldPositionStays && error.Reason == DisunityErrorReason.SingularParent)
+        var from = this.parent?.gameObject;
+        var moved = !ReferenceEquals(from, parent?.gameObject);
+        var beforeSent = false;
+        if (moved && parent?.IsChildOf(this) == true)
         {
-            // A parent scaled to zero has no inverse to keep the world pose through. The native world refuses and
-            // changes nothing, so the engine's choice is to keep the local values, as worldPositionStays false does.
-            DisunityHost.ThrowIfError(NativeParent(target, false, &work));
+            DisunityAdvance rejectedWork;
+            DisunityHost.ThrowIfError(NativeParent(target, worldPositionStays, &rejectedWork));
+        }
+        if (moved)
+        {
+            HierarchyMessages.BeforeMove(gameObject, from, parent?.gameObject);
+            beforeSent = true;
+            if (gameObject.IsDestroyed) return;
+        }
+        DisunityAdvance work;
+        Vector3? keep;
+        try
+        {
+            target = parent?.gameObject.NativeHandle ?? 0;
+            from = this.parent?.gameObject;
+            moved = !ReferenceEquals(from, parent?.gameObject);
+            // A rectangle's place comes from its anchored position, so keeping its world position means placing it again.
+            keep = moved && worldPositionStays && this is RectTransform ? position : null;
+            try { DisunityHost.ThrowIfError(NativeParent(target, worldPositionStays, &work)); }
+            catch (DisunityException error) when (worldPositionStays && error.Reason == DisunityErrorReason.SingularParent)
+            {
+                // A parent scaled to zero has no inverse to keep the world pose through. The native world refuses and
+                // changes nothing, so the engine's choice is to keep the local values, as worldPositionStays false does.
+                DisunityHost.ThrowIfError(NativeParent(target, false, &work));
+            }
+        }
+        catch
+        {
+            if (beforeSent && !gameObject.IsDestroyed) HierarchyMessages.ParentUnchanged(gameObject);
+            throw;
         }
         if (keep is { } world && parent is RectTransform) position = world;
         MarkChanged();
         if (moved) gameObject.SiblingKey = DisunityHost.NextSiblingKey();
+        if (moved) ParticleSystem.ActivationChanged(gameObject);
         DisunityHost.Drain(work);
         if (moved)
         {
@@ -66,6 +91,7 @@ public partial class Transform
             // The canvas and group messages follow the transform messages, which keep their exact order.
             Disunity.Hosting.CanvasMessages.Moved(gameObject, from, parent?.gameObject);
         }
+        else if (beforeSent) HierarchyMessages.ParentUnchanged(gameObject);
     }
 
     private unsafe DisunityResult NativeParent(ulong target, bool keepWorld, DisunityAdvance* work) =>

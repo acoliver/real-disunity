@@ -3,6 +3,71 @@
 use super::*;
 
 impl SceneGpu {
+    /// Identities of game programs installed for each declared format, for refusal tests.
+    pub(crate) fn installed_programs_for_test(
+        &self,
+    ) -> std::collections::BTreeMap<(u16, u16), usize> {
+        self.objects.installed_programs()
+    }
+
+    /// The depth modes the declared G-buffer pipelines were built for. A pipeline missing at the
+    /// draw is built there, so pixels alone do not show that the wrong mode was prepared.
+    pub(crate) fn declared_gbuffer_depth_modes_for_test(
+        &self,
+    ) -> std::collections::BTreeSet<crate::renderer::depth::DepthMode> {
+        self.objects.gbuffer_depth_modes()
+    }
+
+    /// Stable prepared-group identities, which include the resident record buffers.
+    pub(crate) fn declared_group_identity_for_test(&self, id: u64) -> Option<usize> {
+        self.objects
+            .registered_groups()
+            .groups
+            .iter()
+            .find(|group| group.group.id == id)
+            .map(|group| std::sync::Arc::as_ptr(group) as usize)
+    }
+
+    /// A clone of the resident record buffer for a prepared group.
+    pub(crate) fn declared_group_buffer_for_test(&self, id: u64) -> Option<wgpu::Buffer> {
+        self.objects
+            .registered_groups()
+            .groups
+            .iter()
+            .find(|group| group.group.id == id)
+            .and_then(|group| match &group.records {
+                crate::object::prepared::declared::groups::PreparedGroupRecords::Resident(
+                    buffer,
+                ) => Some(buffer.resource()),
+                crate::object::prepared::declared::groups::PreparedGroupRecords::Block(block) => {
+                    Some(block.buffer().resource())
+                }
+                crate::object::prepared::declared::groups::PreparedGroupRecords::Empty => None,
+            })
+    }
+
+    pub(crate) fn declared_group_list_for_test(
+        &self,
+    ) -> std::sync::Arc<crate::object::prepared::declared::ActiveGroups> {
+        self.objects.registered_groups()
+    }
+
+    pub(crate) fn declared_group_list_identity_for_test(&self) -> usize {
+        std::sync::Arc::as_ptr(&self.objects.registered_groups()) as usize
+    }
+
+    pub(crate) fn take_declared_indirect_draw_for_test() -> bool {
+        super::record::take_declared_indirect_draw_for_test()
+    }
+
+    pub(crate) fn take_declared_draw_count_for_test() -> usize {
+        super::record::take_declared_draw_count_for_test()
+    }
+
+    pub(crate) fn take_caster_draw_count_for_test() -> usize {
+        super::record::take_caster_draw_count_for_test()
+    }
+
     /// The group the object draws bind at set 0, for tests that record the objects into pass
     /// commands of their own.
     pub(crate) fn drawing_frame_group_for_test(&self) -> wgpu::BindGroup {
@@ -80,7 +145,7 @@ impl SceneGpu {
         frame_group: &wgpu::BindGroup,
         context: &Context,
         mask: usize,
-    ) -> DrawnObjects {
+    ) -> Result<DrawnObjects, worldrunner_render_post::FrameError> {
         let view = self.begin_objects(pass, frame_group, None);
         let mut scratch = self.sink_scratch.take();
         let mut sink =
@@ -93,9 +158,11 @@ impl SceneGpu {
             },
             &view.selection.ranges,
         );
-        sink.finish();
+        let result = sink.finish();
         self.sink_scratch.give(scratch);
-        view.drawn(objects)
+        result
+            .map(|groups| view.drawn(objects, groups))
+            .map_err(super::recording_error("scene objects"))
     }
 }
 
@@ -144,9 +211,12 @@ impl DrawSink for CasterSink<'_> {
     }
 
     fn draw(&mut self, draw: Draw) {
-        let (index, _) =
-            self.objects
-                .recorded_as(self.context, draw.pipeline, draw.material, draw.whole);
+        let (index, _) = self.objects.recorded_as(
+            self.context,
+            draw.pipeline,
+            draw.material,
+            draw.uses_depth_only_pipeline(),
+        );
         self.drawn.insert((index, draw.geometry));
     }
 }

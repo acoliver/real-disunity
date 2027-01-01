@@ -96,6 +96,31 @@ fn the_display_intermediate_is_half_precision_and_storage_capable_for_cmaa2() {
 }
 
 #[test]
+fn constants_carry_the_threshold_and_the_sharpness_option() {
+    let constant = |cmaa2: Cmaa2Settings, name: &str| -> u64 {
+        cmaa2
+            .constants()
+            .into_iter()
+            .find(|(key, _)| *key == name)
+            .unwrap()
+            .1
+            .to_bits()
+    };
+    assert_eq!(
+        constant(Cmaa2Settings::ULTRA, "THRESHOLD"),
+        f64::to_bits(f64::from(0.05_f32))
+    );
+    assert_eq!(
+        constant(Cmaa2Settings::ULTRA, "EXTRA_SHARPNESS"),
+        f64::to_bits(0.0)
+    );
+    assert_eq!(
+        constant(Cmaa2Settings::LOW.with_extra_sharpness(), "EXTRA_SHARPNESS"),
+        f64::to_bits(1.0)
+    );
+}
+
+#[test]
 fn allocation_accounting_covers_the_display_input_and_work_lists_but_no_second_image() {
     use crate::{FrameConfig, allocation::post_allocations};
     let config = FrameConfig::new([256, 128], wgpu::TextureFormat::Rgba16Float, 1);

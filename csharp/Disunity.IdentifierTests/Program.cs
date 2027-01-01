@@ -2,6 +2,21 @@ using System.Diagnostics;
 using Disunity.Hosting;
 using UnityEngine.Identifiers;
 
+if (args is ["native-refusal", var firstPath, var secondPath])
+{
+    DisunityHost.ConfigureNativeLibrary(firstPath);
+    try
+    {
+        DisunityHost.ConfigureNativeLibrary(secondPath);
+    }
+    catch (InvalidOperationException exception)
+    {
+        Console.WriteLine(exception.Message);
+        return;
+    }
+    throw new InvalidOperationException("a different native engine image was accepted");
+}
+
 if (args is ["read", var readPath])
 {
     Configure(readPath);
@@ -70,6 +85,7 @@ static async Task RunCoverage()
         "removing the stored file resets the installation id");
     VerifyScopeSwitching(firstScope, secondScope, reset, otherScope);
     await VerifyConcurrentCreation(Path.Combine(root.Path, "concurrent"));
+    VerifyNativeImageRefusal();
     VerifyEmptyPath();
     VerifyStorageFailures(root.Path);
     Console.WriteLine("PASS: installation identity persists across processes, scopes, reset, concurrency and storage failure");
@@ -84,6 +100,15 @@ static void VerifyScopeSwitching(string firstScope, string secondScope, string f
     Configure(firstScope);
     Require(firstRead == firstId && secondRead == secondId && Identifiers.installationId == firstRead,
         "switching persistent-data scopes in one process reads each scope's stored id");
+}
+
+static void VerifyNativeImageRefusal()
+{
+    var ownImage = Environment.ProcessPath ?? throw new InvalidOperationException("the test process path is unavailable");
+    var otherImage = typeof(Program).Assembly.Location;
+    var message = RunChild("native-refusal", ownImage, otherImage);
+    Require(message.Contains(ownImage, StringComparison.Ordinal) && message.Contains(otherImage, StringComparison.Ordinal),
+        $"a different existing engine image is refused with both paths in the error: {message}");
 }
 
 static async Task VerifyConcurrentCreation(string path)
@@ -138,21 +163,26 @@ static void Configure(string path)
     DisunityHost.ConfigurePlayer(PlayerEnvironment.Default with { PersistentDataPath = path });
 }
 
-static string RunChild(string command, string path)
+static string RunChild(string command, params string[] paths)
 {
-    return ReadChildOutput(StartChild(command, path)).GetAwaiter().GetResult();
+    return ReadChildOutput(StartChild(command, paths)).GetAwaiter().GetResult();
 }
 
-static Process StartChild(string command, string path)
+static Process StartChild(string command, params string[] paths)
 {
-    var process = Process.Start(new ProcessStartInfo("dotnet")
+    var start = new ProcessStartInfo("dotnet")
     {
-        ArgumentList = { typeof(Program).Assembly.Location, command, path },
+        ArgumentList = { typeof(Program).Assembly.Location, command },
         RedirectStandardOutput = true,
         RedirectStandardError = true,
         RedirectStandardInput = true,
         UseShellExecute = false
-    });
+    };
+    foreach (var path in paths)
+    {
+        start.ArgumentList.Add(path);
+    }
+    var process = Process.Start(start);
     return process ?? throw new InvalidOperationException("Could not start the identifier fixture process.");
 }
 

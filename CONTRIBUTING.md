@@ -34,36 +34,35 @@ free of restricted game material, using synthetic fixtures when game material ca
 
 ## Permitted references and inspection
 
-Use original gameplay as a black-box reference. Derive the needed API surface from
-permitted game usage and observed behavior. Game-specific code, data, assets,
-serialized content, compiled shaders and savegames may be inspected only to the
-extent that the particular game's license, modding policy or explicit permission
-allows. Owning a purchased copy does not grant redistribution rights. Keep
-restricted material out of public commits, CI artifacts and PR attachments.
+Use original gameplay as the behavioral reference. These rules apply to people and
+to every agent tool, including browsing, retrieval and autocomplete:
 
-These source-use boundaries apply to people and every agent tool:
+- **Games:** you may reverse engineer a game this project runs, including its code,
+  data, assets, savegames and compiled shaders, and you may scan its whole
+  installation. Leave out Unity's own files in that installation.
+- **Where game details go:** keep game files, shader text and other details about a
+  game in that game's private repository, such as `rd-stranded`. Never put them in
+  this public repository, its proposals, CI artifacts or attachments.
+- **No game behavior in the engine:** do not hard-code behavior for one game here.
+  Implement the general behavior, or keep it in the game's repository.
+- **Unity is clean room:** do not reverse engineer Unity. Do not consult or link to
+  Unity documentation, read Unity source, or decompile Unity libraries or packages,
+  including those shipped with a game.
+- **Allowed for Unity compatibility:** public third-party material about Unity, what
+  a model already knows from training, and the observed behavior of original games.
 
-- Do not consult Unity documentation or add links to it.
-- Do not inspect Unity engine or library implementation source, including Unity
-  packages. Do not decompile Unity libraries, even when they ship with a game.
-- Select permitted game material deliberately. Do not broadly decompile, index or
-  scan an installation and feed Unity implementation into an agent. Browsing,
-  retrieval/RAG, tool output and autocomplete must respect the same boundary.
-- If the ownership or permitted use of material is uncertain, stop that inspection
-  and ask Andrew before continuing it.
+Owning a purchased copy of a game does not grant redistribution rights.
 
 Current runtime loading can execute listed Unity packages, and existing tooling
 reads assembly metadata, serialized files and compiled shaders. The [C# guide](docs/csharp-games.md#built-players)
-and [import guide](docs/unity-projects.md) describe that functionality. Runtime
-loading and tool processing do not authorize a person or agent to inspect Unity
-implementation. Game-specific serialized content and compiled shaders remain
-subject to the game's permissions; Unity engine and library implementation is
-excluded. Stop ambiguous manual inspection for Andrew's guidance.
+and [import guide](docs/unity-projects.md) describe that functionality. Running
+or loading Unity's files this way does not permit a person or agent to read their
+implementation.
 
-In the PR, give a short summary of references used and the permission basis for
-any game material inspected or shared. Keep it proportionate to the change. Do not
-create provenance manifests or qualification receipts. Do not claim that these
-rules establish legal clean-room status or absence of model training exposure.
+In the PR, give a short summary of the references you used, without game details.
+Keep it proportionate to the change. Do not create provenance manifests or
+qualification receipts. Do not claim that these rules establish legal clean-room
+status or absence of model training exposure.
 
 ## Extend the existing engine
 

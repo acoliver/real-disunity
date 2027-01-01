@@ -156,7 +156,7 @@ fn source(response: Option<SceneWaterShadowResponse>, scene_path: bool) -> Rende
         width: 4,
         height: 1,
         mips: 1,
-        bytes: vec![32, 128, 64, 128, 192, 128, 224, 128].into_boxed_slice(),
+        bytes: vec![32, 128, 64, 128, 192, 128, 224, 128].into(),
     });
     RenderScene::new(SceneParts {
         resources: SceneResources::new(textures, base.resources().materials().to_vec()).unwrap(),
@@ -243,6 +243,7 @@ pub(super) fn capture_shadow(
     submit(context, &source, &view, &mut frame, shadow);
     Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([256, 256], wgpu::TextureFormat::Rgba16Float, 1),
         1_000_000,
     )

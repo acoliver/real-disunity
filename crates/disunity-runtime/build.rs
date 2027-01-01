@@ -4,7 +4,7 @@ mod nethost_discovery;
 use std::path::PathBuf;
 use std::process::Command;
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     for name in [
         "DOTNET_ROOT",
         "PATH",
@@ -15,11 +15,14 @@ fn main() {
     ] {
         println!("cargo:rerun-if-env-changed={name}");
     }
-    let os = std::env::var("CARGO_CFG_TARGET_OS").expect("Cargo provides target OS");
-    let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
-    let arch = std::env::var("CARGO_CFG_TARGET_ARCH").expect("Cargo provides target architecture");
-    let rid = nethost_discovery::target_rid(&os, &target_env, &arch)
-        .unwrap_or_else(|error| panic!("{error}"));
+    let os = std::env::var("CARGO_CFG_TARGET_OS")?;
+    let target_env = match std::env::var("CARGO_CFG_TARGET_ENV") {
+        Ok(value) => value,
+        Err(std::env::VarError::NotPresent) => String::new(),
+        Err(error) => return Err(error.into()),
+    };
+    let arch = std::env::var("CARGO_CFG_TARGET_ARCH")?;
+    let rid = nethost_discovery::target_rid(&os, &target_env, &arch)?;
     let dotnet_root = std::env::var_os("DOTNET_ROOT")
         .filter(|root| !root.is_empty())
         .map(PathBuf::from);
@@ -27,23 +30,8 @@ fn main() {
     for root in &explicit_roots {
         watch_pack_root(&root.path, rid);
     }
-    let archive = nethost_discovery::discover_nethost(rid, &explicit_roots).unwrap_or_else(|_| {
-        let sdk_output = Command::new("dotnet")
-            .arg("--list-sdks")
-            .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
-            .env("DOTNET_NOLOGO", "1")
-            .output()
-            .ok()
-            .filter(|output| output.status.success())
-            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-            .unwrap_or_default();
-        let roots = nethost_discovery::sdk_roots(dotnet_root, &sdk_output, &standard_roots(&os));
-        for root in &roots {
-            watch_pack_root(&root.path, rid);
-        }
-        nethost_discovery::discover_nethost(rid, &roots).unwrap_or_else(|error| panic!("{error}"))
-    });
-    stage_archive(&archive);
+    let archive = discover_archive(rid, &os, dotnet_root, &explicit_roots)?;
+    stage_archive(&archive)?;
     export_dynamic_symbols(&os);
     let linker_name = if os == "windows" {
         "libnethost"
@@ -55,11 +43,12 @@ fn main() {
         "linux" => println!("cargo:rustc-link-lib=dylib=stdc++"),
         "macos" => println!("cargo:rustc-link-lib=dylib=c++"),
         "windows" => println!("cargo:rustc-link-lib=dylib=advapi32"),
-        _ => unreachable!(),
+        other => return Err(format!("unsupported target OS {other}").into()),
     }
     println!("cargo:rerun-if-changed={}", archive.display());
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/nethost_discovery.rs");
+    Ok(())
 }
 
 /// The executable that boots a managed host is the engine image: the managed side binds its
@@ -76,17 +65,72 @@ fn export_dynamic_symbols(os: &str) {
     }
 }
 
-fn stage_archive(archive: &std::path::Path) {
+fn stage_archive(archive: &std::path::Path) -> std::io::Result<()> {
     // Keep the shared library out of the link search path. In particular, ld64
     // can prefer the SDK's sibling dylib when linking this crate's unit tests.
-    let staging = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo provides OUT_DIR"))
-        .join("nethost-static");
+    let output = std::env::var_os("OUT_DIR")
+        .ok_or_else(|| std::io::Error::other("Cargo did not provide OUT_DIR"))?;
+    let staging = PathBuf::from(output).join("nethost-static");
     std::fs::create_dir_all(&staging)
-        .unwrap_or_else(|error| panic!("create {}: {error}", staging.display()));
-    let filename = archive.file_name().expect("nethost archive has a filename");
+        .map_err(|error| std::io::Error::other(format!("create {}: {error}", staging.display())))?;
+    let filename = archive.file_name().ok_or_else(|| {
+        std::io::Error::other(format!(
+            "nethost archive has no filename: {}",
+            archive.display()
+        ))
+    })?;
     std::fs::copy(archive, staging.join(filename))
-        .unwrap_or_else(|error| panic!("stage {}: {error}", archive.display()));
+        .map_err(|error| std::io::Error::other(format!("stage {}: {error}", archive.display())))?;
     println!("cargo:rustc-link-search=native={}", staging.display());
+    Ok(())
+}
+
+fn discover_archive(
+    rid: &str,
+    os: &str,
+    dotnet_root: Option<PathBuf>,
+    explicit_roots: &[nethost_discovery::PackRoot],
+) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let explicit_error = if explicit_roots.is_empty() {
+        None
+    } else {
+        match nethost_discovery::discover_nethost(rid, explicit_roots) {
+            Ok(archive) => return Ok(archive),
+            Err(error) => Some(error),
+        }
+    };
+    let command_reason = match Command::new("dotnet")
+        .arg("--list-sdks")
+        .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+        .env("DOTNET_NOLOGO", "1")
+        .output()
+    {
+        Ok(output) if output.status.success() => {
+            let sdk_output = String::from_utf8_lossy(&output.stdout).into_owned();
+            let roots = nethost_discovery::sdk_roots(dotnet_root, &sdk_output, &standard_roots(os));
+            for root in &roots {
+                watch_pack_root(&root.path, rid);
+            }
+            return nethost_discovery::include_discovery_errors(
+                nethost_discovery::discover_nethost(rid, &roots),
+                explicit_error.as_deref(),
+            )
+            .map_err(Into::into);
+        }
+        Ok(output) => format!(
+            "exit status {}; stderr: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ),
+        Err(error) => format!("could not start dotnet --list-sdks: {error}"),
+    };
+    let roots = nethost_discovery::sdk_roots(dotnet_root, "", &standard_roots(os));
+    for root in &roots {
+        watch_pack_root(&root.path, rid);
+    }
+    let result = nethost_discovery::discover_with_command_reason(rid, &roots, &command_reason);
+    nethost_discovery::include_discovery_errors(result, explicit_error.as_deref())
+        .map_err(Into::into)
 }
 
 fn watch_pack_root(root: &std::path::Path, rid: &str) {

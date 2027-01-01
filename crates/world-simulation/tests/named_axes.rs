@@ -67,19 +67,106 @@ fn axis(name: &str, negative: u16, positive: u16) -> InputAxis {
         snap: true,
     }
 }
-fn frame(world: &mut World) {
+fn frame_of(world: &mut World, elapsed: TimeSpan) {
     assert!(matches!(
-        world.advance(TimeSpan::new(1, 100).unwrap()).unwrap(),
+        world.advance(elapsed).unwrap(),
         Advance::Complete(_)
     ));
 }
-fn event(world: &mut World, tick: u64, action: InputAction) {
+fn frame(world: &mut World) {
+    frame_of(world, TimeSpan::new(1, 100).unwrap());
+}
+fn event_at(world: &mut World, timestamp: TimeSpan, action: InputAction) {
     world
-        .push_input(&[InputEvent {
-            timestamp: TimeSpan::new(tick, 1000).unwrap(),
-            action,
-        }])
+        .push_input(&[InputEvent { timestamp, action }])
         .unwrap();
+}
+fn event(world: &mut World, tick: u64, action: InputAction) {
+    event_at(world, TimeSpan::new(tick, 1000).unwrap(), action);
+}
+/// A world whose fixed step is `step`, so a frame that long projects each view once over `step`.
+fn stepped(step: TimeSpan, sensitivity: f32, gravity: f32) -> World {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    world.configure_fixed_step(step, 1).unwrap();
+    let mut config = axis("move", 1, 2);
+    config.sensitivity = sensitivity;
+    config.gravity = gravity;
+    world.register_input_axis(AxisId(10), config).unwrap();
+    world
+}
+fn assert_smoothed(world: &World, phase: InputPhase, expected: f32) {
+    let value = world.input_axis(phase, "move", false).unwrap();
+    assert!(
+        (value - expected).abs() < 1e-6,
+        "{phase:?}: {value}, expected {expected}"
+    );
+}
+fn quarter_nanosecond_sensitivity(phase: InputPhase) {
+    let step = TimeSpan::new(1, 4_000_000_000).unwrap();
+    let mut world = stepped(step, 5e8, 0.0);
+    event_at(
+        &mut world,
+        TimeSpan::ZERO,
+        InputAction::Key(KeyCode(2), true),
+    );
+    frame_of(&mut world, step);
+    assert_smoothed(&world, phase, 0.125);
+}
+fn fractional_nanosecond_gravity(phase: InputPhase) {
+    let step = TimeSpan::new(1, 800_000_000).unwrap();
+    let mut world = stepped(step, 1e10, 5e7);
+    event_at(
+        &mut world,
+        TimeSpan::ZERO,
+        InputAction::Key(KeyCode(2), true),
+    );
+    frame_of(&mut world, step);
+    assert_smoothed(&world, phase, 1.0);
+    let release = TimeSpan::new(1, 400_000_000).unwrap();
+    event_at(&mut world, release, InputAction::Key(KeyCode(2), false));
+    frame_of(&mut world, step);
+    assert_smoothed(&world, phase, 0.9375);
+}
+
+#[test]
+fn fixed_sensitivity_applies_over_a_quarter_nanosecond() {
+    quarter_nanosecond_sensitivity(InputPhase::Fixed);
+}
+
+#[test]
+fn dynamic_sensitivity_applies_over_a_quarter_nanosecond() {
+    quarter_nanosecond_sensitivity(InputPhase::Dynamic);
+}
+
+#[test]
+fn fixed_gravity_keeps_the_fraction_of_a_nanosecond() {
+    fractional_nanosecond_gravity(InputPhase::Fixed);
+}
+
+#[test]
+fn dynamic_gravity_keeps_the_fraction_of_a_nanosecond() {
+    fractional_nanosecond_gravity(InputPhase::Dynamic);
+}
+
+#[test]
+fn whole_nanosecond_intervals_smooth_both_views() {
+    let step = TimeSpan::from_nanos(1).unwrap();
+    let mut world = stepped(step, 1.25e8, 5e7);
+    event_at(
+        &mut world,
+        TimeSpan::ZERO,
+        InputAction::Key(KeyCode(2), true),
+    );
+    frame_of(&mut world, step);
+    for phase in [InputPhase::Fixed, InputPhase::Dynamic] {
+        assert_smoothed(&world, phase, 0.125);
+    }
+    let release = TimeSpan::from_nanos(2).unwrap();
+    event_at(&mut world, release, InputAction::Key(KeyCode(2), false));
+    frame_of(&mut world, step);
+    for phase in [InputPhase::Fixed, InputPhase::Dynamic] {
+        assert_smoothed(&world, phase, 0.075);
+    }
 }
 
 #[test]

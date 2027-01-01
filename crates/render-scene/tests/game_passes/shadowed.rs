@@ -3,7 +3,7 @@
 //! persistent one, has to be part of the capture's write contract in every frame, including the
 //! ones that read persistent contents an earlier frame left.
 use super::common::{self, texture_binding};
-use super::fixture::{Rig, SCENE_FORMAT, SIZE, quad_scene, view};
+use super::fixture::{Rig, SCENE_FORMAT, SIZE, quad_scene};
 use super::prepared;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
@@ -13,8 +13,8 @@ use worldrunner_render_plan::{
 };
 use worldrunner_render_post::{
     AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext,
-    PreparedFeature, ResourceRef,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
+    ResourceRef,
 };
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::StageDeclarations;
@@ -70,9 +70,22 @@ const READ_WGSL: &str = "
 
 const TRANSIENT: &str = "painter transient";
 const KEPT: &str = "painter kept";
-const FILL_TRANSIENT: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0);
-const FILL_KEPT: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 1);
-const READER: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 10);
+const FILL_TRANSIENT: PassEntry =
+    PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+        feature: worldrunner_render_post::GameFeatureId::new("shadowed"),
+        pass: "draw",
+        index: 0,
+    }));
+const FILL_KEPT: PassEntry = PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+    feature: worldrunner_render_post::GameFeatureId::new("shadowed"),
+    pass: "draw",
+    index: 1,
+}));
+const READER: PassEntry = PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+    feature: worldrunner_render_post::GameFeatureId::new("shadowed"),
+    pass: "draw",
+    index: 10,
+}));
 
 /// Which of the game's producers the next frame plans.
 #[derive(Clone, Copy)]
@@ -110,7 +123,7 @@ impl GameFeatureFactory for Painter {
         "painter"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         declarations().to_vec()
     }
 
@@ -196,20 +209,35 @@ impl FrameFeature for PainterFeature {
         };
         if knobs.fill_transient {
             plan(
-                &GamePassSpec::new(GamePlace::BeforeOpaque, 0)
-                    .writing([ColorOutput::Target(transient.layer(0))]),
+                &GamePassSpec::new(worldrunner_render_post::GamePassId {
+                    feature: worldrunner_render_post::GameFeatureId::new("shadowed"),
+                    pass: "draw",
+                    index: 0,
+                })
+                .at(worldrunner_render_post::FrameState::UnderOpaque)
+                .writing([ColorOutput::Target(transient.layer(0))]),
             )?;
         }
         if knobs.fill_kept {
             plan(
-                &GamePassSpec::new(GamePlace::BeforeOpaque, 1)
-                    .writing([ColorOutput::Target(kept.layer(0))]),
+                &GamePassSpec::new(worldrunner_render_post::GamePassId {
+                    feature: worldrunner_render_post::GameFeatureId::new("shadowed"),
+                    pass: "draw",
+                    index: 1,
+                })
+                .at(worldrunner_render_post::FrameState::UnderOpaque)
+                .writing([ColorOutput::Target(kept.layer(0))]),
             )?;
         }
         plan(
-            &GamePassSpec::new(GamePlace::BeforeOpaque, 10)
-                .writing([ColorOutput::Frame])
-                .reading([transient.layer(0), kept.layer(0)]),
+            &GamePassSpec::new(worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("shadowed"),
+                pass: "draw",
+                index: 10,
+            })
+            .at(worldrunner_render_post::FrameState::UnderOpaque)
+            .writing([ColorOutput::Frame])
+            .reading([transient.layer(0), kept.layer(0)]),
         )?;
         Ok(FeatureDeclaration {
             passes: declared,
@@ -482,6 +510,7 @@ pub(super) fn capture(rig: &mut Rig, scene: &mut ShadowedScene, frame: u64) -> V
 
 /// Captures one frame with the rig's renderer and returns the fit it adopted.
 pub(super) fn capture_fit(rig: &mut Rig, scene: &mut ShadowedScene, frame: u64) -> AdoptedFit {
+    let camera = rig.view();
     let targets = rig.renderer.targets();
     let color =
         AttachmentView::new(ResourceRef::new("scene color"), targets.scene().texture()).unwrap();
@@ -492,7 +521,7 @@ pub(super) fn capture_fit(rig: &mut Rig, scene: &mut ShadowedScene, frame: u64) 
         .encoding()
         .render_depth_fitted(
             &rig.context,
-            &view(SIZE),
+            &camera,
             ColorDepth {
                 color: &color,
                 depth: &depth,

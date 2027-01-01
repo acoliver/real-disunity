@@ -73,7 +73,7 @@ pub(crate) fn contribution(
         width: 8,
         height: 8,
         mips: 1,
-        bytes: vec![255; 8 * 8 * 4].into_boxed_slice(),
+        bytes: vec![255; 8 * 8 * 4].into(),
     };
     WorldSceneContribution::new(
         extract_world(&world, size).unwrap(),

@@ -13,8 +13,14 @@ impl PlayerRetainedDriver {
         viewer: &mut RetainedHost,
         tick: &RetainedTick,
     ) -> Result<(), PlayError> {
+        self.retry_capture(viewer)?;
         let turn = self.script.next(tick);
         self.play_turn(viewer, &turn)
+    }
+
+    /// Asks again for a scheduled capture the viewer's refusal of its generation held back.
+    pub(crate) fn retry_capture(&mut self, viewer: &mut RetainedHost) -> Result<(), PlayError> {
+        self.script.retry_capture(viewer)
     }
 
     pub(crate) fn holding_for_capture(&self) -> Result<bool, PlayError> {
@@ -97,7 +103,7 @@ impl PlayerRetainedDriver {
         viewer: &mut RetainedHost,
         frame: u64,
         path: std::path::PathBuf,
-    ) -> Result<(), PlayError> {
+    ) -> Result<bool, PlayError> {
         self.script.request_session_capture(viewer, frame, path)
     }
 

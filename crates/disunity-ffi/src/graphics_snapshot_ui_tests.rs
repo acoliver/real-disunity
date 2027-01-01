@@ -25,6 +25,7 @@ fn draw(material: Option<UiMaterial>) -> UiDraw {
         sorting_layer: 0,
         sorting_order: 0,
         hierarchy_order: 0,
+        pop_of: None,
         clip_rect: [0; 4],
     }
 }

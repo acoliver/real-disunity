@@ -97,8 +97,8 @@ impl AudioMixer {
         if self.occupied_voices() != 0 {
             return Err(AudioError::OutputBusy);
         }
+        self.routing.reset(rate)?;
         self.rate = rate;
-        self.routing.reset(self.rate);
         Ok(())
     }
     pub fn occupied_voices(&self) -> usize {
@@ -210,10 +210,11 @@ impl AudioMixer {
         if pause_eligible && self.pause_mask != 0 {
             return Err(AudioError::Paused);
         }
-        self.generation = self
+        let generation = self
             .generation
             .checked_add(1)
-            .expect("audio voice identity exhausted");
+            .ok_or(AudioError::IdentityExhausted)?;
+        self.generation = generation;
         let handle = VoiceHandle {
             owner: self.owner.clone(),
             generation: self.generation,
@@ -331,7 +332,7 @@ impl AudioMixer {
     pub fn clear_voices(&mut self) {
         self.voices.clear();
         self.finished.clear();
-        self.routing.reset(self.rate);
+        self.routing.reset_envelopes();
     }
     pub fn render(&mut self, output: &mut [[f32; 2]]) {
         for frame in output {
@@ -358,43 +359,59 @@ impl AudioMixer {
         }
     }
     fn mix_frame(&mut self, frame: &mut [f32; 2]) {
+        if self.routing.has_rules() {
+            self.mix_frame_with_rules(frame);
+        } else {
+            for voice in &mut self.voices {
+                let sample = voice_sample(voice, self.rate).unwrap_or_default();
+                let gain = voice.bus.map(|bus| self.routing.gain(bus));
+                accumulate_sample(frame, sample, gain);
+            }
+        }
+    }
+    fn mix_frame_with_rules(&mut self, frame: &mut [f32; 2]) {
         let mut samples = [[0.0; 2]; MAX_VOICES];
         self.routing.begin_frame();
         for (voice, sample) in self.voices.iter_mut().zip(&mut samples) {
-            if voice.suspended {
+            let Some(mixed) = voice_sample(voice, self.rate) else {
                 continue;
-            }
-            *sample = voice_sample(voice, self.rate);
-            if let Some(positional) = &mut voice.positional {
-                *sample = positional.apply(*sample);
-            }
+            };
+            *sample = mixed;
             if let Some(bus) = voice.bus {
                 self.routing.observe(bus, *sample);
             }
         }
         self.routing.advance();
         for (voice, sample) in self.voices.iter().zip(samples) {
-            for channel in 0..2 {
-                frame[channel] += if let Some(bus) = voice.bus {
-                    sample[channel] * self.routing.gain(bus)
-                } else {
-                    sample[channel]
-                };
-            }
+            let gain = voice.bus.map(|bus| self.routing.gain(bus));
+            accumulate_sample(frame, sample, gain);
         }
     }
 }
-fn voice_sample(voice: &mut Voice, rate: u32) -> [f32; 2] {
-    let index = usize::try_from(voice.position / u64::from(rate)).expect("bounded clip position");
+fn accumulate_sample(frame: &mut [f32; 2], sample: [f32; 2], gain: Option<f32>) {
+    for channel in 0..2 {
+        frame[channel] += match gain {
+            Some(gain) => sample[channel] * gain,
+            None => sample[channel],
+        };
+    }
+}
+fn voice_sample(voice: &mut Voice, rate: u32) -> Option<[f32; 2]> {
+    if voice.suspended {
+        return None;
+    }
+    let index = usize::try_from(voice.position / u64::from(rate)).ok()?;
     let samples = voice.clip.samples();
-    let next = (index + 1).min(samples.len() - 1);
+    let current = samples.get(index)?;
+    let next = samples.get((index + 1).min(samples.len().saturating_sub(1)))?;
     let fraction =
-        small_float(u32::try_from(voice.position % u64::from(rate)).expect("rate remainder"))
-            / small_float(rate);
+        small_float(u32::try_from(voice.position % u64::from(rate)).ok()?) / small_float(rate);
     let frame = std::array::from_fn(|channel| {
-        (samples[index][channel] + (samples[next][channel] - samples[index][channel]) * fraction)
-            * voice.gain
+        (current[channel] + (next[channel] - current[channel]) * fraction) * voice.gain
     });
     voice.position += voice.step;
-    frame
+    Some(match &mut voice.positional {
+        Some(positional) => positional.apply(frame),
+        None => frame,
+    })
 }

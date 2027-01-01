@@ -3,12 +3,13 @@
 use crate::{FrameConfig, HdrPostSettings};
 use worldrunner_render_gpu::configuration::AllocationSet;
 
-/// Worst-case reservation for three dynamically active contour slots. The display input is
-/// created at the frame's output extent by `CopyOutput::build_contours`; the remaining buffers
-/// are per slot. No resources are allocated here; inactive slots retain none of this storage.
-pub fn contour_allocations(config: FrameConfig) -> AllocationSet {
+/// Worst-case reservation for three dynamically active contour slots. The scene compositor builds
+/// contours through `ToneMapOutput`, whose tone pass writes the display input on the post grid
+/// (`HdrPostSettings::post_extent`); the remaining buffers are per slot. No resources are
+/// allocated here; inactive slots retain none of this storage.
+pub fn contour_allocations(config: FrameConfig, settings: HdrPostSettings) -> AllocationSet {
     let mut set = AllocationSet::default();
-    let [w, h] = config.output_extent();
+    let [w, h] = settings.post_extent(config);
     set.texture(
         "contour display input",
         [w, h, 1],
@@ -20,7 +21,7 @@ pub fn contour_allocations(config: FrameConfig) -> AllocationSet {
     set.buffer("contour frame", 32, 3);
     set.buffer("contour frame staging", 32, 3);
     set.buffer("fixed contour output exposure binding", 16, 3);
-    set
+    set.counted_at_creation()
 }
 
 pub fn target_allocations(config: FrameConfig, velocity: bool) -> AllocationSet {
@@ -52,7 +53,7 @@ pub fn target_allocations(config: FrameConfig, velocity: bool) -> AllocationSet 
             1,
         );
     }
-    set
+    set.counted_at_creation()
 }
 pub fn post_allocations(config: FrameConfig, settings: HdrPostSettings) -> AllocationSet {
     let mut set = AllocationSet::default();
@@ -99,7 +100,7 @@ pub fn post_allocations(config: FrameConfig, settings: HdrPostSettings) -> Alloc
             3,
         );
     }
-    set
+    set.counted_at_creation()
 }
 
 /// The SMAA lookups and intermediates, which each slot's stage set makes for itself.
@@ -319,11 +320,14 @@ fn tent_allocations(set: &mut AllocationSet, config: FrameConfig, settings: &Hdr
         .bloom
         .filter(|_| matches!(settings.bloom_kernel, crate::BloomKernel::Tent))
     {
-        let mut sizes = vec![settings.post_extent(config)];
-        while sizes.len() < usize::try_from(bloom.levels).unwrap()
-            && *sizes.last().unwrap() != [1, 1]
-        {
-            sizes.push(sizes.last().unwrap().map(|side| side.div_ceil(2)));
+        let mut current = settings.post_extent(config);
+        let mut sizes = vec![current];
+        for _ in 1..bloom.levels {
+            if current == [1, 1] {
+                break;
+            }
+            current = current.map(|side| side.div_ceil(2));
+            sizes.push(current);
         }
         for (index, &[w, h]) in sizes.iter().enumerate() {
             set.texture(
@@ -346,49 +350,67 @@ fn tent_allocations(set: &mut AllocationSet, config: FrameConfig, settings: &Hdr
     }
 }
 fn gaussian_allocations(set: &mut AllocationSet, config: FrameConfig, settings: &HdrPostSettings) {
-    if let (Some(bloom), crate::BloomKernel::SeparablePyramid(_)) =
+    let (Some(bloom), crate::BloomKernel::SeparablePyramid(_)) =
         (settings.bloom, settings.bloom_kernel)
-        && let Ok(extents) = crate::gaussian_extents(
-            settings.post_extent(config),
-            bloom.levels,
-            bloom.policies.terminal,
+    else {
+        return;
+    };
+    let Ok(extents) = crate::gaussian_extents(
+        settings.post_extent(config),
+        bloom.levels,
+        bloom.policies.terminal,
+    ) else {
+        return;
+    };
+    allocate_gaussian_levels(set, extents, bloom);
+    allocate_fixed_bloom_exposure(set, settings, bloom);
+}
+
+fn allocate_gaussian_levels(set: &mut AllocationSet, extents: Vec<[u32; 2]>, bloom: crate::Bloom) {
+    for (index, [w, h]) in (0_u32..).zip(extents) {
+        let blurred = index >= bloom.policies.selection.first_blurred;
+        set.texture(
+            "Gaussian level and scratch",
+            [w, h, 1],
+            wgpu::TextureFormat::Rgba16Float,
+            [1, 1],
+            if blurred { 6 } else { 3 },
+        );
+        if blurred {
+            allocate_gaussian_weights(set, bloom.policies.kernel);
+        }
+    }
+}
+
+fn allocate_gaussian_weights(set: &mut AllocationSet, kernel: crate::GaussianKernelRule) {
+    set.buffer(
+        "Gaussian folded weights",
+        crate::gaussian::GAUSSIAN_WEIGHT_BYTES as u64,
+        if kernel == crate::GaussianKernelRule::RadiusThird {
+            3
+        } else {
+            6
+        },
+    );
+}
+
+fn allocate_fixed_bloom_exposure(
+    set: &mut AllocationSet,
+    settings: &HdrPostSettings,
+    bloom: crate::Bloom,
+) {
+    if settings.adaptive.is_none()
+        && matches!(
+            bloom.policies.extraction,
+            crate::BrightExtraction::ToneCurve(_)
         )
     {
-        for (index, [w, h]) in extents.into_iter().enumerate() {
-            let blurred = u32::try_from(index).unwrap() >= bloom.policies.selection.first_blurred;
-            set.texture(
-                "Gaussian level and scratch",
-                [w, h, 1],
-                wgpu::TextureFormat::Rgba16Float,
-                [1, 1],
-                if blurred { 6 } else { 3 },
-            );
-            if !blurred {
-                continue;
-            }
-            set.buffer(
-                "Gaussian folded weights",
-                u64::try_from(crate::gaussian::GAUSSIAN_WEIGHT_BYTES).unwrap(),
-                if bloom.policies.kernel == crate::GaussianKernelRule::RadiusThird {
-                    3
-                } else {
-                    6
-                },
-            );
-        }
-        if settings.adaptive.is_none()
-            && matches!(
-                bloom.policies.extraction,
-                crate::BrightExtraction::ToneCurve(_)
-            )
-        {
-            set.buffer("stock fixed bloom exposure", 4, 3);
-        }
+        set.buffer("stock fixed bloom exposure", 4, 3);
     }
 }
 pub fn timing_allocations() -> AllocationSet {
     let mut set = AllocationSet::default();
-    let slots = u32::try_from(crate::timing::TIMING_RING_SIZE).unwrap();
+    let slots = crate::timing::TIMING_SLOTS;
     set.external(
         "frame timestamps",
         u64::from(crate::timing::MAX_PASSES) * 2 * 8 * u64::from(slots),
@@ -396,7 +418,7 @@ pub fn timing_allocations() -> AllocationSet {
     set.shared_buffer("timestamp resolve", crate::timing::BUFFER_BYTES, slots);
     set.shared_buffer("timestamp readback", crate::timing::BUFFER_BYTES, slots);
     set.buffer("timestamp submission marker", wgpu::MAP_ALIGNMENT, slots);
-    set
+    set.counted_at_creation()
 }
 
 pub fn exposure_allocations() -> AllocationSet {
@@ -404,7 +426,7 @@ pub fn exposure_allocations() -> AllocationSet {
     set.shared_buffer("exposure carry", 16, 1);
     set.shared_buffer("slot exposure", 16, 3);
     set.shared_buffer("slot exposure step", 16, 3);
-    set
+    set.counted_at_creation()
 }
 
 #[cfg(test)]

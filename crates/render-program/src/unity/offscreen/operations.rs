@@ -32,6 +32,10 @@ pub struct OffscreenOperations {
     pub(super) lease: FrameLease,
     pub(super) tracker: Tracker,
     pub(super) operations: OperationList,
+    pub(super) mesh_writes: Vec<(
+        worldrunner_render_post::contracts::AllocationKey,
+        crate::offscreen::mesh_hold::Hold,
+    )>,
     pub(super) reads: Vec<ResourceUse>,
     pub(super) exports: Vec<Export>,
     pub(super) shares: Vec<Arc<Reservation>>,
@@ -227,30 +231,7 @@ impl OffscreenOperations {
     ) -> Result<(), &'static str> {
         let occurrence = u32::try_from(record_index).map_err(|_| "clear index exceeds RasterId")?;
         let expected = RasterId::new(StageId::new("offscreen clear", 0), occurrence);
-        let matches: Vec<_> = self
-            .operations
-            .iter()
-            .enumerate()
-            .filter_map(|(index, operation)| {
-                let pass_id = match &operation.work {
-                    TypedWork::Draws { pass, .. }
-                    | TypedWork::Raster(pass)
-                    | TypedWork::Fullscreen { pass, .. } => Some(pass.id),
-                    _ => None,
-                };
-                (operation.id == expected || pass_id == Some(expected)).then_some(index)
-            })
-            .collect();
-        let [operation_index] = matches.as_slice() else {
-            return Err("authored clear ID must select exactly one original operation");
-        };
-        let operation = &mut self.operations[*operation_index];
-        if operation.id != expected
-            || !operation.textures.is_empty()
-            || !operation.buffers.is_empty()
-        {
-            return Err("original operation identity or uses do not match authored clear");
-        }
+        let operation = authored_clear_operation(&mut self.operations, expected)?;
         let TypedWork::Draws { pass, draws } = &mut operation.work else {
             return Err("authored clear is not an original Draws operation");
         };
@@ -269,34 +250,9 @@ impl OffscreenOperations {
         let Some(imported) = self.tracker.imported(texture) else {
             return Err("authored clear backing is not imported");
         };
-        if imported.color != Some(color.view.allocation())
-            || self.tracker.primary_texture(texture) != Some(backing)
-            || color.view.view().texture() != backing
-            || self.tracker.registry.check_view(&color.view).is_err()
-        {
-            return Err("original clear does not target the independently supplied backing");
-        }
-        let range = color.view.range();
-        if range.mips != (0..1)
-            || range.layers != (0..1)
-            || range.aspect != wgpu::TextureAspect::All
-            || color.view.version() != 1
-            || color.before.is_some()
-            || color.resolve.is_some()
-            || color.load
-                != AttachmentLoad::ClearColor(wgpu::Color {
-                    r: 1.0,
-                    g: 1.0,
-                    b: 0.0,
-                    a: 1.0,
-                })
-            || color.store != wgpu::StoreOp::Store
-        {
-            return Err(
-                "original clear attachment is not exact version-1 opaque yellow Clear+Store",
-            );
-        }
-        draws.push(draw);
+        validate_clear_backing(&self.tracker, texture, backing, color, imported.color)?;
+        validate_clear_attachment(color)?;
+        std::sync::Arc::make_mut(draws).push(draw);
         Ok(())
     }
 
@@ -511,6 +467,7 @@ impl OffscreenOperations {
             lease: arena.lease(),
             tracker: Tracker::new(arena.lease()),
             operations: OperationList::default(),
+            mesh_writes: Vec::new(),
             reads: Vec::new(),
             exports: Vec::new(),
             shares: Vec::new(),
@@ -546,6 +503,7 @@ impl OffscreenOperations {
             lease: self.lease,
             registry: self.tracker.registry,
             operations: self.operations,
+            mesh_writes: self.mesh_writes,
             reads: self.reads,
             exports: self.exports,
             shares: self.shares,
@@ -582,4 +540,75 @@ impl OffscreenOperations {
                 AdmissionError::Observation(error) => OffscreenError::Refused(error.to_string()),
             })
     }
+}
+
+#[cfg(feature = "test-support")]
+fn authored_clear_operation(
+    operations: &mut OperationList,
+    expected: RasterId,
+) -> Result<&mut TypedOperation, &'static str> {
+    let matches: Vec<_> = operations
+        .iter()
+        .enumerate()
+        .filter_map(|(index, operation)| {
+            let pass_id = match &operation.work {
+                TypedWork::Draws { pass, .. }
+                | TypedWork::Raster(pass)
+                | TypedWork::Fullscreen { pass, .. } => Some(pass.id),
+                _ => None,
+            };
+            (operation.id == expected || pass_id == Some(expected)).then_some(index)
+        })
+        .collect();
+    let [operation_index] = matches.as_slice() else {
+        return Err("authored clear ID must select exactly one original operation");
+    };
+    let operation = &mut operations[*operation_index];
+    if operation.id != expected || !operation.textures.is_empty() || !operation.buffers.is_empty() {
+        return Err("original operation identity or uses do not match authored clear");
+    }
+    Ok(operation)
+}
+
+#[cfg(feature = "test-support")]
+fn validate_clear_backing(
+    tracker: &Tracker,
+    texture: TextureId,
+    backing: &wgpu::Texture,
+    color: &worldrunner_render_post::contracts::ColorAttachment,
+    imported_color: Option<worldrunner_render_post::contracts::AllocationKey>,
+) -> Result<(), &'static str> {
+    if imported_color != Some(color.view.allocation())
+        || tracker.primary_texture(texture) != Some(backing)
+        || color.view.view().texture() != backing
+        || tracker.registry.check_view(&color.view).is_err()
+    {
+        return Err("original clear does not target the independently supplied backing");
+    }
+    Ok(())
+}
+
+#[cfg(feature = "test-support")]
+fn validate_clear_attachment(
+    color: &worldrunner_render_post::contracts::ColorAttachment,
+) -> Result<(), &'static str> {
+    let range = color.view.range();
+    if range.mips != (0..1)
+        || range.layers != (0..1)
+        || range.aspect != wgpu::TextureAspect::All
+        || color.view.version() != 1
+        || color.before.is_some()
+        || color.resolve.is_some()
+        || color.load
+            != AttachmentLoad::ClearColor(wgpu::Color {
+                r: 1.0,
+                g: 1.0,
+                b: 0.0,
+                a: 1.0,
+            })
+        || color.store != wgpu::StoreOp::Store
+    {
+        return Err("original clear attachment is not exact version-1 opaque yellow Clear+Store");
+    }
+    Ok(())
 }

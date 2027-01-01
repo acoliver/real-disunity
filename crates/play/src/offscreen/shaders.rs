@@ -12,7 +12,8 @@ use std::path::{Component, Path, PathBuf};
 
 use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_render_program::unity::built_in::{
-    SPRITES_DEFAULT, SPRITES_DEFAULT_QUEUE, sprites_default,
+    SPRITES_DEFAULT, SPRITES_DEFAULT_QUEUE, UI_DEFAULT, UI_DEFAULT_QUEUE, sprites_default,
+    ui_default,
 };
 use worldrunner_render_program::unity::shader::{ProgramShader, ResolveError};
 use worldrunner_unity_import::{
@@ -118,21 +119,50 @@ pub(super) fn load_world_shader(
     if let Some(source) = &shader.source {
         return Some(supply.load(source));
     }
-    (shader.name == SPRITES_DEFAULT).then(|| {
-        let program = sprites_default()?;
-        Ok(LoadedShader {
-            passes: program.pass_count(),
-            program,
-            queue: SPRITES_DEFAULT_QUEUE,
-            texture_defaults: vec![(MAIN_TEXTURE.into(), DefaultTexture::White)],
-            declared_defaults: vec![(MAIN_TEXTURE.into(), "white".into())],
-            fill: ShaderFill {
-                textures: vec![MAIN_TEXTURE.into()],
-                declared_textures: vec![MAIN_TEXTURE.into()],
-                values: vec![("_Color".into(), PropertyValue::Vector([1.; 4]))],
-                colours: vec!["_Color".into()],
-            },
-        })
+    match shader.name.as_str() {
+        SPRITES_DEFAULT => Some(engine_shader(
+            sprites_default(),
+            SPRITES_DEFAULT_QUEUE,
+            vec![("_Color".into(), PropertyValue::Vector([1.; 4]))],
+            vec!["_Color".into()],
+        )),
+        UI_DEFAULT => Some(engine_shader(
+            ui_default(),
+            UI_DEFAULT_QUEUE,
+            // A draw outside a UI run names no clip rectangle, so nothing is clipped.
+            vec![
+                (
+                    "_ClipRect".into(),
+                    PropertyValue::Vector([f32::MIN, f32::MIN, f32::MAX, f32::MAX]),
+                ),
+                ("_UseUIAlphaClip".into(), PropertyValue::Float(0.)),
+            ],
+            Vec::new(),
+        )),
+        _ => None,
+    }
+}
+
+/// An engine program whose `_MainTex` is white when nothing binds it.
+fn engine_shader(
+    program: Result<ProgramShader, ResolveError>,
+    queue: i32,
+    values: Vec<(String, PropertyValue)>,
+    colours: Vec<String>,
+) -> Result<LoadedShader, ShaderLoadError> {
+    let program = program?;
+    Ok(LoadedShader {
+        passes: program.pass_count(),
+        program,
+        queue,
+        texture_defaults: vec![(MAIN_TEXTURE.into(), DefaultTexture::White)],
+        declared_defaults: vec![(MAIN_TEXTURE.into(), "white".into())],
+        fill: ShaderFill {
+            textures: vec![MAIN_TEXTURE.into()],
+            declared_textures: vec![MAIN_TEXTURE.into()],
+            values,
+            colours,
+        },
     })
 }
 

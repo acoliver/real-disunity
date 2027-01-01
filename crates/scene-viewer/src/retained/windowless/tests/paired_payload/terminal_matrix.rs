@@ -208,49 +208,60 @@ mod tests {
 
     fn fixture() -> [[Lane; 2]; 2] {
         [STOCK, YELLOW].map(|base| {
-            let format = if base == YELLOW {
-                Rgba8UnormSrgb
-            } else {
-                Bgra8UnormSrgb
-            };
-            [false, true].map(|measured| {
-                let pixels: Vec<u8> = (0..64)
-                    .flat_map(|y| {
-                        (0..64).flat_map(move |x| {
-                            if (26..34).contains(&x) && (30..38).contains(&y)
-                                || measured && (20..28).contains(&x) && (36..44).contains(&y)
-                            {
-                                YELLOW
-                            } else if (16..48).contains(&x) && (16..48).contains(&y) {
-                                RED
-                            } else {
-                                base
-                            }
-                        })
-                    })
-                    .collect();
-                let raw = |mut rgba: Vec<u8>| {
-                    if format == Bgra8UnormSrgb {
-                        for pixel in rgba.chunks_exact_mut(4) {
-                            pixel.swap(0, 2);
-                        }
-                    }
-                    rgba
-                };
-                Lane {
-                    format,
-                    pre: raw(base.repeat(64 * 64)),
-                    terminal: raw(pixels.clone()),
-                    delivered: RgbaImage {
-                        viewport: Viewport {
-                            width: 64,
-                            height: 64,
-                        },
-                        pixels,
-                    },
-                }
-            })
+            let format = fixture_format(base);
+            [false, true].map(|measured| fixture_lane(base, format, measured))
         })
+    }
+
+    fn fixture_format(base: [u8; 4]) -> TextureFormat {
+        if base == YELLOW {
+            Rgba8UnormSrgb
+        } else {
+            Bgra8UnormSrgb
+        }
+    }
+
+    fn fixture_lane(base: [u8; 4], format: TextureFormat, measured: bool) -> Lane {
+        let pixels = fixture_pixels(base, measured);
+        Lane {
+            format,
+            pre: fixture_raw(format, base.repeat(64 * 64)),
+            terminal: fixture_raw(format, pixels.clone()),
+            delivered: RgbaImage {
+                viewport: Viewport {
+                    width: 64,
+                    height: 64,
+                },
+                pixels,
+            },
+        }
+    }
+
+    fn fixture_pixels(base: [u8; 4], measured: bool) -> Vec<u8> {
+        (0..64)
+            .flat_map(|y| {
+                (0..64).flat_map(move |x| {
+                    if (26..34).contains(&x) && (30..38).contains(&y)
+                        || measured && (20..28).contains(&x) && (36..44).contains(&y)
+                    {
+                        YELLOW
+                    } else if (16..48).contains(&x) && (16..48).contains(&y) {
+                        RED
+                    } else {
+                        base
+                    }
+                })
+            })
+            .collect()
+    }
+
+    fn fixture_raw(format: TextureFormat, mut rgba: Vec<u8>) -> Vec<u8> {
+        if format == Bgra8UnormSrgb {
+            for pixel in rgba.chunks_exact_mut(4) {
+                pixel.swap(0, 2);
+            }
+        }
+        rgba
     }
 
     fn verify(lanes: &[[Lane; 2]; 2]) -> Result<(), Error> {

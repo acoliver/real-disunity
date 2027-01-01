@@ -19,6 +19,8 @@ pub struct PassDrawStatistics {
     pub prepass_objects: ObjectDraws,
     /// Objects the main camera's colour pass recorded.
     pub opaque_objects: ObjectDraws,
+    /// Instance groups the deferred G-buffer pass drew with their game programs.
+    pub gbuffer_groups: DrawCount,
 }
 
 /// The indexed object draws one pass recorded: one call per material slot of each drawn
@@ -116,6 +118,7 @@ pub(crate) struct PassCounters {
     pub shadows: [PassCounter; 4],
     pub prepass_objects: PassCounter<ObjectDraws>,
     pub opaque_objects: PassCounter<ObjectDraws>,
+    pub gbuffer_groups: PassCounter,
 }
 impl PassCounters {
     pub fn write_keys(
@@ -127,6 +130,7 @@ impl PassCounters {
             &self.terrain,
             &self.water,
             &self.sky,
+            &self.gbuffer_groups,
         ]
         .into_iter()
         .chain(&self.shadows)
@@ -143,13 +147,20 @@ impl PassCounters {
             shadow_cascades: self.shadows.each_ref().map(PassCounter::get),
             prepass_objects: self.prepass_objects.get(),
             opaque_objects: self.opaque_objects.get(),
+            gbuffer_groups: self.gbuffer_groups.get(),
         }
     }
 }
+/// The passes that already ran in this frame or in its submitted geometry prefix.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct EarlierPasses {
+    pub prepass: bool,
+    pub gbuffer: bool,
+}
+
 impl SceneGpu {
-    /// Clears the frame's pass counters, keeping prepass counts when that pass already ran
-    /// in this frame or a submitted geometry prefix.
-    pub(crate) fn reset_pass_statistics(&self, frame: &mut Publications, keep_prepass: bool) {
+    /// Clears the frame's pass counters, keeping those of the passes in `earlier`.
+    pub(crate) fn reset_pass_statistics(&self, frame: &mut Publications, earlier: EarlierPasses) {
         for counter in [
             &self.pass_counters.ui,
             &self.pass_counters.ui_depth_tested,
@@ -162,10 +173,15 @@ impl SceneGpu {
         {
             counter.stage(frame, DrawCount::default());
         }
-        if !keep_prepass {
+        if !earlier.prepass {
             self.pass_counters
                 .prepass_objects
                 .stage(frame, ObjectDraws::default());
+        }
+        if !earlier.gbuffer {
+            self.pass_counters
+                .gbuffer_groups
+                .stage(frame, DrawCount::default());
         }
         self.pass_counters
             .opaque_objects
@@ -223,6 +239,7 @@ mod tests {
         for counter in [&counters.prepass_objects, &counters.opaque_objects] {
             assert!(keys.contains(&counter.key()));
         }
+        assert!(keys.contains(&counters.gbuffer_groups.key()));
         let mut prepass = ObjectDraws::new(ObjectRecording::Ranged);
         prepass.draw(false, 4);
         let mut opaque = ObjectDraws::new(ObjectRecording::Compacted);

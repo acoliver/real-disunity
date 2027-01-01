@@ -11,6 +11,30 @@ use thiserror::Error;
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum SceneValidationError {
+    #[error("declared vertex format id {id} is outside the scene format table")]
+    UnknownDeclaredFormat { id: u16 },
+    #[error("packed skin declaration requires a skinned vertex format")]
+    PackedSkinOnRigidFormat,
+    #[error("skinned vertex format requires a packed skin declaration")]
+    MissingPackedSkinDeclaration,
+    #[error("packed skin declaration must use at least one joint")]
+    PackedSkinJointCountZero,
+    #[error("packed skin declaration uses {declared} joints but its skeleton has {skeleton}")]
+    PackedSkinJointCountOutOfRange { declared: usize, skeleton: usize },
+    #[error("declared vertex format stride must be a positive multiple of four")]
+    DeclaredVertexStride,
+    #[error("declared vertex attribute {index} extends past its format stride")]
+    DeclaredAttributeOutsideStride { index: usize },
+    #[error("declared vertex format repeats shader location {location}")]
+    DuplicateDeclaredAttributeLocation { location: u32 },
+    #[error("declared vertex level {part} has {observed} bytes, not a multiple of stride {stride}")]
+    DeclaredVertexByteLength {
+        part: &'static str,
+        observed: usize,
+        stride: u32,
+    },
+    #[error("declared vertex format handle {handle} is outside 0..{limit}")]
+    DeclaredVertexFormatOutOfRange { handle: u32, limit: usize },
     #[error("object transform is non-finite or outside the supported range")]
     ObjectTransformRange,
     #[error("object transform has a singular linear basis")]
@@ -38,6 +62,9 @@ pub enum SceneValidationError {
         #[source]
         source: Box<SceneValidationError>,
     },
+    /// One `RenderScene::replace_resources` batch names the same entry twice.
+    #[error("a batch replaces {resource} {handle} more than once")]
+    DuplicateReplacement { resource: &'static str, handle: u32 },
     #[error("environment specular intensity {observed} exceeds 64000000 millionths")]
     EnvironmentIntensity { observed: u32 },
     #[error("celestial mesh material {material:?} cannot use alpha blending")]

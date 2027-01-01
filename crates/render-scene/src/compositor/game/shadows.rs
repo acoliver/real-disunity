@@ -52,6 +52,7 @@ pub struct ShadowCascade {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct FrameShadows {
+    pub(crate) texture: wgpu::Texture,
     /// The cascades as a depth-only 2D array view, one layer per cascade, in the layout the stock
     /// receivers bind. A pass samples it with `texture_depth_2d_array` and
     /// [`Self::sampler`]. The casters of every cascade finish before any game pass begins.
@@ -89,15 +90,21 @@ pub struct FrameShadows {
 /// feature reads them in `prepare` and `draw` of the same frame. A route without shadows
 /// publishes nothing.
 ///
-/// A game pass that samples [`FrameShadows::depth`] declares no read of it. Every game place
-/// whose feature may read the cascades sits after the shadow casters in the forward frame (a
-/// depth-prefix feature reads the lent terrain only; shadow, occlusion and environment inputs
-/// are `NotPrepared` there, see
-/// [`GameFeatureFactory::build_depth_prefix`](super::GameFeatureFactory::build_depth_prefix)),
-/// and the device orders the casters' writes before the pass's samples within the frame's
-/// encoder.
+/// A game pass that samples [`FrameShadows::depth`] declares a
+/// [`FrameState`](worldrunner_render_post::FrameState) and no read of the cascades: every state
+/// comes after the shadow casters, and the device orders the casters' writes before the pass's
+/// samples within the frame's encoder. A pass without a state is ordered only by the reads and
+/// writes it declares, so nothing would keep it after the casters. A depth-prefix feature cannot
+/// read the cascades: shadow, occlusion and environment inputs are `NotPrepared` there, see
+/// [`GameFeatureFactory::build_depth_prefix`](super::GameFeatureFactory::build_depth_prefix).
+///
+/// Prepared and chunk draws may import the cascade texture without mapping it to a pass resource,
+/// but only while `current` publishes that exact texture for this frame. Other frame and target
+/// textures must still be mapped, and writable attachment aliases are refused.
+///
 /// [`GamePassSpec::reading`](super::GamePassSpec::reading) resolves names against the game's own
-/// targets and refuses a stock resource.
+/// targets and refuses a stock resource; external draws access the stock texture through this
+/// handle instead.
 #[derive(Clone, Debug, Default)]
 pub struct FrameShadowHandle(Lent<FrameShadows>);
 

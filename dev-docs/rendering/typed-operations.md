@@ -4,6 +4,12 @@
 
 Each operation has a semantic `RasterId`, consisting of a `StageId` and authored occurrence. IDs must be unique within the list. `CompiledOperations::encode` accepts an optional `PassTimer`; results use `PassId::Operation` with that identity. Render and compute timestamps use pass boundaries. Copies and uploads use empty compute passes around the transfer when timing is enabled, avoiding a requirement for encoder timestamp support. Existing stock stage identities and stock execution remain unchanged.
 
+## Replaying a draw operation
+
+A recording remembers one admitted draw operation. Reuse requires the same device, pass, declared resources and ordered draw packets, including their pass state. Reordering draws or rebinding a packet requires full validation. The first reuse checks geometry and bindings once per distinct packet, in first-use order. For example, A, B, A, B requires two checks. Later admissions can reuse those checks until the registry replaces a backing or the recording remembers a different operation.
+
+Every admission still checks declared accesses, producer versions and frame leases. A sampled binding can carry a lease even if the declaration covering its allocation does not. When the declarations do not establish the binding's lease owner, admission checks that lease separately. An expired lease or a different owner prevents replay.
+
 ## Unused outputs
 
 `CompiledOperations::unused_outputs` walks the packet backward from detached consumers. It reports an operation only when all writes are frame-local, unleased and unobserved. Pass keys for any local targets visible to other packets, callbacks, captures or presentation. A later complete overwrite can hide a result. Partial coverage and storage writes leave possible consumers live. Even a candidate still counts as a reader of its own inputs.

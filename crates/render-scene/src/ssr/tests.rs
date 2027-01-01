@@ -75,6 +75,7 @@ fn frame() -> FrameUniform {
         height_fog: None,
         view: glam::Mat4::IDENTITY,
         view_projection: glam::camera::rh::proj::directx::perspective(1.0, 1.0, 0.1, 200.0),
+        scene_view: crate::test_support::scene_view([65, 65]),
         camera_position: glam::Vec3::ZERO,
         camera_position_millimeters: [0; 3],
         sun_direction: glam::Vec3::Z,
@@ -87,6 +88,7 @@ fn frame() -> FrameUniform {
         exposure: 1.0,
         unlit: false,
         animation_time_milliseconds: 0,
+        selected_animation_time: None,
         temporal: None,
         material_mip_bias: 0.0,
         raster_viewport: [65, 65],
@@ -95,6 +97,7 @@ fn frame() -> FrameUniform {
 fn read(context: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
     Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([texture.width(), texture.height()], texture.format(), 1),
         1_000_000,
     )

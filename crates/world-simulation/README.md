@@ -32,6 +32,14 @@ Pending removal invalidates managed camera and canvas reads and publishes a Rend
 
 `apply_edits` and `step_with_edits` validate a batch, apply it in place and keep an undo log of the components it touched and a copy of the physics state. A failure restores component contents, arena slot identities, physics state and the journal, so no whole-world clone is needed.
 
+## Animation playback
+
+`animation::AnimationClip` stores a duration, frame rate, wrap mode and transform curves. A curve names an object by its slash-separated path below its animator and animates local translation, rotation or scale. Scalar keys use cubic Hermite interpolation, optional weighted Bezier tangents and infinite-tangent steps; sampled rotations normalize their four components. Frame rate is clip metadata and does not quantize playback time.
+
+`World::add_animation_clip` and `World::add_animator_controller` store shared assets. Each `ComponentDesc::Animator` gets independent playback when `set_animator_controller` attaches a controller. Its default state is sampled at time zero on the next frame. `play_animator_state` chooses a state by its short-name or full-path hash and samples the requested normalized time on the next frame. `set_animator_speed` changes the per-instance multiplier; `pause_animator` and `resume_animator` suspend and continue state time without changing that multiplier.
+
+The animation phase runs after `Update` and before `LateUpdate`, using the frame's scaled delta. `Loop` wraps sampled clip time, `PingPong` reverses the sampled time each duration, and `Clamp` holds the first or last pose while state time continues. Transform channels the clip does not author retain their current values. Disabled or inactive animators do not advance or write. `animator_state` reports state time, normalized time, clip duration and loop status. `animator_diagnostics` reports unsupported curves, missing object paths, degenerate rotations and states without clips.
+
 ## Spatial queries
 
 `enable_spatial_index(cell_size)` indexes the world positions of live, active, published objects in a uniform grid.
@@ -167,8 +175,10 @@ returns `AudioError::RateMismatch` before the mixer, sink, or step remainder cha
 Implement `audio::headless::AudioSink` to receive each rendered block.
 `BufferSink::new(rate)` captures stereo frames and `to_wav` writes float32 stereo
 RIFF/WAVE, or returns `AudioError::CaptureTooLarge` past the 32-bit RIFF size.
-`HashSink` hashes each channel's IEEE bits in little-endian order with BLAKE3 and
-counts frames. Its digest matches BLAKE3 over the WAV data payload.
+`HashSink` counts frames and hashes the exact little-endian `f32` bits of each
+frame, left channel first. Its digest matches BLAKE3 over the WAV data payload
+regardless of how callers split frames across `accept` calls. Empty blocks add
+no bytes, and the final block has no padding.
 These sinks provide deterministic headless output for the mixer inputs covered by
 `audio_golden.rs`; `LinearDb` routing remains outside the sample-exact promise.
 
@@ -230,6 +240,11 @@ routes a voice to exactly one existing bus; an unknown name returns
 arithmetic and voice order are unchanged, even when buses and rules exist.
 Routed voices multiply their interpolated, voice-scaled samples by bus gain and
 ducking gain before the creation-order sum. Master gain/mute and clipping follow.
+
+Without ducking rules the mixer sums each voice as it samples it. Bus gain and
+mute still apply. With rules, the mixer stages one frame of voice samples so a
+source can duck a target created earlier in the same mix. Removing the last rule
+restores the configured bus gain on the next frame.
 
 `replace_ducking_rules(Vec<DuckingRule>)` validates and replaces the entire set
 atomically. Failed validation leaves the running set and envelopes unchanged.
@@ -307,7 +322,9 @@ choice of activity or peak detection; interpolation mode is a separate choice.
 
 A script sets values on a material, draws with it, sets others and draws again, but the world holds one state per material and a host replays the frame from a snapshot taken at the flush. A blit, a mesh draw or a procedural draw (`Blit` with a material, `DrawMesh`, `DrawProcedural`) therefore reads the material as it stood when the script recorded it. The record names the material by its own id while the material still holds that state. The first `edit_material` (or `set_material_buffer`) after such draws copies the state they saw and renames them to the copy, under a `MaterialId` of generation 0, which no slot of the world has and which is never reused in the world's life. Several edits between two draws make one copy, and a frame whose draws saw one state of each material makes none and names its materials as before. Every change a material takes is covered: values of every kind, textures, keywords, passes, the render queue, the shader and bound buffers.
 
-`GraphicsSnapshot::take` puts each copy in `materials` under its own id, with its shader and buffers, next to the live materials. A host maps a copy like any other material. `World::take_offscreen` returns the copies with the work, each under the id the records name. Camera renders and renderer lists read the renderers' materials at the time of the take. A material destroyed after a draw leaves the draw naming the destroyed id, which a host skips as stale, whether or not the script edited the material first.
+Mesh draws use the same per-record rule. The first fixed-mesh or channel store after a draw redirects that draw to a reserved mesh identity. Multiple stores before another draw make one version. A frame that does not edit a drawn mesh makes no copy. Renderer snapshots continue to use the live mesh identity and its latest contents.
+
+`GraphicsSnapshot::take` puts each material copy in `materials` under its own id, with its shader and buffers, next to the live materials. A host maps a copy like any other material. `World::take_offscreen` returns the copies with the work, each under the id the records name. Camera renders and renderer lists read the renderers' materials at the time of the take. A material destroyed after a draw leaves the draw naming the destroyed id, which a host skips as stale, whether or not the script edited the material first.
 
 A draw freezes the buffer **binding** when recorded. The take captures the buffer **contents**. Materials, UI draws, batches and dispatches that name the same live buffer share its bytes. A later write to a buffer still held by the retained table or a snapshot gives the world its own writable copy. Older snapshots keep their bytes and generation, even if the world destroys the buffer.
 

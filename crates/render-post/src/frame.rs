@@ -10,6 +10,9 @@ mod error;
 mod finish;
 mod frozen;
 mod game;
+pub mod graph;
+#[cfg(test)]
+mod graph_tests;
 mod index;
 #[cfg(test)]
 mod index_tests;
@@ -19,6 +22,7 @@ mod prefix_participant_tests;
 mod prepare;
 mod prepared;
 mod registered;
+mod retained_copy;
 pub use compute::ComputeDeclaration;
 pub(crate) use compute::ComputeStaging;
 pub use compute::StorageWrite;
@@ -28,7 +32,11 @@ pub use entries::{AuthoredEntry, FrameEntries, ProgramImports, ProgramSegment};
 pub use error::FrameError;
 pub(crate) use frozen::LATE_ALPHA_REFLECTION;
 pub(crate) use frozen::{opaque_depth_writers, scene_colors, validate_stock_order};
-pub use game::{GamePlace, SampledRead};
+pub use game::{GameOrder, SampledRead};
+pub use graph::{
+    FrameState, GameFeatureId, GameNode, GamePassId, GraphError, GraphInput, GraphPass, StockNode,
+    order,
+};
 pub(crate) use index::{EntryFeatures, Textures};
 pub use planning_views::PlanningViews;
 pub use prepare::PrepareContext;
@@ -44,12 +52,18 @@ pub(crate) use registered::RegisteredFeature;
 pub enum PassSlot {
     ShadowCasters(u32),
     DepthNormalPrepass,
+    /// The engine G-buffer pass of a registered deferred route: after the prepass and the game's
+    /// depth-prefix passes, before the pyramid and SSAO, so both read what it drew.
+    DeferredGbuffer,
     DepthPyramid(u32),
     OcclusionMetadata(u32),
     Ssao,
     SsaoBlurHorizontal,
     SsaoBlur,
     Celestial,
+    /// The engine lighting pass of a registered deferred route: after the game's passes before
+    /// opaque, before Opaque, so forward materials still draw over the lit result.
+    DeferredLighting,
     Opaque,
     /// Visible object IDs, tested against completed opaque depth without writing it.
     ContourIds,
@@ -68,60 +82,56 @@ pub enum PassSlot {
     ReflectionTrace,
     ReflectionMip(u32),
     ScreenSpaceAfterTransparent,
-    /// A pass a game adds to the frame at the place `GamePlace` names. Its position in the
-    /// frame follows from that place, not from this enum's order; passes in one place run in the
-    /// order of their entries' occurrences.
-    Game(GamePlace),
+    /// A pass supplied by a game feature. Its position follows declared dependencies.
+    Game(GamePassId),
     /// One checked operation contributed by a game program. Its position is authored explicitly.
     GameProgram,
 }
 
 impl PassSlot {
     /// Stage and layer of this role in stock forward composition, before conditional SSR ordering.
-    pub const fn forward_position(self) -> (u8, u32) {
+    pub const fn forward_position(self) -> Option<(u8, u32)> {
         match self {
-            Self::ShadowCasters(layer) => (0, layer),
-            Self::DepthNormalPrepass => (1, 0),
-            Self::Game(GamePlace::AfterDepthPrepass) => (1, 1),
-            Self::DepthPyramid(level) => (2, level),
-            Self::OcclusionMetadata(level) => (3, level),
-            Self::Ssao => (4, 0),
-            Self::SsaoBlurHorizontal => (5, 0),
-            Self::SsaoBlur => (6, 0),
-            Self::Celestial => (7, 0),
-            Self::Game(GamePlace::BeforeOpaque) | Self::GameProgram => (8, 0),
-            Self::Opaque => (9, 0),
-            Self::Game(GamePlace::AfterOpaque) => (10, 0),
-            Self::ContourIds => (11, 0),
-            Self::AfterOpaqueSnapshot => (11, 1),
-            Self::AfterOpaqueDepth => (12, 0),
-            Self::Game(GamePlace::AfterOpaqueSnapshots) => (12, 1),
-            Self::TransparentWater => (13, 0),
-            Self::TransparentWaterMask => (14, 0),
-            Self::BeforeAlphaDepth => (14, 1),
-            Self::TransparentAlpha => (15, 0),
-            Self::AfterWaterDepth => (16, 0),
-            Self::Game(GamePlace::AfterTransparent) => (17, 0),
-            Self::ReflectionDepthPyramid(level) => (18, level),
-            Self::ReflectionTrace => (19, 0),
-            Self::ReflectionMip(level) => (20, level),
-            Self::ReflectionResolve | Self::ScreenSpaceAfterTransparent => (21, 0),
-            Self::Game(GamePlace::BeforePost) => (22, 0),
+            Self::ShadowCasters(layer) => Some((0, layer)),
+            Self::DepthNormalPrepass => Some((1, 0)),
+            Self::Game(_) => None,
+            Self::DeferredGbuffer => Some((1, 2)),
+            Self::DepthPyramid(level) => Some((2, level)),
+            Self::OcclusionMetadata(level) => Some((3, level)),
+            Self::Ssao => Some((4, 0)),
+            Self::SsaoBlurHorizontal => Some((5, 0)),
+            Self::SsaoBlur => Some((6, 0)),
+            Self::Celestial => Some((7, 0)),
+            Self::GameProgram => Some((8, 0)),
+            Self::DeferredLighting => Some((8, 1)),
+            Self::Opaque => Some((9, 0)),
+            Self::ContourIds => Some((11, 0)),
+            Self::AfterOpaqueSnapshot => Some((11, 1)),
+            Self::AfterOpaqueDepth => Some((12, 0)),
+            Self::TransparentWater => Some((13, 0)),
+            Self::TransparentWaterMask => Some((14, 0)),
+            Self::BeforeAlphaDepth => Some((14, 1)),
+            Self::TransparentAlpha => Some((15, 0)),
+            Self::AfterWaterDepth => Some((16, 0)),
+            Self::ReflectionDepthPyramid(level) => Some((18, level)),
+            Self::ReflectionTrace => Some((19, 0)),
+            Self::ReflectionMip(level) => Some((20, level)),
+            Self::ReflectionResolve | Self::ScreenSpaceAfterTransparent => Some((21, 0)),
         }
     }
 
     /// Role ordering used by the stock scene planner. The flag is for a planner-owned
     /// reflection entry scheduled before mesh alpha, not every occurrence of the role.
-    pub const fn forward_order(self, pre_alpha_reflections: bool) -> (u8, u32, u32) {
+    pub const fn forward_order(self, pre_alpha_reflections: bool) -> Option<(u8, u32, u32)> {
         match (pre_alpha_reflections, self) {
-            (true, Self::ReflectionDepthPyramid(level)) => (14, 2, level),
-            (true, Self::ReflectionTrace) => (14, 3, 0),
-            (true, Self::ReflectionMip(level)) => (14, 4, level),
-            (true, Self::ReflectionResolve) => (14, 5, 0),
-            _ => {
-                let (stage, layer) = self.forward_position();
-                (stage, layer, 0)
-            }
+            (true, Self::ReflectionDepthPyramid(level)) => Some((14, 2, level)),
+            (true, Self::ReflectionTrace) => Some((14, 3, 0)),
+            (true, Self::ReflectionMip(level)) => Some((14, 4, level)),
+            (true, Self::ReflectionResolve) => Some((14, 5, 0)),
+            _ => match self.forward_position() {
+                Some((stage, layer)) => Some((stage, layer, 0)),
+                None => None,
+            },
         }
     }
 }
@@ -153,10 +163,14 @@ impl PassEntry {
     }
 }
 /// The role's name for the first appearance and `role#n` for the nth after it, so a
-/// single-appearance entry reads exactly as its role always has.
+/// single-appearance entry reads exactly as its role always has. A game pass reads as
+/// `Game(feature/pass)`, with its index when it has one.
 impl std::fmt::Display for PassEntry {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{:?}", self.slot)?;
+        match self.slot {
+            PassSlot::Game(id) => write!(formatter, "Game({id})")?,
+            slot => write!(formatter, "{slot:?}")?,
+        }
         match self.occurrence {
             0 => Ok(()),
             occurrence => write!(formatter, "#{occurrence}"),
@@ -218,12 +232,24 @@ pub struct PassDeclaration {
     /// [`PrepareContext::record_in_compute_pass`], and which writes the subresources the
     /// declaration names through storage images.
     pub compute: Option<ComputeDeclaration>,
+    /// Ordering and declared reads for a game pass; stock entries have no game declaration.
+    pub game: Option<GameOrder>,
 }
 impl PassDeclaration {
     pub const fn new(slot: PassSlot) -> Self {
         Self::nth(slot, 0)
     }
     pub const fn nth(slot: PassSlot, occurrence: u32) -> Self {
+        let game = match slot {
+            PassSlot::Game(_) => Some(GameOrder {
+                prefix: false,
+                over_stock_gbuffer: false,
+                state: None,
+                over: Vec::new(),
+                reads: Vec::new(),
+            }),
+            _ => None,
+        };
         Self {
             slot,
             occurrence,
@@ -231,6 +257,7 @@ impl PassDeclaration {
             additional_colors: Vec::new(),
             depth: None,
             compute: None,
+            game,
         }
     }
     pub const fn entry(&self) -> PassEntry {
@@ -519,22 +546,31 @@ fn validate_attachments(
         {
             return Err(FrameError::AttachmentContract(pass.entry()));
         }
-        if produced.contains_key(&attachment.resource)
-            && WRITTEN_ONCE.contains(&attachment.resource.name)
+        validate_attachment_producer(pass, attachment, produced)?;
+    }
+    Ok(())
+}
+
+fn validate_attachment_producer(
+    pass: &PassDeclaration,
+    attachment: &AttachmentDeclaration,
+    produced: &Produced,
+) -> Result<(), FrameError> {
+    if produced.contains_key(&attachment.resource)
+        && WRITTEN_ONCE.contains(&attachment.resource.name)
+    {
+        return Err(FrameError::AttachmentHazard(attachment.resource));
+    }
+    if attachment.load == AttachmentLoad::Load {
+        let previous = require_producer(produced, attachment.resource)?;
+        if previous.format != attachment.format
+            || previous.size != attachment.size
+            || previous.samples != attachment.samples
         {
-            return Err(FrameError::AttachmentHazard(attachment.resource));
+            return Err(FrameError::AttachmentContract(pass.entry()));
         }
-        if attachment.load == AttachmentLoad::Load {
-            let previous = require_producer(produced, attachment.resource)?;
-            if previous.format != attachment.format
-                || previous.size != attachment.size
-                || previous.samples != attachment.samples
-            {
-                return Err(FrameError::AttachmentContract(pass.entry()));
-            }
-        } else if produced.contains_key(&attachment.resource) {
-            return Err(FrameError::AttachmentHazard(attachment.resource));
-        }
+    } else if produced.contains_key(&attachment.resource) {
+        return Err(FrameError::AttachmentHazard(attachment.resource));
     }
     Ok(())
 }

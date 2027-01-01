@@ -71,6 +71,7 @@ fn a_reservation_holds_planned_bytes_and_a_refusal_names_its_owner() {
             class: ResourceClass::TerrainPage,
             bytes: 2 * GIB,
             free: GIB,
+            cause: None,
         }
     );
     assert!(refused.to_string().contains("stranded original terrain"));
@@ -155,4 +156,149 @@ fn an_owner_total_past_u64_saturates_and_releases() {
     drop(mesh);
     drop(texture);
     assert_eq!(census.snapshot().total(), 0);
+}
+
+#[test]
+fn same_class_unknown_capacity_counts_keep_wide_live_totals_and_release_on_last_clone() {
+    let census = MemoryCensus::new();
+    assert_eq!(census.capacity(), None);
+    let largest = census
+        .reserve(ResourceClass::Texture, "overflow", u64::MAX)
+        .unwrap()
+        .count(u64::MAX)
+        .unwrap();
+    let largest_clone = largest.clone();
+    let extra = census
+        .reserve(ResourceClass::Texture, "overflow", 1)
+        .unwrap()
+        .count(1)
+        .unwrap();
+
+    census.set_capacity(u64::MAX);
+    assert_eq!(census.free(), Some(0));
+    let refused = census
+        .admits(ResourceClass::Texture, "overflow", 1)
+        .unwrap_err();
+    assert_eq!((refused.bytes, refused.free), (1, 0));
+    let snapshot = census.snapshot();
+    assert_eq!(snapshot.total(), u128::from(u64::MAX) + 1);
+    assert_eq!(snapshot.get(ResourceClass::Texture), u64::MAX);
+
+    drop(largest);
+    assert_eq!(census.snapshot().total(), u128::from(u64::MAX) + 1);
+    drop(largest_clone);
+    assert_eq!(census.snapshot().total(), 1);
+    drop(extra);
+    assert_eq!(census.snapshot().total(), 0);
+    assert_eq!(census.free(), Some(u64::MAX));
+}
+
+#[test]
+fn owner_report_tracks_surviving_bytes_after_cross_class_total_overflow() {
+    let census = MemoryCensus::new();
+    let texture = census.track_owned(ResourceClass::Texture, "shared", u64::MAX);
+    let mesh = census.track_owned(ResourceClass::Mesh, "shared", 1);
+    assert_eq!(
+        census.snapshot().owners(),
+        &[("shared".to_owned(), u64::MAX)]
+    );
+
+    drop(texture);
+    assert_eq!(census.snapshot().owners(), &[("shared".to_owned(), 1)]);
+    drop(mesh);
+    assert!(census.snapshot().owners().is_empty());
+}
+
+#[test]
+fn a_refusal_passes_on_its_device_cause() {
+    use crate::configuration::DriverAllocationError;
+    let refusal = |cause| MemoryRefusal {
+        owner: "pages".into(),
+        class: ResourceClass::TerrainPage,
+        bytes: 16,
+        free: 8,
+        cause,
+    };
+    let invalid = DriverAllocationError::Validation("bad usage".into());
+    let rejected = refusal(Some(invalid.clone()));
+    assert!(
+        rejected
+            .describe()
+            .ends_with("GPU validation failed: bad usage")
+    );
+    assert_eq!(rejected.into_driver_error(), invalid);
+    let full = refusal(None);
+    assert_eq!(full.describe(), full.to_string());
+    assert!(full.into_driver_error().is_out_of_memory());
+}
+
+#[test]
+fn concurrent_reservations_do_not_overcommit_capacity() {
+    let census = MemoryCensus::new();
+    census.set_capacity(1024);
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+    let mut handles = Vec::new();
+    for index in 0..8 {
+        let census = census.clone();
+        let barrier = std::sync::Arc::clone(&barrier);
+        handles.push((
+            index,
+            std::thread::spawn(move || {
+                barrier.wait();
+                census.reserve(ResourceClass::Mesh, &format!("worker-{index}"), 256)
+            }),
+        ));
+    }
+    let mut admitted = Vec::new();
+    let mut refused = 0usize;
+    for (index, handle) in handles {
+        match handle.join().unwrap() {
+            Ok(reservation) => admitted.push(reservation),
+            Err(error) => {
+                assert_eq!(error.class, ResourceClass::Mesh);
+                assert_eq!(error.owner, format!("worker-{index}"));
+                assert_eq!(error.bytes, 256);
+                assert_eq!(error.free, 0);
+                assert!(error.cause.is_none());
+                refused += 1;
+            }
+        }
+    }
+    assert_eq!(admitted.len(), 4);
+    assert_eq!(refused, 4);
+    assert_eq!(census.free(), Some(0));
+    drop(admitted);
+    assert_eq!(census.free(), Some(1024));
+}
+
+#[test]
+fn failed_device_creation_restores_the_reservation_and_releases_excess() {
+    use crate::configuration::DriverAllocationError;
+    let device = device();
+    let census = MemoryCensus::new();
+    census.set_capacity(64);
+    let reserved = census.reserve(ResourceClass::Mesh, "draw", 16).unwrap();
+    let mut descriptor = wgpu::BufferDescriptor {
+        label: Some("reserved buffer"),
+        size: 64,
+        usage: wgpu::BufferUsages::empty(),
+        mapped_at_creation: false,
+    };
+    let refusal = reserved.create_buffer(&device, &descriptor).unwrap_err();
+    assert!(matches!(
+        refusal.cause,
+        Some(DriverAllocationError::Validation(_))
+    ));
+    assert_eq!(refusal.owner, "draw");
+    assert_eq!((refusal.class, refusal.bytes), (ResourceClass::Mesh, 64));
+    assert_eq!(reserved.bytes(), 16);
+    assert_eq!(census.snapshot().total(), 0);
+    assert_eq!(census.free(), Some(48));
+    descriptor.usage = wgpu::BufferUsages::VERTEX;
+    let buffer = reserved.create_buffer(&device, &descriptor).unwrap();
+    assert_eq!(reserved.bytes(), 0);
+    assert_eq!(census.free(), Some(0));
+    assert_eq!(census.snapshot().get(ResourceClass::Mesh), 64);
+    drop(buffer);
+    assert_eq!(census.free(), Some(64));
 }

@@ -4,6 +4,7 @@ use super::{
     AttachmentView, FrameError, PassDeclaration, PassEntry, PreparedCommands, ResourceRef,
 };
 use crate::plan_hash::{PlanMap, map_with_capacity};
+use std::any::Any;
 
 /// One operation staged by a preparation, encoded in staging order.
 pub(super) struct BufferRegion {
@@ -20,6 +21,12 @@ pub(super) enum Staged {
     TextureCopy {
         source: wgpu::TexelCopyTextureInfoBase<wgpu::Texture>,
         destination: wgpu::TexelCopyTextureInfoBase<wgpu::Texture>,
+        size: wgpu::Extent3d,
+    },
+    BufferToTexture {
+        source: BufferRegion,
+        destination: wgpu::TexelCopyTextureInfoBase<wgpu::Texture>,
+        layout: wgpu::TexelCopyBufferLayout,
         size: wgpu::Extent3d,
     },
     Dispatch {
@@ -65,6 +72,8 @@ pub struct PrepareContext<'a> {
     pub(super) texture_views: Vec<usize>,
     pub(super) passes: &'a [PassDeclaration],
     pub(super) completed: Vec<PassEntry>,
+    /// Physical subresources written by the frame's completed geometry prefix.
+    pub(super) prefix_written: Vec<crate::chain::PrefixCell>,
     /// Whether features are preparing, the only time prepared commands may be staged.
     pub(super) preparing: bool,
     /// The views the staged prepared commands write, in staging order.
@@ -73,6 +82,7 @@ pub struct PrepareContext<'a> {
     pub(super) compute: super::ComputeStaging,
     /// What each pass samples, at the pass's index in `passes`, from the frame's checked compile.
     pub(super) sampled: Vec<Vec<super::SampledRead>>,
+    resources: Vec<(u64, Box<dyn Any + Send + Sync>)>,
 }
 impl<'a> PrepareContext<'a> {
     pub fn new(
@@ -90,10 +100,12 @@ impl<'a> PrepareContext<'a> {
             texture_views: Vec::new(),
             passes: &[],
             completed: Vec::new(),
+            prefix_written: Vec::new(),
             preparing: false,
             prepared_written: Vec::new(),
             compute: super::ComputeStaging::default(),
             sampled: Vec::new(),
+            resources: Vec::new(),
         })
     }
     /// Whether a validated geometry prefix already encoded this entry in the same frame.
@@ -105,6 +117,40 @@ impl<'a> PrepareContext<'a> {
     }
     pub fn publications(&self) -> worldrunner_render_gpu::submission::Publications {
         self.publications.clone()
+    }
+
+    /// The identity of the transaction this context prepares, distinct for every
+    /// frame and every capture segment. A draw prepared under one identity refuses
+    /// under another.
+    pub fn frame_id(&self) -> u64 {
+        self.publications.transaction_id()
+    }
+    /// Retains a typed frame-local resource until commit takes it or preparation ends.
+    ///
+    /// # Panics
+    /// Panics if a resource of the same type and key is already held.
+    pub fn hold_resource<T: Any + Send + Sync>(&mut self, key: u64, resource: T) {
+        assert!(
+            !self
+                .resources
+                .iter()
+                .any(|(identity, stored)| *identity == key && stored.is::<T>()),
+            "duplicate prepared resource"
+        );
+        self.resources.push((key, Box::new(resource)));
+    }
+    /// Takes a typed frame-local resource retained under `key`.
+    pub fn take_resource<T: Any + Send + Sync>(&mut self, key: u64) -> Option<T> {
+        let index = self
+            .resources
+            .iter()
+            .position(|(identity, resource)| *identity == key && resource.is::<T>())?;
+        self.resources
+            .swap_remove(index)
+            .1
+            .downcast::<T>()
+            .ok()
+            .map(|value| *value)
     }
     /// Stages an infallible resident edit in the active prepared frame.
     pub fn publish(&mut self, publish: impl FnOnce() + Send + 'static) {
@@ -243,4 +289,70 @@ impl<'a> PrepareContext<'a> {
             bytes: size,
         });
     }
+
+    /// Stages tightly packed texels into `destination` at `size`, encoded in staging order.
+    /// Rows are padded for encoder copies; a cancelled or failed frame never records the copy.
+    ///
+    /// The destination format must be uncompressed and support a buffer-to-texture copy.
+    pub fn upload_texture(
+        &mut self,
+        destination: wgpu::TexelCopyTextureInfo<'_>,
+        bytes: &[u8],
+        size: wgpu::Extent3d,
+    ) {
+        let format = destination.texture.format();
+        let texel_bytes = u64::from(
+            format
+                .block_copy_size(Some(destination.aspect))
+                .expect("texture upload format must support buffer copies"),
+        );
+        let row_bytes = u64::from(size.width) * texel_bytes;
+        let bytes_per_row =
+            row_bytes.next_multiple_of(u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT));
+        let tight_len = row_bytes * u64::from(size.height) * u64::from(size.depth_or_array_layers);
+        assert_eq!(
+            bytes.len() as u64,
+            tight_len,
+            "texture upload byte count must match its extent"
+        );
+        let staging_len =
+            (bytes_per_row * u64::from(size.height) * u64::from(size.depth_or_array_layers))
+                .next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
+        let padded = padded_rows(bytes, row_bytes, bytes_per_row, staging_len);
+        let alignment = 8 / gcd(8, texel_bytes) * texel_bytes;
+        let source = self
+            .publications
+            .stage_upload_aligned(self.device, &padded, alignment);
+        self.staged.push(Staged::BufferToTexture {
+            source: BufferRegion {
+                buffer: source.0,
+                offset: source.1,
+            },
+            destination: owned(destination),
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(u32::try_from(bytes_per_row).expect("row pitch fits u32")),
+                rows_per_image: Some(size.height),
+            },
+            size,
+        });
+    }
+}
+
+/// Copies tightly packed rows into a zeroed buffer of `len` bytes, one row every `pitch` bytes.
+fn padded_rows(bytes: &[u8], row: u64, pitch: u64, len: u64) -> Vec<u8> {
+    let in_memory = |bytes| usize::try_from(bytes).expect("texture upload fits address space");
+    let (row, pitch) = (in_memory(row), in_memory(pitch));
+    let mut padded = vec![0; in_memory(len)];
+    for (source, target) in bytes.chunks_exact(row).zip(padded.chunks_mut(pitch)) {
+        target[..row].copy_from_slice(source);
+    }
+    padded
+}
+
+fn gcd(mut left: u64, mut right: u64) -> u64 {
+    while right != 0 {
+        (left, right) = (right, left % right);
+    }
+    left
 }

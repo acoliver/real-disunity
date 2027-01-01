@@ -104,7 +104,7 @@ fn read_texture(
         id,
     )
     .map_err(|error| format!("record {index} target {texture:?}: {error}"))?;
-    steps.push(Step::Ready(operation));
+    steps.push(Step::Ready(Box::new(operation)));
     Ok(pending)
 }
 

@@ -23,6 +23,91 @@ namespace Disunity.Native
     }
 
     /// <summary>
+    ///  One key of a curve, as the managed side authors it.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct DisunityKey
+    {
+        public float time;
+        public float value;
+        public float in_slope;
+        public float out_slope;
+        public float in_weight;
+        public float out_weight;
+        public uint weighted_mode;
+    }
+
+    /// <summary>
+    ///  One component curve of a transform curve, read through the `curves` argument of
+    ///  `disunity_animation_clip_register`: `channel` names the component inside the target
+    ///  kind, `count` is the number of keys, and `keys` reads that many key records.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct DisunityCurve
+    {
+        public uint channel;
+        public uint count;
+        /// <summary>
+        ///  The address of `count` key records.
+        /// </summary>
+        public ulong keys;
+    }
+
+    /// <summary>
+    ///  One transform curve of a clip: `path` is the null-terminated path below the animator's
+    ///  object (a u64 address), `target` is 0 for translation, 1 for rotation or 2 for scale,
+    ///  and `curves` is the address of `curve_count` component curves.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct DisunityTransformCurve
+    {
+        public ulong path;
+        public uint target;
+        public uint curve_count;
+        public ulong curves;
+    }
+
+    /// <summary>
+    ///  One curve a clip holds that the world cannot play, described by a null-terminated
+    ///  UTF-8 string naming its path, component type and property.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct DisunityUnsupportedCurve
+    {
+        public ulong text;
+    }
+
+    /// <summary>
+    ///  One state of a controller: its short and full-path name hashes, the registered clip it
+    ///  plays (0 for none) and its own speed.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct DisunityControllerState
+    {
+        public int short_name_hash;
+        public int full_path_hash;
+        public ulong clip;
+        public float speed;
+    }
+
+    /// <summary>
+    ///  An animator's current state, as the world reports it.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct DisunityAnimatorState
+    {
+        public uint present;
+        public int short_name_hash;
+        public int full_path_hash;
+        public ulong clip;
+        public double time;
+        public double normalized_time;
+        public float length;
+        public uint looping;
+        public float speed;
+    }
+
+    /// <summary>
     ///  A camera's serialized settings. `clear_flags` uses Unity's `CameraClearFlags` values:
     ///  1 Skybox, 2 SolidColor, 3 Depth, 4 Nothing. `orthographic` is 1 for an orthographic lens and 0
     ///  for a perspective one with `field_of_view` degrees; both sizes are kept. `culling_mask` is one
@@ -653,82 +738,6 @@ namespace Disunity.Native
         public float sx;
         public float sy;
         public float sz;
-    }
-
-    /// <summary>
-    ///  A text's style. `alignment` is Unity's `TextAnchor` (0 upper left to 8 lower right),
-    ///  `horizontal_overflow` its `HorizontalWrapMode` (0 Wrap, 1 Overflow), `vertical_overflow` its
-    ///  `VerticalWrapMode` (0 Truncate, 1 Overflow) and `font_style` its `FontStyle`. Only the normal
-    ///  font style without best fit is supported; `font` is a handle from `disunity_font_register`.
-    /// </summary>
-    [StructLayout(LayoutKind.Sequential)]
-    internal unsafe partial struct DisunityTextStyle
-    {
-        public ulong font;
-        public uint alignment;
-        public uint horizontal_overflow;
-        public uint vertical_overflow;
-        public uint font_style;
-        public uint rich_text;
-        public uint best_fit;
-        public float line_spacing;
-        public float r;
-        public float g;
-        public float b;
-        public float a;
-    }
-
-    /// <summary>
-    ///  A tilemap's renderer settings and grid layout: cell size and gap from its `Grid`, and the
-    ///  tilemap's tile anchor as a fraction of a cell.
-    /// </summary>
-    [StructLayout(LayoutKind.Sequential)]
-    internal unsafe partial struct DisunityTilemap
-    {
-        public uint enabled;
-        public int sorting_layer;
-        public int sorting_order;
-        public float r;
-        public float g;
-        public float b;
-        public float a;
-        public float cell_x;
-        public float cell_y;
-        public float gap_x;
-        public float gap_y;
-        public float anchor_x;
-        public float anchor_y;
-    }
-
-    /// <summary>
-    ///  One palette entry besides its sprite. `collider` is Unity's `Tile.ColliderType`: 0 None,
-    ///  1 Sprite, 2 Grid. The tile transform is the 2D affine `[m00 m01 tx; m10 m11 ty]`.
-    /// </summary>
-    [StructLayout(LayoutKind.Sequential)]
-    internal unsafe partial struct DisunityTile
-    {
-        public uint collider;
-        public float r;
-        public float g;
-        public float b;
-        public float a;
-        public float m00;
-        public float m01;
-        public float m10;
-        public float m11;
-        public float tx;
-        public float ty;
-    }
-
-    /// <summary>
-    ///  A cell at (`x`, `y`) using palette entry `tile`.
-    /// </summary>
-    [StructLayout(LayoutKind.Sequential)]
-    internal unsafe partial struct DisunityTileCell
-    {
-        public int x;
-        public int y;
-        public uint tile;
     }
 
 }

@@ -52,7 +52,7 @@ fn window() -> PlayerWindow {
 /// textured with the DXT5 player texture `textures` converted.
 fn resident_texture_bytes(mut textures: PlayerTextures) -> u64 {
     let mut sprites = SpriteTextures::default();
-    textures.convert(FIRST_PLAYER_TEXTURE, &dxt5_texture(), &mut sprites);
+    textures.convert(FIRST_PLAYER_TEXTURE, &dxt5_texture(), None, &mut sprites);
     let content = Content {
         meshes: BTreeMap::from([(100, mesh(1000))]),
         textures: sprites

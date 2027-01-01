@@ -6,7 +6,7 @@ namespace UnityEngine.Rendering;
 /// A list of renderers to draw, made by <see cref="ScriptableRenderContext.CreateRendererList"/> or
 /// <see cref="ScriptableRenderContext.CreateShadowRendererList"/> and drawn by <see cref="CommandBuffer.DrawRendererList"/>.
 /// It holds the id of the list the world recorded, which names a list of the frame that made it. The default value is the null
-/// list, which is never valid. Lists are equal when their ids are equal.
+/// list, which is never valid. Overlay lists also include their camera and subset in equality.
 /// </summary>
 public struct RendererList : IEquatable<RendererList>
 {
@@ -16,17 +16,24 @@ public struct RendererList : IEquatable<RendererList>
     /// <summary>The batch draws the list takes from its view, recorded after the list when it is drawn; null when the view has none to ask.</summary>
     internal BatchListDraws? Batches;
 
-    /// <summary>The camera's screen-space overlay UI, which the engine's UI presentation draws after the cameras, so drawing
-    /// the list records nothing.</summary>
+    /// <summary>Marks a list of the camera's screen-space overlay UI. That UI is drawn where the last list whose subset
+    /// includes UIToolkit_UGUI is drawn, or at the end of the frame when there is none.</summary>
     internal bool UiOverlay;
+
+    /// <summary>The UI subset selected when this overlay list was created.</summary>
+    internal UISubset UiSubset;
+
+    /// <summary>Camera identity for an overlay UI list.</summary>
+    internal int UiCameraId;
 
     public static readonly RendererList nullRendererList = default;
 
     public readonly bool isValid => Id != 0 || UiOverlay;
 
-    public readonly bool Equals(RendererList other) => Id == other.Id && UiOverlay == other.UiOverlay;
+    public readonly bool Equals(RendererList other) => Id == other.Id && UiOverlay == other.UiOverlay
+        && (!UiOverlay || (UiSubset == other.UiSubset && UiCameraId == other.UiCameraId));
     public override readonly bool Equals(object? obj) => obj is RendererList other && Equals(other);
-    public override readonly int GetHashCode() => HashCode.Combine(Id, UiOverlay);
+    public override readonly int GetHashCode() => HashCode.Combine(Id, UiOverlay, UiSubset, UiCameraId);
     public static bool operator ==(RendererList left, RendererList right) => left.Equals(right);
     public static bool operator !=(RendererList left, RendererList right) => !left.Equals(right);
 }

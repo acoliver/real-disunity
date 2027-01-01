@@ -46,7 +46,7 @@ fn read(
     term: CaptureTerm,
 ) -> Vec<u8> {
     let device = context.device();
-    let capture = TermCapture::new(device, [SIZE; 2], term);
+    let capture = TermCapture::new(device, context.submission().census(), [SIZE; 2], term).unwrap();
     let mut encoder = context.submission().begin(device).unwrap();
     rig.prepare(&mut encoder);
     record(&mut encoder, &capture);
@@ -120,7 +120,9 @@ fn terms(source: Source) -> usize {
                 &context,
                 &rig,
                 |encoder, capture| {
-                    capture.replay(encoder, &rig.gpu, &pipelines, groups);
+                    capture
+                        .replay(encoder, &rig.gpu, &pipelines, groups)
+                        .unwrap();
                 },
                 term,
             );
@@ -133,7 +135,7 @@ fn terms(source: Source) -> usize {
                 &context,
                 &rig,
                 |encoder, capture| {
-                    capture.record(encoder, groups, |_| {});
+                    capture.record(encoder, groups, |_| Ok(())).unwrap();
                 },
                 term,
             );

@@ -67,6 +67,14 @@ impl WrittenState {
     }
 }
 
+fn writes_match(
+    counter: u32,
+    cells: impl Iterator<Item = ((u32, u32), u32)>,
+    held: &WrittenState,
+) -> bool {
+    counter == held.counter && cells.eq(held.cells.iter().map(|(&cell, &version)| (cell, version)))
+}
+
 pub(super) struct Tracker {
     pub(super) registry: ResourceRegistry,
     lease: FrameLease,
@@ -177,6 +185,16 @@ impl Tracker {
         self.textures.insert(id, imported);
         self.primaries.insert(id, texture.clone());
         Ok(imported)
+    }
+
+    /// Whether the writes to `key` still match the state held by a list.
+    pub(super) fn agrees_with(&self, key: AllocationKey, held: &WrittenState) -> bool {
+        let counter = self.counters.get(&key).copied().unwrap_or(0);
+        let cells = self
+            .cells
+            .range((key, 0, 0)..=(key, u32::MAX, u32::MAX))
+            .map(|(&(_, mip, layer), &version)| ((mip, layer), version));
+        writes_match(counter, cells, held)
     }
 
     /// What the build has written to the allocation `key` so far.
@@ -403,5 +421,79 @@ impl Tracker {
         let after = *counter;
         let before = self.cells.insert((key, mip, layer), after).unwrap_or(0);
         (before, after)
+    }
+}
+
+#[cfg(test)]
+mod written_state_tests {
+    use super::{WrittenState, writes_match};
+    use std::collections::BTreeMap;
+
+    fn matches(counter: u32, cells: &[((u32, u32), u32)], held: &WrittenState) -> bool {
+        writes_match(counter, cells.iter().copied(), held)
+    }
+
+    #[test]
+    fn allocation_writes_match_without_materializing_a_state() {
+        let empty = WrittenState::default();
+        assert!(matches(0, &[], &empty));
+        let expected = WrittenState {
+            counter: 2,
+            cells: BTreeMap::from([((0, 0), 1), ((1, 0), 2)]),
+        };
+        let cells = [((0, 0), 1), ((1, 0), 2)];
+        assert!(matches(2, &cells, &expected));
+        assert!(!matches(3, &cells, &expected));
+        assert!(!matches(2, &cells[..1], &expected));
+        assert!(!matches(
+            2,
+            &[((0, 0), 1), ((1, 0), 2), ((2, 0), 3)],
+            &expected
+        ));
+        assert!(!matches(2, &[((0, 0), 9), cells[1]], &expected));
+        assert!(!matches(2, &[cells[0], ((3, 0), 2)], &expected));
+    }
+
+    #[test]
+    fn agrees_with_matches_written_state_for_unwritten_written_and_neighbouring_keys() {
+        use super::Tracker;
+        use worldrunner_render_gpu::submission::{FrameOwner, SubmissionAuthority};
+
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let authority = SubmissionAuthority::new(queue);
+        let owner = FrameOwner::new((), &authority);
+        let mut tracker = Tracker::new(owner.lease());
+        let texture = || {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: 2,
+                    height: 2,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            })
+        };
+        let first = tracker.import_backing(&texture()).unwrap();
+        let neighbour = tracker.import_backing(&texture()).unwrap();
+        assert!(tracker.agrees_with(first, &WrittenState::default()));
+        tracker.write(first, 0, 0);
+        tracker.write(neighbour, 0, 0);
+        for key in [first, neighbour] {
+            let state = tracker.written_state(key);
+            assert_eq!(
+                tracker.agrees_with(key, &state),
+                state == tracker.written_state(key)
+            );
+        }
+        let first_state = tracker.written_state(first);
+        assert!(tracker.agrees_with(first, &first_state));
+        tracker.write(first, 1, 0);
+        assert!(!tracker.agrees_with(first, &first_state));
     }
 }

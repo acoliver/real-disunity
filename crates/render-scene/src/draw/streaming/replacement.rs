@@ -102,7 +102,7 @@ impl Streaming {
                     .old
                     .read()
                     .iter()
-                    .any(|(old, gpu)| chunk == old && lod.vertices == gpu.vertices)
+                    .any(|(old, gpu)| chunk == old && *lod.vertices == *gpu.vertices)
             })
             .count();
         self.retired
@@ -179,7 +179,7 @@ impl Streaming {
             .filter(|(_, old)| {
                 !residents
                     .iter()
-                    .any(|(_, next)| next.vertices == old.vertices)
+                    .any(|(_, next)| *next.vertices == *old.vertices)
             })
             .cloned()
             .collect::<Residents>();

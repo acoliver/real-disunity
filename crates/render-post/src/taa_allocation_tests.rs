@@ -155,27 +155,27 @@ fn generations_with_differently_sized_taa_banks_validate_together() {
 fn built_temporal_bytes(render: [u32; 2], output: [u32; 2]) -> u64 {
     use crate::hdr_temporal_build_tests as build;
     let (device, _) = crate::gpu_tests::gpu();
-    let post = crate::hdr_post::HdrPost::new(&device, &build::settings()).unwrap();
+    let post = crate::hdr_post::HdrPost::new(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        &build::settings(),
+    )
+    .unwrap();
     let targets = build::masked_targets(&device, render, output);
     let sets = build::slots(&post, &device, &targets);
-    let mut textures: Vec<&wgpu::Texture> = Vec::new();
+    let mut textures: Vec<wgpu::Texture> = Vec::new();
     let mut bytes = targets.temporal_mask_texture().map_or(0, |mask| {
         u64::from(mask.width()) * u64::from(mask.height()) * MASK_TEXEL
     });
     for set in &sets {
         for texture in &set.resources.textures {
-            if !textures.contains(&texture) {
-                textures.push(texture);
+            if !textures.contains(&texture.resource()) {
+                textures.push(texture.resource());
                 let texel = u64::from(texture.format().block_copy_size(None).unwrap());
                 bytes += u64::from(texture.width()) * u64::from(texture.height()) * texel;
             }
         }
-        bytes += set
-            .resources
-            .buffers
-            .iter()
-            .map(wgpu::Buffer::size)
-            .sum::<u64>();
+        bytes += set.resources.buffers.iter().map(|b| b.size()).sum::<u64>();
     }
     bytes
 }

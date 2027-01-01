@@ -3,6 +3,7 @@
 pub mod abi;
 #[cfg(test)]
 mod allocation;
+pub mod animation;
 pub mod assets;
 mod bindings;
 pub mod buffers;
@@ -74,6 +75,8 @@ pub mod shadows;
 pub mod sorting_group;
 pub mod sprites;
 mod store;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 #[cfg(test)]
 mod text_input_tests;
 pub mod text_style;

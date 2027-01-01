@@ -191,7 +191,7 @@ impl Rig {
                 resolve: None,
             })],
             depth: None,
-            uses: Vec::new(),
+            uses: Vec::new().into(),
             bindings: Vec::new(),
         }
     }
@@ -224,10 +224,10 @@ impl Rig {
                     pass.id,
                     TypedWork::Draws {
                         pass,
-                        draws: vec![draw; draws],
+                        draws: vec![draw; draws].into(),
                     },
                 );
-                operation.buffers = reads(&[], &[&vertex]);
+                operation.buffers = reads(&[], &[&vertex]).into();
                 operation
             })
             .collect()
@@ -248,6 +248,7 @@ impl Rig {
         self.queue.submit([encoder.finish()]);
         crate::Readback::new(
             &self.device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             crate::FrameConfig::new([4, 4], wgpu::TextureFormat::Rgba8Unorm, 1),
             4096,
         )

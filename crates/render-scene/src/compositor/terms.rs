@@ -47,14 +47,27 @@ pub struct TermCapture {
     pub texture: wgpu::Texture,
     depth: wgpu::Texture,
     term: CaptureTerm,
+    _counted: [worldrunner_render_gpu::census::CensusEntry; 2],
 }
 impl TermCapture {
-    pub fn new(device: &wgpu::Device, size: [u32; 2], term: CaptureTerm) -> Self {
-        Self {
-            texture: crate::ssao::passes::texture(device, size, wgpu::TextureFormat::Rgba16Float),
-            depth: crate::ssao::passes::texture(device, size, wgpu::TextureFormat::Depth32Float),
+    /// Creates the colour and depth targets and counts both while the capture lives.
+    ///
+    /// # Errors
+    /// When the census refuses a target.
+    pub fn new(
+        device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
+        size: [u32; 2],
+        term: CaptureTerm,
+    ) -> Result<Self, worldrunner_render_gpu::census::MemoryRefusal> {
+        let color = replay_target(device, census, size, wgpu::TextureFormat::Rgba16Float)?;
+        let depth = replay_target(device, census, size, wgpu::TextureFormat::Depth32Float)?;
+        Ok(Self {
+            texture: color.resource(),
+            depth: depth.resource(),
             term,
-        }
+            _counted: [color.entry().clone(), depth.entry().clone()],
+        })
     }
     pub fn allocations(size: [u32; 2]) -> worldrunner_render_gpu::configuration::AllocationSet {
         let mut set = worldrunner_render_gpu::configuration::AllocationSet::default();
@@ -81,12 +94,12 @@ impl TermCapture {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         gpu: &SceneGpu,
-    ) {
+    ) -> Result<(), worldrunner_render_post::FrameError> {
         let bindings = FrameBindings {
             shadow: None,
             frame: None,
         };
-        self.encode_with_frame(device, encoder, gpu, bindings);
+        self.encode_with_frame(device, encoder, gpu, bindings)
     }
     pub(crate) fn encode_with_frame(
         &self,
@@ -94,7 +107,7 @@ impl TermCapture {
         encoder: &mut wgpu::CommandEncoder,
         gpu: &SceneGpu,
         bindings: FrameBindings<'_>,
-    ) {
+    ) -> Result<(), worldrunner_render_post::FrameError> {
         let FrameBindings { shadow, frame } = bindings;
         let screen = frame.and_then(|frame| frame.ssao.as_ref());
         let pipelines = pipelines(device, self.term, shadow.map(|s| s.layout), screen);
@@ -109,30 +122,27 @@ impl TermCapture {
             shadow: shadow.map(|s| s.group),
             screen: group,
         };
-        self.replay(encoder, gpu, &pipelines, groups);
+        self.replay(encoder, gpu, &pipelines, groups)
     }
     /// Draws the term into this capture's texture with `pipelines`, binding the shadow group at
     /// set two and the screen group at set three. The terrain's and the objects' pipelines are
     /// prepared before the pass opens.
     ///
-    /// # Panics
-    /// Panics when the terrain or object programs do not prepare against the pipelines' layouts,
-    /// which the program tests rule out for every context the crate builds. A replay returns no
-    /// error.
+    /// # Errors
+    /// Returns the preparation error of the terrain or object programs, or a draw-recording
+    /// error from the object pass.
     pub(crate) fn replay(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         gpu: &SceneGpu,
         pipelines: &ScenePipelines,
         groups: ReplayGroups<'_>,
-    ) {
-        gpu.prepare_terrain_replay(pipelines)
-            .expect("the terrain program of a term replay prepares against its layouts");
-        gpu.prepare_objects_replay(pipelines)
-            .expect("the object programs of a term replay prepare against their layouts");
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        gpu.prepare_terrain_replay(pipelines)?;
+        gpu.prepare_objects_replay(pipelines)?;
         self.record(encoder, groups, |pass| {
-            gpu.draw_opaque_capture(pass, pipelines, groups.shadow);
-        });
+            gpu.draw_opaque_capture(pass, pipelines, groups.shadow)
+        })
     }
     /// Opens the replay pass over this capture's texture and depth, binds the shadow group at set
     /// two and the screen group at set three, and records `draw` into it.
@@ -140,8 +150,8 @@ impl TermCapture {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         groups: ReplayGroups<'_>,
-        draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
-    ) {
+        draw: impl FnOnce(&mut wgpu::RenderPass<'_>) -> Result<(), worldrunner_render_post::FrameError>,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
         let color = self
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -175,9 +185,42 @@ impl TermCapture {
         if let Some(group) = groups.screen {
             pass.set_bind_group(3, group, &[]);
         }
-        draw(&mut pass);
+        draw(&mut pass)
     }
 }
+fn replay_target(
+    device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+    [width, height]: [u32; 2],
+    format: wgpu::TextureFormat,
+) -> Result<
+    worldrunner_render_gpu::census::Tracked<wgpu::Texture>,
+    worldrunner_render_gpu::census::MemoryRefusal,
+> {
+    census.create_texture(
+        device,
+        "opaque term replay",
+        worldrunner_render_gpu::census::ResourceClass::RenderTarget,
+        &wgpu::TextureDescriptor {
+            label: Some("opaque term replay"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        },
+    )
+}
+
 fn pipelines(
     device: &wgpu::Device,
     term: CaptureTerm,

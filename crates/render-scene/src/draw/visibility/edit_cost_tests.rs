@@ -32,7 +32,7 @@ fn select(
     (instances, meshes): (&Instances, &[MeshSelection]),
     rows: &parking_lot::RwLock<PlacementRows>,
     step: u16,
-    tasks: &worldrunner_render_gpu::tasks::RenderTasks,
+    tasks: &worldrunner_jobs::JobSystem,
     threads: usize,
 ) -> Selection {
     let views = walk(step);

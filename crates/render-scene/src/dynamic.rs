@@ -122,7 +122,7 @@ impl Default for DynamicQuad {
 /// A rejected runtime contribution. Previous resident geometry remains available.
 #[derive(Debug, thiserror::Error)]
 pub enum DynamicError {
-    /// Both resident plane sets are pinned, or a frame is still being prepared.
+    /// Both resident plane sets are pinned.
     #[error("stream images are busy")]
     StreamImagesBusy,
     /// The device or authority does not own this overlay lineage.
@@ -142,6 +142,9 @@ pub enum DynamicError {
     /// Shared validated upload failure.
     #[error(transparent)]
     Upload(#[from] worldrunner_render_gpu::texture::UploadError),
+    /// The census refused a buffer or texture the contribution uploads.
+    #[error(transparent)]
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
     /// One quad contains a nonfinite or otherwise invalid field.
     #[error("dynamic quad {index} has invalid {field}")]
     InvalidQuad {
@@ -191,6 +194,18 @@ pub enum DynamicError {
         #[source]
         source: crate::texture::TextureError,
     },
+}
+
+impl DynamicError {
+    /// Whether a later attempt can succeed unchanged: the stream planes are pinned, or the
+    /// submission authority is held.
+    pub fn is_busy(&self) -> bool {
+        matches!(
+            self,
+            Self::StreamImagesBusy
+                | Self::Submission(worldrunner_render_gpu::submission::SubmitError::Busy(_))
+        )
+    }
 }
 
 #[cfg(test)]

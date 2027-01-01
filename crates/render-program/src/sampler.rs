@@ -186,6 +186,18 @@ mod tests {
     }
 
     #[test]
+    fn a_trilinear_state_keeps_its_anisotropy() {
+        for level in [1, 2, 8, 16] {
+            assert_eq!(
+                state(Filter::Trilinear, level)
+                    .descriptor()
+                    .anisotropy_clamp,
+                level
+            );
+        }
+    }
+
+    #[test]
     fn a_point_or_bilinear_state_reads_without_anisotropy() {
         for filter in [Filter::Point, Filter::Bilinear] {
             let descriptor = state(filter, 16).descriptor();

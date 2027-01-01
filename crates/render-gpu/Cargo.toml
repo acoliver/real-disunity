@@ -11,14 +11,7 @@ publish.workspace = true
 wgpu.workspace = true
 thiserror.workspace = true
 pollster.workspace = true
-# The render task pool: borrowed jobs on long-lived threads without `unsafe`.
-rayon = "1.12.0"
-
-# The user-interactive QoS of the submission lane and the render task pool, through safe
-# libdispatch and NSThread calls.
-[target.'cfg(target_vendor = "apple")'.dependencies]
-dispatch2 = { version = "=0.3.1", default-features = false, features = ["std"] }
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSString", "NSThread"] }
+worldrunner-jobs = { path = "../jobs" }
 
 [features]
 # Shared GPU handles and display-output bounds for tests, not production builds.
@@ -29,7 +22,7 @@ tempfile.workspace = true
 worldrunner-render-gpu = { path = ".", features = ["test-support"] }
 
 [target.'cfg(target_vendor = "apple")'.dev-dependencies]
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSObjCRuntime"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSObjCRuntime", "NSString", "NSThread"] }
 
 [lints]
 workspace = true

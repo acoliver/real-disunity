@@ -7,7 +7,6 @@ use worldrunner_render_post::FeatureDeclaration;
 use worldrunner_render_post::FrameEntries;
 use worldrunner_render_post::FrameError;
 use worldrunner_render_post::FramePlan;
-use worldrunner_render_post::GamePlace;
 use worldrunner_render_post::PassDeclaration;
 use worldrunner_render_post::PassEntry;
 use worldrunner_render_post::PassSlot;
@@ -78,12 +77,51 @@ pub struct StockDepthPrefix {
     material: Option<wgpu::Texture>,
     schedule: super::stock_plan::LogicalPrefix,
     views: Vec<AttachmentView>,
+    geometry: FeatureDeclaration,
     depth_mode: crate::renderer::depth::DepthMode,
 }
 /// The schedule of a prefix and the views its attachments select.
 struct PrefixParts {
     schedule: super::stock_plan::LogicalPrefix,
     views: Vec<AttachmentView>,
+}
+
+struct PrefixWork<'a, 'b, 'p> {
+    prefix: &'a StockDepthPrefix,
+    contribution: Option<PrefixContribution<'b, 'p>>,
+}
+
+fn prepare_prefix_scene(
+    gpu: &mut crate::draw::SceneGpu,
+    device: &wgpu::Device,
+    encoder: &mut wgpu::CommandEncoder,
+    pipelines: &crate::renderer::ScenePipelines,
+    frame: &crate::frame::FrameUniform,
+    prefix: &StockDepthPrefix,
+) -> Result<(), FrameError> {
+    gpu.prepare_dynamic(encoder, pipelines)?;
+    if !gpu.uses_frame_depth() {
+        // Private route targets are prepared before prefix game passes can write them.
+        gpu.prepare_route_targets(device, prefix.source.size)?;
+    }
+    // Prefix features read terrain chunks and resident textures that the suffix also lends.
+    // Select terrain once at metadata size so a mismatched suffix fails before publishing.
+    gpu.prepare_terrain_geometry(device, encoder, frame, prefix.source.size)?;
+    Ok(())
+}
+
+fn prefix_depth(
+    relief: bool,
+    source: &crate::scene_metadata::SceneMetadata,
+) -> crate::renderer::depth::DepthMode {
+    use crate::renderer::depth::DepthMode;
+    if !source.depth.format().has_stencil_aspect() {
+        DepthMode::Independent
+    } else if relief && source.receiver.is_none() {
+        DepthMode::Shared
+    } else {
+        DepthMode::Reuse
+    }
 }
 
 impl StockDepthPrefix {
@@ -104,6 +142,10 @@ impl StockDepthPrefix {
         plan: PrefixParts,
     ) -> Self {
         let PrefixParts { schedule, views } = plan;
+        let geometry = FeatureDeclaration {
+            passes: vec![schedule.prepass.clone()],
+            effects: vec![],
+        };
         let depth_mode = prefix_depth(relief, &source);
         let material = renderer
             .ssr
@@ -114,8 +156,27 @@ impl StockDepthPrefix {
             material,
             schedule,
             views,
+            geometry,
             depth_mode,
         }
+    }
+
+    fn with_route(
+        mut self,
+        device: &wgpu::Device,
+        gpu: &crate::draw::SceneGpu,
+    ) -> Result<Self, FrameError> {
+        if gpu.uses_frame_depth() {
+            gpu.plan_prefix_gbuffer(
+                device,
+                self.source.size,
+                &mut self.schedule.passes,
+                &mut self.views,
+                &mut self.geometry,
+            )?;
+            super::forward_order::forward_order(&mut self.schedule.passes, &[], &self.views, None)?;
+        }
+        Ok(self)
     }
 
     /// The prefix passes and the views they attach. Clone them to build the suffix plan.
@@ -148,23 +209,135 @@ impl StockDepthPrefix {
         frame: crate::frame::FrameUniform,
         contribution: PrefixContribution<'_, '_>,
     ) -> Result<(), FrameError> {
-        let frame = renderer.prepare_uniform(frame)?;
-        renderer.encode_prefix(device, encoder, scene, &frame, self, Some(contribution))
+        let frame = self.checked_uniform(renderer, scene.gpu, &frame)?;
+        renderer.encode_prefix(
+            device,
+            encoder,
+            scene,
+            &frame,
+            PrefixWork {
+                prefix: self,
+                contribution: Some(contribution),
+            },
+        )
+    }
+
+    fn checked_uniform(
+        &self,
+        renderer: &FrameRenderer,
+        gpu: &crate::draw::SceneGpu,
+        frame: &crate::frame::FrameUniform,
+    ) -> Result<crate::frame::FrameUniform, FrameError> {
+        let lists_gbuffer = self
+            .schedule
+            .passes
+            .iter()
+            .any(|pass| pass.slot == PassSlot::DeferredGbuffer);
+        if gpu.uses_frame_depth() != lists_gbuffer {
+            return Err(FrameError::MissingPass(PassEntry::new(
+                PassSlot::DeferredGbuffer,
+            )));
+        }
+        gpu.check_route_options()?;
+        if gpu.uses_frame_depth() {
+            let current = renderer
+                .ssao
+                .as_ref()
+                .ok_or(FrameError::MissingPass(PassEntry::new(
+                    PassSlot::DepthNormalPrepass,
+                )))?;
+            let current = crate::draw::GbufferFrame::from_metadata(self.source.size, current)?;
+            if current.depth.as_ref().map(AttachmentView::texture)
+                != crate::draw::GbufferFrame::from_metadata(self.source.size, &self.source)?
+                    .depth
+                    .as_ref()
+                    .map(AttachmentView::texture)
+            {
+                return Err(FrameError::AttachmentView(
+                    crate::frame::metadata::FrameProduct::prepass_depth().resource(),
+                ));
+            }
+            if let Some(gbuffer) = self
+                .schedule
+                .passes
+                .iter()
+                .find(|pass| pass.slot == PassSlot::DeferredGbuffer)
+            {
+                for attachment in gbuffer.color.iter().chain(&gbuffer.additional_colors) {
+                    let planned = self
+                        .views
+                        .iter()
+                        .find(|view| view.resource() == attachment.resource);
+                    let current = gpu.route_view(attachment.resource.name);
+                    if planned
+                        .zip(current.as_ref())
+                        .is_none_or(|(planned, current)| planned.texture() != current.texture())
+                    {
+                        return Err(FrameError::AttachmentView(attachment.resource));
+                    }
+                }
+            }
+        }
+        renderer.prepare_uniform(*frame)
     }
 }
 
-fn prefix_depth(
-    relief: bool,
-    source: &crate::scene_metadata::SceneMetadata,
-) -> crate::renderer::depth::DepthMode {
-    use crate::renderer::depth::DepthMode;
-    if !source.depth.format().has_stencil_aspect() {
-        DepthMode::Independent
-    } else if relief && source.receiver.is_none() {
-        DepthMode::Shared
-    } else {
-        DepthMode::Reuse
+impl FrameRenderer {
+    pub(crate) fn gbuffer_frame(
+        &self,
+        gpu: &crate::draw::SceneGpu,
+        size: [u32; 2],
+        encoder: Option<&wgpu::CommandEncoder>,
+    ) -> Result<crate::draw::GbufferFrame, FrameError> {
+        if !gpu.uses_frame_depth() {
+            return Ok(crate::draw::GbufferFrame { size, depth: None });
+        }
+        if let Some(source) = &self.ssao {
+            return crate::draw::GbufferFrame::from_metadata(size, source);
+        }
+        let Some(encoder) = encoder else {
+            return Err(FrameError::MissingPass(PassEntry::new(
+                PassSlot::DepthNormalPrepass,
+            )));
+        };
+        let prefix = self
+            .chain
+            .geometry_prefix_plan(encoder)?
+            .ok_or(FrameError::MissingPass(PassEntry::new(
+                PassSlot::DepthNormalPrepass,
+            )))?;
+        crate::draw::GbufferFrame::from_passes(size, &prefix.entries.declared(), prefix.views)
     }
+}
+
+fn extend_prepass_views(
+    prepass: &PassDeclaration,
+    prefix_views: &[AttachmentView],
+    views: &mut Vec<AttachmentView>,
+    shared_route: bool,
+) -> Result<(), FrameError> {
+    for attachment in prepass
+        .color
+        .iter()
+        .chain(&prepass.additional_colors)
+        .chain(&prepass.depth)
+    {
+        let prefix_view = prefix_views
+            .iter()
+            .find(|view| view.resource() == attachment.resource)
+            .ok_or(FrameError::AttachmentView(attachment.resource))?;
+        if let Some(existing) = views
+            .iter()
+            .find(|view| view.resource() == attachment.resource)
+        {
+            if shared_route && existing.texture() != prefix_view.texture() {
+                return Err(FrameError::AttachmentView(attachment.resource));
+            }
+        } else {
+            views.push(prefix_view.clone());
+        }
+    }
+    Ok(())
 }
 
 impl FrameRenderer {
@@ -202,6 +375,7 @@ impl FrameRenderer {
     ) -> Result<StockDepthPrefix, FrameError> {
         let PrefixScene { gpu, pipelines } = scene;
         self.validate_scene_mesh_alpha(gpu)?;
+        self.check_stock_route(gpu, self.targets().config().size, pipelines.samples)?;
         if self.ssao.is_none() {
             return Err(FrameError::UnsupportedEffect(
                 "stock depth prefix needs screen-space metadata",
@@ -210,7 +384,7 @@ impl FrameRenderer {
         self.prepare_scene_inputs(device, gpu)?;
         self.adopt_scene_velocity(gpu, pipelines);
         let source = self.ssao.as_ref().expect("metadata checked").clone();
-        StockDepthPrefix::new(self, source, gpu.has_relief())
+        StockDepthPrefix::new(self, source, gpu.has_relief())?.with_route(device, gpu)
     }
 
     pub(crate) fn encode_depth_prefix(
@@ -230,8 +404,18 @@ impl FrameRenderer {
                 schedule: (*plan.schedule).clone(),
                 views: (*plan.views).clone(),
             },
-        );
-        self.encode_prefix(device, encoder, scene, frame, &prefix, None)
+        )
+        .with_route(device, scene.gpu)?;
+        self.encode_prefix(
+            device,
+            encoder,
+            scene,
+            frame,
+            PrefixWork {
+                prefix: &prefix,
+                contribution: None,
+            },
+        )
     }
 
     fn encode_prefix(
@@ -240,39 +424,55 @@ impl FrameRenderer {
         encoder: &mut wgpu::CommandEncoder,
         scene: PrefixScene<'_>,
         frame: &crate::frame::FrameUniform,
-        prefix: &StockDepthPrefix,
-        contribution: Option<PrefixContribution<'_, '_>>,
+        work: PrefixWork<'_, '_, '_>,
     ) -> Result<(), FrameError> {
-        let contribution = contribution
-            .map(|PrefixContribution { plan, features }| match plan.entries {
-                FrameEntries::Declared(passes) => Ok((passes, plan, features)),
-                FrameEntries::Mixed { .. } | FrameEntries::ProgramThenFeatures { .. } => Err(
-                    FrameError::UnsupportedEffect("native work in a geometry prefix"),
-                ),
-            })
-            .transpose()?;
+        let PrefixWork { prefix, .. } = &work;
+        prepare_prefix_scene(scene.gpu, device, encoder, scene.pipelines, frame, prefix)?;
+        self.encode_prefix_features(device, encoder, scene, frame, work)
+    }
+
+    fn prefix_contribution<'b, 'p>(
+        contribution: Option<PrefixContribution<'b, 'p>>,
+        passes: &mut Vec<PassDeclaration>,
+        views: &mut Vec<AttachmentView>,
+        requested: &mut Vec<&'static str>,
+    ) -> Result<Option<&'b mut [BorrowedFeature<'p>]>, FrameError> {
+        let Some(PrefixContribution { plan, features }) = contribution else {
+            return Ok(None);
+        };
+        let FrameEntries::Declared(declared) = plan.entries else {
+            return Err(FrameError::UnsupportedEffect(
+                "native work in a geometry prefix",
+            ));
+        };
+        passes.extend_from_slice(declared);
+        views.extend_from_slice(plan.views);
+        requested.extend_from_slice(plan.requested);
+        Ok(Some(features))
+    }
+
+    fn encode_prefix_features(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        scene: PrefixScene<'_>,
+        frame: &crate::frame::FrameUniform,
+        work: PrefixWork<'_, '_, '_>,
+    ) -> Result<(), FrameError> {
+        let PrefixWork {
+            prefix,
+            contribution,
+        } = work;
         let PrefixScene { gpu, pipelines } = scene;
-        gpu.prepare_dynamic(encoder, pipelines)?;
-        gpu.prepare_terrain_geometry(device, encoder, frame, prefix.source.size)?;
-        // Prefix features prepare after this, so they read the chunks the suffix will lend. The
-        // suffix publishes again with its colour target's extent. The frame's terrain is
-        // selected once, for the metadata's extent, so a suffix with another extent fails its
-        // own terrain preparation (`StreamingSelectionConflict`) before it can publish.
-        // The same call lends the resident textures and meshes, which are scene content, not a
-        // product of the frame, so the prefix's game passes may sample them.
+        // Publish resident textures and meshes here because prefix game passes may sample them.
         self.publish_game_terrain(gpu, frame, prefix.source.size);
         gpu.prepare_depth_prefix_pages(device, encoder, frame, prefix.source.size)?;
         let mut passes = prefix.schedule.passes.clone();
         let mut views = prefix.views.clone();
         let mut requested = Vec::new();
-        let mut extra = None;
         self.plan_game_prefix(frame, &mut passes, &mut views)?;
-        if let Some((declared, plan, features)) = contribution {
-            passes.extend_from_slice(declared);
-            views.extend_from_slice(plan.views);
-            requested.extend_from_slice(plan.requested);
-            extra = Some(features);
-        }
+        let extra =
+            Self::prefix_contribution(contribution, &mut passes, &mut views, &mut requested)?;
         let mut geometry = match Self::prefix_geometry(gpu, pipelines, frame, prefix) {
             Ok(geometry) => geometry,
             Err(error) => {
@@ -287,10 +487,7 @@ impl FrameRenderer {
         };
         let mut features = vec![
             BorrowedFeature {
-                declaration: FeatureDeclaration {
-                    passes: vec![prefix.schedule.prepass.clone()],
-                    effects: vec![],
-                },
+                declaration: prefix.geometry.clone(),
                 prepared: &mut geometry,
             },
             BorrowedFeature {
@@ -336,7 +533,7 @@ impl FrameRenderer {
             .set(&super::FrameCamera::of(frame, self.frame_slot));
         let stock = passes.len();
         self.chain.plan_prefix_features(passes, views)?;
-        super::game::place_after_prepass(passes, stock)
+        super::game::place_after_prepass(passes, stock, views)
             .inspect_err(|_| self.chain.discard_prefix_plan())
     }
 
@@ -366,7 +563,11 @@ impl FrameRenderer {
             return Ok(None);
         };
         let declarations = prefix.entries.declared();
-        if !lists(&declarations, PassSlot::Game(GamePlace::AfterDepthPrepass)) {
+        if !declarations
+            .iter()
+            .any(|pass| pass.game.as_ref().is_some_and(|game| game.prefix))
+            && !lists(&declarations, PassSlot::DeferredGbuffer)
+        {
             return Ok(None);
         }
         let prepass = declarations
@@ -375,26 +576,9 @@ impl FrameRenderer {
             .ok_or(FrameError::MissingPass(PassEntry::new(
                 PassSlot::DepthNormalPrepass,
             )))?;
+        let shared_route = lists(&declarations, PassSlot::DeferredGbuffer);
         let mut views = views.to_vec();
-        for attachment in prepass
-            .color
-            .iter()
-            .chain(&prepass.additional_colors)
-            .chain(&prepass.depth)
-        {
-            if views
-                .iter()
-                .any(|view| view.resource() == attachment.resource)
-            {
-                continue;
-            }
-            let view = prefix
-                .views
-                .iter()
-                .find(|view| view.resource() == attachment.resource)
-                .expect("a validated prefix has a view for each attachment");
-            views.push(view.clone());
-        }
+        extend_prepass_views(prepass, prefix.views, &mut views, shared_route)?;
         let mut passes = passes.to_vec();
         passes.push(prepass.clone());
         Ok(Some(ListedPlan { passes, views }))
@@ -423,12 +607,14 @@ impl FrameRenderer {
         super::scene::prepare_metadata(gpu, frame, &screen)?;
         Ok(super::SceneFeature {
             publications: crate::draw::DrawPublications::default(),
+            lighting_inputs: None,
             gpu,
             pipelines: Cow::Borrowed(pipelines),
             frame: *frame,
             screen: Some(screen),
             programs: None,
             contour: None,
+            gbuffer_mode: crate::renderer::depth::DepthMode::Independent,
         })
     }
 
@@ -446,7 +632,8 @@ impl FrameRenderer {
         &mut self,
         device: &wgpu::Device,
     ) -> Result<Vec<worldrunner_render_gpu::submission::capture::WriteKey>, FrameError> {
-        self.capture_effect_keys_for_suffix(device, false, None)
+        let request = self.capture_fallback_request()?;
+        self.capture_effect_keys_for_suffix(device, request)
     }
 
     /// The effect writes of a stock scene suffix, including the pre-alpha reflection depth
@@ -461,44 +648,41 @@ impl FrameRenderer {
         device: &wgpu::Device,
         scene: &crate::draw::SceneGpu,
     ) -> Result<Vec<worldrunner_render_gpu::submission::capture::WriteKey>, FrameError> {
-        self.validate_scene_mesh_alpha(scene)?;
-        let stock_reflections = self.ssr.is_some();
-        let stock_mesh_alpha = stock_reflections && scene.uses_stock_mesh_alpha();
-        let request = crate::water::planning::stock_snapshot_request(
-            stock_reflections,
-            self.water.is_some(),
-            stock_mesh_alpha,
-        );
-        self.capture_effect_keys_for_suffix(device, stock_mesh_alpha, Some(request))
+        scene.check_route_options()?;
+        let request = self.capture_scene_request(scene)?.total;
+        self.capture_effect_keys_for_suffix(device, request)
     }
 
-    fn capture_effect_keys_for_suffix(
+    fn capture_read_request(&self) -> Result<crate::water::planning::SnapshotRequest, FrameError> {
+        Ok(self.capture_request()?.total)
+    }
+
+    fn capture_fallback_request(
+        &self,
+    ) -> Result<crate::water::planning::SnapshotRequest, FrameError> {
+        let mut submitted = self.snapshot_ready.read().iter().copied().fold(
+            crate::water::planning::SnapshotRequest::default(),
+            crate::water::planning::SnapshotRequest::union,
+        );
+        submitted.depths.before_alpha = false;
+        Ok(self.capture_read_request()?.union(submitted))
+    }
+
+    pub(crate) fn capture_effect_keys_for_suffix(
         &mut self,
         device: &wgpu::Device,
-        stock_mesh_alpha: bool,
-        request: Option<crate::water::planning::SnapshotRequest>,
+        request: crate::water::planning::SnapshotRequest,
     ) -> Result<Vec<worldrunner_render_gpu::submission::capture::WriteKey>, FrameError> {
-        if self.snapshot_readers() && self.snapshots.is_none() {
-            self.snapshots = Some(std::array::from_fn(|_| {
-                crate::water::snapshots::Snapshots::new(device, self.targets().config())
-            }));
-        }
-        if let Some(request) = request
-            && (request.depth || request.final_depth)
-        {
+        if request.any() {
             let config = self.targets().config();
             request.ensure_depths(
-                &mut self.snapshots.as_mut().expect("reflection snapshot banks")[self.frame_slot],
+                &mut self.snapshots.get_or_insert_with(|| {
+                    std::array::from_fn(|_| crate::water::snapshots::Snapshots::new(device, config))
+                })[self.frame_slot],
                 device,
                 config,
             );
         }
-        if stock_mesh_alpha && self.configured_mesh_alpha.is_none() {
-            let config = self.targets().config();
-            let banks = self.snapshots.as_mut().expect("reflection snapshot banks");
-            banks[self.frame_slot].ensure_before_alpha_depth(device, config);
-        }
-        self.ensure_game_snapshots(device);
         let velocity = self.targets().velocity_texture().cloned();
         let mut textures = Vec::new();
         textures.extend(velocity.as_ref());
@@ -515,21 +699,8 @@ impl FrameRenderer {
         if let Some(ssr) = &self.ssr {
             textures.extend(ssr.textures());
         }
-        if let Some(snapshots) = self.snapshots.as_ref().filter(|_| self.snapshots_written()) {
-            let snapshot = &snapshots[self.frame_slot];
-            textures.push(&snapshot.color);
-            textures.extend(snapshot.linear_depth.iter());
-            textures.extend(snapshot.post_water_depth.iter());
-            if stock_mesh_alpha {
-                textures.push(snapshot.before_alpha.as_ref().expect("reflection depth"));
-            }
-            textures.extend(snapshot.device_depth.as_ref().map(|depth| &depth.texture));
-            textures.extend(
-                snapshot
-                    .final_device_depth
-                    .as_ref()
-                    .map(|depth| &depth.texture),
-            );
+        if let Some(snapshot) = self.snapshots.as_ref().map(|banks| &banks[self.frame_slot]) {
+            textures.extend(snapshot.requested_textures(request)?);
         }
         let game = self.game_capture_imports();
         let imports: Vec<_> = textures

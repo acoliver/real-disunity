@@ -2,7 +2,8 @@
 use super::preparation::PreparationError;
 use glam::Vec3;
 use worldrunner_render_gpu::{
-    configuration::{AllocationBudget, AllocationSet},
+    census::{MemoryCensus, MemoryRefusal, ResourceClass, Tracked},
+    configuration::AllocationSet,
     submission::Publications,
 };
 use worldrunner_render_lighting::atmosphere::scattering::ElevationColumnScattering;
@@ -74,9 +75,8 @@ impl Lookup {
         encoder: &mut wgpu::CommandEncoder,
         identity: &std::sync::Arc<()>,
         observer: Observer,
-        budget: AllocationBudget,
     ) -> Result<(), PreparationError> {
-        let uploaded = self.encode(device, encoder, observer, budget)?;
+        let uploaded = self.encode(device, encoder, observer)?;
         let written = self.written.clone();
         crate::compositor::publication::encode(encoder, identity, move || {
             if uploaded.is_some() {
@@ -92,15 +92,11 @@ impl Lookup {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         observer: Observer,
-        budget: AllocationBudget,
     ) -> Result<Option<LookupInputs>, PreparationError> {
         let _transaction = Publications::for_encoder(encoder)?;
-        let required = allocations(self.settings)
+        allocations(self.settings)
             .validate(&device.limits())
             .map_err(|_| PreparationError::Budget)?;
-        if required > budget.0 {
-            return Err(PreparationError::Budget);
-        }
         let model = model(self.settings);
         let Observer {
             sun_direction: sun,
@@ -143,6 +139,7 @@ impl Lookup {
             self.view.texture().as_image_copy(),
             self.view.texture().size(),
         );
+        crate::frame_hold::hold_for_frame(encoder, staging.entry().clone())?;
         Ok(Some(inputs))
     }
 }
@@ -236,12 +233,21 @@ fn quantize(value: f32) -> u16 {
     rounded.to_bits() - u16::from(rounded.to_f32() > bounded)
 }
 
-pub(super) fn columns(device: &wgpu::Device, lookup: Option<&Lookup>) -> wgpu::TextureView {
+/// The columns a sky samples: the lookup's, or a placeholder that the caller keeps with the
+/// sky so that it stays counted.
+pub(super) fn columns(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    lookup: Option<&Lookup>,
+) -> Result<(wgpu::TextureView, Option<Tracked<wgpu::Texture>>), MemoryRefusal> {
     if let Some(lookup) = lookup {
-        return lookup.view.clone();
+        return Ok((lookup.view.clone(), None));
     }
-    device
-        .create_texture(&wgpu::TextureDescriptor {
+    let placeholder = census.create_texture(
+        device,
+        "unused atmospheric columns",
+        ResourceClass::Texture,
+        &wgpu::TextureDescriptor {
             label: Some("unused atmospheric columns"),
             size: wgpu::Extent3d {
                 width: 1,
@@ -254,11 +260,13 @@ pub(super) fn columns(device: &wgpu::Device, lookup: Option<&Lookup>) -> wgpu::T
             format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
-        })
-        .create_view(&wgpu::TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
-        })
+        },
+    )?;
+    let view = placeholder.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    Ok((view, Some(placeholder)))
 }
 #[expect(clippy::cast_precision_loss, reason = "bounded lookup rows")]
 pub(super) fn parameters(settings: Option<SceneScattering>, lanes: &mut [[f32; 4]]) {

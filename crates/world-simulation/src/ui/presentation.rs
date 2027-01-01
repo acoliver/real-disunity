@@ -93,6 +93,10 @@ pub struct UiDraw {
     pub sorting_layer: i32,
     pub sorting_order: i32,
     pub hierarchy_order: usize,
+    /// When this draw is a mask pop, the mask's own hierarchy order, which breaks ties
+    /// between pops that end at the same descendant (inner before outer). None for every
+    /// other draw.
+    pub pop_of: Option<usize>,
     pub clip_rect: [u32; 4],
 }
 
@@ -106,9 +110,13 @@ impl UiDraw {
         if !self.gamma.is_finite() || self.gamma <= 0.0 {
             return Err(super::UiError::InvalidGamma);
         }
-        if let UiDrawKind::BackBuffer(blur) = self.kind {
-            blur.validate()?;
-        }
+        self.validate_stream_rules()?;
+        self.validate_back_buffer_rules()?;
+        self.validate_texture_pairing()?;
+        self.validate_distance_field()
+    }
+
+    fn validate_stream_rules(&self) -> Result<(), super::UiError> {
         if matches!(self.kind, UiDrawKind::StreamImage(_))
             && (self.texture.is_some()
                 || self.material.is_some()
@@ -118,6 +126,13 @@ impl UiDraw {
                 || self.distance_field.is_some())
         {
             return Err(super::UiError::InvalidImage);
+        }
+        Ok(())
+    }
+
+    fn validate_back_buffer_rules(&self) -> Result<(), super::UiError> {
+        if let UiDrawKind::BackBuffer(blur) = self.kind {
+            blur.validate()?;
         }
         if matches!(
             self.kind,
@@ -129,6 +144,10 @@ impl UiDraw {
         if let Some(owner) = self.canvas_camera {
             owner.validate()?;
         }
+        Ok(())
+    }
+
+    fn validate_texture_pairing(&self) -> Result<(), super::UiError> {
         let paired = matches!(
             (self.kind, self.texture),
             (_, None)
@@ -142,18 +161,23 @@ impl UiDraw {
                     Some(UiTexture::Image(_) | UiTexture::Target(_))
                 )
         );
-        if !paired {
+        if paired {
+            Ok(())
+        } else {
+            Err(super::UiError::InvalidTextEffect)
+        }
+    }
+
+    fn validate_distance_field(&self) -> Result<(), super::UiError> {
+        let Some(style) = self.distance_field else {
+            return Ok(());
+        };
+        style.validate()?;
+        let coverage = matches!(self.texture, Some(UiTexture::Coverage(_)));
+        if self.kind != UiDrawKind::Text || !coverage || self.triangle_uv.is_some() {
             return Err(super::UiError::InvalidTextEffect);
         }
-        if let Some(style) = self.distance_field {
-            style.validate()?;
-            let coverage = matches!(self.texture, Some(UiTexture::Coverage(_)));
-            if self.kind != UiDrawKind::Text || !coverage || self.triangle_uv.is_some() {
-                return Err(super::UiError::InvalidTextEffect);
-            }
-            validate_distance_mapping(self.corners, self.uv_rect)?;
-        }
-        Ok(())
+        validate_distance_mapping(self.corners, self.uv_rect)
     }
 }
 
@@ -197,53 +221,10 @@ impl UiPresentation {
     pub fn append(&mut self, mut other: Self) -> Result<(), super::UiError> {
         self.validate_streams()?;
         other.validate_streams()?;
-        for (id, incoming) in &other.streams {
-            if self
-                .streams
-                .get(id)
-                .is_some_and(|current| current != incoming)
-            {
-                return Err(super::UiError::ConflictingStreamFrame);
-            }
-        }
-        let vertices: usize = self
-            .draws
-            .iter()
-            .chain(&other.draws)
-            .map(|d| if d.triangle_uv.is_some() { 3 } else { 6 })
-            .sum();
-        if vertices > super::annotations::MAX_ANNOTATION_VERTICES {
-            return Err(super::UiError::AnnotationLimit);
-        }
-        let offset = if other.coverage.is_empty() {
-            0
-        } else {
-            self.coverage
-                .last_key_value()
-                .map_or(Some(0), |(id, _)| id.checked_add(1))
-                .ok_or(super::UiError::AtlasLimit)?
-        };
-        if other
-            .coverage
-            .keys()
-            .any(|id| id.checked_add(offset).is_none())
-        {
-            return Err(super::UiError::AtlasLimit);
-        }
-        for draw in &mut other.draws {
-            if draw.kind == UiDrawKind::Text {
-                draw.texture = draw
-                    .texture
-                    .map(|texture| match texture {
-                        UiTexture::Coverage(id) => id
-                            .checked_add(offset)
-                            .map(UiTexture::Coverage)
-                            .ok_or(super::UiError::AtlasLimit),
-                        other => Ok(other),
-                    })
-                    .transpose()?;
-            }
-        }
+        check_stream_conflicts(self, &other)?;
+        check_vertex_limit(self, &other)?;
+        let offset = coverage_offset(self, &other)?;
+        remap_coverage(&mut other, offset)?;
         self.coverage.extend(
             other
                 .coverage
@@ -269,11 +250,12 @@ impl UiPresentation {
         result.append_graphics(plan, &cameras);
         result.append_text(plan, &cameras);
         result.draws.sort_by_key(|draw| {
-            (
+            super::contribution::sort_key(
                 draw.sorting_layer,
                 draw.sorting_order,
                 draw.hierarchy_order,
                 draw.kind == UiDrawKind::Text,
+                draw.pop_of,
             )
         });
         result
@@ -288,16 +270,17 @@ impl UiPresentation {
             let canvas_camera = cameras.get(&graphic.object).copied();
             for triangle in &graphic.triangles {
                 let [a, b, c] = *triangle;
+                let (color, corner_colors) = split_colors([a.color, b.color, c.color, c.color]);
                 self.draws.push(UiDraw {
                     canvas_camera,
                     kind: UiDrawKind::Graphic,
                     depth_test: false,
-                    corner_colors: None,
+                    corner_colors,
                     distance_field: None,
                     triangle_uv: Some(triangle.map(|v| [v.uv[0], 1. - v.uv[1]])),
                     corners: [a.position, b.position, c.position, c.position],
                     uv_rect: [0.; 4],
-                    color: a.color,
+                    color,
                     desaturation: 0.,
                     gamma: 1.0,
                     extra_uv: [a.extra_uv, b.extra_uv, c.extra_uv, c.extra_uv],
@@ -306,20 +289,22 @@ impl UiPresentation {
                     sorting_layer: graphic.sorting_layer,
                     sorting_order: graphic.sorting_order,
                     hierarchy_order: contribution.hierarchy_order,
+                    pop_of: contribution.pop_of,
                     clip_rect: contribution.clip_rect,
                 });
             }
             for quad in &graphic.quads {
+                let (color, corner_colors) = split_colors(quad.colors);
                 self.draws.push(UiDraw {
                     canvas_camera,
                     kind: UiDrawKind::Graphic,
                     depth_test: false,
-                    corner_colors: None,
+                    corner_colors,
                     distance_field: None,
                     triangle_uv: None,
                     corners: quad.corners,
                     uv_rect: quad.uv_rect,
-                    color: quad.color,
+                    color,
                     desaturation: 0.,
                     gamma: 1.0,
                     extra_uv: quad.extra_uv,
@@ -328,6 +313,7 @@ impl UiPresentation {
                     sorting_layer: graphic.sorting_layer,
                     sorting_order: graphic.sorting_order,
                     hierarchy_order: contribution.hierarchy_order,
+                    pop_of: contribution.pop_of,
                     clip_rect: contribution.clip_rect,
                 });
             }
@@ -360,9 +346,110 @@ impl UiPresentation {
                     sorting_layer: text.sorting_layer,
                     sorting_order: text.sorting_order,
                     hierarchy_order: text.hierarchy_order,
+                    pop_of: None,
                     clip_rect: text.clip_rect,
                 });
             }
         }
     }
+}
+
+fn check_stream_conflicts(
+    current: &UiPresentation,
+    incoming: &UiPresentation,
+) -> Result<(), super::UiError> {
+    for (id, frame) in &incoming.streams {
+        if current
+            .streams
+            .get(id)
+            .is_some_and(|existing| existing != frame)
+        {
+            return Err(super::UiError::ConflictingStreamFrame);
+        }
+    }
+    Ok(())
+}
+
+fn check_vertex_limit(
+    current: &UiPresentation,
+    incoming: &UiPresentation,
+) -> Result<(), super::UiError> {
+    let vertices: usize = current
+        .draws
+        .iter()
+        .chain(&incoming.draws)
+        .map(|draw| if draw.triangle_uv.is_some() { 3 } else { 6 })
+        .sum();
+    if vertices > super::annotations::MAX_ANNOTATION_VERTICES {
+        return Err(super::UiError::AnnotationLimit);
+    }
+    Ok(())
+}
+
+fn coverage_offset(
+    current: &UiPresentation,
+    incoming: &UiPresentation,
+) -> Result<u64, super::UiError> {
+    if incoming.coverage.is_empty() {
+        return Ok(0);
+    }
+    current
+        .coverage
+        .last_key_value()
+        .map_or(Some(0), |(id, _)| id.checked_add(1))
+        .ok_or(super::UiError::AtlasLimit)
+}
+
+fn remap_coverage(other: &mut UiPresentation, offset: u64) -> Result<(), super::UiError> {
+    if other
+        .coverage
+        .keys()
+        .any(|id| id.checked_add(offset).is_none())
+    {
+        return Err(super::UiError::AtlasLimit);
+    }
+    for draw in &mut other.draws {
+        if draw.kind != UiDrawKind::Text {
+            continue;
+        }
+        draw.texture = draw
+            .texture
+            .map(|texture| match texture {
+                UiTexture::Coverage(id) => id
+                    .checked_add(offset)
+                    .map(UiTexture::Coverage)
+                    .ok_or(super::UiError::AtlasLimit),
+                other => Ok(other),
+            })
+            .transpose()?;
+    }
+    Ok(())
+}
+
+/// Splits four corner colours into a draw's `color` and `corner_colors`. Uniform colours
+/// stay as one `color` with `corner_colors` unset. Otherwise `color` holds the per-channel
+/// maximum and each corner colour is a multiplier of it, 1 where the maximum is 0.
+fn split_colors(colors: [[f32; 4]; 4]) -> ([f32; 4], Option<[[f32; 4]; 4]>) {
+    if colors
+        .iter()
+        .all(|color| color.map(f32::to_bits) == colors[0].map(f32::to_bits))
+    {
+        return (colors[0], None);
+    }
+    let maximum = std::array::from_fn(|channel| {
+        colors
+            .iter()
+            .map(|color| color[channel])
+            .fold(f32::NEG_INFINITY, f32::max)
+    });
+    let multipliers = colors.map(|color| {
+        std::array::from_fn(|channel| {
+            if maximum[channel] == 0. {
+                1.
+            } else {
+                color[channel] / maximum[channel]
+            }
+        })
+    });
+    (maximum, Some(multipliers))
 }

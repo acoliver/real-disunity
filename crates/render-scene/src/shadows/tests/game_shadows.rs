@@ -6,14 +6,23 @@ use super::scheduler::uniforms;
 use super::*;
 use crate::compositor::{
     CascadeSelection, ColorOutput, FrameInputError, FrameShadowHandle, FrameShadows, GameBuild,
-    GameFeatureFactory, GamePassSpec, GamePasses, GameTargets, TargetDeclaration, TargetExtent,
+    GameDraw, GameFeatureFactory, GameFramePlan, GamePassSource, GamePassSpec, GamePasses,
+    GamePlanView, GamePlannedPass, GameTargets, PassTarget, ReadyDraw, TargetDeclaration,
+    TargetExtent,
 };
 use crate::offscreen::OffscreenTarget;
 use crate::shadows::sdsm::{AdoptionPolicy, SdsmSettings};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PlanningViews, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext,
+    PreparedFeature,
+};
+use worldrunner_render_program::binding::{
+    BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
+};
+use worldrunner_render_program::module::{
+    StageDeclarations, StageKind, StageModule, StageProgram, StageSource,
 };
 
 const SAMPLED: &str = "sampled cascades";
@@ -73,7 +82,7 @@ impl GameFeatureFactory for Probe {
         "shadow probe"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         if !self.sample {
             return Vec::new();
         }
@@ -156,8 +165,13 @@ impl FrameFeature for ProbeFeature {
                 TargetExtent::Fixed([4, 4]),
             )
             .layer(0);
-            let spec =
-                GamePassSpec::new(GamePlace::BeforeOpaque, 0).writing([ColorOutput::Target(layer)]);
+            let spec = GamePassSpec::new(GamePassId {
+                feature: GameFeatureId::new("game-shadows"),
+                pass: "cascade-sampling",
+                index: 0,
+            })
+            .at(FrameState::UnderOpaque)
+            .writing([ColorOutput::Target(layer)]);
             declared.push(self.targets.plan_pass(&spec, passes, views)?);
         }
         Ok(FeatureDeclaration {
@@ -470,15 +484,7 @@ fn gpu_a_game_pass_samples_the_cascades_the_stock_casters_wrote_this_frame() {
     render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
     assert!(seen.lock().unwrap()[0].is_ok());
 
-    let stock = &depth_layers(&context, &renderer)[0];
-    let side = usize::try_from(settings().resolution).unwrap();
-    let expected: Vec<f32> = (0..4_usize)
-        .flat_map(|row| (0..4_usize).map(move |column| (row, column)))
-        .map(|(row, column)| {
-            let stride = usize::try_from(STRIDE).unwrap();
-            stock[row * stride * side + column * stride]
-        })
-        .collect();
+    let expected = expected_sampled_depths(&context, &renderer);
     assert!(
         expected.iter().all(|&depth| 0.0 < depth && depth < 1.0)
             && expected
@@ -486,6 +492,173 @@ fn gpu_a_game_pass_samples_the_cascades_the_stock_casters_wrote_this_frame() {
                 .any(|pair| bits(pair[0]) != bits(pair[1])),
         "the samples are written depths that differ across the layer: {expected:?}"
     );
+    let texture = scheduler.game_targets().texture(SAMPLED).unwrap();
+    assert_eq!(read_f32(&context, &texture), expected);
+}
+
+fn expected_sampled_depths(context: &GpuContext, renderer: &ShadowedScene) -> Vec<f32> {
+    let stock = &depth_layers(context, renderer)[0];
+    let side = usize::try_from(settings().resolution).unwrap();
+    (0..4_usize)
+        .flat_map(|row| (0..4_usize).map(move |column| (row, column)))
+        .map(|(row, column)| {
+            let stride = usize::try_from(STRIDE).unwrap();
+            stock[row * stride * side + column * stride]
+        })
+        .collect()
+}
+
+const LENT_PASS: GamePassId = GamePassId {
+    feature: GameFeatureId::new("lent-shadow-sampler"),
+    pass: "sample",
+    index: 0,
+};
+
+struct LentShadowSampler;
+
+impl GameFeatureFactory for LentShadowSampler {
+    fn name(&self) -> &'static str {
+        "lent shadow sampler"
+    }
+
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
+        vec![
+            TargetDeclaration::new(
+                SAMPLED,
+                wgpu::TextureFormat::R32Float,
+                TargetExtent::Fixed([4, 4]),
+            )
+            .with_usage(wgpu::TextureUsages::COPY_SRC),
+        ]
+    }
+
+    fn build(&self, build: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
+        let semantic = EngineSemantic::named("test.shadow_map");
+        let external = ResourceLayout::new(vec![ResourceBinding {
+            at: BindingAddress { set: 0, binding: 0 },
+            source: BindingSource::Engine(semantic.clone()),
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            kind: ResourceKind::Texture {
+                dimension: wgpu::TextureViewDimension::D2Array,
+                sample: wgpu::TextureSampleType::Depth,
+                multisampled: false,
+            },
+        }]);
+        let runtime = build.resources.runtime();
+        let layout = runtime
+            .external_set(external.clone())
+            .map_err(feature_error)?;
+        let vertex = shadow_stage(StageKind::Vertex, "vs", StageDeclarations::default())?;
+        let fragment = shadow_stage(
+            StageKind::Fragment,
+            "fs",
+            StageDeclarations {
+                resources: external,
+                constants: Vec::new(),
+            },
+        )?;
+        let program = runtime
+            .graphics_program_in(&vertex, &fragment, std::slice::from_ref(&layout))
+            .map_err(feature_error)?;
+        drop(runtime);
+        let draw = GameDraw::fullscreen(
+            "lent shadow sampler",
+            build.resources.clone(),
+            program,
+            layout,
+            Vec::new(),
+        )?;
+        Ok(build.game_pass_source(LentShadowSource {
+            draw,
+            shadows: build.shadows.clone(),
+            semantic,
+        }))
+    }
+}
+
+struct LentShadowSource {
+    draw: GameDraw,
+    shadows: FrameShadowHandle,
+    semantic: EngineSemantic,
+}
+
+impl GamePassSource for LentShadowSource {
+    fn plan(&mut self, _frame: &GamePlanView<'_>) -> Result<GameFramePlan, FrameError> {
+        let target = TargetDeclaration::new(
+            SAMPLED,
+            wgpu::TextureFormat::R32Float,
+            TargetExtent::Fixed([4, 4]),
+        );
+        Ok(GameFramePlan {
+            passes: vec![GamePlannedPass::Draw {
+                spec: GamePassSpec::new(LENT_PASS)
+                    .at(FrameState::UnderOpaque)
+                    .writing([ColorOutput::Target(target.layer(0))]),
+                allow_empty: false,
+            }],
+            ..GameFramePlan::default()
+        })
+    }
+
+    fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<Vec<ReadyDraw>, FrameError> {
+        let lent = self.shadows.current().map_err(feature_error)?;
+        let import = worldrunner_render_program::runtime::Import::texture(
+            self.semantic.clone(),
+            lent.texture.clone(),
+            lent.depth.clone(),
+        );
+        let entry = PassEntry::new(PassSlot::Game(LENT_PASS));
+        let state = PassTarget::of(context, entry)?.render_state(
+            worldrunner_render_program::state::RasterState {
+                cull: None,
+                front_face: wgpu::FrontFace::Ccw,
+                alpha_to_coverage: false,
+            },
+        );
+        Ok(vec![self.draw.prepare(
+            context,
+            entry,
+            &state,
+            &[import],
+        )?])
+    }
+}
+
+fn shadow_stage(
+    kind: StageKind,
+    entry: &str,
+    declarations: StageDeclarations,
+) -> Result<StageProgram, FrameError> {
+    StageProgram::new(
+        StageModule {
+            source: StageSource::Wgsl(Arc::from(SAMPLE_WGSL)),
+            entry_point: entry.to_owned(),
+            kind,
+        },
+        declarations,
+    )
+    .map_err(feature_error)
+}
+
+fn feature_error(error: impl std::fmt::Display) -> FrameError {
+    FrameError::FeaturePreparation {
+        feature: "lent shadow sampler",
+        reason: error.to_string(),
+    }
+}
+
+#[test]
+fn gpu_a_prepared_game_draw_samples_the_lent_cascades_without_mapping_them() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let (mut renderer, target) = shadowed(&context);
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    GamePasses::new()
+        .with(Arc::new(LentShadowSampler))
+        .install(&mut scheduler, &context, None)
+        .unwrap();
+    render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
+    let expected = expected_sampled_depths(&context, &renderer);
     let texture = scheduler.game_targets().texture(SAMPLED).unwrap();
     assert_eq!(read_f32(&context, &texture), expected);
 }

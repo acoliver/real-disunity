@@ -8,8 +8,8 @@ use super::lighting::ssao;
 use super::shadowed::{capture_fit, effects_with, shadowed};
 use std::sync::Arc;
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration,
+    PassSlot, PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_scene::{
     compositor::{
@@ -41,7 +41,7 @@ impl GameFeatureFactory for PrefixProbe {
         "lent prefix"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![prefix_target()]
     }
 
@@ -116,8 +116,12 @@ impl FrameFeature for Prefix {
         {
             return Ok(self.declare());
         }
-        let spec = GamePassSpec::new(GamePlace::AfterDepthPrepass, 0)
-            .writing([ColorOutput::Target(prefix_target().layer(0))]);
+        let spec = GamePassSpec::new(worldrunner_render_post::GamePassId {
+            feature: worldrunner_render_post::GameFeatureId::new("lent-prefix"),
+            pass: "draw",
+            index: 0,
+        })
+        .writing([ColorOutput::Target(prefix_target().layer(0))]);
         Ok(FeatureDeclaration {
             passes: vec![self.targets.plan_pass(&spec, passes, views)?],
             effects: Vec::new(),

@@ -116,7 +116,11 @@ impl TaaUniform {
     }
 }
 
-#[expect(clippy::cast_possible_truncation, reason = "the GPU block is f32")]
-fn narrow(v: f64) -> f32 {
+/// `v` rounded to the nearest f32, the precision of the GPU blocks.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "std has no other f64 to f32 conversion, and rounding is intended"
+)]
+pub(crate) fn narrow(v: f64) -> f32 {
     v as f32
 }

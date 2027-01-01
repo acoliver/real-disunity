@@ -12,8 +12,8 @@ use worldrunner_render_plan::{
 };
 use worldrunner_render_scene::CameraPose;
 use worldrunner_scene_viewer::{
-    FrameProfile, OrbitLimits, PresentationBudget, RetainedDriver, RetainedEvent,
-    RetainedEventHost, RetainedHost, RetainedTick, ViewerOptions, ViewerStart,
+    FrameProfile, OrbitLimits, RetainedDriver, RetainedEvent, RetainedEventHost, RetainedHost,
+    RetainedTick, ViewerOptions, ViewerStart,
 };
 
 const FRAMES: u64 = 240;
@@ -52,13 +52,18 @@ impl RetainedDriver for Driver {
     }
 }
 
+/// Set only on the child processes `main` starts, to the frames in flight that child checks.
+const CHILD_FRAMES_IN_FLIGHT: &str = "PRESENTED_FRAMES_CHILD_FRAMES_IN_FLIGHT";
+
 // Native event-loop construction must run on the executable's main thread, once per process, so
 // each frame count runs in a child process of its own.
 fn main() {
-    let Some(frames_in_flight) = std::env::args().nth(1) else {
+    // The test runner may pass its own arguments (filters, `--nocapture`), so the child's frame
+    // count travels in the environment, which only this parent sets.
+    let Some(frames_in_flight) = std::env::var_os(CHILD_FRAMES_IN_FLIGHT) else {
         for frames_in_flight in ["2", "3"] {
             let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .arg(frames_in_flight)
+                .env(CHILD_FRAMES_IN_FLIGHT, frames_in_flight)
                 .status()
                 .unwrap();
             assert!(
@@ -68,7 +73,7 @@ fn main() {
         }
         return;
     };
-    let frames_in_flight: usize = frames_in_flight.parse().unwrap();
+    let frames_in_flight: usize = frames_in_flight.to_str().unwrap().parse().unwrap();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_mins(3));
         eprintln!(
@@ -98,7 +103,7 @@ fn scene() -> RenderScene {
         width: 1,
         height: 1,
         mips: 1,
-        bytes: vec![200; 4].into_boxed_slice(),
+        bytes: vec![200; 4].into(),
     };
     let material = SceneMaterial::new(SceneMaterialParts {
         albedo: TextureHandle::from_raw(0),
@@ -151,7 +156,6 @@ fn scene() -> RenderScene {
 fn options(frames_in_flight: usize) -> ViewerOptions {
     ViewerOptions {
         activity_reason: worldrunner_scene_viewer::ActivityReason::default(),
-        presentation_budget: PresentationBudget::default().into(),
         capture_pool: worldrunner_scene_viewer::CapturePoolPolicy::default(),
         window_size_unit: worldrunner_scene_viewer::WindowSizeUnit::Physical,
         window_mode: worldrunner_scene_viewer::WindowMode::default(),

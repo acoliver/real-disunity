@@ -18,6 +18,7 @@ pub fn run(root: &Path) {
         .arg("--player")
         .arg(&data)
         .args(["--size", "1280x720", "--frames", "61", "--fixed-dt", "100"])
+        .arg("--update-phase-timers")
         .arg("--capture")
         .arg(format!("39:{}", before.display()))
         .arg("--capture")
@@ -33,6 +34,7 @@ pub fn run(root: &Path) {
     assert!(output.status.success(), "{stdout}\n{stderr}");
     assert_f30_parser_cases();
     assert_startup(&stderr, 61);
+    assert_update_report(&stderr);
     assert!(before.is_file() && down.is_file() && after.is_file());
     let observations: Vec<_> = stdout
         .lines()
@@ -60,8 +62,42 @@ pub fn run(root: &Path) {
     }
 }
 
+/// The printed update lines name the time of each stage the run went through.
+fn assert_update_report(log: &str) {
+    let updates: Vec<Vec<(&str, f64)>> = log
+        .lines()
+        .filter(|line| line.starts_with("[upd] F"))
+        .map(|line| {
+            line.split_whitespace()
+                .filter_map(|word| word.split_once('='))
+                .filter_map(|(key, value)| Some((key, value.parse().ok()?)))
+                .collect()
+        })
+        .collect();
+    assert!(!updates.is_empty(), "no update lines:\n{log}");
+    let sum = |key: &str| -> f64 {
+        updates
+            .iter()
+            .flatten()
+            .filter(|(name, _)| *name == key)
+            .map(|(_, value)| value)
+            .sum()
+    };
+    for stage in [
+        "driver_step",
+        "game_loop",
+        "host_advance",
+        "play_scene",
+        "viewer_render",
+        "viewer_submit",
+    ] {
+        assert!(sum(stage) > 0.0, "no time reported for {stage}:\n{log}");
+    }
+}
+
 fn assert_startup(log: &str, frames: u64) {
     let stages = [
+        "vulkan_shader_check",
         "layout_build",
         "layout_run",
         "scene_read",

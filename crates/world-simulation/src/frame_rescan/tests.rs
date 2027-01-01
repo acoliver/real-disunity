@@ -90,6 +90,37 @@ fn run_scope(world: &mut World, mutation: MutationId) -> Vec<(ComponentHandle, S
     seen
 }
 
+#[test]
+fn disable_is_delivered_only_after_a_script_entered_enabled() {
+    let mut world = world();
+    let (_, dormant) = scripted(&mut world, None);
+    let (_, enabled) = scripted(&mut world, None);
+    let mut work = world.advance(TimeSpan::new(1, 50).unwrap()).unwrap();
+    let mut seen = Vec::new();
+    loop {
+        match work {
+            Advance::Callback(callback) => {
+                seen.push((callback.script, callback.message));
+                if callback.script == dormant && callback.message == ScriptMessage::Awake {
+                    world.set_script_enabled(dormant, false).unwrap();
+                }
+                work = world
+                    .resume(callback.ticket, CallbackOutcome::Returned)
+                    .unwrap();
+            }
+            Advance::Complete(_) => break,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    assert!(!seen.contains(&(dormant, ScriptMessage::OnDisable)));
+    assert!(seen.contains(&(enabled, ScriptMessage::OnEnable)));
+    let mutation = world.set_script_enabled(enabled, false).unwrap();
+    assert_eq!(
+        run_scope(&mut world, mutation),
+        vec![(enabled, ScriptMessage::OnDisable)]
+    );
+}
+
 fn world() -> World {
     World::new(WorldSettings::default()).unwrap()
 }

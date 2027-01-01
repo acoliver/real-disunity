@@ -7,10 +7,13 @@ mod tests;
 use super::{Device, DrawError, PreparedScene, RenderScene, SceneGpu, ScenePipelines};
 
 fn scene_dynamic_bindings<'a>(
-    placeholder: &'a wgpu::Texture,
+    placeholder: &'a worldrunner_render_gpu::census::Tracked<wgpu::Texture>,
     sampler: &'a wgpu::Sampler,
     pipelines: &'a ScenePipelines,
-    frame_slots: &[(wgpu::Buffer, wgpu::BindGroup)],
+    frame_slots: &[(
+        worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+        crate::draw::decals::EmptyGroup,
+    )],
     runtime: &'a mut crate::dynamic::UnlitRuntime,
     authority: &'a worldrunner_render_gpu::submission::SubmissionAuthority,
 ) -> crate::dynamic::DynamicBindings<'a> {
@@ -111,10 +114,22 @@ impl SceneGpu {
         Ok(())
     }
 
-    /// Prepares the resident quads for the pass `pipelines` describe, when staging did not, and
-    /// makes the frame `encoder` records hold their draws until the GPU has completed it. A
-    /// frame that draws the quads calls this before it opens its pass, where a failure is still
-    /// an error rather than a lost draw.
+    /// Makes the frame hold resident declared-group buffers through GPU completion.
+    pub(crate) fn retain_declared_groups(
+        &self,
+        encoder: &wgpu::CommandEncoder,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        self.objects
+            .retain_declared_groups(encoder)
+            .map_err(
+                |error| worldrunner_render_post::FrameError::FeaturePreparation {
+                    feature: "declared instance groups",
+                    reason: error.to_string(),
+                },
+            )
+    }
+
+    /// Prepares resident quads and leases dynamic contributions before opening their pass.
     pub(crate) fn prepare_dynamic(
         &mut self,
         encoder: &wgpu::CommandEncoder,
@@ -123,7 +138,8 @@ impl SceneGpu {
         self.dynamic
             .prepare_for(&mut self.unlit, pipelines)
             .map_err(|error| dynamic_refused(&error))?;
-        self.retain_dynamic(encoder, pipelines)
+        self.retain_dynamic(encoder, pipelines)?;
+        self.retain_declared_groups(encoder)
     }
 
     /// Makes the frame `encoder` records hold the resident quads' draws for the pass `pipelines`

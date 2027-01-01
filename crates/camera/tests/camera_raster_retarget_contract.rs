@@ -97,3 +97,31 @@ fn perspective_right_handed_retarget_matches_base_sample() {
 fn perspective_left_handed_retarget_matches_base_sample() {
     assert_retarget_contract(PERSPECTIVE, DirectXLeftHanded);
 }
+
+/// The resolved product is rounded once from f64, so a retarget without an offset must not
+/// multiply the rounded factors again.
+#[test]
+fn retarget_without_an_offset_keeps_every_matrix_bit() {
+    for handedness in [RightHanded, DirectXLeftHanded] {
+        for step in 0..32 {
+            let turn = f64::from(step) * 0.19 + 0.07;
+            let base = resolve(&CameraState {
+                pose: CameraPose {
+                    eye_meters: DVec3::new(812.37 + turn, -431.91, 57.13),
+                    forward: DVec3::new(turn.cos(), turn.sin(), -0.43),
+                    up: DVec3::Z,
+                },
+                lens: PERSPECTIVE,
+                viewport: OUTPUT_VIEWPORT,
+                convention: ViewConvention { handedness },
+            })
+            .unwrap();
+            let same = base.with_raster_sample(OUTPUT_VIEWPORT, [0.0; 2]).unwrap();
+            assert_eq!(
+                same.view_projection_matrix(),
+                base.view_projection_matrix(),
+                "{handedness:?} step {step}"
+            );
+        }
+    }
+}

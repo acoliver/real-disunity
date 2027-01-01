@@ -149,7 +149,6 @@ fn supplier_capture_host(
                     samples: 1,
                     tone_map: crate::ToneMap::Reinhard,
                 },
-                presentation_budget: crate::PresentationBudget::default().into(),
             }),
         })
     })

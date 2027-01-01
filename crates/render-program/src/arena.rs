@@ -8,7 +8,6 @@
 
 use std::sync::Arc;
 
-use worldrunner_render_gpu::census::{CensusEntry, ResourceClass};
 use worldrunner_render_gpu::configuration::{AllocationReservation, AllocationSet};
 use worldrunner_render_gpu::submission::{FrameLease, FrameOwner, Publications};
 
@@ -31,7 +30,6 @@ pub struct ProgramArena {
     owner: FrameOwner<Hold>,
     ledger: Ledger,
     id: u64,
-    _census: CensusEntry,
 }
 
 impl std::fmt::Debug for ProgramArena {
@@ -163,16 +161,20 @@ impl ProgramRuntime {
     #[must_use]
     pub fn arena_allocations(bytes: u64) -> AllocationSet {
         let mut set = AllocationSet::default();
-        set.buffer("program arena", bytes, 1);
+        if bytes > 0 {
+            set.buffer("program arena", bytes, 1);
+        }
         set
     }
 
     /// As [`arena_allocations`](Self::arena_allocations) for a device whose buffers hold at most
     /// `limits.max_buffer_size` bytes: the reservation is split into buffers of that size and a
-    /// remainder, so that a budget larger than one buffer can hold still has an arena.
+    /// remainder, so that a budget larger than one buffer can hold still has an arena. The total
+    /// is `bytes` rounded up to the copy alignment, which every buffer size must be a multiple of.
     #[must_use]
     pub fn arena_allocations_within(bytes: u64, limits: &wgpu::Limits) -> AllocationSet {
         let alignment = wgpu::COPY_BUFFER_ALIGNMENT;
+        let bytes = bytes.checked_next_multiple_of(alignment).unwrap_or(bytes);
         let chunk = limits.max_buffer_size / alignment * alignment;
         if chunk == 0 || bytes <= chunk {
             return Self::arena_allocations(bytes);
@@ -209,17 +211,12 @@ impl ProgramRuntime {
         if budget > arena {
             return Err(ProgramError::ArenaTooSmall { budget, arena });
         }
-        let census =
-            self.authority
-                .census()
-                .track_owned(ResourceClass::Uniform, "program arena", arena);
         let backing = Arc::new(reservation);
-        let id = self.ledger.open_arena(backing.clone(), arena)?;
+        let id = self.ledger.open_arena(backing.clone())?;
         Ok(ProgramArena {
             owner: FrameOwner::new(Hold { _backing: backing }, &self.authority),
             ledger: self.ledger.clone(),
             id,
-            _census: census,
         })
     }
 

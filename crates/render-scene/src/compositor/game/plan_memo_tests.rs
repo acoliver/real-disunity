@@ -7,12 +7,23 @@ use super::{
 };
 use std::sync::Arc;
 use worldrunner_render_post::{
-    AttachmentDeclaration, AttachmentLoad, FeaturePass, FrameError, GamePlace, PassDeclaration,
-    PassSlot, PlanningViews, ResourceRef,
+    AttachmentDeclaration, AttachmentLoad, FeaturePass, FrameError, FrameState, GameFeatureId,
+    GamePassId, PassDeclaration, PassSlot, PlanningViews, ResourceRef,
 };
+
+#[path = "plan_memo_prefix_tests.rs"]
+mod prefix;
 
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const SIZE: [u32; 2] = [8, 8];
+const FEATURE: GameFeatureId = GameFeatureId::new("memo tests");
+const fn game_id(pass: &'static str, index: u32) -> GamePassId {
+    GamePassId {
+        feature: FEATURE,
+        pass,
+        index,
+    }
+}
 
 fn store(kept: bool) -> Arc<TargetStore> {
     let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
@@ -78,13 +89,14 @@ fn plan(
 }
 
 fn spec() -> GamePassSpec {
-    GamePassSpec::new(GamePlace::BeforeOpaque, 0)
+    GamePassSpec::new(game_id("frame draw", 0))
+        .at(FrameState::UnderOpaque)
         .writing([ColorOutput::Frame])
         .with_depth(DepthAccess::ReadWrite)
 }
 
 /// The depth-prefix place, which only the depth-prefix feature's `GameTargets` plans.
-const AFTER_PREPASS: GamePlace = GamePlace::AfterDepthPrepass;
+const AFTER_PREPASS: GamePassId = game_id("prefix draw", 0);
 const NORMALS: ResourceRef = ResourceRef::new("prepass normals");
 const MATERIAL: ResourceRef = ResourceRef::new("prepass material");
 
@@ -118,7 +130,7 @@ fn prepass() -> PassDeclaration {
 }
 
 fn prefix_spec() -> GamePassSpec {
-    GamePassSpec::new(AFTER_PREPASS, 0)
+    GamePassSpec::new(AFTER_PREPASS)
         .writing([ColorOutput::Prepass(NORMALS)])
         .with_depth(DepthAccess::ReadWrite)
 }
@@ -257,7 +269,8 @@ fn a_plan_adds_exactly_one_pass_and_no_duplicate_entry() {
 fn a_refusal_is_not_recorded_and_leaves_nothing_behind() {
     let targets = targets(false);
     let passes = [opaque()];
-    let undeclared = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
+    let undeclared = GamePassSpec::new(game_id("frame draw", 0))
+        .at(FrameState::UnderOpaque)
         .writing([ColorOutput::Target(ResourceRef::new("no such target"))]);
     let mut passes = passes.to_vec();
     let mut ordered = Vec::new();
@@ -285,7 +298,8 @@ fn the_memo_is_keyed_on_the_snapshots_a_feature_declares() {
         ..SnapshotReads::NONE
     });
     let passes = [opaque()];
-    let spec = GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
+    let spec = GamePassSpec::new(game_id("snapshot draw", 0))
+        .at(FrameState::OverSnapshots)
         .writing([ColorOutput::Frame])
         .reading_snapshots(SnapshotReads {
             device_depth: true,
@@ -313,7 +327,8 @@ fn the_memo_keeps_a_plan_beyond_one_frame_and_returns_to_it() {
     let targets = targets(false);
     let passes = [opaque()];
     let first = plan(&targets, &spec(), &passes).unwrap();
-    let other = GamePassSpec::new(GamePlace::BeforeOpaque, 1)
+    let other = GamePassSpec::new(game_id("frame draw", 1))
+        .at(FrameState::UnderOpaque)
         .writing([ColorOutput::Frame])
         .with_depth(DepthAccess::ReadOnlySampled);
     let second = plan(&targets, &other, &passes).unwrap();
@@ -329,12 +344,12 @@ fn the_memo_keeps_a_plan_beyond_one_frame_and_returns_to_it() {
 fn prefix_and_full_frame_reuse_both_occurrences() {
     let targets = prefix_targets();
     let mut second = prefix_spec();
-    second.occurrence = 1;
+    second.id = game_id("prefix draw", 1);
     for _ in 0..2 {
         for mut passes in [vec![prepass()], vec![prepass(), opaque()]] {
             for spec in [prefix_spec(), second.clone()] {
                 place_prefix(&targets, &spec, &mut passes).unwrap();
-                assert_eq!(passes.last().unwrap().occurrence, spec.occurrence);
+                assert_eq!(passes.last().unwrap().entry(), spec.entry());
             }
             assert_eq!(targets.plan_computations(), 2);
             assert_eq!(targets.plan_memo().retained_plans(), 2);
@@ -345,7 +360,7 @@ fn prefix_and_full_frame_reuse_both_occurrences() {
 #[test]
 fn a_removed_additional_product_misses_the_warm_plan_and_refuses_by_its_name() {
     let targets = prefix_targets();
-    let spec = GamePassSpec::new(AFTER_PREPASS, 0)
+    let spec = GamePassSpec::new(AFTER_PREPASS)
         .writing([
             ColorOutput::Prepass(NORMALS),
             ColorOutput::Prepass(MATERIAL),
@@ -376,9 +391,9 @@ fn a_removed_additional_product_misses_the_warm_plan_and_refuses_by_its_name() {
 
 #[test]
 fn the_warm_cache_refuses_the_wrong_context_of_one_occurrence() {
-    // One memo, one occurrence planned by each context: the depth-prefix feature warms the
-    // place after the prepass, and the ordinary feature must not be served it. The wrong
-    // context is refused and computes nothing, and the warm feature still hits afterwards.
+    // One memo, one pass ID planned by each context: the depth-prefix feature warms its plan,
+    // and the ordinary feature must not be served it. The wrong context is refused and computes
+    // nothing, and the warm feature still hits afterwards.
     let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
     let store = Arc::new(TargetStore::build(
         &device,
@@ -393,8 +408,8 @@ fn the_warm_cache_refuses_the_wrong_context_of_one_occurrence() {
     place_prefix(&prefix, &prefix_spec(), &mut listed).unwrap();
     let computed = prefix.plan_computations();
     assert!(matches!(
-        plan(&ordinary, &prefix_spec(), &[prepass()]),
-        Err(FrameError::UnsupportedEffect(_))
+        plan(&ordinary, &prefix_spec(), &[prepass(), opaque()]),
+        Err(FrameError::AttachmentView(NORMALS))
     ));
     assert_eq!(
         ordinary.plan_computations(),
@@ -409,9 +424,9 @@ fn the_warm_cache_refuses_the_wrong_context_of_one_occurrence() {
         "the warm plan still hits"
     );
 
-    // The other direction: the ordinary feature warms its place, and the depth-prefix feature
+    // The other direction: the ordinary feature warms its plan, and the depth-prefix feature
     // plans the same spec and list against the same memo.
-    let listed = [opaque()];
+    let listed = [prepass(), opaque()];
     plan(&ordinary, &spec(), &listed).unwrap();
     let computed = ordinary.plan_computations();
     let retained = ordinary.plan_memo().retained_plans();
@@ -467,7 +482,10 @@ fn layer_plan(
         targets.plan_pass(spec, &mut list, &mut views)?
     } else {
         targets
-            .plan_pass_uncached(spec, targets.source_pass(spec, passes)?)?
+            .plan_pass_uncached(
+                spec,
+                &*super::plan_memo::source_for_plan(targets, spec, passes)?,
+            )?
             .place(&mut list, &mut views)?
     };
     Ok((feature, list, super::plan_memo_frame_tests::rows(&ordered)))
@@ -515,17 +533,20 @@ fn historical_occurrences_do_not_displace_a_frequently_reused_plan() {
     let first = plan(&targets, &stable, &passes).unwrap();
     for occurrence in 1..=4096 {
         let mut transient = spec();
-        transient.occurrence = occurrence;
+        transient.id = game_id("frame draw", occurrence);
         let placed = plan(&targets, &transient, &passes).unwrap();
-        assert_eq!(placed.1.occurrence, occurrence);
+        assert_eq!(placed.1.entry(), transient.entry());
         assert_eq!(plan(&targets, &stable, &passes).unwrap(), first);
     }
     assert_eq!(targets.plan_memo().retained_plans(), 1024);
     assert_eq!(targets.plan_computations(), 4097);
     // A retired ID is still valid. Replanning it cannot return the current occupant's plan.
     let mut retired = spec();
-    retired.occurrence = 1;
-    assert_eq!(plan(&targets, &retired, &passes).unwrap().1.occurrence, 1);
+    retired.id = game_id("frame draw", 1);
+    assert_eq!(
+        plan(&targets, &retired, &passes).unwrap().1.entry(),
+        retired.entry()
+    );
     assert_eq!(targets.plan_computations(), 4098);
 }
 
@@ -569,7 +590,7 @@ fn revisiting_two_draws_reuses_both_plans_and_every_submitted_mip() {
     // Both banks read layer zero. Only the other layer changes at the edge.
     let draw = |bank| {
         let mut draw = prefix_spec();
-        draw.occurrence = bank;
+        draw.id = game_id("prefix draw", bank);
         let layers = [0, bank + 1];
         let draw = draw.reading(layers.map(|layer| ResourceRef {
             layer,
@@ -607,4 +628,44 @@ fn revisiting_two_draws_reuses_both_plans_and_every_submitted_mip() {
         assert_eq!(targets.plan_computations(), warmed);
         assert_eq!(targets.plan_memo().retained_plans(), 2);
     }
+}
+
+fn named_depth_store(size: [u32; 2]) -> Arc<TargetStore> {
+    let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let depth = TargetDeclaration::new(
+        "named depth",
+        wgpu::TextureFormat::Depth32Float,
+        TargetExtent::Fixed(size),
+    );
+    Arc::new(TargetStore::build(&device, None, &[depth], SIZE))
+}
+
+#[test]
+fn named_depth_of_another_size_than_the_colour_is_refused() {
+    let mismatch_targets = GameTargets::new(named_depth_store([4, 4]));
+    let mismatch = GamePassSpec::new(game_id("frame draw", 0))
+        .at(FrameState::UnderOpaque)
+        .writing([ColorOutput::Frame])
+        .with_depth_target(ResourceRef::new("named depth"), DepthAccess::ReadWrite);
+    assert!(matches!(
+        plan(&mismatch_targets, &mismatch, &[opaque()]),
+        Err(FrameError::AttachmentContract(entry)) if entry == mismatch.entry()
+    ));
+}
+
+#[test]
+fn named_depth_beside_a_prepass_product_of_another_size_plans() {
+    let prefix_targets = GameTargets::for_depth_prefix(named_depth_store(SIZE));
+    let mut prepass = prepass();
+    prepass.color.as_mut().unwrap().size = [4, 4];
+    let prefix = GamePassSpec::new(game_id("prefix depth", 0))
+        .writing([ColorOutput::Prepass(NORMALS)])
+        .with_depth_target(ResourceRef::new("named depth"), DepthAccess::ReadWrite);
+    let mut passes = vec![prepass];
+    let mut ordered = Vec::new();
+    assert!(
+        prefix_targets
+            .plan_pass(&prefix, &mut passes, &mut PlanningViews::new(&mut ordered))
+            .is_ok()
+    );
 }

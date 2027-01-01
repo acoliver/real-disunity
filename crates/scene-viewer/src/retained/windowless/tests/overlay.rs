@@ -98,6 +98,7 @@ pub(super) fn plan(color: [f32; 4]) -> UiRenderPlan {
             overlay: true,
             sorting_layer: 0,
             sorting_order: 0,
+            sort_key: worldrunner_world_simulation::DrawSortKey::ungrouped(0, 0),
             color,
             texture: Some(
                 worldrunner_world_simulation::presentation::CoverageTexture {

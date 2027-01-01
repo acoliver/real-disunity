@@ -126,6 +126,7 @@ pub unsafe extern "C" fn disunity_environment_read(
     let Ok(session) = store.session(world) else {
         return DisunityResult::invalid_handle();
     };
+    // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
     unsafe { *output = DisunityEnvironment::from_native(session.native.environment()) };
     DisunityResult::ok()
 }
@@ -144,6 +145,7 @@ pub unsafe extern "C" fn disunity_environment_write(
     if input.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `input` is readable for one value, and the check above rejects null.
     let record = unsafe { *input };
     mutate(world, |session| {
         let environment = record.to_native()?;

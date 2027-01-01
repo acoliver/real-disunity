@@ -254,7 +254,7 @@ fn screen_warmup_restores_the_missing_page_and_the_capture_completes() {
 #[test]
 fn an_ordinary_screen_frame_makes_pages_ready_for_a_queued_capture() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
-    let (mut host, mut renderer) = primed_page_scene();
+    let (mut host, mut renderer) = primed_page_scene(crate::GameRendering::default());
     let view = invalidate_only_page(&host, &mut renderer);
     let id = host
         .request_capture_recipe(0, recipe(1, 2, CaptureJitter::None).with_page_dependency())

@@ -63,7 +63,10 @@ pub fn observe(run: impl FnOnce()) -> Observation {
     assert!(ACTIVE.replace(Some(Observation::default())).is_none());
     let _reset = Reset;
     run();
-    ACTIVE.take().expect("active observation")
+    let Some(observation) = ACTIVE.take() else {
+        panic!("active observation");
+    };
+    observation
 }
 
 pub fn observing() -> bool {

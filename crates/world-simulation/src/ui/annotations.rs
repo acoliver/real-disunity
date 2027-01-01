@@ -91,15 +91,15 @@ pub fn extract_annotations(
                 run,
                 alignment,
             } => {
-                labels::extract(
-                    &mut result,
-                    &mut budget,
+                labels::extract(labels::LabelInput {
+                    plan: &mut result,
+                    budget: &mut budget,
                     fonts,
                     view,
-                    *anchor,
+                    anchor: *anchor,
                     run,
-                    *alignment,
-                )?;
+                    alignment: *alignment,
+                })?;
             }
             primitive => shapes::extract(&mut result, &mut budget, primitive, view)?,
         }
@@ -157,6 +157,7 @@ fn draw(corners: [[f32; 3]; 4], colour: [f32; 4]) -> UiDraw {
         sorting_layer: 0,
         sorting_order: 0,
         hierarchy_order: 0,
+        pop_of: None,
         clip_rect: [0; 4],
         corner_colors: None,
         distance_field: None,

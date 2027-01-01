@@ -5,7 +5,7 @@
 
 use rustc_hash::FxHashMap;
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::budget::Reservation;
 use crate::error::ProgramError;
@@ -28,6 +28,7 @@ use crate::unity::targets::ConstantBufferTarget;
 use crate::unity::targets::TextureTarget;
 use worldrunner_unity_serialized::shader_parameters::ResourceKind;
 
+use super::block_sources::MemberKeys;
 use super::build_metrics::BuildMetrics;
 use super::constants_plan::{ConstantsMark, ConstantsPlan};
 use super::counts::DrawCounts;
@@ -68,6 +69,7 @@ pub(super) struct ProgramEntry {
     /// The pass of the first sub-shader the program is.
     pub(super) pass: usize,
     pub(super) constants: Vec<ConstantBufferTarget>,
+    pub(super) block_layouts: Vec<BlockLayout>,
     /// Sampler slot index paired with each texture slot.
     pub(super) sampler_indices: Vec<Option<usize>>,
     pub(super) textures: Vec<TextureTarget>,
@@ -80,6 +82,11 @@ pub(super) struct ProgramEntry {
     pub(super) color_outputs: Vec<u32>,
     /// Invariant binding actions, compiled once for retained draw plans.
     pub(super) binding_actions: Vec<BindingAction>,
+}
+
+pub(super) struct BlockLayout {
+    pub(super) neutral: Mutex<Option<(usize, Arc<crate::constants::ConstantLayout>)>>,
+    pub(super) keys: OnceLock<Arc<MemberKeys>>,
 }
 
 #[derive(Clone, Copy)]
@@ -103,6 +110,18 @@ impl ProgramEntry {
     /// How many vertex inputs the vertex stage declares.
     pub(super) fn vertex_input_count(&self) -> usize {
         self.inputs.count()
+    }
+
+    fn check_vertex_inputs(&self, spec: &DrawSpec<'_>) -> Result<(), OffscreenError> {
+        let inputs = self.vertex_input_count();
+        if matches!(spec.source, DrawSource::Generated(..)) && inputs > 0 {
+            return Err(OffscreenError::ProceduralVertexInputs {
+                shader: spec.shader,
+                pass: self.pass,
+                inputs,
+            });
+        }
+        Ok(())
     }
 
     /// The property that names the sampled texture `slot` binds, if a parameter does.
@@ -222,6 +241,10 @@ pub(super) struct Services<'a> {
 pub(super) type GeometryCache =
     FxHashMap<u64, Vec<(Arc<GeometryDescription>, Arc<PlannedGeometry>)>>;
 
+fn detached_planning() -> OffscreenError {
+    OffscreenError::Refused("retained planning is detached".into())
+}
+
 impl Services<'_> {
     pub(super) fn keywords(
         &mut self,
@@ -243,8 +266,10 @@ impl Services<'_> {
         spec: &DrawSpec<'_>,
     ) -> Result<(DrawIndex, Arc<PlannedGeometry>), OffscreenError> {
         // Detach the borrow so the planner can use its other services with the slot in place.
-        let retained = self.planning.take().expect("retained planning is attached");
-        let planned = self.plan_draw(spec, retained.draw_slot(spec));
+        let retained = self.planning.take().ok_or_else(detached_planning)?;
+        let planned = retained
+            .draw_slot(spec)
+            .and_then(|slot| self.plan_draw(spec, slot));
         self.planning = Some(retained);
         planned
     }
@@ -258,10 +283,8 @@ impl Services<'_> {
         self.draws.rollback(output);
     }
 
-    pub(super) fn planning(&mut self) -> &mut RetainedPlanning {
-        self.planning
-            .as_deref_mut()
-            .expect("retained planning is attached")
+    pub(super) fn planning(&mut self) -> Result<&mut RetainedPlanning, OffscreenError> {
+        self.planning.as_deref_mut().ok_or_else(detached_planning)
     }
 
     fn plan_draw(
@@ -274,7 +297,7 @@ impl Services<'_> {
             matches!(spec.source, DrawSource::Blit(..)),
             spec.dots.map(DotsDraw::size_class),
             self.textures,
-        );
+        )?;
         let selected = match &mut retained.selection {
             Some(held) if held.matches(self, spec, inputs) => {
                 self.runtime.counters.plans_reused();
@@ -402,14 +425,7 @@ impl Services<'_> {
         })?;
         state.state.depth_compare = depth_range::depth_test(state.state.depth_compare);
         // Refuse procedural vertex inputs before either resource preflight.
-        let inputs = entry.vertex_input_count();
-        if matches!(spec.source, DrawSource::Generated(..)) && inputs > 0 {
-            return Err(OffscreenError::ProceduralVertexInputs {
-                shader: spec.shader,
-                pass: entry.pass,
-                inputs,
-            });
-        }
+        entry.check_vertex_inputs(spec)?;
         let textures = self.select_textures(spec, &entry)?;
         let storage = require_buffers(spec, &entry, entry.program.layout().slots(), self.defaults)?;
         Ok(Selection {
@@ -492,6 +508,13 @@ impl Services<'_> {
             program,
             variant: variant.clone(),
             pass,
+            block_layouts: constants
+                .iter()
+                .map(|_| BlockLayout {
+                    neutral: Mutex::new(None),
+                    keys: OnceLock::new(),
+                })
+                .collect(),
             constants,
             sampler_indices,
             textures,

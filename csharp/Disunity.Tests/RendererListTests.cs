@@ -17,6 +17,14 @@ internal static class RendererListTests
             Console.WriteLine("PASS: CreateRendererList sends the culling result first, then a list with the pass names, queue range, masks, sorting, per-object data and override material");
             ShadowListCarriesItsSplit();
             Console.WriteLine("PASS: CreateShadowRendererList sends the light index, split planes and sphere, objects filter, projection and layer test");
+            CullShadowCastersInfosSelectTheDefaultListSplit();
+            Console.WriteLine("PASS: a list without split data takes its light's next split from the copied infos, and a later CullShadowCasters restarts the positions");
+            ShadowInfoRangesCountPerLight();
+            Console.WriteLine("PASS: each light counts its own shadow lists through its own split range");
+            PipelineSplitDataWinsOverInfos();
+            Console.WriteLine("PASS: split data a pipeline puts in ShadowDrawingSettings wins over the CullShadowCasters infos");
+            ShadowInfosRejectOutOfBoundsRanges();
+            Console.WriteLine("PASS: a split range outside the split buffer throws ArgumentException and leaves the earlier infos in place");
             ListsAreDistinctAndEqualById();
             Console.WriteLine("PASS: each list has its own id, a valid list is not the null list, and lists compare by id");
             DrawRecordsInOrder();
@@ -27,8 +35,8 @@ internal static class RendererListTests
             Console.WriteLine("PASS: a list without a culling result, pass name or valid queue range, or with a destroyed override material, throws ArgumentException");
             StatusFollowsValidity();
             Console.WriteLine("PASS: QueryRendererListStatus reports invalid for the null list and populated for a list; PrepareRendererListsAsync does nothing");
-            UiOverlayListsRecordNoOffscreenWork();
-            Console.WriteLine("PASS: the camera UI request records its camera and subset between the surrounding global writes");
+            UiOverlayListsRecordOverlayWork();
+            Console.WriteLine("PASS: an overlay list with UIToolkit_UGUI records a UI overlay item between the surrounding global writes, and LowLevel records nothing");
             ListsEndWithTheirFrame();
             Console.WriteLine("PASS: a list cannot be drawn after the frame that made it, and a stale list is refused when the draw is sent");
             ParamsValidityFollowsTheCullingResult();
@@ -118,6 +126,114 @@ internal static class RendererListTests
         Expect.Equal(
             $"CreateList id={bare.Id} shadow cull={CullLine(again[0])} light=0 planes=[] sphere=(0 0 0 0) filter=0 projection=1 layerTest=0",
             again[1], "an empty split and the defaults");
+    }
+
+    private static void CullShadowCastersInfosSelectTheDefaultListSplit()
+    {
+        var context = default(ScriptableRenderContext);
+        var culling = Cull(context);
+        var first = Split(3f);
+        var second = Split(4f);
+        var splits = new NativeArray<ShadowSplitData>([first, second], Allocator.Temp);
+        var lights = new NativeArray<LightShadowCasterCullingInfo>(
+            [new LightShadowCasterCullingInfo { splitRange = new RangeInt(0, 2) }], Allocator.Temp);
+        context.CullShadowCasters(culling, new ShadowCastersCullingInfos { splitBuffer = splits, perLightInfos = lights });
+        splits.Dispose();
+        lights.Dispose();
+        var a = Shadow(context, culling, 0);
+        var b = Shadow(context, culling, 0);
+        var fallback = Shadow(context, culling, 0);
+        var replacement = Split(5f);
+        using var replacementSplits = new NativeArray<ShadowSplitData>([replacement], Allocator.Temp);
+        using var replacementLights = new NativeArray<LightShadowCasterCullingInfo>(
+            [new LightShadowCasterCullingInfo { splitRange = new RangeInt(0, 1) }], Allocator.Temp);
+        context.CullShadowCasters(culling, new ShadowCastersCullingInfos
+        {
+            splitBuffer = replacementSplits,
+            perLightInfos = replacementLights,
+        });
+        var restarted = Shadow(context, culling, 0);
+        var records = GraphicsProbe.TakeOrdered();
+        var cullId = CullLine(records[0]);
+        Expect.That(ContainsList(records, cullId, a, 0, "(1 0 0 -3)", "(3 0 0 20)"), "the first list uses split zero copied before source disposal");
+        Expect.That(ContainsList(records, cullId, b, 0, "(1 0 0 -4)", "(4 0 0 20)"), "the second list uses split one");
+        Expect.That(ContainsList(records, cullId, fallback, 0, "", "(0 0 0 0)"), "a list past the split range keeps its default split");
+        Expect.That(ContainsList(records, cullId, restarted, 0, "(1 0 0 -5)", "(5 0 0 20)"), "a later call replaces infos and restarts the list position");
+    }
+
+    private static void ShadowInfoRangesCountPerLight()
+    {
+        var context = default(ScriptableRenderContext);
+        var culling = Cull(context);
+        using var splits = new NativeArray<ShadowSplitData>([Split(1f), Split(2f), Split(3f), Split(4f)], Allocator.Temp);
+        using var lights = new NativeArray<LightShadowCasterCullingInfo>([
+            new() { splitRange = new RangeInt(0, 2) }, new() { splitRange = new RangeInt(2, 2) },
+        ], Allocator.Temp);
+        context.CullShadowCasters(culling, new ShadowCastersCullingInfos { splitBuffer = splits, perLightInfos = lights });
+        var lightZeroFirst = Shadow(context, culling, 0);
+        var lightOneFirst = Shadow(context, culling, 1);
+        var lightZeroSecond = Shadow(context, culling, 0);
+        var lightOneSecond = Shadow(context, culling, 1);
+        var records = GraphicsProbe.TakeOrdered();
+        var cullId = CullLine(records[0]);
+        Expect.That(ContainsList(records, cullId, lightZeroFirst, 0, "(1 0 0 -1)", "(1 0 0 20)"), "light zero's first list uses its first split");
+        Expect.That(ContainsList(records, cullId, lightOneFirst, 1, "(1 0 0 -3)", "(3 0 0 20)"), "light one's first list uses its first split after alternating lists");
+        Expect.That(ContainsList(records, cullId, lightZeroSecond, 0, "(1 0 0 -2)", "(2 0 0 20)"), "light zero's second list uses its second split");
+        Expect.That(ContainsList(records, cullId, lightOneSecond, 1, "(1 0 0 -4)", "(4 0 0 20)"), "light one's second list uses its second split");
+    }
+
+    private static void PipelineSplitDataWinsOverInfos()
+    {
+        var context = default(ScriptableRenderContext);
+        var culling = Cull(context);
+        using var splits = new NativeArray<ShadowSplitData>([Split(3f)], Allocator.Temp);
+        using var lights = new NativeArray<LightShadowCasterCullingInfo>(
+            [new LightShadowCasterCullingInfo { splitRange = new RangeInt(0, 1) }], Allocator.Temp);
+        context.CullShadowCasters(culling, new ShadowCastersCullingInfos { splitBuffer = splits, perLightInfos = lights });
+        var pipelineSplit = Split(8f);
+        var settings = new ShadowDrawingSettings(culling, 0) { splitData = pipelineSplit };
+        var list = context.CreateShadowRendererList(ref settings);
+        var records = GraphicsProbe.TakeOrdered();
+        var cullId = CullLine(records[0]);
+        Expect.That(ContainsList(records, cullId, list, 0, "(1 0 0 -8)", "(8 0 0 20)"), "pipeline-provided split data wins over infos");
+    }
+
+    private static ShadowSplitData Split(float offset)
+    {
+        var split = new ShadowSplitData { cullingSphere = new Vector4(offset, 0f, 0f, 20f), cullingPlaneCount = 1 };
+        split.SetCullingPlane(0, new Plane(new Vector3(1f, 0f, 0f), -offset));
+        return split;
+    }
+
+    private static RendererList Shadow(ScriptableRenderContext context, CullingResults culling, int light)
+    {
+        var settings = new ShadowDrawingSettings(culling, light);
+        return context.CreateShadowRendererList(ref settings);
+    }
+
+    private static bool ContainsList(string[] records, string cullId, RendererList list, int light, string planes, string sphere) =>
+        records.Any(record => record.Contains(
+            $"CreateList id={list.Id} shadow cull={cullId} light={light} planes=[{planes}] sphere={sphere}",
+            StringComparison.Ordinal));
+
+    private static void ShadowInfosRejectOutOfBoundsRanges()
+    {
+        var context = default(ScriptableRenderContext);
+        var culling = Cull(context);
+        using var splits = new NativeArray<ShadowSplitData>([Split(9f)], Allocator.Temp);
+        using var valid = new NativeArray<LightShadowCasterCullingInfo>(
+            [new LightShadowCasterCullingInfo { splitRange = new RangeInt(0, 1) }], Allocator.Temp);
+        context.CullShadowCasters(culling, new ShadowCastersCullingInfos { splitBuffer = splits, perLightInfos = valid });
+        using var invalid = new NativeArray<LightShadowCasterCullingInfo>(
+            [new LightShadowCasterCullingInfo { splitRange = new RangeInt(1, 1) }], Allocator.Temp);
+        var error = Expect.Catch<ArgumentException>(() => context.CullShadowCasters(culling,
+            new ShadowCastersCullingInfos { splitBuffer = splits, perLightInfos = invalid }), "an info range outside the split buffer");
+        Expect.Equal("ScriptableRenderContext.CullShadowCasters: light 0 split range 1+1 is outside split buffer length 1 (Parameter 'infos')",
+            error.Message, "the range error names the light and range");
+        var previous = Shadow(context, culling, 0);
+        var records = GraphicsProbe.TakeOrdered();
+        var cullId = CullLine(records[0]);
+        Expect.That(ContainsList(records, cullId, previous, 0, "(1 0 0 -9)", "(9 0 0 20)"), "a rejected call leaves the earlier split info unchanged");
     }
 
     private static void ListsAreDistinctAndEqualById()
@@ -211,20 +327,29 @@ internal static class RendererListTests
         Expect.Equal(0, GraphicsProbe.Take().Length, "preparing records nothing");
     }
 
-    private static void UiOverlayListsRecordNoOffscreenWork()
+    private static void UiOverlayListsRecordOverlayWork()
     {
         var context = default(ScriptableRenderContext);
         var camera = DisunityHost.CreateGameObject().AddComponent<Camera>();
         GraphicsProbe.Take();
         var all = context.CreateUIOverlayRendererList(camera);
+        var ugui = context.CreateUIOverlayRendererList(camera, UISubset.UIToolkit_UGUI);
         var low = context.CreateUIOverlayRendererList(camera, UISubset.LowLevel);
-        Expect.That(all.isValid && all == low, "subsets share the empty overlay list");
-        Expect.Equal(RendererListStatus.kRendererListEmpty, context.QueryRendererListStatus(all), "overlay lists have no offscreen work");
+        Expect.That(all.isValid && ugui.isValid && low.isValid, "every subset list is valid");
+        Expect.That(all != ugui && all != low && ugui != low, "different subsets are different lists");
+        Expect.That(all == context.CreateUIOverlayRendererList(camera) && ugui == context.CreateUIOverlayRendererList(camera, UISubset.UIToolkit_UGUI), "equal subsets and cameras are equal");
+        var otherCamera = DisunityHost.CreateGameObject().AddComponent<Camera>();
+        Expect.That(all != context.CreateUIOverlayRendererList(otherCamera), "camera identity is part of list equality");
+        Expect.Equal(RendererListStatus.kRendererListPopulated, context.QueryRendererListStatus(all), "All includes UIToolkit_UGUI");
+        Expect.Equal(RendererListStatus.kRendererListPopulated, context.QueryRendererListStatus(ugui), "UIToolkit_UGUI records an overlay item");
+        Expect.Equal(RendererListStatus.kRendererListEmpty, context.QueryRendererListStatus(low), "LowLevel records nothing");
         Expect.Equal(0, GraphicsProbe.Take().Length, "creation records no draw");
         using var buffer = new CommandBuffer();
         buffer.SetGlobalFloat("_UiDrawPosition", 1);
         buffer.DrawRendererList(all);
         buffer.SetGlobalFloat("_UiDrawPosition", 2);
+        buffer.DrawRendererList(ugui);
+        buffer.SetGlobalFloat("_UiDrawPosition", 3);
         buffer.DrawRendererList(low);
         buffer.SetViewport(new Rect(1, 2, 3, 4));
         context.ExecuteCommandBuffer(buffer);
@@ -232,8 +357,10 @@ internal static class RendererListTests
         context.Submit();
         var taken = GraphicsProbe.Take();
         Expect.That(taken.SequenceEqual(new[] {
-            "SetGlobal _UiDrawPosition=float (2)", "Viewport rect=(1 2 3 4)",
-        }), $"empty overlay lists do not record work or drain the pending globals: {string.Join("; ", taken)}");
+            "SetGlobal _UiDrawPosition=float (1)", "DrawUiOverlay",
+            "SetGlobal _UiDrawPosition=float (2)", "DrawUiOverlay",
+            "SetGlobal _UiDrawPosition=float (3)", "Viewport rect=(1 2 3 4)",
+        }), $"an All list records one overlay item between the global writes and LowLevel records nothing: {string.Join("; ", taken)}");
         Expect.Throws<ArgumentNullException>(() => context.CreateUIOverlayRendererList(null!), "a null camera");
     }
 

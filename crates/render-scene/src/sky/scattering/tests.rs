@@ -261,13 +261,7 @@ fn prepare_frame(lookup: &Lookup, observer: Observer, submit: bool) {
         .submission()
         .prepare(device, |encoder, _| {
             let before = lookup.written.load();
-            lookup.prepare(
-                device,
-                encoder,
-                &identity,
-                observer,
-                AllocationBudget(1_000_000),
-            )?;
+            lookup.prepare(device, encoder, &identity, observer)?;
             // Staging never records an upload before submission.
             assert_eq!(lookup.written.load(), before);
             Ok::<_, PreparationError>(())
@@ -371,7 +365,7 @@ fn gpu_unchanged_inputs_reuse_the_submitted_columns_and_cancelled_uploads_are_re
     prepare_frame(&lookup, high, true);
     // The key is asin(sun.z) as production computes it; platform libm may round asin(1)
     // one ulp away from FRAC_PI_2.
-    let zenith = 1.0_f32.asin();
+    let zenith = std::hint::black_box(1.0_f32).asin();
     assert_eq!(
         lookup.written.load(),
         Some([zenith.to_bits(), 0.1_f32.to_bits()])
@@ -388,4 +382,91 @@ fn gpu_unchanged_inputs_reuse_the_submitted_columns_and_cancelled_uploads_are_re
         true,
     );
     assert_eq!(read_lookup(&lookup), pixels(settings(), zenith, 250.0));
+}
+
+#[test]
+fn scattering_upload_needs_only_its_staging_room_beside_the_live_lookup() {
+    use worldrunner_render_gpu::submission::PrepareError;
+
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = crate::device::GpuContext::shared_for_test().unwrap();
+    let census = context.submission().census();
+    let before = census.snapshot();
+    let settings = settings();
+    let rows = u64::from(settings.lookup_rows) * 3;
+    let staging = rows * 256;
+    let lookup = Lookup::new(context.device(), census, settings).unwrap();
+    let live = census.snapshot();
+    assert_eq!(live.total(), before.total() + u128::from(rows * 8));
+    let capacity = u64::try_from(live.total()).unwrap() + staging;
+    let observer = Observer {
+        sun_direction: Vec3::Z,
+        camera_altitude: 0.0,
+    };
+    let encode = || {
+        context
+            .submission()
+            .prepare(context.device(), |encoder, _| {
+                lookup.encode(context.device(), encoder, observer)?;
+                Ok::<_, PreparationError>(())
+            })
+    };
+    census.set_capacity(capacity - 1);
+    assert!(matches!(
+        encode(),
+        Err(PrepareError::Preparation(PreparationError::Memory(refusal)))
+            if refusal.owner == "atmospheric column upload"
+                && refusal.class == ResourceClass::Staging && refusal.cause.is_none()
+                && refusal.bytes == staging && refusal.free == staging - 1
+    ));
+    assert_eq!(census.snapshot(), live);
+    assert_eq!(census.free(), Some(staging - 1));
+
+    census.set_capacity(capacity);
+    let prepared = encode().unwrap();
+    assert_eq!(census.free(), Some(0));
+    assert_eq!(
+        crate::frame_hold::owned(census, "atmospheric column upload"),
+        staging
+    );
+    prepared.cancel();
+    assert_eq!(census.snapshot(), live);
+    assert_eq!(census.free(), Some(staging));
+    drop(lookup);
+    assert_eq!(census.snapshot(), before);
+}
+
+#[test]
+fn scattering_column_staging_stays_counted_until_its_frame_completes() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = crate::device::GpuContext::shared_for_test().unwrap();
+    let census = context.submission().census().clone();
+    let settings = settings();
+    let lookup = Lookup::new(context.device(), &census, settings).unwrap();
+    let expected = u64::from(settings.lookup_rows) * 256 * 3;
+    let observer = Observer {
+        sun_direction: Vec3::Z,
+        camera_altitude: 0.0,
+    };
+    let prepared = context
+        .submission()
+        .prepare(context.device(), |encoder, _| {
+            lookup.encode(context.device(), encoder, observer)?;
+            Ok::<_, PreparationError>(())
+        })
+        .unwrap();
+    assert_eq!(
+        crate::frame_hold::owned(&census, "atmospheric column upload"),
+        expected,
+        "recorded"
+    );
+    prepared.submit().unwrap().index().unwrap();
+    let in_flight = crate::frame_hold::while_in_flight(&context, || {
+        crate::frame_hold::owned(&census, "atmospheric column upload")
+    });
+    assert_eq!(in_flight, expected, "while the frame is in flight");
+    assert_eq!(
+        crate::frame_hold::owned(&census, "atmospheric column upload"),
+        0
+    );
 }

@@ -20,6 +20,7 @@ pub unsafe extern "C" fn disunity_presentation_light_count(
             return Err("presentation is not prepared".into());
         }
         let lights = u32::try_from(s.lights.len()).map_err(|_| "light count overflow")?;
+        // SAFETY: The caller guarantees `count` is writable for one value, and the check above rejects null.
         unsafe {
             *count = lights;
         }
@@ -57,6 +58,7 @@ pub unsafe extern "C" fn disunity_presentation_light(
             enabled: true,
             settings: view.settings,
         };
+        // SAFETY: The caller guarantees each output is writable for one value, and the check above rejects null.
         unsafe {
             *output = DisunityLight::from_native(light);
             *object = s.objects.id_of(view.object).unwrap_or(0);
@@ -84,6 +86,7 @@ pub unsafe extern "C" fn disunity_presentation_render_shadows(
         if s.presentation.is_none() {
             return Err("presentation is not prepared".into());
         }
+        // SAFETY: The caller guarantees `value` is writable for one value, and the check above rejects null.
         unsafe {
             *value = s.render_shadows.map_or(2, u32::from);
         }

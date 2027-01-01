@@ -10,6 +10,7 @@
 pub mod compositor;
 mod contours;
 mod foliage_bend;
+mod frame_hold;
 pub use contours::ContourStatistics;
 pub use post::settings as post_settings;
 pub mod device;
@@ -18,7 +19,14 @@ pub mod dynamic;
 pub mod frame;
 pub mod geometry;
 mod instances;
+pub mod light_clusters;
 mod object;
+pub use object::{
+    FrameConstantBlock, GameConstantsFault, GameCullMode, GameImportSource, GameMaterialImports,
+    GameMaterialInputUpdate, GameMaterialProgram, GameMaterialProgramError, GameMaterialPrograms,
+    GameStageSources, GroupData, GroupDraw, GroupId, InstanceGroup, InstanceStreams, RecordField,
+    RecordStream, Winding,
+};
 pub mod offscreen;
 pub mod pipeline;
 pub mod renderer;
@@ -45,6 +53,8 @@ pub use wgpu;
 pub use view::{CameraPose, OrthographicLens, SceneView, ViewError, Viewport};
 
 #[cfg(test)]
+mod light_clusters_tests;
+#[cfg(test)]
 mod lit_model_tests;
 #[cfg(test)]
 mod msaa_tests;
@@ -68,11 +78,3 @@ pub mod sky;
 
 #[cfg(test)]
 mod blend_work_tests;
-#[cfg(test)]
-mod stock_digest_context_artefacts;
-#[cfg(test)]
-mod stock_digest_contexts;
-#[cfg(test)]
-mod stock_digest_state;
-#[cfg(test)]
-mod stock_digest_tests;

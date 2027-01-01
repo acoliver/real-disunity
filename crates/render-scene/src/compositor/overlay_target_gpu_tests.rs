@@ -96,6 +96,7 @@ fn draw_with_color(
         sorting_layer: 0,
         sorting_order: 0,
         hierarchy_order: 0,
+        pop_of: None,
         clip_rect: [0, 0, SIDE, SIDE],
     }
 }
@@ -251,7 +252,7 @@ fn ui_image_gamma_applies_before_srgb_target_encoding() {
         width: 1,
         height: 1,
         mips: 1,
-        bytes: vec![value, value, value, 255].into_boxed_slice(),
+        bytes: vec![value, value, value, 255].into(),
     }
     .with_sampler(sampler());
     let textures = BTreeMap::from([(44, std::sync::Arc::new(texture))]);
@@ -642,5 +643,30 @@ fn assert_blur_passes(draw_between: bool, background: [u8; 4], expected_counts: 
     assert_eq!(
         counts, expected_counts,
         "overlay passes, blur runs, filter passes"
+    );
+}
+
+#[test]
+fn a_bound_render_texture_is_counted_by_its_host_alone() {
+    use worldrunner_render_gpu::census::ResourceClass;
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let census = context.submission().census().clone();
+    let texture = host_texture(&context, wgpu::TextureFormat::Rgba8Unorm, &[RED; 64]);
+    let target = UiTarget::new(id(), Some(texture), sampler()).unwrap();
+    let overlay = overlay(UiTexture::Target(id()), &BTreeMap::new());
+    let counted = |targets: &[UiTarget]| {
+        let mut scene = empty_overlay_scene(&context);
+        let before = census.snapshot().get(ResourceClass::Texture);
+        scene
+            .set_ui_overlay(context.device(), context.submission(), &overlay, targets)
+            .unwrap();
+        census.snapshot().get(ResourceClass::Texture) - before
+    };
+    let unbound = counted(&[]);
+    let bound = counted(&[target]);
+    assert!(
+        bound <= unbound,
+        "the overlay counts {bound} bytes with the host's texture and {unbound} without it"
     );
 }

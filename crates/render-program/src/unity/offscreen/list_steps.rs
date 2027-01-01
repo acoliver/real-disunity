@@ -197,7 +197,7 @@ pub(super) fn written(
     svc: &mut Services<'_>,
     target: &Attachments,
 ) -> Result<Written, OffscreenError> {
-    let descriptions = if let Some(views) = svc.planning().attachment_views().clone() {
+    let descriptions = if let Some(views) = svc.planning()?.attachment_views()?.clone() {
         if let Some(metrics) = svc.metrics {
             metrics
                 .descriptions_reused
@@ -212,7 +212,7 @@ pub(super) fn written(
                 .descriptions_rebuilt
                 .set(metrics.descriptions_rebuilt.get() + 1);
         }
-        *svc.planning().attachment_views() = Some(views.clone());
+        *svc.planning()?.attachment_views()? = Some(views.clone());
         views
     };
     let allocations = descriptions
@@ -313,7 +313,7 @@ pub(super) fn attachments_pass(
         id,
         colors,
         depth,
-        uses,
+        uses: uses.into(),
         bindings: Vec::new(),
     })
 }
@@ -364,7 +364,7 @@ pub(super) fn clear_step(
     )?;
     Ok(Some(Step::Camera {
         id: pass.id,
-        pass,
+        pass: Box::new(pass),
         draws: 0..0,
     }))
 }
@@ -556,7 +556,7 @@ pub(super) fn list_step(
     )?;
     Ok(Step::Camera {
         id: pass.id,
-        pass,
+        pass: Box::new(pass),
         draws,
     })
 }

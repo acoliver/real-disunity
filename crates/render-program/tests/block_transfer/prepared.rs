@@ -361,38 +361,47 @@ fn prepared_commands_report_the_layers_and_storage_images_they_write() {
     );
 }
 
+fn imported_image(
+    gpu: &Gpu,
+    label: &str,
+    layers: u32,
+    format: TextureFormat,
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: GRID[0],
+            height: GRID[1],
+            depth_or_array_layers: layers,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage,
+        view_formats: &[],
+    })
+}
+
 #[test]
 fn an_imported_storage_image_counts_its_whole_texture_written_and_a_sampled_one_nothing() {
     let Some(gpu) = Gpu::new() else { return };
     let mut runtime = gpu.runtime();
-    let page = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("lent page"),
-        size: wgpu::Extent3d {
-            width: GRID[0],
-            height: GRID[1],
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    });
-    let blocks = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("lent blocks image"),
-        size: wgpu::Extent3d {
-            width: GRID[0],
-            height: GRID[1],
-            depth_or_array_layers: 2,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: TextureFormat::Rg32Uint,
-        usage: wgpu::TextureUsages::STORAGE_BINDING,
-        view_formats: &[],
-    });
+    let page = imported_image(
+        &gpu,
+        "lent page",
+        1,
+        TextureFormat::Rgba8Unorm,
+        wgpu::TextureUsages::TEXTURE_BINDING,
+    );
+    let blocks = imported_image(
+        &gpu,
+        "lent blocks image",
+        2,
+        TextureFormat::Rg32Uint,
+        wgpu::TextureUsages::STORAGE_BINDING,
+    );
     let program = runtime
         .compute_program(&imported_kernel(BindingSource::Engine(
             EngineSemantic::named("blocks"),

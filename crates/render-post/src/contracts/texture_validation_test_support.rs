@@ -23,7 +23,10 @@ pub fn measure_texture_validation<T>(validate: impl FnOnce() -> T) -> (T, usize)
     PROBES.set(Some(0));
     let _reset = Reset;
     let result = validate();
-    (result, PROBES.get().unwrap())
+    let Some(probes) = PROBES.get() else {
+        panic!("measurement remains active until validation returns");
+    };
+    (result, probes)
 }
 
 pub(super) fn probe() {

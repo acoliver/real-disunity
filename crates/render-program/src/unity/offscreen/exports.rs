@@ -5,7 +5,7 @@
 //! operation wrote has nothing for a scene pass to read.
 
 use worldrunner_render_post::ResourceRef;
-use worldrunner_render_post::contracts::{AllocationKey, TypedWork};
+use worldrunner_render_post::contracts::{AllocationKey, TypedWork, writes_texture_contents};
 
 use crate::ids::TextureId;
 use crate::offscreen::Export;
@@ -20,6 +20,29 @@ impl OffscreenOperations {
         self.exports
             .iter()
             .any(|export| export.resource == resource)
+    }
+
+    /// Whether the operations leave new contents in one mip and layer of `texture`, by the rule
+    /// that names the cell's writer on admission: a pass that loads and stores the cell and has
+    /// no draw that may write it leaves none. `false` for a texture the frame does not use.
+    ///
+    /// # Errors
+    /// Fails with the contract's error for a transfer that the list could not be admitted with.
+    pub fn writes_contents(
+        &self,
+        texture: TextureId,
+        mip: u32,
+        layer: u32,
+    ) -> Result<bool, OffscreenError> {
+        let Some(native) = self.tracker.primary_texture(texture) else {
+            return Ok(false);
+        };
+        Ok(writes_texture_contents(
+            self.operations(),
+            native,
+            mip,
+            layer,
+        )?)
     }
 
     /// External readback staging keys for the standalone packet diagnostic. Exports and
@@ -78,7 +101,7 @@ impl OffscreenOperations {
                 element: layer,
             });
         }
-        if self.tracker.cell(imported.primary, mip, layer) == 0 {
+        if !self.writes_contents(texture, mip, layer)? {
             return Err(OffscreenError::NotWritten {
                 texture,
                 mip,

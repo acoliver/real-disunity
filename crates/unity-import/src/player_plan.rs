@@ -42,6 +42,7 @@ use crate::{
     player_environment::plan_environment,
     player_files::PlayerFiles,
     player_graphics::{plan_camera, plan_canvas, plan_canvas_group, plan_light},
+    player_particles::{plan_particle_renderer, plan_particle_system},
     player_scripts::script_fields,
     player_shader_refs::SceneSource,
     player_sorting::plan_sorting_group,
@@ -329,6 +330,8 @@ impl<'t> PlayerPlanner<'t> {
             ClassId::MESH_FILTER,
             ClassId::MESH_RENDERER,
             ClassId::SKINNED_MESH_RENDERER,
+            ClassId::PARTICLE_SYSTEM,
+            ClassId::PARTICLE_SYSTEM_RENDERER,
             ClassId::ANIMATOR,
             ClassId::SPRITE_RENDERER,
         ]
@@ -519,6 +522,17 @@ impl<'t> PlayerPlanner<'t> {
         }
     }
 
+    /// The object index of a same-file transform reference.
+    fn planned_transform(&self, pptr: PPtr) -> Option<usize> {
+        match (pptr.file_id == 0)
+            .then(|| self.index.get(&pptr.path_id))
+            .flatten()
+        {
+            Some(Target::Transform(object)) => Some(*object),
+            _ => None,
+        }
+    }
+
     /// A mesh filter or a renderer of meshes as its plan component, and any other engine class
     /// as unsupported.
     fn mesh_component(
@@ -545,6 +559,25 @@ impl<'t> PlayerPlanner<'t> {
                     src.files().local(&self.path, component)?.decode(id)?;
                 let slots = self.material_slots(src, owner, "MeshRenderer", &renderer.renderer);
                 plan_mesh_renderer(owner, &renderer, slots, &mut self.differences)
+            }
+            ClassId::PARTICLE_SYSTEM => {
+                let system: worldrunner_unity_serialized::particles::ParticleSystem =
+                    src.files().local(&self.path, component)?.decode(id)?;
+                let custom = self.planned_transform(system.custom_space_reference);
+                plan_particle_system(owner, &system, custom, &mut self.differences)
+            }
+            ClassId::PARTICLE_SYSTEM_RENDERER => {
+                let renderer: worldrunner_unity_serialized::particles::ParticleSystemRenderer =
+                    src.files().local(&self.path, component)?.decode(id)?;
+                let slots =
+                    self.material_slots(src, owner, "ParticleSystemRenderer", &renderer.renderer);
+                plan_particle_renderer(
+                    owner,
+                    &renderer,
+                    slots,
+                    |pptr| src.asset(&self.path, pptr),
+                    &mut self.differences,
+                )
             }
             ClassId::SKINNED_MESH_RENDERER => {
                 let skinned: SkinnedMeshRenderer =
@@ -608,14 +641,11 @@ impl<'t> PlayerPlanner<'t> {
     /// The object index of the planned transform a bone reference names; `None` for an empty
     /// reference, and for one to anything else, which is listed.
     fn bone(&mut self, owner: &str, what: &str, bone: PPtr) -> Option<usize> {
+        if let Some(object) = self.planned_transform(bone) {
+            return Some(object);
+        }
         if bone.is_null() {
             return None;
-        }
-        let planned = (bone.file_id == 0)
-            .then(|| self.index.get(&bone.path_id))
-            .flatten();
-        if let Some(&Target::Transform(object)) = planned {
-            return Some(object);
         }
         self.differences.push(format!(
             "{owner}: SkinnedMeshRenderer {what} references an object outside the planned hierarchy"

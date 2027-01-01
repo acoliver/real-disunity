@@ -7,8 +7,8 @@ namespace UnityEngine.Rendering;
 /// Sorts the renderers of an object and its descendants as one unit under a layer and an order. The enabled state and
 /// the settings are held by the native component, one per object, so a clone from <c>Instantiate</c> has its own.
 /// <see cref="sortingOrder"/> is stored as given, like <see cref="Renderer.sortingOrder"/>. The engine registers no layer
-/// but Default (id 0); another name or id throws <see cref="NotSupportedException"/>. Nothing draws yet, so the
-/// settings only take effect once the render path reads them.
+/// but Default (id 0); another name or id throws <see cref="NotSupportedException"/>. The next frame sorts by the
+/// settings it finds. A disabled group, or one on an inactive object, does not group.
 /// </summary>
 public sealed class SortingGroup : Behaviour
 {
@@ -48,9 +48,7 @@ public sealed class SortingGroup : Behaviour
         set { var settings = Read(); settings.sort_at_root = value ? 1u : 0u; Write(settings); }
     }
 
-    /// <summary>Does nothing, because the engine keeps no sort result built from sorting groups: a draw orders by the sorting layer
-    /// and order of its renderer alone and never reads a group's settings, so no result goes out of date when a group changes and
-    /// there is none to refresh. The settings of a group are stored and read back and affect no ordering.</summary>
+    /// <summary>Does nothing: each frame reads the current settings of the groups, so there is no sort result to refresh.</summary>
     public static void UpdateAllSortingGroups() { }
 
     private unsafe DisunitySortingGroup Read()

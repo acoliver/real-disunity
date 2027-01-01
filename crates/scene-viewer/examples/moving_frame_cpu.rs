@@ -84,10 +84,9 @@ impl Config {
         Ok(config)
     }
 
-    fn options(&self) -> ViewerOptions {
-        ViewerOptions {
+    fn options(&self) -> Result<ViewerOptions, Failure> {
+        Ok(ViewerOptions {
             activity_reason: worldrunner_scene_viewer::ActivityReason::default(),
-            presentation_budget: worldrunner_scene_viewer::PresentationBudget::default().into(),
             capture_pool: worldrunner_scene_viewer::CapturePoolPolicy::default(),
             window_size_unit: worldrunner_scene_viewer::WindowSizeUnit::default(),
             window_mode: worldrunner_scene_viewer::WindowMode::default(),
@@ -96,7 +95,7 @@ impl Config {
             game: worldrunner_scene_viewer::GameRendering::default(),
             title: "Moving frame CPU".into(),
             size: self.size,
-            pose: pose(0),
+            pose: pose(0)?,
             camera: scene::lens(),
             orbit: OrbitLimits {
                 min_distance_millimeters: 100.0,
@@ -125,7 +124,7 @@ impl Config {
 
             ssr: None,
             render_clock: worldrunner_scene_viewer::RenderClock::default(),
-        }
+        })
     }
 }
 
@@ -135,47 +134,49 @@ fn parse_size(text: &str) -> Result<[u32; 2], Failure> {
 }
 
 /// Camera position on a sixteen-sided path of 60 m radius, in thousandths of a side.
-fn path_point(phase: i64, climb_mm: i64) -> [i64; 3] {
+fn path_point(phase: i64, climb_mm: i64) -> Result<[i64; 3], Failure> {
     const RADIUS_MM: i64 = 60_000;
-    let side = usize::try_from(phase.div_euclid(1000).rem_euclid(16)).expect("below sixteen");
+    let side = usize::try_from(phase.div_euclid(1000).rem_euclid(16))?;
     let along = phase.rem_euclid(1000);
     let corner = |index: usize| scene::CIRCLE[index % 16];
     let (from, to) = (corner(side), corner(side + 1));
     let east = RADIUS_MM * (from.0 * (1000 - along) + to.0 * along) / (1000 * 1_000_000);
     let north = RADIUS_MM * (from.1 * (1000 - along) + to.1 * along) / (1000 * 1_000_000);
-    [east, north, scene::ground_height(east, north) + climb_mm]
+    Ok([east, north, scene::ground_height(east, north) + climb_mm])
 }
 
 /// The camera at `frame`: walking pace of about 0.3 m per frame, looking three sides ahead.
-fn pose(frame: u64) -> CameraPose {
-    let phase = i64::try_from(frame).expect("small") * 13;
-    CameraPose {
-        eye_millimeters: path_point(phase, 1_700),
-        target_millimeters: path_point(phase + 3_000, 1_500),
-    }
+fn pose(frame: u64) -> Result<CameraPose, Failure> {
+    let phase = i64::try_from(frame)? * 13;
+    Ok(CameraPose {
+        eye_millimeters: path_point(phase, 1_700)?,
+        target_millimeters: path_point(phase + 3_000, 1_500)?,
+    })
 }
 
 /// Walks the camera, edits the streamed clutter and records how long its own update took.
 struct Walker {
-    spent: Rc<Cell<Duration>>,
+    updates: Rc<Cell<u64>>,
     clutter: edits::Clutter,
 }
 
 impl RetainedDriver for Walker {
     fn update(&mut self, host: &mut RetainedHost, tick: &RetainedTick) -> Result<(), String> {
-        let started = Instant::now();
-        let pose = pose(tick.frame);
+        let pose = pose(tick.frame).map_err(|error| error.to_string())?;
         let mut result = host.apply(RetainedUpdate::Camera {
             pose,
             lens: scene::lens(),
             convention: worldrunner_camera::ViewConvention::RIGHT_HANDED,
         });
         if result.is_ok()
-            && let Some(edits) = self.clutter.edits(pose.eye_millimeters)
+            && let Some(edits) = self
+                .clutter
+                .edits(pose.eye_millimeters)
+                .map_err(|error| error.to_string())?
         {
             result = host.apply(RetainedUpdate::Objects(edits));
         }
-        self.spent.set(self.spent.get() + started.elapsed());
+        self.updates.set(self.updates.get() + 1);
         result.map_err(|error| error.to_string())
     }
 }
@@ -212,33 +213,29 @@ impl Pacer {
     }
 }
 
-/// Calls `frame` until the host submits one. Only the submitting call is timed, together with
-/// the driver update when an earlier refused call ran it: refused calls wait for the GPU.
+/// Calls `frame` until a call runs the driver's update, which is the call that sends the frame.
+/// Only that call is timed: calls refused for want of room wait for the GPU.
 fn submit_one(
     host: &mut WindowlessRetained<'_>,
-    (pacer, spent): (&mut Pacer, &Cell<Duration>),
+    (pacer, updates): (&mut Pacer, &Cell<u64>),
 ) -> Result<stats::Sample, Failure> {
     pacer.pause();
     let give_up = Instant::now() + Duration::from_mins(2);
-    let mut carried = Duration::ZERO;
     let mut refused = false;
     loop {
+        let before = updates.get();
         let cpu_before = thread_cpu();
         let started = Instant::now();
-        let submitted = host.frame()?;
-        let wall = started.elapsed();
-        if submitted {
-            spent.take();
+        host.frame()?;
+        let active = started.elapsed();
+        if updates.get() != before {
             pacer.submitted(refused);
             let cpu = thread_cpu()
                 .zip(cpu_before)
-                .map(|(after, before)| after.saturating_sub(before) + carried);
-            return Ok(stats::Sample {
-                active: wall + carried,
-                cpu,
-            });
+                .map(|(after, before)| after.saturating_sub(before));
+            return Ok(stats::Sample { active, cpu });
         }
-        (refused, carried) = (true, carried + spent.take());
+        refused = true;
         host.poll()?;
         if Instant::now() > give_up {
             return Err("the host admitted no frame within 120 s".into());
@@ -251,12 +248,12 @@ fn main() -> Result<(), Failure> {
     let started = Instant::now();
     let config = Config::from_args()?;
     let scene = scene::scene(config.objects, config.clutter)?;
-    let spent = Rc::new(Cell::new(Duration::ZERO));
+    let updates = Rc::new(Cell::new(0));
     let mut walker = Walker {
-        spent: Rc::clone(&spent),
-        clutter: edits::Clutter::new(config.objects, config.clutter, config.edits),
+        updates: Rc::clone(&updates),
+        clutter: edits::Clutter::new(config.objects, config.clutter, config.edits)?,
     };
-    let mut host = RetainedHost::new(scene, config.options())?.windowless(&mut walker, None)?;
+    let mut host = RetainedHost::new(scene, config.options()?)?.windowless(&mut walker, None)?;
     let mut pacer = Pacer {
         last_submit: Instant::now(),
         wait: Duration::ZERO,
@@ -267,7 +264,7 @@ fn main() -> Result<(), Failure> {
         if index == config.warmup {
             warmed = started.elapsed();
         }
-        let sample = submit_one(&mut host, (&mut pacer, &spent))?;
+        let sample = submit_one(&mut host, (&mut pacer, &updates))?;
         if index >= config.warmup {
             samples.push(sample);
         }

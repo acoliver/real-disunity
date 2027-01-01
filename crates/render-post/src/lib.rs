@@ -223,6 +223,11 @@ pub use smaa::{SmaaEdgeDetection, SmaaPreset, SmaaSettings};
 pub use taa::{TAA_UNIFORM_BYTES, TaaSettings, TaaUniform};
 pub use temporal_block::{TEMPORAL_BLOCK_BYTES, TemporalBlock};
 pub use temporal_camera::{TEMPORAL_CAMERA_BYTES, TemporalCamera};
+mod integer_2d;
+pub use integer_2d::{
+    BlendDivisor, Integer2dError, Layer, LayerCompositePass, MAX_LAYERS, MAX_SPRITE_WORK,
+    MAX_SPRITES, Sprite, SpriteMode, SpriteStampPass,
+};
 mod native_rcas;
 mod tone_map;
 pub use native_rcas::{NativeRcasSettings, RcasDomain};
@@ -244,6 +249,8 @@ mod frame_mip_tests;
 #[cfg(test)]
 mod frame_tests;
 #[cfg(test)]
+mod game_pass_test_support;
+#[cfg(test)]
 mod post_upload_staging_tests;
 #[cfg(test)]
 mod prepare_context_tests;
@@ -262,11 +269,12 @@ mod upload_staging_tests;
 pub use frame::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, AuthoredEntry, BorrowedFeature,
     BuildContext, ComputeDeclaration, DrawContext, DrawRecord, DrawRecords, FeatureDeclaration,
-    FeatureId, FeaturePass, FrameEntries, FrameError, FrameFeature, FramePlan, GamePlace,
+    FeatureId, FeaturePass, FrameEntries, FrameError, FrameFeature, FramePlan, FrameState,
+    GameFeatureId, GameNode, GameOrder, GamePassId, GraphError, GraphInput, GraphPass,
     PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedAccess,
     PreparedCommands, PreparedCompute, PreparedFeature, PreparedRefusal, PreparedWrite,
-    ProgramImports, ProgramSegment, ResourceRef, SampledRead, StorageWrite, assert_send_sync,
-    validate_frame,
+    ProgramImports, ProgramSegment, ResourceRef, SampledRead, StockNode, StorageWrite,
+    assert_send_sync, order, validate_frame,
 };
 #[cfg(test)]
 mod copy_gpu_tests;
@@ -275,6 +283,8 @@ mod gpu_tests;
 mod readback;
 mod shader;
 mod targets;
+#[cfg(test)]
+mod targets_census_tests;
 pub(crate) use chain::StageOutput;
 pub use chain::{
     BufferSpec, Operation, PostChain, Resources, Stage, StageFactory, StageSet, StageTarget,
@@ -288,7 +298,7 @@ pub use readback::{BufferReadback, Readback, ReadbackError, unpad_rows, wait_for
 pub use readback::{Layout, TerminalObservationResult, TerminalStagingClaim};
 pub use targets::{
     FrameConfig, FrameTargets, SceneDepth, TEMPORAL_MASK_FORMAT, TargetOptions, VELOCITY_FORMAT,
-    color_texture,
+    color_texture, color_texture_with_census,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -334,6 +344,20 @@ pub enum PostError {
     },
     #[error("post readback source does not match its target contract")]
     ReadbackSource,
+    /// The device's free memory cannot hold a post allocation.
+    #[error(transparent)]
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
+}
+impl PostError {
+    /// The memory refusal behind this error, including one met while preparing a frame.
+    #[must_use]
+    pub fn memory_refusal(&self) -> Option<&worldrunner_render_gpu::census::MemoryRefusal> {
+        match self {
+            Self::Memory(refusal) => Some(refusal),
+            Self::Frame(error) => error.memory_refusal(),
+            _ => None,
+        }
+    }
 }
 impl From<worldrunner_render_plan::post::PostContractError> for PostError {
     fn from(error: worldrunner_render_plan::post::PostContractError) -> Self {
@@ -430,29 +454,40 @@ pub fn fullscreen_pass(
     pipeline: &wgpu::RenderPipeline,
     groups: &[&wgpu::BindGroup],
 ) {
-    fullscreen_pass_timed(
+    fullscreen_pass_timed(TimedFullscreenPass {
         encoder,
         label,
-        &[Some(attachment)],
+        attachments: &[Some(attachment)],
         pipeline,
         groups,
-        None,
-        None,
-    );
+        stamp: None,
+        observer: None,
+    });
 }
 
-fn fullscreen_pass_timed(
-    encoder: &mut wgpu::CommandEncoder,
-    label: Option<&str>,
-    attachments: &[Option<wgpu::RenderPassColorAttachment<'_>>],
-    pipeline: &wgpu::RenderPipeline,
-    groups: &[&wgpu::BindGroup],
-    stamp: Option<&timing::Stamp>,
+struct TimedFullscreenPass<'a, 'audit> {
+    encoder: &'a mut wgpu::CommandEncoder,
+    label: Option<&'a str>,
+    attachments: &'a [Option<wgpu::RenderPassColorAttachment<'a>>],
+    pipeline: &'a wgpu::RenderPipeline,
+    groups: &'a [&'a wgpu::BindGroup],
+    stamp: Option<&'a timing::Stamp>,
     observer: Option<(
-        &mut chain::PostChainDestinationAudit<'_>,
-        &wgpu::TextureView,
+        &'a mut chain::PostChainDestinationAudit<'audit>,
+        &'a wgpu::TextureView,
     )>,
-) {
+}
+
+fn fullscreen_pass_timed(pass: TimedFullscreenPass<'_, '_>) {
+    let TimedFullscreenPass {
+        encoder,
+        label,
+        attachments,
+        pipeline,
+        groups,
+        stamp,
+        observer,
+    } = pass;
     let descriptor = wgpu::RenderPassDescriptor {
         label,
         timestamp_writes: stamp.map(timing::Stamp::render),
@@ -464,12 +499,8 @@ fn fullscreen_pass_timed(
     }
     let mut pass = encoder.begin_render_pass(&descriptor);
     pass.set_pipeline(pipeline);
-    for (index, group) in groups.iter().enumerate() {
-        pass.set_bind_group(
-            u32::try_from(index).expect("GPU bind group index fits u32"),
-            *group,
-            &[],
-        );
+    for (index, group) in (0_u32..).zip(groups) {
+        pass.set_bind_group(index, *group, &[]);
     }
     pass.draw(0..3, 0..1);
 }

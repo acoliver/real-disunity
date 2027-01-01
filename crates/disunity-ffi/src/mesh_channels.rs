@@ -4,7 +4,10 @@
 use crate::{
     DisunityResult,
     callbacks::mutate,
-    meshes::{MAX_INDICES, MAX_SUBMESHES, copy_records, records},
+    meshes::{
+        MAX_INDICES, MAX_SUBMESHES, copy_records, is_mesh_version_identity, preserve_mesh_draws,
+        records,
+    },
 };
 
 /// The engine's vertex channels: 0 position, 1 normal, 2 tangent, 3 colour, 4 to 11 texture
@@ -68,6 +71,7 @@ pub struct DisunityMeshRange {
 }
 
 /// The channels of one stored mesh.
+#[derive(Clone)]
 pub(crate) struct StoredChannels {
     info: DisunityMeshChannelsInfo,
     channels: Vec<DisunityMeshChannel>,
@@ -77,6 +81,11 @@ pub(crate) struct StoredChannels {
 }
 
 impl StoredChannels {
+    /// Names the mesh these channels are stored under.
+    pub(crate) fn set_identity(&mut self, identity: u64) {
+        self.info.identity = identity;
+    }
+
     pub(crate) fn generation(&self) -> u64 {
         self.info.generation
     }
@@ -156,6 +165,7 @@ pub unsafe extern "C" fn disunity_mesh_channels_store(
     if info.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `info` is readable for one record, and the null check above rejects null.
     let info = unsafe { *info };
     if info.channel_count > CHANNEL_NUMBERS
         || info.float_count > MAX_FLOATS
@@ -164,6 +174,7 @@ pub unsafe extern "C" fn disunity_mesh_channels_store(
     {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees each buffer is readable for its declared count, and `records` checks null and bounds before creating slices.
     let (Some(channels), Some(data), Some(indices), Some(ranges)) = (
         unsafe { records(channels, info.channel_count) },
         unsafe { records(data, info.float_count) },
@@ -180,26 +191,33 @@ pub unsafe extern "C" fn disunity_mesh_channels_store(
         ranges,
     };
     mutate(world, |s| {
-        let Some(mesh) = s.meshes.get_mut(&info.identity) else {
+        let Some(mesh) = s.meshes.get(&info.identity) else {
             return Err("channels need the fixed mesh stored under the same identity first".into());
         };
         if mesh.vertex_count() != info.vertex_count {
             return Err("the channels disagree with the fixed mesh's vertex count".into());
         }
         check_parts(&parts)?;
+        if is_mesh_version_identity(info.identity) {
+            return Err("mesh versions cannot be changed by script stores".into());
+        }
         let next = mesh
             .channels
             .as_ref()
             .map_or(0, |held| held.generation() + 1);
-        let stored = DisunityMeshChannelsInfo {
-            generation: mesh.generation().max(next),
-            present: 1,
-            changed: 0,
-            copied: 0,
-            ..info
+        let generation = mesh.generation().max(next);
+        preserve_mesh_draws(s, info.identity, false)?;
+        let Some(mesh) = s.meshes.get_mut(&info.identity) else {
+            return Err("channels need the fixed mesh stored under the same identity first".into());
         };
         mesh.channels = Some(StoredChannels {
-            info: stored,
+            info: DisunityMeshChannelsInfo {
+                generation,
+                present: 1,
+                changed: 0,
+                copied: 0,
+                ..info
+            },
             channels: channels.to_vec(),
             data: data.to_vec(),
             indices: indices.to_vec(),
@@ -236,6 +254,7 @@ pub unsafe extern "C" fn disunity_mesh_channels_read(
     if info.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `info` is readable and writable for one record, and the null check above rejects null.
     let request = unsafe { *info };
     let capacities = [
         request.channel_count,
@@ -258,6 +277,7 @@ pub unsafe extern "C" fn disunity_mesh_channels_read(
             .get(&request.identity)
             .and_then(|mesh| mesh.channels.as_ref());
         let Some(held) = held else {
+            // SAFETY: The caller guarantees `info` is writable for one record, as checked above.
             unsafe {
                 *info = DisunityMeshChannelsInfo {
                     identity: request.identity,
@@ -271,6 +291,7 @@ pub unsafe extern "C" fn disunity_mesh_channels_read(
         if copy && !fits(held, capacities) {
             return Err("mesh channel copy capacity is too small".into());
         }
+        // SAFETY: The caller guarantees `info` is writable for one record, and `Targets::hold` checks every nonzero output capacity for a non-null pointer before `copy_from`.
         unsafe {
             *info = DisunityMeshChannelsInfo {
                 changed: u32::from(changed),
@@ -303,6 +324,7 @@ impl Targets {
     /// # Safety
     /// Each buffer is writable for the stored counts of `held`, or null when that count is zero.
     unsafe fn copy_from(&self, held: &StoredChannels) {
+        // SAFETY: The caller checks `fits` for each capacity and `hold` rejects null for nonzero capacities; the held vectors own valid source elements for the full copy.
         unsafe {
             copy_records(&held.channels, self.channels);
             copy_records(&held.data, self.data);

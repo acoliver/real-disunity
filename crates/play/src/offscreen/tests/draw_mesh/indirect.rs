@@ -136,6 +136,55 @@ fn a_runtime_that_cannot_draw_indirectly_counts_the_draw_and_runs_the_later_ones
     );
 }
 
+fn target_and_clear_heights(
+    world: &mut World,
+    heights: worldrunner_world_simulation::graphics::RenderTextureId,
+) {
+    record(
+        world,
+        OffscreenWork::SetRenderTarget {
+            color: vec![TargetRef::Render(heights)],
+            depth: None,
+            mip: 0,
+            face: -1,
+            slice: -1,
+        },
+    );
+    record(
+        world,
+        OffscreenWork::ClearRenderTarget {
+            color: true,
+            depth: false,
+            stencil: false,
+            value: [0.0, 0.0, 0.0, 1.0],
+            depth_value: 1.0,
+            stencil_value: 0,
+        },
+    );
+}
+
+fn scale_dispatch_and_draw(
+    world: &mut World,
+    kernel: worldrunner_world_simulation::graphics::ComputeShaderId,
+    heights: worldrunner_world_simulation::graphics::RenderTextureId,
+    args: ComputeBufferId,
+    count: f32,
+    material: MaterialId,
+) {
+    world
+        .set_compute_property(
+            kernel,
+            None,
+            worldrunner_world_simulation::graphics::PropertyValue::Vector(
+                "_Scale".into(),
+                [count, 0.0, 0.0, 0.0],
+            ),
+        )
+        .unwrap();
+    dispatch(world, kernel, (heights, args), [1, 1, 1]);
+    draw_indirect(world, material, args);
+}
+
 #[test]
 fn counts_a_kernel_writes_between_draws_of_one_buffer_decide_each_draw() {
     let directory = tempfile::tempdir().unwrap();
@@ -146,27 +195,7 @@ fn counts_a_kernel_writes_between_draws_of_one_buffer_decide_each_draw() {
     );
     let mut world = super::world();
     let heights = target(&mut world, HEIGHT);
-    record(
-        &mut world,
-        OffscreenWork::SetRenderTarget {
-            color: vec![TargetRef::Render(heights)],
-            depth: None,
-            mip: 0,
-            face: -1,
-            slice: -1,
-        },
-    );
-    record(
-        &mut world,
-        OffscreenWork::ClearRenderTarget {
-            color: true,
-            depth: false,
-            stencil: false,
-            value: [0.0, 0.0, 0.0, 1.0],
-            depth_value: 1.0,
-            stencil_value: 0,
-        },
-    );
+    target_and_clear_heights(&mut world, heights);
     let kernel = scaling(&mut world);
     let args = compute_buffer(&mut world, 16);
     let drawn = target(&mut world, super::ARGB32);
@@ -176,18 +205,7 @@ fn counts_a_kernel_writes_between_draws_of_one_buffer_decide_each_draw() {
     let (second, _) = material_over(&mut world, &[SECOND, THIRD, FIRST]);
     let (third, _) = material_over(&mut world, &[THIRD, FIRST, SECOND]);
     for (count, material) in [(3.0_f32, first), (0.0, second), (1.0, third)] {
-        world
-            .set_compute_property(
-                kernel,
-                None,
-                worldrunner_world_simulation::graphics::PropertyValue::Vector(
-                    "_Scale".into(),
-                    [count, 0.0, 0.0, 0.0],
-                ),
-            )
-            .unwrap();
-        dispatch(&mut world, kernel, (heights, args), [1, 1, 1]);
-        draw_indirect(&mut world, material, args);
+        scale_dispatch_and_draw(&mut world, kernel, heights, args, count, material);
     }
     let mut host = host(PlayerKernels::new(directory.path()));
 

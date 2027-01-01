@@ -72,8 +72,8 @@ at completion. Keep only a handful of useful logs or screenshots on the PR.
 Do not create qualification receipts, hash manifests, provenance JSON or audits.
 
 Follow the explicit [source-use rules](../../../AGENTS.md#source-use-required-boundaries).
-Do not consult Unity documentation or inspect Unity implementation. Permitted
-game material remains subject to that game's permissions. Keep original scripts,
+You may reverse engineer the games, but not Unity, and Unity documentation is
+excluded. Game details belong in the private game repositories. Keep original scripts,
 assets and behavior unchanged apart from API binding and harness configuration;
 fix generalized behavior in the engine or importer. Third-party files require an
 MIT-compatible license and notices. Purchasing a game grants no redistribution rights.

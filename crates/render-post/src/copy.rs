@@ -317,22 +317,24 @@ impl StageFactory for CopyOutput {
     fn build_contours(
         &self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         targets: &FrameTargets,
         persistent: &Resources,
         _slot: usize,
         contour: &crate::ContourComposite,
     ) -> Result<StageSet, PostError> {
         self.validate_config(device, targets.config())?;
-        let input = crate::color_texture(
+        let input = crate::targets::color_texture_with_census(
             device,
+            census,
             "contour display input",
             targets.config().output_extent(),
             wgpu::TextureFormat::Rgba32Float,
-        );
+        )?;
         let view = input.create_view(&wgpu::TextureViewDescriptor::default());
         // The copy pipeline's output format must match the intermediate, so build a float copy.
         let mut set = Self::new(device, wgpu::TextureFormat::Rgba32Float)
-            .build(device, targets, persistent)?;
+            .build(device, census, targets, persistent)?;
         if let crate::Operation::Fullscreen { target, .. } = &mut set.stages[0].operation {
             *target = StageTarget::Texture(view.clone());
         }
@@ -343,6 +345,7 @@ impl StageFactory for CopyOutput {
     fn build(
         &self,
         device: &wgpu::Device,
+        _census: &worldrunner_render_gpu::census::MemoryCensus,
         targets: &FrameTargets,
         _: &Resources,
     ) -> Result<StageSet, PostError> {

@@ -5,11 +5,12 @@ use crate::{ObjectId, RenderHost, RetainedUpdate, SceneObjectEdit, ViewerError};
 use std::collections::BTreeMap;
 use worldrunner_render_gpu::flight::CompletionTicket;
 use worldrunner_render_plan::SceneEffects;
+use worldrunner_render_post::{PostError, ReadbackError};
 use worldrunner_render_scene::{
     SceneView,
     draw::{InstanceHandle, SceneGpu},
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) mod test_hooks;
 
 pub(super) fn finish_admitted_frame(
@@ -28,6 +29,17 @@ pub(super) fn finish_admitted_frame(
         }
         let statistics = renderer.scene_statistics();
         let frame = renderer.streaming.captures.next_frame();
+        let capture = retained_capture.as_ref().map(|(id, _)| *id);
+        let returns = renderer.presentation.scheduler.game_submitted(
+            worldrunner_render_scene::compositor::GameSubmission {
+                generation: host.readiness.published,
+                frame,
+                kind: worldrunner_render_scene::compositor::GameSubmissionKind::Ordinary {
+                    capture,
+                },
+            },
+        );
+        let record = host.accept_game_returns(returns);
         renderer.streaming.captures.submitted(
             host,
             retained_capture,
@@ -38,6 +50,7 @@ pub(super) fn finish_admitted_frame(
                 scene: statistics,
                 temporal_history_reset,
             },
+            record,
         )?;
     } else {
         renderer.streaming.captures.advance_frame();
@@ -98,6 +111,7 @@ impl Objects {
                 | RetainedUpdate::AppendResources(_)
                 | RetainedUpdate::ReplaceTexture { .. }
                 | RetainedUpdate::ReplaceMesh { .. }
+                | RetainedUpdate::ReplaceResources(_)
                 | RetainedUpdate::Terrain(_)
                 | RetainedUpdate::Decal(_) => {
                     return Err(ViewerError::UnsupportedScene(
@@ -166,11 +180,17 @@ impl Renderer {
             self.fail_first_drawable(host, FirstPresentedDrawableFailure::Offscreen);
             return None;
         }
-        if let Ok(capture) = super::readback::Capture::for_output(self.context.device(), shape) {
-            self.first_drawable_capture = Some(capture);
-            return Some(generation);
-        }
-        self.fail_first_drawable(host, FirstPresentedDrawableFailure::UnsupportedTexture);
+        let failure = match super::readback::Capture::for_output(&self.context, shape) {
+            Ok(capture) => {
+                self.first_drawable_capture = Some(capture);
+                return Some(generation);
+            }
+            Err(ViewerError::Readback(ReadbackError::Config(PostError::Memory(_)))) => {
+                FirstPresentedDrawableFailure::Capacity
+            }
+            Err(_) => FirstPresentedDrawableFailure::UnsupportedTexture,
+        };
+        self.fail_first_drawable(host, failure);
         None
     }
 
@@ -273,10 +293,6 @@ impl Renderer {
 
     pub(crate) fn capture_pool_bytes(&self) -> u64 {
         self.presentation.capture_pool_bytes()
-    }
-
-    pub(crate) fn presentation_budget_bytes(&self) -> u64 {
-        self.presentation.scheduler.budget().0
     }
 
     /// The texture tier chosen for the resident scene, when the host set a policy.
@@ -419,6 +435,7 @@ impl Renderer {
         self.collect_light_diagnostics(host);
         self.streaming
             .collect(self.context.submission().completed_serial());
+        self.presentation.scheduler.collect();
         self.streaming.captures.collect(host)?;
         let drawable_pending = self.collect_first_drawable(host);
         self.resident
@@ -492,6 +509,9 @@ impl Renderer {
             self.poll()?;
             self.collect_render_host(host)?;
         }
+        #[cfg(test)]
+        self.test_hooks
+            .start_before_recipe_submit(self.context.device());
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         if matches!(dispatch, HostDispatch::Refuse) {
             return Err(ViewerError::Driver(
@@ -679,17 +699,17 @@ pub(super) fn apply_ui(
             targets,
         ) {
             Ok(()) => Ok(UiPublication::Applied),
-            Err(worldrunner_render_scene::dynamic::DynamicError::StreamImagesBusy) => {
-                Ok(UiPublication::Deferred)
-            }
+            Err(error) if error.is_busy() => Ok(UiPublication::Deferred),
             Err(error) => Err(ViewerError::Gpu(error.to_string())),
         };
     };
     match result {
         Ok(()) => Ok(UiPublication::Applied),
-        Err(worldrunner_render_scene::draw::OverlayInstallError::Stage(
-            worldrunner_render_scene::dynamic::DynamicError::StreamImagesBusy,
-        )) => Ok(UiPublication::Deferred),
+        Err(worldrunner_render_scene::draw::OverlayInstallError::Stage(error))
+            if error.is_busy() =>
+        {
+            Ok(UiPublication::Deferred)
+        }
         Err(worldrunner_render_scene::draw::OverlayInstallError::Stage(error)) => {
             Err(ViewerError::Gpu(error.to_string()))
         }

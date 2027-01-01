@@ -83,6 +83,13 @@ fn padded(generation: u64) -> MeshChannels {
     mesh
 }
 
+/// A padded mesh of the same size with its channels in the other order, which needs a buffer of its own.
+fn reordered(generation: u64) -> MeshChannels {
+    let mut mesh = padded(generation);
+    mesh.channels.reverse();
+    mesh
+}
+
 /// A mesh with no vertices, indices or sub-meshes.
 fn nothing(generation: u64) -> MeshChannels {
     MeshChannels {
@@ -386,7 +393,7 @@ fn a_replacement_the_budget_refuses_gives_back_the_old_mesh_and_uploads_on_the_n
     engine.store(MESH, padded(1));
     room.adapt_against(&engine, &scene.drawing(&[MESH]));
 
-    engine.store(MESH, padded(2));
+    engine.store(MESH, reordered(2));
     let refused = room.adapt_against(&engine, &scene.drawing(&[MESH]));
     assert_eq!(over_budget(&refused), 1, "{:?}", refused.causes);
     assert_eq!(draws(&refused), 0, "the old geometry is not drawn");
@@ -398,4 +405,23 @@ fn a_replacement_the_budget_refuses_gives_back_the_old_mesh_and_uploads_on_the_n
     assert_eq!(draws(&retried), 1);
     assert_eq!(room.live(), base + mesh);
     assert_eq!(room.adapter.mesh_metadata_counts(), (1, 1, 1));
+}
+
+#[test]
+fn a_replacement_of_the_same_layout_needs_no_room_beside_the_mesh_it_replaces() {
+    let (base, mesh) = sizes();
+    let mut room = Room::new(base + mesh + mesh / 2);
+    let engine = Engine::default();
+    let mut scene = Scene::new();
+    engine.store(MESH, padded(1));
+    room.adapt_against(&engine, &scene.drawing(&[MESH]));
+
+    engine.store(MESH, padded(2));
+    let replaced = room.adapt_against(&engine, &scene.drawing(&[MESH]));
+    assert!(replaced.failures.is_empty(), "{:?}", replaced.failures);
+    assert_eq!(draws(&replaced), 1);
+    assert_eq!(room.live(), base + mesh);
+    assert_eq!(room.adapter.mesh_metadata_counts(), (1, 1, 1));
+    room.adapt_against(&engine, &scene.drawing(&[MESH]));
+    assert_eq!(engine.reads_of(MESH), [0, 1, 2]);
 }

@@ -1,6 +1,6 @@
 use super::{
     Measured, OffscreenFrame, Record, Rig, TypedWork, build_inspecting, lists_frame, measured,
-    noop, put_albedo, set_separate_mesh,
+    noop, put_albedo, set_separate_mesh_with_new_layout, warmed,
 };
 use std::sync::Arc;
 
@@ -16,6 +16,18 @@ fn check_positions(rig: &mut Rig, frame: &OffscreenFrame, expected: [u32; 3]) {
         assert_eq!(positions, expected);
     });
     assert_eq!((outcome.replayed, outcome.planned_draws), (3, 0));
+}
+
+#[test]
+fn repeated_shifts_use_current_operation_and_pass_indices() {
+    let mut rig = noop();
+    let mut frame = lists_frame(&mut rig);
+    warmed(&mut rig, &frame);
+    frame.records.insert(0, frame.records[0].clone());
+    check_positions(&mut rig, &frame, [2, 4, 5]);
+    check_positions(&mut rig, &frame, [2, 4, 5]);
+    frame.records.remove(0);
+    check_positions(&mut rig, &frame, [1, 3, 4]);
 }
 
 fn duplicate_second_list(frame: &mut OffscreenFrame) {
@@ -73,8 +85,8 @@ fn shifted_list_with_changed_front_face_rebuilds_alone() {
 }
 
 #[test]
-fn replacing_mesh_storage_under_the_same_id_invalidates_a_shifted_list() {
-    shifted_change(|rig, _| set_separate_mesh(rig, 0.25));
+fn changing_mesh_layout_under_the_same_id_invalidates_a_shifted_list() {
+    shifted_change(|rig, _| set_separate_mesh_with_new_layout(rig, 0.25));
 }
 
 #[test]

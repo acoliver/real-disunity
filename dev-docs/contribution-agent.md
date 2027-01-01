@@ -28,6 +28,6 @@ without duplicating subsystem contracts.
    the PR. Offer permission-based integration help. Andrew merges external PRs
    after his review; waiting for it does not require closing the PR.
 
-Keep the verification record in the PR. Use a short reference and permission
+Keep the verification record in the PR. Use a short reference
 summary; do not create manifests or session receipts. Clean disposable files and
 processes you created, without touching other sessions' work or output.

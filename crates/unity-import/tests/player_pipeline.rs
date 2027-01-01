@@ -1,10 +1,11 @@
 //! The render pipeline assets a player's `GraphicsSettings` and `QualitySettings` name are
 //! planned as script assets, with their fields and references to each other.
 
-#[path = "support/player_file.rs"]
-#[allow(dead_code)] // Other player integration tests use the remaining fixture helpers.
-mod player_file;
-use player_file::{object, write_file};
+#[path = "support/player_object.rs"]
+mod player_object;
+#[path = "support/player_write.rs"]
+mod player_write;
+use self::{player_object::object, player_write::write_file};
 
 #[path = "support/shader_bytes/pipeline.rs"]
 mod shader_bytes;
@@ -64,7 +65,8 @@ fn graphics_settings_with(pipeline: PPtr, global_settings: PPtr, shaders: &[PPtr
     w.i32(2).pptrs(shaders).unwrap().pptrs(&[]).unwrap();
     w.i32(-1).pptr(NONE).pptr(pipeline);
     w.i32(0).floats(&[0.0, 0.0, 1.0]).i32(1).i32(1);
-    w.bytes(&[0; 132]);
+    // Skipped settings around an empty list of graphics APIs.
+    w.bytes(&[0; 40]).i32(0).bytes(&[0; 8]);
     w.pptr(global_settings);
     w.bytes(&[0; 12]);
     w.finish()

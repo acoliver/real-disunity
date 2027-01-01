@@ -436,7 +436,7 @@ fn buffers_that_cannot_be_bound_leave_nothing_bound_under_a_viewport() {
 }
 
 #[test]
-fn command_camera_destination_selects_projection_independently_of_attachments() {
+fn command_camera_projection_uses_one_clip_convention_for_every_target() {
     use super::super::builtins::{PROJECTION, VIEW_PROJECTION};
     use super::support::matrix;
 
@@ -480,14 +480,45 @@ fn command_camera_destination_selects_projection_independently_of_attachments() 
         .iter()
         .map(|draw| matrix(&draw.values, PROJECTION)[5])
         .collect();
-    assert_eq!(
-        projection_y,
-        [-1.0, -1.0, 1.0, 1.0],
-        "RT camera then screen camera"
-    );
+    assert_eq!(projection_y, [-1.0; 4]);
     let view_projection_y: Vec<_> = draws
         .iter()
         .map(|draw| matrix(&draw.values, VIEW_PROJECTION)[5])
         .collect();
     assert_eq!(view_projection_y, [-1.0; 4]);
+}
+
+#[test]
+fn scripted_presenting_camera_projection_composes_to_world_view_projection() {
+    use super::super::builtins::{PROJECTION, VIEW, VIEW_PROJECTION};
+    use super::support::{assert_close, matrix};
+    use glam::camera::rh::proj::directx::perspective;
+
+    let mut rig = rig();
+    rig.bind();
+    rig.record(OffscreenWork::SetupCamera {
+        camera: rig.camera,
+        view: Mat4::from_translation(glam::Vec3::new(2.0, 3.0, 4.0))
+            .inverse()
+            .to_cols_array(),
+        projection: perspective(1.0, 1.5, 0.3, 200.0).to_cols_array(),
+        target: TargetRef::CameraTarget,
+        buffers: None,
+        bind_targets: false,
+    });
+    rig.draw_procedural();
+    let adapted = rig.run();
+    let draw = adapted
+        .frame
+        .records
+        .iter()
+        .find_map(|record| match record {
+            Record::Procedural(draw) => Some(draw),
+            _ => None,
+        })
+        .unwrap();
+    let projection = Mat4::from_cols_array(&matrix(&draw.values, PROJECTION));
+    let view = Mat4::from_cols_array(&matrix(&draw.values, VIEW));
+    let expected = (projection * view).to_cols_array();
+    assert_close(&matrix(&draw.values, VIEW_PROJECTION), &expected);
 }

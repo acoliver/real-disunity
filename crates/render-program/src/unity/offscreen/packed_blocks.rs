@@ -6,12 +6,30 @@ use std::sync::Arc;
 use crate::properties::{PropertySet, same_reading};
 use crate::stats::Counters;
 use crate::unity::buffers::BufferLayout;
-use crate::unity::constants::{ConstantError, PackedConstants, pack_layout};
+use crate::unity::constants::{
+    ConstantError, PackedConstants, neutral_layout, pack_neutral_layout,
+};
 
-use super::block_sources::Sources;
+use super::block_sources::{MemberKeys, Sources};
 use super::build_metrics::BuildMetrics;
 use super::constants_plan::{BlockIdentity, hash_bytes};
-use super::plan::ProgramEntry;
+use super::plan::{BlockLayout, ProgramEntry};
+
+#[derive(Clone, Copy)]
+pub(super) struct BlockTarget<'a> {
+    pub(super) entry: &'a Arc<ProgramEntry>,
+    pub(super) index: usize,
+    pub(super) min_len: usize,
+}
+
+pub(super) struct GlobalBlockRequest<'a> {
+    pub(super) scope: GlobalScope<'a>,
+    pub(super) draw: &'a mut PackedBlocks,
+    pub(super) target: BlockTarget<'a>,
+    pub(super) layers: &'a [&'a PropertySet],
+    pub(super) counters: &'a Counters,
+    pub(super) metrics: Option<&'a BuildMetrics>,
+}
 
 #[derive(Default)]
 pub(super) struct PackedBlocks {
@@ -46,6 +64,17 @@ struct SharedReads {
     base: Option<Arc<Block>>,
 }
 
+impl SharedReads {
+    /// Whether a draw with `layers` reads every value from the global and view layers.
+    fn reads_only_shared_layers(&self, scope: GlobalScope<'_>, layers: &[&PropertySet]) -> bool {
+        let base = [scope.view.unwrap_or(scope.globals), scope.globals];
+        let keys = self.first.sources.keys();
+        keys.readings(layers)
+            .zip(keys.readings(&base))
+            .all(|(actual, base)| same_reading(actual, base))
+    }
+}
+
 impl GlobalBlocks {
     fn layout_id(&mut self, layout: &BufferLayout) -> usize {
         *self
@@ -64,15 +93,19 @@ impl GlobalBlocks {
 
     pub(super) fn get(
         &mut self,
-        scope: GlobalScope<'_>,
-        draw: &mut PackedBlocks,
-        (entry, index, min_len): (&Arc<ProgramEntry>, usize, usize),
-        layers: &[&PropertySet],
-        counters: &Counters,
-        metrics: Option<&BuildMetrics>,
+        request: GlobalBlockRequest<'_>,
     ) -> Result<Option<Arc<Block>>, ConstantError> {
         use std::collections::hash_map::Entry;
 
+        let GlobalBlockRequest {
+            scope,
+            draw,
+            target,
+            layers,
+            counters,
+            metrics,
+        } = request;
+        let (entry, index) = (target.entry, target.index);
         let layout = &entry.constants[index].buffer;
         if !layout
             .name
@@ -86,10 +119,10 @@ impl GlobalBlocks {
             view: scope.view.map(std::ptr::from_ref),
         };
         let layout_id = self.layout_id(layout);
-        let held = match self.blocks.entry((key, layout_id, min_len)) {
+        let held = match self.blocks.entry((key, layout_id, target.min_len)) {
             Entry::Occupied(block) => block.into_mut(),
             Entry::Vacant(block) => {
-                let first = draw.get((entry, index, min_len), layers, counters, metrics)?;
+                let first = draw.get(target, layers, counters, metrics)?;
                 return Ok(Some(
                     block
                         .insert(SharedReads {
@@ -117,16 +150,10 @@ impl GlobalBlocks {
             }
             return Ok(base.cloned());
         }
-        let base = [scope.view.unwrap_or(scope.globals), scope.globals];
-        let keys = held.first.sources.keys();
-        if !keys
-            .readings(layers)
-            .zip(keys.readings(&base))
-            .all(|(actual, base)| same_reading(actual, base))
-        {
+        if !held.reads_only_shared_layers(scope, layers) {
             return Ok(None);
         }
-        let base = draw.get((entry, index, min_len), layers, counters, metrics)?;
+        let base = draw.get(target, layers, counters, metrics)?;
         Ok(Some(held.base.insert(base.clone()).clone()))
     }
 }
@@ -144,13 +171,18 @@ pub(super) struct Block {
 impl PackedBlocks {
     pub(super) fn get(
         &mut self,
-        (entry, index, min_len): (&Arc<ProgramEntry>, usize, usize),
+        target: BlockTarget<'_>,
         layers: &[&PropertySet],
         counters: &Counters,
         metrics: Option<&BuildMetrics>,
     ) -> Result<&Arc<Block>, ConstantError> {
         use std::collections::hash_map::Entry;
 
+        let BlockTarget {
+            entry,
+            index,
+            min_len,
+        } = target;
         let target = &entry.constants[index];
         let block = match self.blocks.entry((target.set, target.binding)) {
             Entry::Occupied(held) => {
@@ -181,6 +213,38 @@ impl PackedBlocks {
         if !Arc::ptr_eq(held, block) {
             *held = block.clone();
         }
+    }
+}
+
+impl BlockLayout {
+    fn member_keys(&self, buffer: &BufferLayout) -> &Arc<MemberKeys> {
+        self.keys.get_or_init(|| Arc::new(MemberKeys::new(buffer)))
+    }
+
+    fn neutral(
+        &self,
+        buffer: &BufferLayout,
+        min_len: usize,
+    ) -> Result<Arc<crate::constants::ConstantLayout>, ConstantError> {
+        let held = self
+            .neutral
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((held_min, layout)) = held.as_ref()
+            && *held_min == min_len
+        {
+            return Ok(Arc::clone(layout));
+        }
+        drop(held);
+        let layout = Arc::new(neutral_layout(buffer, &[], min_len)?);
+        let mut held = self
+            .neutral
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if held.is_none() {
+            *held = Some((min_len, Arc::clone(&layout)));
+        }
+        Ok(layout)
     }
 }
 
@@ -222,7 +286,9 @@ impl Block {
     ) -> Result<Self, ConstantError> {
         let buffer = &entry.constants[index].buffer;
         counters.blocks_packed();
-        let packed = pack_layout(buffer, &[], layers, min_len)?;
+        let slot = &entry.block_layouts[index];
+        let neutral = slot.neutral(buffer, min_len)?;
+        let packed = pack_neutral_layout(&neutral, layers, min_len)?;
         if let Some(metrics) = metrics {
             metrics
                 .uniform_blocks_packed
@@ -231,7 +297,8 @@ impl Block {
                 .bytes_packed
                 .set(metrics.bytes_packed.get() + packed.bytes.len());
         }
-        let sources = Sources::capture(buffer, layers);
+        let keys = Arc::clone(slot.member_keys(buffer));
+        let sources = Sources::capture_keys(keys, layers);
         Ok(Self {
             identity: Arc::new(()),
             hash: hash_bytes(&packed.bytes, metrics),
@@ -252,3 +319,7 @@ pub(super) fn member_names(buffer: &BufferLayout) -> impl Iterator<Item = Option
         .chain(buffer.structs.iter().flat_map(|s| &s.members))
         .map(|member| member.name.resolve(&[]).ok())
 }
+
+#[cfg(test)]
+#[path = "packed_layout_hold_tests.rs"]
+mod packed_layout_hold_tests;

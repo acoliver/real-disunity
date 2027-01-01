@@ -1,28 +1,31 @@
-//! Placing a game's compute passes in the frame's pass list.
+//! Declaring a game's compute passes in the frame's pass list.
 //!
-//! A compute pass is an entry of the frame like a game's render pass: it takes a [`GamePlace`]
-//! and an occurrence, which it shares with the game's render passes in that place, and the frame
-//! orders and validates it with every other pass. It attaches nothing. It writes single (layer,
-//! mip) subresources of declared targets through storage images, and reads what earlier passes
-//! wrote, so a later pass may read what it writes. The feature that plans it stages its prepared
-//! dispatches for it with
+//! A compute pass has a [`GamePassId`] and an optional [`FrameState`]. Render and compute passes
+//! use distinct IDs. The frame orders and validates it with every other pass. It attaches nothing.
+//! It writes single (layer, mip) subresources of declared targets through storage images and reads
+//! what earlier passes wrote, so a later pass may read what it writes. The feature that plans it
+//! stages its prepared dispatches with
 //! [`PrepareContext::record_in_compute_pass`](worldrunner_render_post::PrepareContext::record_in_compute_pass),
-//! and the frame records them in one compute pass at its place.
+//! and the frame records them in one compute pass at the pass's ordered position.
 use super::snapshots::SnapshotReads;
 use super::targets::GameTargets;
 use worldrunner_render_post::{
-    FeaturePass, FrameError, GamePlace, PassDeclaration, PassEntry, PassSlot, PlanningViews,
-    ResourceRef, StorageWrite,
+    FeaturePass, FrameError, FrameState, GameFeatureId, GamePassId, PassDeclaration, PassEntry,
+    PassSlot, PlanningViews, ResourceRef, StorageWrite,
 };
 
 /// A game compute pass: where it sits, what it reads and which levels of declared targets it
 /// writes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GameComputeSpec {
-    pub place: GamePlace,
-    /// Tells apart the game's passes in one place, render and compute alike; they run in this
-    /// order.
-    pub occurrence: u32,
+    /// Stable identity of this pass.
+    pub id: GamePassId,
+    /// Frame window for this ordinary pass. Required when it writes frame colour or depth.
+    pub state: Option<FrameState>,
+    /// Features whose passes this pass follows.
+    pub over: Vec<GameFeatureId>,
+    /// Whether this prefix pass follows the stock G-buffer pass.
+    pub over_stock_gbuffer: bool,
     /// Layers of declared targets the pass samples, each a read of every mip of the layer, as for
     /// [`GamePassSpec::reads`](super::GamePassSpec::reads).
     pub reads: Vec<ResourceRef>,
@@ -41,10 +44,12 @@ pub struct GameComputeSpec {
 }
 
 impl GameComputeSpec {
-    pub fn new(place: GamePlace, occurrence: u32) -> Self {
+    pub fn new(id: GamePassId) -> Self {
         Self {
-            place,
-            occurrence,
+            id,
+            state: None,
+            over: Vec::new(),
+            over_stock_gbuffer: false,
             reads: Vec::new(),
             mip_reads: Vec::new(),
             frame_reads: Vec::new(),
@@ -54,7 +59,29 @@ impl GameComputeSpec {
     }
 
     pub fn entry(&self) -> PassEntry {
-        PassEntry::nth(PassSlot::Game(self.place), self.occurrence)
+        PassEntry::new(PassSlot::Game(self.id))
+    }
+
+    /// Sets the frame window for this pass.
+    #[must_use]
+    pub fn at(mut self, state: FrameState) -> Self {
+        self.state = Some(state);
+        self
+    }
+
+    /// Orders this pass after the named feature's passes.
+    #[must_use]
+    pub fn over(mut self, feature: GameFeatureId) -> Self {
+        self.over.push(feature);
+        self
+    }
+
+    /// Orders this prefix pass after the stock G-buffer pass.
+    /// Refused outside the depth prefix.
+    #[must_use]
+    pub fn over_stock_gbuffer(mut self) -> Self {
+        self.over_stock_gbuffer = true;
+        self
     }
 
     /// Writes exactly these (layer, mip) subresources.
@@ -99,13 +126,13 @@ impl GameTargets {
     ///
     /// Call this from [`FrameFeature::plan`](worldrunner_render_post::FrameFeature::plan), as
     /// [`Self::plan_pass`] for a render pass, and return the declarations together. The frame
-    /// orders the pass by its place and occurrence and validates its reads and writes with the
-    /// other passes: a read needs an earlier writer
+    /// orders the pass by its state, feature order, declared dependencies and resource reads and
+    /// writes. A read needs an earlier writer
     /// ([`FrameError::MissingProducer`] otherwise), and a pass after it may read what it writes.
     ///
     /// # Errors
-    /// [`FrameError::UnsupportedEffect`] at [`GamePlace::AfterDepthPrepass`] and from a
-    /// depth-prefix feature, whose prefix is encoded apart;
+    /// [`FrameError::UnsupportedEffect`] when planned by a depth-prefix feature, whose prefix is
+    /// encoded apart, or when `over_stock_gbuffer` is used outside the depth prefix;
     /// [`FrameError::AttachmentView`] for a write of an undeclared target, layer or mip, or of a
     /// target without `STORAGE_BINDING`, and for a read of an undeclared one;
     /// [`FrameError::AttachmentHazard`] for a subresource written twice or read and written, and
@@ -118,9 +145,14 @@ impl GameTargets {
         passes: &mut Vec<PassDeclaration>,
         views: &mut PlanningViews<'_>,
     ) -> Result<FeaturePass, FrameError> {
-        if spec.place == GamePlace::AfterDepthPrepass || self.depth_prefix() {
+        if self.depth_prefix() {
             return Err(FrameError::UnsupportedEffect(
                 "a game compute pass runs only after the depth prefix, from the ordinary feature",
+            ));
+        }
+        if spec.over_stock_gbuffer {
+            return Err(FrameError::UnsupportedEffect(
+                "over_stock_gbuffer requires a depth-prefix pass",
             ));
         }
         let mut added = Vec::new();
@@ -140,25 +172,30 @@ impl GameTargets {
             writes.push(StorageWrite::new(resource, view.format(), view.size()));
             added.push(view);
         }
-        let mut reads = self.subresource_reads(&spec.reads, &spec.mip_reads);
-        for &read in &reads {
-            if spec.writes.contains(&read) {
-                return Err(FrameError::AttachmentHazard(read));
-            }
+        let target_reads = self.subresource_reads(&spec.reads, &spec.mip_reads);
+        let mut reads = target_reads.clone();
+        reads.extend(spec.frame_reads.iter().copied());
+        reads.extend(spec.snapshots.resources());
+        if let Some(read) = reads.iter().find(|read| spec.writes.contains(read)) {
+            return Err(FrameError::AttachmentHazard(*read));
+        }
+        for read in target_reads {
             added.push(self.view(read)?);
         }
         self.check_snapshot_reads(spec.entry(), spec.snapshots)?;
         views.extend_checked(added)?;
-        passes.push(PassDeclaration::compute_pass(
-            PassSlot::Game(spec.place),
-            spec.occurrence,
-            writes,
-        ));
-        reads.extend(spec.frame_reads.iter().copied());
-        reads.extend(spec.snapshots.resources());
+        let mut declaration = PassDeclaration::compute_pass(PassSlot::Game(spec.id), 0, writes);
+        declaration.game = Some(worldrunner_render_post::GameOrder {
+            prefix: false,
+            over_stock_gbuffer: false,
+            state: spec.state,
+            over: spec.over.clone(),
+            reads: reads.clone(),
+        });
+        passes.push(declaration);
         Ok(FeaturePass {
             reads,
-            ..FeaturePass::nth(PassSlot::Game(spec.place), spec.occurrence)
+            ..FeaturePass::new(PassSlot::Game(spec.id))
         })
     }
 }

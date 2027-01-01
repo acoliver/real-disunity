@@ -5,7 +5,7 @@ fn workspace() -> Directory {
     let dir = Directory::new("layers-test").unwrap();
     dir.write(
         "Cargo.toml",
-        "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n",
+        "[workspace]\nmembers = [\"crates/*\"]\nexclude = [\"vendor/wgpu\", \"vendor/other\"]\nresolver = \"2\"\n",
     )
     .unwrap();
     dir
@@ -315,6 +315,158 @@ fn facade_probe_uses_the_workspace_lock_without_rewriting_it() {
     );
 }
 
+fn with_wgpu(dir: &Directory, folder: &str, name: &str, extra: &str) {
+    // A nested-workspace path dependency, like a vendored crates.io wgpu.
+    package(dir, "vendor/wgpu", "wgpu", "[workspace]");
+    package(dir, folder, name, extra);
+}
+
+#[test]
+fn engine_wgpu_allowed_for_graphics_viewer_and_play() {
+    for (folder, name) in [
+        ("crates/gfx", "worldrunner-render-scene"),
+        ("crates/host", "worldrunner-scene-viewer"),
+        ("crates/play", "worldrunner-play"),
+    ] {
+        let dir = workspace();
+        with_wgpu(
+            &dir,
+            folder,
+            name,
+            r#"[dependencies]
+wgpu = { path = "../../vendor/wgpu" }"#,
+        );
+        check(&graph(&dir)).unwrap();
+    }
+}
+
+#[test]
+fn engine_wgpu_rejected_for_tools_facade_managed_and_cpu() {
+    for (folder, name) in [
+        ("crates/tool", "worldrunner-content-tool"),
+        ("crates/xtask", "xtask"),
+        ("crates/worldrunner", "worldrunner"),
+        ("crates/runtime", "worldrunner-disunity-runtime"),
+        ("crates/asset", "worldrunner-asset-id"),
+        ("crates/world", "worldrunner-world-model"),
+    ] {
+        let dir = workspace();
+        with_wgpu(
+            &dir,
+            folder,
+            name,
+            r#"[dependencies]
+wgpu = { path = "../../vendor/wgpu" }"#,
+        );
+        let error = check(&graph(&dir)).unwrap_err();
+        assert!(error.contains(name) && error.contains("wgpu"), "{error}");
+    }
+}
+
+#[test]
+fn engine_wgpu_rejected_across_dependency_kinds() {
+    let cases = [
+        r#"[dependencies]
+gpu = { package = "wgpu", path = "../../vendor/wgpu" }"#,
+        r#"[dependencies]
+wgpu = { path = "../../vendor/wgpu", optional = true }"#,
+        r#"[dev-dependencies]
+wgpu = { path = "../../vendor/wgpu" }"#,
+        r#"[build-dependencies]
+wgpu = { path = "../../vendor/wgpu" }"#,
+        r#"[target.'cfg(windows)'.dependencies]
+wgpu = { path = "../../vendor/wgpu" }"#,
+    ];
+    for extra in cases {
+        let dir = workspace();
+        with_wgpu(&dir, "crates/tool", "worldrunner-content-tool", extra);
+        let error = check(&graph(&dir)).unwrap_err();
+        assert!(error.contains("wgpu"), "{error}");
+    }
+}
+
+#[test]
+fn engine_wgpu_rejected_when_inherited_from_workspace() {
+    let dir = Directory::new("layers-test").unwrap();
+    dir.write(
+        "Cargo.toml",
+        r#"[workspace]
+members = ["crates/*"]
+exclude = ["vendor/wgpu"]
+resolver = "2"
+[workspace.dependencies]
+wgpu = { path = "vendor/wgpu" }
+"#,
+    )
+    .unwrap();
+    with_wgpu(
+        &dir,
+        "crates/tool",
+        "worldrunner-content-tool",
+        "[dependencies]
+wgpu = { workspace = true }",
+    );
+    let error = check(&graph(&dir)).unwrap_err();
+    assert!(error.contains("wgpu"), "{error}");
+}
+
+#[test]
+fn wgpu_check_ignores_games_and_non_crates_workspace_members() {
+    let dir = workspace();
+    dir.write(
+        "Cargo.toml",
+        r#"[workspace]
+members = ["crates/*", "tools/*"]
+exclude = ["vendor/wgpu"]
+resolver = "2"
+"#,
+    )
+    .unwrap();
+    package(&dir, "crates/asset", "worldrunner-asset-id", "");
+    with_wgpu(
+        &dir,
+        "tools/content-tool",
+        "worldrunner-content-tool",
+        r#"[dependencies]
+wgpu = { path = "../../vendor/wgpu" }"#,
+    );
+    check(&graph(&dir)).unwrap();
+
+    let dir = workspace();
+    dir.write(
+        "Cargo.toml",
+        r#"[workspace]
+members = ["crates/*", "games/*"]
+exclude = ["vendor/wgpu"]
+resolver = "2"
+"#,
+    )
+    .unwrap();
+    package(&dir, "crates/asset", "worldrunner-asset-id", "");
+    with_wgpu(
+        &dir,
+        "games/example",
+        "example",
+        r#"[dependencies]
+wgpu = { path = "../../vendor/wgpu" }"#,
+    );
+    check(&graph(&dir)).unwrap();
+}
+
+#[test]
+fn unrelated_package_aliased_as_wgpu_is_not_flagged() {
+    let dir = workspace();
+    package(&dir, "vendor/other", "other-gpu", "[workspace]");
+    package(
+        &dir,
+        "crates/tool",
+        "worldrunner-content-tool",
+        r#"[dependencies]
+wgpu = { package = "other-gpu", path = "../../vendor/other" }"#,
+    );
+    check(&graph(&dir)).unwrap();
+}
+
 fn rules(root: &std::path::Path) -> crate::quality_rules::Layers {
     crate::quality_rules::read(root).unwrap().layers
 }
@@ -323,7 +475,7 @@ fn write_rules(dir: &Directory, extra: &str) {
     dir.write(
         ".hn/quality-rules.toml",
         &format!(
-            "[complexity]\nallow = []\ndeny = [\"clippy::all\"]\n[source_size]\nwarn = 1\nhard = 2\n[shards]\nmax_count = 256\n[formatting]\ncommand_line_budget = 30000\n[layers]\ncpu = [\"foundation\", \"world\", \"bridge\"]\npackages = {{ \"worldrunner-asset-id\" = \"foundation\", \"worldrunner-world-model\" = \"world\", \"worldrunner-render-scene\" = \"graphics\", \"worldrunner-render-shadow\" = \"graphics\", \"worldrunner-render-gpu\" = \"graphics\", \"worldrunner-render-lighting\" = \"graphics\", \"worldrunner-render-post\" = \"graphics\", \"worldrunner-render-program\" = \"graphics\", \"worldrunner-scene-viewer\" = \"host\", \"worldrunner-disunity-runtime\" = \"managed\", \"worldrunner-disunity-ffi\" = \"foundation\", \"worldrunner-content-tool\" = \"tool\", \"xtask\" = \"tool\", \"worldrunner\" = \"facade\" }}\nallowed = {{ foundation = [\"foundation\"], world = [\"foundation\", \"world\"], bridge = [\"foundation\", \"world\", \"bridge\"], graphics = [\"foundation\", \"bridge\", \"graphics\"], facade = [\"foundation\", \"world\", \"bridge\", \"graphics\", \"host\", \"managed\"], host = [\"foundation\", \"world\", \"bridge\", \"graphics\", \"host\", \"managed\"], managed = [\"foundation\", \"managed\"], tool = [\"foundation\", \"world\", \"bridge\", \"graphics\", \"facade\", \"host\", \"managed\", \"tool\"], game = [\"facade\"] }}\nforbidden_prefixes = [\"wgpu\", \"netcorehost\"]\nforbidden_names = [\"worldrunner-render-scene\", \"worldrunner-render-shadow\", \"worldrunner-render-gpu\", \"worldrunner-render-lighting\", \"worldrunner-render-post\", \"worldrunner-render-program\", \"worldrunner-scene-viewer\", \"worldrunner-disunity-runtime\"]\n[[boundaries]]\npackage = \"worldrunner-render-program\"\nadapter = \"unity\"\nfeature = \"unity\"\nforeign_package = \"worldrunner-unity-serialized\"\nforeign_crate = \"worldrunner_unity_serialized\"\nfeature_users = [\"worldrunner-play\"]\n[explicit]\nfile = \".hn/explicit.toml\"\n{extra}"
+            "[complexity]\nallow = []\ndeny = [\"clippy::all\"]\n[source_size]\nwarn = 1\nhard = 2\n[shards]\nmax_count = 256\n[formatting]\ncommand_line_budget = 30000\n[layers]\ncpu = [\"foundation\", \"world\", \"bridge\"]\npackages = {{ \"worldrunner-asset-id\" = \"foundation\", \"worldrunner-world-model\" = \"world\", \"worldrunner-render-scene\" = \"graphics\", \"worldrunner-render-shadow\" = \"graphics\", \"worldrunner-render-gpu\" = \"graphics\", \"worldrunner-render-lighting\" = \"graphics\", \"worldrunner-render-post\" = \"graphics\", \"worldrunner-render-program\" = \"graphics\", \"worldrunner-scene-viewer\" = \"host\", \"worldrunner-disunity-runtime\" = \"managed\", \"worldrunner-disunity-ffi\" = \"foundation\", \"worldrunner-content-tool\" = \"tool\", \"xtask\" = \"tool\", \"worldrunner\" = \"facade\", \"worldrunner-play\" = \"tool\" }}\nallowed = {{ foundation = [\"foundation\"], world = [\"foundation\", \"world\"], bridge = [\"foundation\", \"world\", \"bridge\"], graphics = [\"foundation\", \"bridge\", \"graphics\"], facade = [\"foundation\", \"world\", \"bridge\", \"graphics\", \"host\", \"managed\"], host = [\"foundation\", \"world\", \"bridge\", \"graphics\", \"host\", \"managed\"], managed = [\"foundation\", \"managed\"], tool = [\"foundation\", \"world\", \"bridge\", \"graphics\", \"facade\", \"host\", \"managed\", \"tool\"], game = [\"facade\"] }}\nforbidden_prefixes = [\"wgpu\", \"netcorehost\"]\nforbidden_names = [\"worldrunner-render-scene\", \"worldrunner-render-shadow\", \"worldrunner-render-gpu\", \"worldrunner-render-lighting\", \"worldrunner-render-post\", \"worldrunner-render-program\", \"worldrunner-scene-viewer\", \"worldrunner-disunity-runtime\"]\n[[boundaries]]\npackage = \"worldrunner-render-program\"\nadapter = \"unity\"\nfeature = \"unity\"\nforeign_package = \"worldrunner-unity-serialized\"\nforeign_crate = \"worldrunner_unity_serialized\"\nfeature_users = [\"worldrunner-play\"]\n[explicit]\nfile = \".hn/explicit.toml\"\n{extra}"
         ),
     )
     .unwrap();

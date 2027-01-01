@@ -2,7 +2,7 @@
 //! participant whose every declared entry the prefix completed is skipped, every other feature is
 //! prepared as usual.
 use super::{FeatureDeclaration, FeaturePass, RegisteredFeature};
-use crate::{BuildContext, FrameError, FrameFeature, GamePlace, PassEntry, PassSlot};
+use crate::{BuildContext, FrameError, FrameFeature, PassEntry, PassSlot};
 
 /// A source the rule never builds.
 struct Unbuilt;
@@ -23,22 +23,21 @@ impl FrameFeature for Unbuilt {
     }
 }
 
-const FIRST: (PassSlot, u32) = (PassSlot::Game(GamePlace::AfterDepthPrepass), 0);
-const SECOND: (PassSlot, u32) = (PassSlot::Game(GamePlace::AfterDepthPrepass), 1);
-const LATER: (PassSlot, u32) = (PassSlot::Game(GamePlace::BeforeOpaque), 0);
+use crate::game_pass_test_support::game_slot;
 
-fn entry((slot, occurrence): (PassSlot, u32)) -> PassEntry {
-    PassEntry::nth(slot, occurrence)
+const FIRST: PassSlot = game_slot("depth-writer", 0);
+const SECOND: PassSlot = game_slot("depth-reader", 1);
+const LATER: PassSlot = game_slot("under-opaque", 0);
+
+fn entry(slot: PassSlot) -> PassEntry {
+    PassEntry::new(slot)
 }
 
 /// A registered feature declaring `entries`, a prefix participant when `prefix` is set.
-fn feature(entries: &[(PassSlot, u32)], prefix: bool) -> RegisteredFeature {
+fn feature(entries: &[PassSlot], prefix: bool) -> RegisteredFeature {
     RegisteredFeature {
         declaration: FeatureDeclaration {
-            passes: entries
-                .iter()
-                .map(|&(slot, occurrence)| FeaturePass::nth(slot, occurrence))
-                .collect(),
+            passes: entries.iter().map(|&slot| FeaturePass::new(slot)).collect(),
             effects: Vec::new(),
         },
         prepared: None,

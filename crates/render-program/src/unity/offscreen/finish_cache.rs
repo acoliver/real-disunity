@@ -506,6 +506,20 @@ mod tests {
         let fresh = fresh_cache.key_of_shape(shape, collide);
         assert_eq!(warm.key, fresh.key);
     }
+    fn shape_with_vertex_layout() -> PipelineShape {
+        let mut shape = valid_shape("offscreen camera", 1);
+        shape.layouts.push((
+            12,
+            wgpu::VertexStepMode::Vertex,
+            vec![wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x3,
+                offset: 0,
+                shader_location: 0,
+            }],
+        ));
+        shape
+    }
+
     #[test]
     fn distinct_camera_and_fullscreen_shapes_survive_a_digest_collision() {
         let mut fingerprints = PipelineFingerprints::default();
@@ -524,16 +538,7 @@ mod tests {
         assert_eq!(pipelines.get(&camera.key), Some(&"camera"));
         assert_eq!(pipelines.get(&fullscreen.key), Some(&"fullscreen"));
 
-        let mut layout_shape = valid_shape("offscreen camera", 1);
-        layout_shape.layouts.push((
-            12,
-            wgpu::VertexStepMode::Vertex,
-            vec![wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x3,
-                offset: 0,
-                shader_location: 0,
-            }],
-        ));
+        let layout_shape = shape_with_vertex_layout();
         let layout = fingerprints.key_of_shape(layout_shape.clone(), collide);
         warm_matches_fresh(layout_shape.clone());
         assert_eq!(

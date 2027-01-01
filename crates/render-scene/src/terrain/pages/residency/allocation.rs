@@ -32,7 +32,10 @@ pub(in crate::terrain::pages) fn allocations(
         .checked_mul(products)
         .filter(|_| slots > 0)
         .ok_or(ConfigurationError::Invalid("page slot count"))?;
-    let page_bytes = settings.page_bytes() / 2 * u64::from(products);
+    let layout = settings
+        .layout(slots, products)
+        .ok_or(ConfigurationError::Invalid("page allocation layout"))?;
+    let page_bytes = layout.page_bytes();
     if page_bytes
         .checked_mul(u64::from(slots))
         .is_none_or(|bytes| bytes > settings.parts().resident_bytes)
@@ -48,13 +51,7 @@ pub(in crate::terrain::pages) fn allocations(
             "page extent exceeds exact GPU reduction range",
         ));
     }
-    let uploads = settings.parts().upload_bytes_per_frame / page_bytes;
-    let buffers = u32::try_from(
-        uploads
-            .checked_mul(2)
-            .ok_or(ConfigurationError::Invalid("page upload count"))?,
-    )
-    .map_err(|_| ConfigurationError::Invalid("page upload count"))?;
+    let buffers = layout.buffer_count();
     let mut set = AllocationSet::default();
     set.texture(
         "terrain material pages",
@@ -69,14 +66,14 @@ pub(in crate::terrain::pages) fn allocations(
     // Packed composition output and its executor upload staging coexist.
     set.buffer(
         "terrain page input and staging",
-        u64::from(w) * u64::from(h) * if products == 3 { 16 } else { 8 },
+        layout.input_buffer_bytes(),
         buffers,
     );
     if products == 3 {
         set.extend(source.clone());
         set.buffer(
             "terrain layered positions and staging",
-            u64::from(w) * u64::from(h) * 8 + 8,
+            layout.position_buffer_bytes(),
             buffers,
         );
     }
@@ -115,7 +112,7 @@ pub(super) fn create(
                 view_formats: &[],
             },
         )
-        .map_err(|refusal| DriverAllocationError::OutOfMemory(refusal.to_string()))?;
+        .map_err(worldrunner_render_gpu::census::MemoryRefusal::into_driver_error)?;
     scope.finish()?;
     Ok(Storage {
         texture,

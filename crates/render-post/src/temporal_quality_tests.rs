@@ -56,20 +56,26 @@ impl StageFactory for Recording {
     fn build_for_slot(
         &self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         targets: &FrameTargets,
         persistent: &Resources,
         slot: usize,
     ) -> Result<StageSet, PostError> {
         let set = self
             .inner
-            .build_for_slot(device, targets, persistent, slot)?;
+            .build_for_slot(device, census, targets, persistent, slot)?;
         if slot == 0 {
             *self.history.lock().unwrap() = set.resources.textures.get(0..2).map(|pair| {
                 let [even, odd] = pair else { unreachable!() };
-                [even.clone(), odd.clone()]
+                [even.resource(), odd.resource()]
             });
             *self.lock_bank.lock().unwrap() = crate::taa_upscale_gpu::locks_enabled()
-                .then(|| set.resources.textures.get(2).cloned())
+                .then(|| {
+                    set.resources
+                        .textures
+                        .get(2)
+                        .map(worldrunner_render_gpu::census::Tracked::resource)
+                })
                 .flatten();
         }
         Ok(set)
@@ -77,10 +83,11 @@ impl StageFactory for Recording {
     fn build(
         &self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         targets: &FrameTargets,
         persistent: &Resources,
     ) -> Result<StageSet, PostError> {
-        self.build_for_slot(device, targets, persistent, 0)
+        self.build_for_slot(device, census, targets, persistent, 0)
     }
 }
 
@@ -110,6 +117,7 @@ impl Rig {
         let frames = crate::history_parity::SubmittedFrames::default();
         let chain = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             Resources::default(),
             factory,
@@ -210,9 +218,8 @@ impl Rig {
     ) {
         let offset = self.jitter.offset_pixels(index);
         let per_canvas = |axis: usize| f64::from(self.render[axis]) / scene::CANVAS[axis];
-        #[expect(clippy::cast_possible_truncation, reason = "the GPU block is f32")]
-        let painted =
-            [0, 1].map(|axis| (f64::from(offset[axis]) - pan[axis] * per_canvas(axis)) as f32);
+        let painted = [0, 1]
+            .map(|axis| crate::taa::narrow(f64::from(offset[axis]) - pan[axis] * per_canvas(axis)));
         let block = TemporalBlock {
             render: self.render,
             output: OUTPUT,

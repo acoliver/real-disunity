@@ -8,8 +8,8 @@
 //! tables of many megabytes. Textures, texture arrays (see [`crate::player_texture_arrays`]), cubemaps and 3D textures (see [`crate::player_layered_textures`]), sprites and sprite atlases are planned too, along
 //! with the ones such an object references even when the container does not list them (see
 //! [`crate::player_sprites`]), and so are shaders (see [`crate::player_shader_refs`]) and materials
-//! (see [`crate::player_materials`]); a `MeshFilter` plans the meshes it references, with their data in
-//! files beside the plan (see [`crate::player_meshes`]), and an `Animator` plans its controller, an
+//! (see [`crate::player_materials`]); a `MeshFilter` names a built-in shape or a mesh with data
+//! beside the plan (see [`crate::player_meshes`]), and an `Animator` plans its controller, an
 //! animator controller or an override controller with the clips they list (see
 //! [`crate::player_animators`]). A `GameObject` is a prefab: a scene plan of the object and its
 //! descendants in a file beside the plan (see [`crate::player_prefabs`]); a prefab that does not
@@ -42,7 +42,7 @@ use crate::{
     player_input::plan_player_axes,
     player_layered_textures::{cubemap_flaw, plan_cubemap, plan_texture_3d},
     player_materials::{decode_material, plan_material, unplanned_reference as unplanned_material},
-    player_meshes::{DecodedMesh, plan_mesh},
+    player_meshes::DecodedMesh,
     player_pipeline::{GraphicsAssets, admit_graphics_assets},
     player_plan::{PlanSource, tag_manager_names},
     player_prefabs::{component_prefab_root, is_root, plan_prefab, prefab_name},
@@ -126,23 +126,7 @@ fn plan_resources(
         differences: Vec::new(),
         unplanned_prefabs: 0,
     };
-    let mut entries = Vec::with_capacity(container.len());
-    for (path, pptr) in container {
-        if pptr.is_null() {
-            planner
-                .differences
-                .push(format!("resource {path} names no object"));
-            continue;
-        }
-        let file = planner.registry.files.referenced_file(&managers, pptr)?;
-        let class = planner.registry.class(&file, pptr.path_id)?;
-        let asset = planner.registry.admit(&(file, pptr.path_id), class)?;
-        entries.push(ResourceEntry {
-            path,
-            class: class.to_string(),
-            asset,
-        });
-    }
+    let entries = planner.container_entries(&managers, container)?;
     let graphics = admit_graphics_assets(&mut planner.registry, &managers)?;
     let (axes, mut axis_notes) = plan_player_axes(&mut planner.registry.files, &managers)?;
     planner.differences.append(&mut axis_notes);
@@ -150,7 +134,7 @@ fn plan_resources(
     // as it is walked and asset `i` is always `queue[i]`.
     // One loop for both entry points: decode-ahead decoders, the in-order
     // admitter, and encoder threads. `io` only instruments the busy span.
-    let mut pipe = pipeline::Pipeline::new(data_dir, layouts, io);
+    let mut pipe = pipeline::Pipeline::new(data_dir, layouts, io)?;
     let mut next = 0;
     while let Some((key, class)) = planner.registry.queue.get(next).cloned() {
         // Decode ahead: submit every script asset in the window before
@@ -281,11 +265,12 @@ fn resource_container(
     Ok(manager.container)
 }
 
-/// The decode verdict of an admitted mesh: a built-in primitive (generated at
-/// the walk by file and path ID), or a probe-held mesh whose bytes the pool
-/// builds at the walk. Either way the registry holds no decoded mesh bytes.
+/// The decode verdict of an admitted mesh: a built-in shape, or a probe-held
+/// mesh whose bytes the pool builds at the walk. The registry holds no decoded
+/// mesh bytes.
+#[derive(Clone, Copy)]
 enum MeshHeld {
-    Primitive,
+    Primitive(crate::player_primitives::PrimitiveMesh),
     Pending,
 }
 
@@ -404,19 +389,20 @@ impl Registry {
         Ok(Some(self.queue.len() - 1))
     }
 
-    /// The asset index of a built-in primitive mesh the engine generates, planned when it is new.
-    /// A primitive is identified by its file and path ID alone, so the verdict
-    /// is a sentinel: the walk takes the primitive's generated mesh from
-    /// `take_mesh` and never re-decodes it.
-    fn admit_primitive(&mut self, key: &ObjectKey) -> Option<usize> {
-        primitive_mesh(key)?;
+    /// Admits a built-in shape without opening its external file or generating mesh data.
+    fn admit_primitive(
+        &mut self,
+        key: &ObjectKey,
+        primitive: crate::player_primitives::PrimitiveMesh,
+    ) -> usize {
         if let Some(&index) = self.planned.get(key) {
-            return Some(index);
+            return index;
         }
-        self.meshes.insert(key.clone(), MeshHeld::Primitive);
+        self.meshes
+            .insert(key.clone(), MeshHeld::Primitive(primitive));
         self.planned.insert(key.clone(), self.queue.len());
         self.queue.push((key.clone(), ClassId::MESH));
-        Some(self.queue.len() - 1)
+        self.queue.len() - 1
     }
 
     /// Probes whether a mesh being admitted decodes, without holding its resource bytes:
@@ -460,26 +446,23 @@ impl Registry {
         }
     }
 
-    /// The decoded mesh of an admitted object, once, to plan its asset: a
-    /// primitive is generated here from its file and path ID, and a
-    /// probe-held mesh returns `None` because the walk hands its pooled
-    /// decode over directly.
-    pub(crate) fn take_mesh(&mut self, key: &ObjectKey) -> Option<DecodedMesh> {
+    /// The shape of an admitted primitive, consumed when its queue slot is planned.
+    fn take_primitive(
+        &mut self,
+        key: &ObjectKey,
+    ) -> Option<crate::player_primitives::PrimitiveMesh> {
         match self.meshes.remove(key)? {
-            MeshHeld::Primitive => primitive_mesh(key),
+            MeshHeld::Primitive(primitive) => Some(primitive),
             MeshHeld::Pending => None,
         }
     }
 
-    /// Whether `key` is a built-in primitive mesh, so the pool does not
-    /// re-decode it.
+    /// Whether `key` is a built-in primitive, so the pool preserves its queue slot without decoding it.
     pub(crate) fn is_primitive_mesh(&self, key: &ObjectKey) -> bool {
-        matches!(self.meshes.get(key), Some(MeshHeld::Primitive))
+        matches!(self.meshes.get(key), Some(MeshHeld::Primitive(_)))
     }
 
-    /// The properties the shader `pptr` of a material in `owner` declares as colors, which the
-    /// registry holds once the material's plan has admitted the shader; none for no shader or
-    /// one that did not decode.
+    /// The properties the shader `pptr` declares as colors, or none for no shader or one that did not decode.
     pub(crate) fn declared_colors(&mut self, owner: &Path, pptr: PPtr) -> BTreeSet<String> {
         let Ok(file) = self.files.referenced_file(owner, pptr) else {
             return BTreeSet::new();
@@ -500,8 +483,8 @@ impl Registry {
             .referenced_file(owner, pptr)
             .map_err(|_| not_held(pptr))?;
         let key = (file, pptr.path_id);
-        if let Some(index) = self.admit_primitive(&key) {
-            return Ok(index);
+        if let Some(primitive) = primitive_mesh(&key) {
+            return Ok(self.admit_primitive(&key, primitive));
         }
         let class = self.class(&key.0, key.1).map_err(|_| not_held(pptr))?;
         if class == ClassId::GAME_OBJECT && !is_root(&mut self.files, &key) {
@@ -610,6 +593,41 @@ struct ResourcePlanner {
 }
 
 impl ResourcePlanner {
+    /// Lists the container's paths and queues the objects they name for planning.
+    fn container_entries(
+        &mut self,
+        managers: &Path,
+        container: Vec<(String, PPtr)>,
+    ) -> Result<Vec<ResourceEntry>, PlayerError> {
+        let mut entries = Vec::with_capacity(container.len());
+        for (path, pptr) in container {
+            if pptr.is_null() {
+                self.differences
+                    .push(format!("resource {path} names no object"));
+                continue;
+            }
+            let key = (
+                self.registry.files.referenced_file(managers, pptr)?,
+                pptr.path_id,
+            );
+            let (class, asset) = if let Some(primitive) = primitive_mesh(&key) {
+                (
+                    ClassId::MESH,
+                    Some(self.registry.admit_primitive(&key, primitive)),
+                )
+            } else {
+                let class = self.registry.class(&key.0, key.1)?;
+                (class, self.registry.admit(&key, class)?)
+            };
+            entries.push(ResourceEntry {
+                path,
+                class: class.to_string(),
+                asset,
+            });
+        }
+        Ok(entries)
+    }
+
     fn plan_asset(
         &mut self,
         key: &ObjectKey,
@@ -635,7 +653,18 @@ impl ResourcePlanner {
             ClassId::SHADER => Ok(self.shader(key)),
             ClassId::COMPUTE_SHADER => Ok(self.compute_shader(key)),
             ClassId::MATERIAL => Ok(self.material(key)),
-            ClassId::MESH => plan_mesh(&mut self.registry, key, &self.output, index),
+            ClassId::MESH => match self.registry.take_primitive(key) {
+                Some(primitive) => Ok(ResourceAsset::PrimitiveMesh {
+                    shape: primitive.shape,
+                }),
+                None => Err(PlayerError::Io {
+                    path: key.0.clone(),
+                    source: std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!("mesh path ID {} was not decoded", key.1),
+                    ),
+                }),
+            },
             ClassId::RENDER_TEXTURE => Ok(self.render_texture(key)),
             ClassId::ANIMATION_CLIP
             | ClassId::ANIMATOR_CONTROLLER
@@ -660,11 +689,13 @@ impl ResourcePlanner {
                 render_queue: decl.render_queue,
                 pass_count: decl.pass_count,
                 pass_names: decl.pass_names,
+                keyword_names: decl.keyword_names,
                 subshader_count: decl.subshader_count,
                 tags: decl.tags,
                 fallback: decl.fallback,
                 file: decl.file,
                 path_id: decl.path_id,
+                hdr_colors: decl.hdr_colors.into_iter().collect(),
             },
             Err(error) => {
                 let (file, path_id) = key;

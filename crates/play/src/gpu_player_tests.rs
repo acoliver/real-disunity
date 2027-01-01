@@ -7,16 +7,17 @@ mod terrain_fill;
 mod build_thread;
 
 use crate::gpu_device::device_requirements;
-use crate::gpu_device::{DeviceSource, PlayerStartupInputs, SharedDevice, headless};
+use crate::gpu_device::{DeviceSource, SharedDevice, headless};
 use crate::offscreen::Settling;
 use crate::player::window_gpu;
 use crate::retained_driver::ui_tests::{booted_fixture_host, fixture_turn};
-use crate::storage_budget;
 use crate::vulkan_setup::VulkanSetup;
 use worldrunner_render_gpu::device::DeviceRequirements;
 use worldrunner_render_program::offscreen::PendingOffscreen;
 use worldrunner_render_program::unity::offscreen::ViewCounts;
 use worldrunner_scene_viewer::SharedGpu;
+
+const TEST_STORAGE_BUDGET: u64 = 512 * 1024 * 1024;
 
 fn trace(records: usize, error: Option<&str>) -> WorkTrace {
     WorkTrace {
@@ -189,7 +190,7 @@ fn negotiated(storage_images: u32, adapter_buffer: u64, budget: u64) -> wgpu::Li
 
 #[test]
 fn the_headless_device_asks_for_the_storage_images_the_old_world_kernels_bind_when_offered() {
-    let budget = storage_budget::DEFAULT_BYTES;
+    let budget = TEST_STORAGE_BUDGET;
     // Two Old World compute variants bind five storage images in their one stage, one more
     // than the default limit of four.
     let offered = negotiated(16, budget * 2, budget);
@@ -204,7 +205,7 @@ fn the_headless_device_asks_for_the_storage_images_the_old_world_kernels_bind_wh
 
 /// The features the player's request is granted on an adapter that offers `offered`.
 fn granted(offered: wgpu::Features) -> wgpu::Features {
-    let budget = storage_budget::DEFAULT_BYTES;
+    let budget = TEST_STORAGE_BUDGET;
     let available = wgpu::Limits::default();
     worldrunner_render_gpu::device::negotiate(
         offered,
@@ -274,10 +275,11 @@ fn the_window_report_says_which_globals_the_run_supplied() {
 }
 
 #[test]
-fn the_headless_device_takes_the_budget_the_chooser_gives_its_adapter() {
+fn the_headless_device_uses_its_memory_census_capacity() {
     let directory = tempfile::tempdir().unwrap();
     let gpu = PlayerGpu::headless(directory.path(), &GpuLaunch::default()).unwrap();
-    assert!(gpu.storage_budget() >= storage_budget::DEFAULT_BYTES);
+    let capacity = gpu.authority.census().capacity().unwrap();
+    assert_eq!(gpu.storage_budget(), capacity);
     assert!(
         gpu.report().device.contains("runtime budget"),
         "the report says where the budget came from"
@@ -369,6 +371,46 @@ fn a_screen_taken_away_after_a_flush_wrote_it_gives_the_next_frame_no_number() {
 }
 
 #[test]
+fn a_shared_player_charges_the_device_only_for_live_arena_storage() {
+    use worldrunner_render_program::error::ProgramError;
+
+    let setup = VulkanSetup::acquire();
+    let shared =
+        worldrunner_render_gpu::test_support::TestGpu::shared(&DeviceRequirements::default())
+            .unwrap();
+    drop(setup);
+    let authority = SubmissionAuthority::new(shared.queue.clone());
+    let census = authority.census();
+    census.set_capacity(64);
+    let directory = tempfile::tempdir().unwrap();
+    let budget = AllocationBudget(TEST_STORAGE_BUDGET);
+    let gpu = PlayerGpu::on(
+        shared.device.clone(),
+        authority.clone(),
+        budget,
+        directory.path(),
+    )
+    .unwrap();
+    assert_eq!(gpu.storage_budget(), budget.0);
+    assert_eq!(census.free(), Some(64));
+    let mut host = gpu.host();
+    let runtime = host.runtime_mut();
+    let buffer = runtime.create_buffer("exact fit", &[0; 64]).unwrap();
+    assert_eq!(census.free(), Some(0));
+    assert_eq!(runtime.viewer_bytes(), 0);
+    assert!(matches!(
+        runtime.create_buffer("over capacity", &[0; 16]),
+        Err(ProgramError::OverBudget {
+            required: 80,
+            budget: 64,
+        })
+    ));
+    runtime.release_buffer(buffer).unwrap();
+    runtime.collect();
+    assert_eq!(census.free(), Some(64));
+}
+
+#[test]
 fn a_player_on_a_callers_device_submits_through_the_callers_authority() {
     let setup = VulkanSetup::acquire();
     let shared =
@@ -377,7 +419,7 @@ fn a_player_on_a_callers_device_submits_through_the_callers_authority() {
     drop(setup);
     let authority = SubmissionAuthority::new(shared.queue.clone());
     let directory = tempfile::tempdir().unwrap();
-    let budget = AllocationBudget(storage_budget::DEFAULT_BYTES);
+    let budget = AllocationBudget(TEST_STORAGE_BUDGET);
     let gpu = PlayerGpu::on(
         shared.device.clone(),
         authority.clone(),
@@ -398,6 +440,52 @@ fn a_player_on_a_callers_device_submits_through_the_callers_authority() {
     );
     assert_eq!(gpu.storage_budget(), budget.0);
     assert!(gpu.report().device.contains("runtime budget"));
+}
+
+#[test]
+fn a_shared_player_uses_the_explicit_census_capacity_and_counts_viewer_storage_once() {
+    use worldrunner_render_gpu::census::ResourceClass;
+
+    let directory = tempfile::tempdir().unwrap();
+    let (mut shared, options) = headless::shared([8, 4]);
+    let authority = headless::authority(&mut shared, &options);
+    let census = authority.census();
+    // Deliberately distinct from a whole number of MiB and from the adapter's size.
+    let capacity = (768 << 20) + 37;
+    census.set_capacity(capacity);
+    let gpu = PlayerGpu::shared(
+        &mut SharedDevice {
+            gpu: &mut shared,
+            options: &options,
+        },
+        directory.path(),
+        &GpuLaunch::default(),
+    )
+    .unwrap();
+    assert!(gpu.authority.same_authority(&authority));
+    assert_eq!(gpu.storage_budget(), capacity);
+    assert_eq!(census.capacity(), Some(capacity));
+
+    let baseline = census.snapshot();
+    let outside = gpu.host().viewer_bytes();
+    let held = census
+        .create_buffer(
+            &gpu.device,
+            "viewer",
+            ResourceClass::Uniform,
+            &wgpu::BufferDescriptor {
+                label: Some("viewer"),
+                size: 64,
+                usage: wgpu::BufferUsages::UNIFORM,
+                mapped_at_creation: false,
+            },
+        )
+        .unwrap();
+    assert_eq!(gpu.host().viewer_bytes(), outside + 64);
+    assert_eq!(census.snapshot().total(), baseline.total() + 64);
+    drop(held);
+    assert_eq!(gpu.host().viewer_bytes(), outside);
+    assert_eq!(census.snapshot(), baseline);
 }
 
 /// A viewer with no window and a player on the device it made, with nothing to play yet. The
@@ -447,20 +535,14 @@ fn the_window_and_the_headless_player_ask_for_the_same_device() {
         gpu: &mut gpu,
         options: &options,
     };
-    let adapter = viewer.adapter().unwrap();
-    let inputs = PlayerStartupInputs::from_snapshot(Some(6 << 30));
+    let (adapter, identity) = viewer.adapter().unwrap();
     let settings = Settings::cameras;
     let shared =
-        PlayerGpu::shared_on_adapter(&mut viewer, &adapter, data.path(), &inputs, settings())
+        PlayerGpu::shared_on_adapter(&mut viewer, &adapter, identity, data.path(), settings())
             .unwrap();
-    let headless = PlayerGpu::headless_on_adapter(
-        &adapter,
-        data.path(),
-        &inputs,
-        settings(),
-        VulkanSetup::acquire(),
-    )
-    .unwrap();
+    let headless =
+        PlayerGpu::headless_on_adapter(&adapter, data.path(), settings(), VulkanSetup::acquire())
+            .unwrap();
     let (window, alone) = (shared.device.limits(), headless.device.limits());
     // The viewer asks for as many storage images in a stage as the adapter offers, up to 16, so
     // its device has at least what the player alone asks for.
@@ -476,6 +558,10 @@ fn the_window_and_the_headless_player_ask_for_the_same_device() {
         "block compression and filterable floats are on the shared device where offered"
     );
     assert_eq!(shared.storage_budget(), headless.storage_budget());
+    let capacity = shared.authority.census().capacity().unwrap();
+    assert_eq!(headless.authority.census().capacity(), Some(capacity));
+    assert_eq!(headless.storage_budget(), capacity);
+    assert_eq!(shared.storage_budget(), capacity);
 }
 
 /// A source that has no adapter, and counts what it is asked.
@@ -485,7 +571,9 @@ struct NoAdapter {
 }
 
 impl DeviceSource for NoAdapter {
-    fn adapter(&mut self) -> Result<wgpu::Adapter, String> {
+    fn adapter(
+        &mut self,
+    ) -> Result<(wgpu::Adapter, worldrunner_scene_viewer::AdapterIdentity), String> {
         self.asked += 1;
         Err("no adapter".into())
     }
@@ -637,6 +725,7 @@ fn plan_with_a_run() -> worldrunner_world_simulation::ui::presentation::UiPresen
         sorting_layer: 0,
         sorting_order: 0,
         hierarchy_order: 0,
+        pop_of: None,
         clip_rect: [0, 0, 8, 4],
     };
     UiPresentation {

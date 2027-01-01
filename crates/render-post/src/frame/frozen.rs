@@ -11,7 +11,7 @@
 //! attachments differ from what its feature declared ([`FrameError::AttachmentContract`]) and a
 //! target written twice in one pass ([`FrameError::AttachmentHazard`]).
 use super::{
-    FeatureDeclaration, FrameError, GamePlace, PassDeclaration, PassEntry, PassSlot, ResourceRef,
+    FeatureDeclaration, FrameError, FrameState, PassDeclaration, PassEntry, PassSlot, ResourceRef,
 };
 
 pub(crate) const LATE_ALPHA_REFLECTION: FrameError =
@@ -24,8 +24,8 @@ pub(crate) const LATE_ALPHA_REFLECTION: FrameError =
 /// after stock mesh alpha, [`FrameError::StockOrder`] for a role listed before a role it must follow, and
 /// [`FrameError::IncompleteDepth`] for a read of the opaque depth before it is complete.
 ///
-/// The depth prefix is the depth/normal prepass and the game's passes after it
-/// ([`GamePlace::AfterDepthPrepass`]); the last of them that writes a depth completes it.
+/// The depth prefix is the depth/normal prepass, the shared deferred G-buffer when present,
+/// and game passes whose declarations mark them as prefix passes; the last depth writer completes it.
 pub(crate) fn validate_stock_order(
     passes: &[PassDeclaration],
     features: &[FeatureDeclaration],
@@ -35,50 +35,60 @@ pub(crate) fn validate_stock_order(
     validate_opaque_depth(passes, features)
 }
 
-/// Whether the stock passes of `slot` need every entry of the role `earlier` listed before them.
+/// Whether `pass` needs `earlier` listed before it because of their roles.
 ///
 /// The reflection trace and the screen-space resolve read the reflection products Opaque writes,
 /// so Opaque must have finished them. Contours attach depth read-only; resource validation alone
 /// cannot establish that every Opaque entry has finished writing it.
 ///
-/// The game's passes after the depth prepass load what the prepass wrote, and every pass that
-/// reads the depth prefix (the depth pyramid, the occlusion metadata, SSAO and Opaque) must see what they added. Resource validation alone cannot establish that: those
-/// passes read products the prepass already produced.
-///
-/// The game's passes before post are the frame's last colour writers: every other role, stock
-/// or game, is listed before them. A pass there loads the scene colour, so resource validation
-/// alone would accept a later writer that draws over it.
-const fn must_follow(slot: PassSlot, earlier: PassSlot) -> bool {
+/// The game's prefix passes load what the prepass wrote, and every pass that reads the depth
+/// prefix (the depth pyramid, the occlusion metadata, SSAO and Opaque) must see what they added.
+/// Resource validation alone cannot establish that: those passes read products the prepass
+/// already produced. A prefix pass may sit on either side of the stock G-buffer pass unless it
+/// declares that it draws over it.
+fn must_follow(pass: &PassDeclaration, earlier: &PassDeclaration) -> bool {
+    let slot = pass.slot;
+    let earlier_slot = earlier.slot;
+    if let Some(game) = pass.game.as_ref().filter(|order| order.prefix) {
+        return match earlier_slot {
+            PassSlot::DepthNormalPrepass => true,
+            PassSlot::DeferredGbuffer => game.over_stock_gbuffer,
+            _ => false,
+        };
+    }
     match slot {
-        PassSlot::Game(GamePlace::BeforePost) => {
-            !matches!(earlier, PassSlot::Game(GamePlace::BeforePost))
-        }
-        PassSlot::Game(GamePlace::AfterDepthPrepass) => {
-            matches!(earlier, PassSlot::DepthNormalPrepass)
-        }
+        PassSlot::DeferredGbuffer => matches!(earlier_slot, PassSlot::DepthNormalPrepass),
         PassSlot::DepthPyramid(_)
         | PassSlot::OcclusionMetadata(_)
         | PassSlot::Ssao
         | PassSlot::SsaoBlurHorizontal
-        | PassSlot::SsaoBlur
-        | PassSlot::Opaque => {
-            matches!(earlier, PassSlot::Game(GamePlace::AfterDepthPrepass))
+        | PassSlot::SsaoBlur => {
+            matches!(earlier_slot, PassSlot::DeferredGbuffer)
+                || earlier.game.as_ref().is_some_and(|order| order.prefix)
+        }
+        PassSlot::DeferredLighting => matches!(earlier_slot, PassSlot::DeferredGbuffer),
+        // Opaque loads the colour the deferred lighting wrote; validation of reads alone would
+        // accept the lighting drawing over it afterwards.
+        PassSlot::Opaque => {
+            matches!(
+                earlier_slot,
+                PassSlot::DeferredGbuffer | PassSlot::DeferredLighting
+            ) || earlier.game.as_ref().is_some_and(|order| order.prefix)
         }
         PassSlot::ContourIds
         | PassSlot::ReflectionTrace
-        | PassSlot::ScreenSpaceAfterTransparent => {
-            matches!(earlier, PassSlot::Opaque)
-        }
+        | PassSlot::ScreenSpaceAfterTransparent => matches!(earlier_slot, PassSlot::Opaque),
         _ => false,
     }
 }
 
-/// The roles of the depth prefix: the depth/normal prepass and the game's passes after it.
-const fn completes_depth_prefix(slot: PassSlot) -> bool {
+/// Whether `pass` belongs to the depth prefix: the depth/normal prepass, the deferred G-buffer
+/// pass and the game's prefix passes.
+fn completes_depth_prefix(pass: &PassDeclaration) -> bool {
     matches!(
-        slot,
-        PassSlot::DepthNormalPrepass | PassSlot::Game(GamePlace::AfterDepthPrepass)
-    )
+        pass.slot,
+        PassSlot::DepthNormalPrepass | PassSlot::DeferredGbuffer
+    ) || pass.game.as_ref().is_some_and(|order| order.prefix)
 }
 
 /// The position of the last depth-prefix entry that writes `resource`, after which the prefix's
@@ -86,11 +96,31 @@ const fn completes_depth_prefix(slot: PassSlot) -> bool {
 fn prefix_depth_writer(passes: &[PassDeclaration], resource: ResourceRef) -> Option<usize> {
     passes
         .iter()
-        .rposition(|pass| completes_depth_prefix(pass.slot) && writes_depth(pass, resource))
+        .rposition(|pass| completes_depth_prefix(pass) && writes_depth(pass, resource))
 }
 
+fn is_final(pass: &PassDeclaration) -> bool {
+    pass.game
+        .as_ref()
+        .is_some_and(|order| order.state == Some(FrameState::Final))
+}
+
+/// Holds the roles to [`must_follow`], and keeps other writers of the scene colour before the
+/// game's [`FrameState::Final`] passes. Those load the colour, so resource validation alone would
+/// accept a later writer that draws over them.
 fn validate_role_order(passes: &[PassDeclaration]) -> Result<(), FrameError> {
     let targets = scene_colors(passes, None);
+    let stock_opaque = passes
+        .iter()
+        .find(|pass| pass.entry() == PassEntry::new(PassSlot::Opaque));
+    let finished = scene_colors(passes, stock_opaque);
+    let draws_over_final = |listed: &PassDeclaration| {
+        !is_final(listed)
+            && listed
+                .written()
+                .iter()
+                .any(|(resource, _)| finished.clone().any(|target| target == *resource))
+    };
     for (index, pass) in passes.iter().enumerate() {
         let scene_resolve = pass.slot == PassSlot::ReflectionResolve
             && pass
@@ -98,8 +128,9 @@ fn validate_role_order(passes: &[PassDeclaration]) -> Result<(), FrameError> {
                 .iter()
                 .any(|(resource, _)| targets.clone().any(|target| target == *resource));
         if let Some(needs) = passes[index + 1..].iter().find(|listed| {
-            must_follow(pass.slot, listed.slot)
+            must_follow(pass, listed)
                 || (scene_resolve && listed.slot == PassSlot::Opaque)
+                || (is_final(pass) && draws_over_final(listed))
         }) {
             return Err(FrameError::StockOrder {
                 pass: pass.entry(),

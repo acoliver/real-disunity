@@ -150,6 +150,76 @@ fn capture_pool_maximum_extent_does_not_enforce_request_byte_limit() {
     }
 }
 
+fn declared_limited_pool() -> (crate::ViewerOptions, RetainedCaptureRecipe) {
+    let request = RetainedCaptureRecipe::new(
+        1,
+        1,
+        CaptureJitter::None,
+        false,
+        vec![CaptureOutput::Srgb8],
+        20_480,
+    )
+    .unwrap();
+    let options = crate::ViewerOptions {
+        size: [32, 32],
+        frame_profile: crate::tests::CLAMP,
+        capture_pool: CapturePoolPolicy::Derived {
+            recipes: vec![request.clone()],
+            max_extent: [64, 64],
+            headroom_bytes: 0,
+            granularity_bytes: 1,
+            cap_bytes: None,
+        },
+        ..crate::tests::options()
+    };
+    (options, request)
+}
+
+#[test]
+fn declared_recipe_maximum_extent_plans_by_storage_requirement() {
+    let (mut options, request) = declared_limited_pool();
+    assert_eq!(request.storage_bytes(options.size), Ok(20_480));
+    let ordinary = plan(&options, crate::PresentationCapture::Ordinary).unwrap();
+    let capture = crate::PresentationCapture::Recipe(&request);
+    assert_eq!(plan(&options, capture).unwrap() - ordinary, 49_152);
+    options.size = [64, 64];
+    assert!(matches!(
+        plan(&options, crate::PresentationCapture::Recipe(&request)),
+        Err(ViewerError::Capture(
+            crate::CaptureRequestError::RecipeBudget {
+                required: 49_152,
+                limit: 20_480,
+            }
+        ))
+    ));
+}
+
+#[test]
+fn declared_recipe_maximum_extent_reserves_concurrently_and_preserves_ids() {
+    let (options, request) = declared_limited_pool();
+    let mut host = crate::RetainedHost::new(crate::tests::scene(false), options).unwrap();
+    assert_eq!(host.capture_pool_bytes(), 49_152);
+    host.input(crate::RetainedInput::Resized([64, 64]));
+    assert_eq!(
+        host.request_capture_recipe(0, request.clone()),
+        Err(crate::CaptureRequestError::RecipeBudget {
+            required: 49_152,
+            limit: 20_480
+        })
+    );
+    host.input(crate::RetainedInput::Resized([32, 32]));
+    assert_eq!(host.request_capture_recipe(0, request.clone()), Ok(0));
+    assert_eq!(
+        host.request_capture_recipe(0, request),
+        Err(crate::CaptureRequestError::RecipeBudget {
+            required: 98_304,
+            limit: 49_152
+        })
+    );
+    assert_eq!(host.capture_pool_bytes(), 49_152);
+    assert_eq!(host.request_capture(0), Ok(1));
+}
+
 #[test]
 fn derived_pool_is_constant_across_smaller_and_larger_surfaces() {
     let options = crate::ViewerOptions {
@@ -335,11 +405,6 @@ fn recipe_raster_override_preserves_declared_surface_pool() {
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-            budget: crate::PresentationBudgetPolicy::Derived {
-                headroom_bytes: 0,
-                granularity_bytes: 1,
-                cap_bytes: None,
-            },
             recipes: true,
             capture_pool: derived(None),
         },
@@ -357,15 +422,7 @@ fn derived_capture_pool_keeps_initial_effect_format_on_configuration() {
     use super::{COLOR, Presentation, PresentationPolicy};
     use worldrunner_render_scene::{Viewport, device::GpuContext};
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
-    let recipe = RetainedCaptureRecipe::new(
-        1,
-        1,
-        CaptureJitter::None,
-        false,
-        vec![CaptureOutput::AmbientOcclusion],
-        u64::MAX,
-    )
-    .unwrap();
+    let recipe = ao_capture_recipe();
     let storage = |ssao| {
         let mut recipe = recipe.clone();
         recipe.frame_samples = 1;
@@ -374,13 +431,7 @@ fn derived_capture_pool_keeps_initial_effect_format_on_configuration() {
     };
     let initial = storage(None);
     assert_ne!(initial, storage(Some(gather())));
-    let pool = CapturePoolPolicy::Derived {
-        recipes: vec![recipe],
-        max_extent: [33, 2],
-        headroom_bytes: 0,
-        granularity_bytes: 1,
-        cap_bytes: None,
-    };
+    let pool = effect_format_pool(recipe);
     let context = GpuContext::shared_for_test().unwrap();
     let size = Viewport {
         width: 33,
@@ -399,11 +450,6 @@ fn derived_capture_pool_keeps_initial_effect_format_on_configuration() {
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-            budget: crate::PresentationBudgetPolicy::Derived {
-                headroom_bytes: 0,
-                granularity_bytes: 1,
-                cap_bytes: None,
-            },
             recipes: true,
             capture_pool: pool,
         },
@@ -419,7 +465,29 @@ fn derived_capture_pool_keeps_initial_effect_format_on_configuration() {
     assert_eq!(presentation.capture_pool_bytes(), initial);
 }
 
-fn gather() -> worldrunner_render_plan::SceneSsao {
+fn ao_capture_recipe() -> RetainedCaptureRecipe {
+    RetainedCaptureRecipe::new(
+        1,
+        1,
+        CaptureJitter::None,
+        false,
+        vec![CaptureOutput::AmbientOcclusion],
+        u64::MAX,
+    )
+    .unwrap()
+}
+
+fn effect_format_pool(recipe: RetainedCaptureRecipe) -> CapturePoolPolicy {
+    CapturePoolPolicy::Derived {
+        recipes: vec![recipe],
+        max_extent: [33, 2],
+        headroom_bytes: 0,
+        granularity_bytes: 1,
+        cap_bytes: None,
+    }
+}
+
+pub(super) fn gather() -> worldrunner_render_plan::SceneSsao {
     use worldrunner_render_plan::*;
     SceneSsao {
         receiver: SceneSsaoReceiver::DepthAwareGather,

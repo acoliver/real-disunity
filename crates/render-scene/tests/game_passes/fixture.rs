@@ -363,6 +363,44 @@ impl Rig {
             .unwrap()
     }
 
+    /// The current orthographic view, including the renderer's live viewport.
+    pub fn view(&self) -> SceneView {
+        view(self.size)
+    }
+
+    /// Reconfigures the live renderer and frame uniform for a new output extent.
+    pub fn resize(&mut self, size: [u32; 2]) {
+        let mut settings = self.renderer.configuration().clone();
+        settings.frame.size = size;
+        self.renderer.reconfigure(&self.context, settings).unwrap();
+        self.size = size;
+        self.frame = FrameUniform::unlit(&view(size));
+        self.gpu.set_frame(self.context.submission(), self.frame);
+    }
+
+    /// Submits terrain preparation alone until streamed chunks reach the view's detail. A worker
+    /// builds their meshes, so without this the first frames draw whichever chunks are finished.
+    /// Runs no game pass, and does nothing for a scene that streams no terrain.
+    pub fn settle_terrain(&self) {
+        let Some(request) = self.gpu.terrain_geometry_request(&self.frame, self.size) else {
+            return;
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !self.gpu.terrain_geometry_ready(&request).unwrap() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "streamed terrain did not settle"
+            );
+            let device = self.context.device();
+            let mut encoder = self.context.submission().begin(device).unwrap();
+            self.gpu
+                .prepare_terrain_geometry(device, &mut encoder, &self.frame, self.size)
+                .unwrap();
+            encoder.finish().submit().unwrap();
+            std::thread::yield_now();
+        }
+    }
+
     /// Encodes one frame's geometry and resolve into `encoder`.
     pub fn encode(&mut self, encoder: &mut wgpu::CommandEncoder) -> Result<(), FrameError> {
         let targets = self.renderer.targets();
@@ -385,6 +423,15 @@ impl Rig {
         )?;
         self.renderer.encode_resolve(encoder);
         Ok(())
+    }
+
+    /// Uses stock-uniform milliseconds without selecting an external animation time.
+    pub fn render_with_animation_milliseconds(
+        &mut self,
+        milliseconds: u32,
+    ) -> Result<Vec<[u8; 4]>, FrameError> {
+        self.frame.animation_time_milliseconds = milliseconds;
+        self.render()
     }
 
     /// Draws one frame, submits it and returns the frame's output, in [`FORMAT`].
@@ -460,7 +507,13 @@ impl Rig {
     pub fn read_half(&self, texture: &wgpu::Texture) -> Vec<[f32; 4]> {
         assert_eq!(texture.format(), wgpu::TextureFormat::Rgba16Float);
         let config = FrameConfig::new([texture.width(), texture.height()], texture.format(), 1);
-        let mut readback = Readback::new(self.context.device(), config, 1 << 22).unwrap();
+        let mut readback = Readback::new(
+            self.context.device(),
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            config,
+            1 << 22,
+        )
+        .unwrap();
         readback
             .read(self.context.device(), self.context.submission(), texture)
             .unwrap()
@@ -485,7 +538,13 @@ impl Rig {
             texture.format()
         );
         let config = FrameConfig::new([texture.width(), texture.height()], texture.format(), 1);
-        let mut readback = Readback::new(self.context.device(), config, 1 << 22).unwrap();
+        let mut readback = Readback::new(
+            self.context.device(),
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            config,
+            1 << 22,
+        )
+        .unwrap();
         readback
             .read(self.context.device(), self.context.submission(), texture)
             .unwrap()
@@ -525,7 +584,13 @@ impl Rig {
     }
 
     pub fn pixel(image: &[[u8; 4]], column: usize, row: usize) -> [u8; 4] {
-        image[row * SIZE[0] as usize + column]
+        Self::pixel_at(image, SIZE, column, row)
+    }
+
+    /// One output texel, using the current image width as its row stride.
+    pub fn pixel_at(image: &[[u8; 4]], size: [u32; 2], column: usize, row: usize) -> [u8; 4] {
+        assert!(column < size[0] as usize && row < size[1] as usize);
+        image[row * size[0] as usize + column]
     }
 }
 

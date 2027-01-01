@@ -105,6 +105,7 @@ pub(super) fn upload(context: &GpuContext, size: [u32; 2], data: &[f32]) -> wgpu
 pub(super) fn read(context: &GpuContext, texture: &wgpu::Texture) -> Vec<f32> {
     let mut readback = Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([texture.width(), texture.height()], texture.format(), 1),
         1_000_000,
     )
@@ -182,6 +183,7 @@ fn gpu_bilateral_blur_preserves_depth_edges() {
         height_fog: None,
         view: projection,
         view_projection: projection,
+        scene_view: crate::test_support::scene_view([6, 1]),
         camera_position: glam::Vec3::ZERO,
         camera_position_millimeters: [0; 3],
         sun_direction: glam::Vec3::Z,
@@ -194,6 +196,7 @@ fn gpu_bilateral_blur_preserves_depth_edges() {
         exposure: 1.0,
         unlit: false,
         animation_time_milliseconds: 0,
+        selected_animation_time: None,
         temporal: None,
         material_mip_bias: 0.0,
         raster_viewport: [6, 1],
@@ -277,6 +280,7 @@ fn gpu_average_metadata_is_not_conservative_depth() {
     draw(&context, &pipeline, &group, &output);
     let bytes = Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([2, 1], output.format(), 1),
         1024,
     )

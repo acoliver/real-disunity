@@ -127,7 +127,13 @@ fn prove_depth(device: &wgpu::Device, authority: &SubmissionAuthority, reverse: 
     let plan = registry
         .compile_operations(
             device,
-            vec![TypedOperation::new(id, TypedWork::Draws { pass, draws })],
+            vec![TypedOperation::new(
+                id,
+                TypedWork::Draws {
+                    pass,
+                    draws: draws.into(),
+                },
+            )],
         )
         .unwrap();
     authority
@@ -146,6 +152,7 @@ fn prove_depth(device: &wgpu::Device, authority: &SubmissionAuthority, reverse: 
     {
         let bytes = Readback::new(
             device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new([1, 1], wgpu::TextureFormat::Rgba8Unorm, 1),
             256,
         )
@@ -179,7 +186,7 @@ fn attachments(views: &[worldrunner_render_post::contracts::CheckedView]) -> Ras
             store: wgpu::StoreOp::Store,
             read_only: false,
         }),
-        uses: vec![],
+        uses: vec![].into(),
         bindings: vec![],
     }
 }

@@ -6,7 +6,12 @@ use mlua::{Function, MultiValue, Thread};
 
 use super::PersistedThread;
 use super::info::{ThreadInfo, ThreadWait};
+mod queue;
+#[cfg(test)]
+#[path = "state_tests.rs"]
+mod state_tests;
 use super::policy::{NewThread, Order, ResumeValue, SchedulerPolicy, ZeroSleep};
+use crate::error::ScriptError;
 use crate::persist::ThreadSchedule;
 
 /// Wake time on a clock, then the tie-break the policy's order picks.
@@ -73,6 +78,8 @@ pub(crate) struct Restored {
     pub start: Option<(Function, MultiValue)>,
     pub wake: Wake,
     pub schedule: ThreadSchedule,
+    /// For a wait that was woken and has not run, the values it resumes with.
+    pub woken: Option<MultiValue>,
 }
 
 /// When a saved thread runs next.
@@ -90,6 +97,8 @@ pub(crate) struct ThreadRecord {
     pub start: Option<(Function, MultiValue)>,
     pub wake: Wake,
     pub schedule: ThreadSchedule,
+    /// For a wait that was woken and has not run, the values it resumes with.
+    pub woken: Option<MultiValue>,
 }
 
 pub(crate) struct ClockState {
@@ -244,17 +253,6 @@ impl Scheduler {
                 .all(|clock| clock.queue.values().all(plain))
     }
 
-    /// Whether a save can describe every waiting thread. A wait that was woken but has not
-    /// run yet holds the values it will resume with, which a save cannot keep.
-    pub(crate) fn is_saveable(&self) -> bool {
-        let plain = |waiting: &Waiting| waiting.wait.is_none() || !waiting.woken;
-        self.deferred.iter().all(plain)
-            && self
-                .clocks
-                .iter()
-                .all(|clock| clock.queue.values().all(plain))
-    }
-
     /// Every waiting thread, in the order it would run: by clock, then wake time, then those
     /// waiting for the next advance.
     pub(crate) fn records(&self) -> Vec<ThreadRecord> {
@@ -275,6 +273,7 @@ impl Scheduler {
                     source: origin.source.clone(),
                     park: self.parks.get(native).cloned(),
                 },
+                woken: (waiting.wait.is_some() && waiting.woken).then(|| waiting.args.clone()),
             }
         };
         let timed = self.clocks.iter().flat_map(|clock| {
@@ -313,6 +312,7 @@ impl Scheduler {
                 start,
                 wake,
                 schedule,
+                woken,
             } = restored;
             let args = start
                 .as_ref()
@@ -326,6 +326,10 @@ impl Scheduler {
             }
             let mut waiting = self.waiting(thread, args, clock);
             waiting.wait = wait;
+            if let Some(values) = woken {
+                waiting.woken = true;
+                waiting.args = values;
+            }
             match wake {
                 Wake::NextAdvance => self.deferred.push(waiting),
                 Wake::At(at) => self.schedule(waiting, at),
@@ -370,7 +374,7 @@ impl Scheduler {
         if self.is_running_thread(&thread) {
             return Err("a running thread cannot be adopted".into());
         }
-        self.remove(&thread);
+        self.remove(&thread).map_err(|error| error.to_string())?;
         self.parked.remove(&id(&thread));
         let mut origin = Origin::new(None);
         origin.flags = flags;
@@ -605,51 +609,6 @@ impl Scheduler {
         self.deferred.push(waiting);
     }
 
-    pub(crate) fn remove(&mut self, thread: &Thread) -> bool {
-        self.origins.remove(&id(thread));
-        if self.take(thread).is_some() {
-            return true;
-        }
-        let before = self.deferred.len();
-        self.deferred
-            .retain(|other| id(&other.thread) != id(thread));
-        before != self.deferred.len()
-    }
-
-    /// Takes a timed thread out of its queue.
-    fn take(&mut self, thread: &Thread) -> Option<Waiting> {
-        let (clock, key) = self.keys.remove(&id(thread))?;
-        self.clocks[clock].queue.remove(&key)
-    }
-
-    /// Makes a timed thread due now. With `values` it must be in a wait and is resumed with them.
-    pub(crate) fn wake(&mut self, thread: &Thread, values: Option<MultiValue>) -> bool {
-        let Some(&(clock, key)) = self.keys.get(&id(thread)) else {
-            return false;
-        };
-        if values.is_some() && self.clocks[clock].queue[&key].wait.is_none() {
-            return false;
-        }
-        let mut waiting = self.take(thread).expect("indexed");
-        waiting.woken = true;
-        if let Some(values) = values {
-            waiting.args = values;
-        }
-        let now = self.clocks[clock].now;
-        self.schedule(waiting, now);
-        true
-    }
-
-    /// Wakes a timed thread that is in the wait of kind `kind` and has not been woken yet, and
-    /// resumes it with `values`. Any other thread is left as it is.
-    pub(crate) fn wake_kind(&mut self, thread: &Thread, kind: usize, values: MultiValue) -> bool {
-        let in_kind = self.keys.get(&id(thread)).is_some_and(|&(clock, key)| {
-            let waiting = &self.clocks[clock].queue[&key];
-            waiting.wait == Some(kind) && !waiting.woken
-        });
-        in_kind && self.wake(thread, Some(values))
-    }
-
     /// Releases deferred threads on the selected clocks. Each selected clock has a start
     /// time; unselected clocks have none and their threads stay filed as they were.
     pub(crate) fn begin_advance(
@@ -688,24 +647,30 @@ impl Scheduler {
         start: &[Option<u64>],
         ms: u64,
         elapsed: u64,
-    ) -> Option<(Waiting, u64)> {
-        let mut best: Option<(u64, usize)> = None;
+    ) -> Result<Option<(Waiting, u64)>, ScriptError> {
+        let mut best: Option<(u64, usize, Key)> = None;
         for (index, clock) in self.clocks.iter().enumerate() {
             let Some(from) = start[index] else { continue };
-            let Some((&(wake, _), _)) = clock.queue.first_key_value() else {
+            let Some((&key @ (wake, _), _)) = clock.queue.first_key_value() else {
                 continue;
             };
             let at = wake.saturating_sub(from).max(elapsed);
-            if clock.pause_mask != 0 || at > ms || best.is_some_and(|(other, _)| other <= at) {
+            if clock.pause_mask != 0 || at > ms || best.is_some_and(|(other, _, _)| other <= at) {
                 continue;
             }
-            best = Some((at, index));
+            best = Some((at, index, key));
         }
-        let (at, index) = best?;
-        let (_, waiting) = self.clocks[index].queue.pop_first().expect("first key");
+        let Some((at, index, key @ (wake, _))) = best else {
+            return Ok(None);
+        };
+        let waiting = self
+            .clocks
+            .get_mut(index)
+            .and_then(|clock| clock.queue.remove(&key))
+            .ok_or(ScriptError::SchedulerIndexMissing { clock: index, wake })?;
         self.keys.remove(&id(&waiting.thread));
         self.set_elapsed(start, at);
-        Some((waiting, at))
+        Ok(Some((waiting, at)))
     }
 
     /// Moves every selected clock that is not paused to `elapsed` ms after `start`.

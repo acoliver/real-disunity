@@ -38,6 +38,7 @@ fn stock_compilation_does_not_validate_admitted_packet_operations_again() {
         &[],
         &[],
         &mut rig.registry.clone(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
     )
     .unwrap();
     assert_eq!(raster.passes.len(), OPERATIONS as usize);
@@ -81,6 +82,7 @@ fn features_after_program_operations_read_the_version_the_packet_leaves() {
         &views,
         &features,
         &mut registry.clone(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
     )
     .unwrap();
     assert_eq!(encode_stats::take(), EncodeStats::default());
@@ -113,7 +115,7 @@ fn a_stale_version_read_in_a_packet_is_still_refused_when_the_stock_schedule_com
         .view(key, TextureRange::single(0, 0, wgpu::TextureAspect::All), 3)
         .unwrap();
     let mut reader = compute_operation(&device, 0, [1, 1, 1]);
-    reader.textures = vec![ResourceUse::read(view, UseKind::Sampled)];
+    reader.textures = vec![ResourceUse::read(view, UseKind::Sampled)].into();
     // Built without admission, as a packet that was valid against other versions.
     let packet = crate::contracts::CompiledOperations {
         operations: vec![reader.clone()],
@@ -121,6 +123,7 @@ fn a_stale_version_read_in_a_packet_is_still_refused_when_the_stock_schedule_com
         accesses: std::sync::Arc::new(vec![Accesses::default()]),
         reads: Vec::new(),
         device: device.clone(),
+        census: worldrunner_render_gpu::census::MemoryCensus::new(),
         staging: std::sync::OnceLock::new(),
         run: std::sync::OnceLock::new(),
     };
@@ -136,6 +139,7 @@ fn a_stale_version_read_in_a_packet_is_still_refused_when_the_stock_schedule_com
         &[],
         &[],
         &mut registry.clone(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
     );
     let stale = matches!(
         &result,

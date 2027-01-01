@@ -64,6 +64,7 @@ pub fn report_draws(draws: &worldrunner_render_scene::draw::PassDrawStatistics) 
     describe("terrain", draws.terrain);
     describe("opaque objects", draws.opaque_objects.meshes);
     describe("prepass objects", draws.prepass_objects.meshes);
+    describe("G-buffer groups", draws.gbuffer_groups);
     for (cascade, count) in draws.shadow_cascades.iter().enumerate() {
         describe(&format!("shadow cascade {cascade}"), *count);
     }

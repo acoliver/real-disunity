@@ -58,9 +58,7 @@ impl<'a> Mapper<'a> {
             {
                 continue;
             }
-            if let Err(skip) =
-                self.reused_renderer(cache.get_mut(index), self.renderer_id(index), view)
-            {
+            if let Err(skip) = self.reused_renderer(cache.get_mut(index), index) {
                 *self.report.renderers_skipped.entry(skip).or_default() += 1;
             }
         }
@@ -232,10 +230,8 @@ impl<'a> Mapper<'a> {
     }
 
     pub(super) fn finish(mut self) -> Adapted {
-        self.storage
-            .mesh_draws
-            .lists
-            .truncate(usize::try_from(self.script.mesh_draws).unwrap_or(usize::MAX));
+        let draw_count = usize::try_from(self.script.mesh_draws).unwrap_or(usize::MAX);
+        self.storage.mesh_draws.truncate(draw_count);
         let mut used = self.textures.used().clone();
         let mut temporaries = BTreeSet::new();
         for record in &self.frame.records {
@@ -285,6 +281,8 @@ impl<'a> Mapper<'a> {
             self.report.per_draw_builds,
         ] = self.light_memo.counts();
         self.storage.kept.finish();
+        self.report
+            .record_retention(&self.storage.finish_retention());
         self.storage.discard_unwritten(&mut self.frame);
         if self.storage.log_counts {
             self.log_drain_counts();

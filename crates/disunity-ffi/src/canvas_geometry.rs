@@ -139,6 +139,7 @@ pub unsafe extern "C" fn disunity_canvas_renderer_geometry_write(
     let vertices: Vec<UiVertex> = if vertex_count == 0 {
         Vec::new()
     } else {
+        // SAFETY: The caller guarantees `vertices` is readable for `vertex_count` records, and the check above rejects null for a nonzero count.
         unsafe { std::slice::from_raw_parts(vertices, vertex_count as usize) }
             .iter()
             .map(|&v| UiVertex::from(v))
@@ -147,6 +148,7 @@ pub unsafe extern "C" fn disunity_canvas_renderer_geometry_write(
     let indices = if index_count == 0 {
         Vec::new()
     } else {
+        // SAFETY: The caller guarantees `indices` is readable for `index_count` u32 values, and the check above rejects null for a nonzero count.
         unsafe { std::slice::from_raw_parts(indices, index_count as usize) }.to_vec()
     };
     update(world, handle, |_, renderer| {
@@ -241,6 +243,7 @@ pub unsafe extern "C" fn disunity_canvas_renderer_geometry_read(
             index_count: u32::try_from(mesh.map_or(0, |m| m.indices().len()))
                 .map_err(|_| "index count overflow")?,
         };
+        // SAFETY: The caller guarantees `info` is writable for one record, and the initial check rejects null.
         unsafe { *info = value };
         if capacity == 0 {
             return Ok(());
@@ -249,6 +252,7 @@ pub unsafe extern "C" fn disunity_canvas_renderer_geometry_read(
             return Err("canvas renderer vertex copy capacity is too small".into());
         }
         for (index, vertex) in mesh.iter().flat_map(|m| m.vertices()).enumerate() {
+            // SAFETY: The capacity check proves `vertices` fits every held vertex, the initial check rejects null for positive capacity, and the mesh remains borrowed for the loop.
             unsafe { vertices.add(index).write(DisunityUiVertex::from(*vertex)) };
         }
         Ok(())

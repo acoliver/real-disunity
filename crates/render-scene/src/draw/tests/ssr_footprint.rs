@@ -118,6 +118,7 @@ fn raw_pair(context: &GpuContext, renderer: &FrameRenderer) -> (Vec<[f32; 4]>, [
     let size = [target.width(), target.height()];
     let bytes = Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size, TextureFormat::Rgba16Float, 1),
         100_000,
     )

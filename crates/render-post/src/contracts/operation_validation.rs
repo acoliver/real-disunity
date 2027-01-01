@@ -8,6 +8,15 @@ mod operation_cost_tests;
 #[path = "operation_encode_cost_tests.rs"]
 mod operation_encode_cost_tests;
 #[cfg(test)]
+#[path = "operation_lease_memo_tests.rs"]
+mod operation_lease_memo_tests;
+#[cfg(test)]
+#[path = "operation_list_sharing_tests.rs"]
+mod operation_list_sharing_tests;
+#[cfg(test)]
+#[path = "operation_shared_list_memo_tests.rs"]
+mod operation_shared_list_memo_tests;
+#[cfg(test)]
 #[path = "pass_state_tests.rs"]
 mod pass_state_tests;
 
@@ -109,13 +118,26 @@ impl Accesses {
     }
 }
 impl ResourceRegistry {
-    /// Validates the entire list without allocating executable staging.
+    /// Validates the entire list without allocating executable staging. The packet stages its
+    /// uploads against a fresh census that counts nothing; callers that stage into a frame
+    /// use [`Self::compile_operations_with_census`] with their authority's census.
     pub fn compile_operations(
         &self,
         device: &wgpu::Device,
         operations: Vec<TypedOperation>,
     ) -> Result<CompiledOperations, ContractError> {
         self.compile_operations_with_reads(device, operations, Vec::new())
+    }
+
+    /// Validates the list and stages its uploads against `census`, so the staging bytes count
+    /// under the authority that owns the frame they are encoded into.
+    pub fn compile_operations_with_census(
+        &self,
+        device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
+        operations: Vec<TypedOperation>,
+    ) -> Result<CompiledOperations, ContractError> {
+        self.compile_operations_with_reads_and_census(device, census, operations, Vec::new())
     }
     /// Validates the list and then `reads`: sampled reads in work the list does not contain,
     /// such as the draws of a stock pass that sample what the list rendered. Each read follows
@@ -124,6 +146,22 @@ impl ResourceRegistry {
     pub fn compile_operations_with_reads(
         &self,
         device: &wgpu::Device,
+        operations: Vec<TypedOperation>,
+        reads: Vec<ResourceUse>,
+    ) -> Result<CompiledOperations, ContractError> {
+        self.compile_operations_with_reads_and_census(
+            device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            operations,
+            reads,
+        )
+    }
+
+    /// [`Self::compile_operations_with_reads`], staging uploads against `census`.
+    pub fn compile_operations_with_reads_and_census(
+        &self,
+        device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         operations: Vec<TypedOperation>,
         reads: Vec<ResourceUse>,
     ) -> Result<CompiledOperations, ContractError> {
@@ -158,6 +196,7 @@ impl ResourceRegistry {
             accesses: std::sync::Arc::new(accesses),
             reads,
             device: device.clone(),
+            census: census.clone(),
             staging: OnceLock::new(),
             run: OnceLock::new(),
         })
@@ -184,20 +223,20 @@ impl ResourceRegistry {
     ) -> Result<Accesses, ContractError> {
         let recording =
             matches!(operation.work, TypedWork::Draws { .. }).then_some(&operation.recording);
-        if recording.is_some_and(|recording| recording.was_admitted(device, operation)) {
+        let admitted =
+            recording.and_then(|recording| recording.matching_admission(device, operation));
+        if let Some(admitted) = admitted {
             // Everything below that reads only the operation and the resources it names held
-            // when it was last admitted. The version cells and the freshness of every view and
-            // buffer are checked again, so cross-operation ordering and expiry still are.
+            // when it was last admitted. Version cells and uncovered binding leases are checked
+            // again, while packet backing checks are tied to this admitted snapshot's revision.
             super::encode_stats::add(super::encode_stats::Count::OperationsReused, 1);
             let accesses = implicit_accesses(operation)?;
-            self.advance_versions(operation, &accesses, textures, buffers)?;
-            if let TypedWork::Draws { draws, .. } = &operation.work {
-                for (index, draw) in draws.iter().enumerate() {
-                    if index == 0 || !draw.same_data(&draws[index - 1]) {
-                        draw.check_fresh(self)?;
-                    }
-                }
+            if let Some(pass) = operation.raster() {
+                super::validation::validate_resolves(self, device, pass)?;
             }
+            self.advance_versions(operation, &accesses, textures, buffers)?;
+            admitted.check_uncovered_leases(self)?;
+            admitted.check_draws_fresh(self)?;
             return Ok(accesses);
         }
         validate_work(device, operation)?;
@@ -299,7 +338,7 @@ impl ResourceRegistry {
                 id: operation.id,
                 colors: Vec::new(),
                 depth: None,
-                uses: Vec::new(),
+                uses: Vec::new().into(),
                 bindings: Vec::new(),
             };
             super::validation::validate_resolve(self, device, source, destination, &pass)?;
@@ -325,7 +364,7 @@ fn validate_packets(
             return Err(ContractError::Pipeline);
         }
         super::encode_stats::add(super::encode_stats::Count::DrawsValidated, draws.len());
-        for draw in draws {
+        for draw in draws.iter() {
             draw.validate(registry, pass, buffers)?;
         }
     }
@@ -361,7 +400,7 @@ fn validate_buffers(
     }
     Ok(())
 }
-fn implicit_accesses(operation: &TypedOperation) -> Result<Accesses, ContractError> {
+pub(super) fn implicit_accesses(operation: &TypedOperation) -> Result<Accesses, ContractError> {
     let mut textures = transfer_textures(operation)?;
     let mut buffers = buffer_accesses(operation)?;
     match &operation.work {
@@ -492,7 +531,7 @@ fn validate_dynamic_limits(
     operation: &TypedOperation,
 ) -> Result<(), ContractError> {
     if let TypedWork::Draws { draws, .. } = &operation.work {
-        for draw in draws {
+        for draw in draws.iter() {
             super::layout_limits::validate(device, draw.bindings().iter())?;
         }
         return Ok(());

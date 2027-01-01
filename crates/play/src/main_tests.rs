@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use super::parse;
 use worldrunner_world_simulation::{PointerButton, PointerEvent};
 #[test]
@@ -287,6 +289,77 @@ fn checked(args: &[&str]) -> Result<(), String> {
 
 #[test]
 fn click_expands_to_a_move_press_and_next_frame_release() {
+    let arguments = parsed(&[
+        "--move",
+        "2",
+        "23",
+        "17",
+        "--button",
+        "2:right:down",
+        "--move",
+        "3",
+        "31",
+        "19",
+        "--button",
+        "4:right:up",
+        "--button",
+        "5:middle:down",
+        "--button",
+        "6:middle:up",
+        "--button",
+        "7:left:down",
+        "--button",
+        "8:left:up",
+        "--frames",
+        "9",
+    ])
+    .expect("parses button edges at the current pointer position");
+    let edge = |button, pressed| PointerEvent::Button { button, pressed };
+    let events: Vec<_> = arguments
+        .pointer_events
+        .iter()
+        .map(|event| (event.frame, event.event))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            (2, PointerEvent::Moved([23., 17.])),
+            (2, edge(PointerButton::Right, true)),
+            (3, PointerEvent::Moved([31., 19.])),
+            (4, edge(PointerButton::Right, false)),
+            (5, edge(PointerButton::Middle, true)),
+            (6, edge(PointerButton::Middle, false)),
+            (7, edge(PointerButton::Left, true)),
+            (8, edge(PointerButton::Left, false)),
+        ]
+    );
+    super::check_pointer_scripts(&arguments).unwrap();
+
+    for (bad, reason) in [
+        ("1:left", "FRAME:BUTTON:down|up"),
+        ("bad:left:down", "frame `bad`"),
+        ("1:other:down", "other"),
+        ("1:left:hold", "down or up"),
+        ("1:left:up:extra", "FRAME:BUTTON:down|up"),
+    ] {
+        let Err(error) = parsed(&["--button", bad]) else {
+            panic!("accepted --button {bad}");
+        };
+        assert!(
+            error.contains("--button") && error.contains(reason),
+            "{error}"
+        );
+    }
+    let outside = parsed(&["--button", "2:left:down", "--frames", "2"]).unwrap();
+    assert_eq!(
+        super::check_pointer_scripts(&outside).unwrap_err(),
+        "pointer event at frame 2 is outside --frames 2"
+    );
+    let mut session = outside;
+    session.player = Some("Game_Data".into());
+    session.session_socket = Some("run.sock".into());
+    super::check_pointer_scripts(&session).unwrap();
+
     let arguments = parsed(&["--click", "4", "23", "17", "--frames", "6"]).unwrap();
     assert_eq!(arguments.pointer_events.len(), 3);
     assert_eq!(arguments.pointer_events[0].frame, 4);
@@ -389,6 +462,32 @@ fn pointer_scripts_reject_bad_coordinates_frames_and_headless_modes() {
             "{args:?}"
         );
     }
+
+    let check = |args: &[&str]| super::check_pointer_scripts(&parsed(args).unwrap());
+    check(&["--player", "Game_Data", "--move", "0", "1919", "1079"]).unwrap();
+    assert_eq!(
+        check(&["--player", "Game_Data", "--move", "0", "1920", "0"]).unwrap_err(),
+        "pointer position (1920,0) is outside the 1920x1080 client"
+    );
+    for mode in [&["pong"][..], &["--player", "Game_Data"]] {
+        check(&[mode, &["--size", "64x32", "--move", "0", "63", "31"]].concat()).unwrap();
+        let outside = [mode, &["--size", "64x32", "--move", "0", "64", "0"]].concat();
+        assert_eq!(
+            check(&outside).unwrap_err(),
+            "pointer position (64,0) is outside the 64x32 client"
+        );
+    }
+
+    check(&["pong", "--move", "0", "959", "539"]).unwrap();
+    let right = check(&["pong", "--move", "0", "960", "0"]);
+    let bottom = check(&["pong", "--click", "0", "0", "540"]);
+    assert_eq!(
+        [right, bottom],
+        [
+            Err("pointer position (960,0) is outside the 960x540 client".to_owned()),
+            Err("pointer position (0,540) is outside the 960x540 client".to_owned()),
+        ]
+    );
 }
 #[test]
 fn a_screen_belongs_to_a_windowless_player_run() {
@@ -411,6 +510,188 @@ fn a_screen_belongs_to_a_windowless_player_run() {
 #[test]
 fn arg_needs_a_value() {
     assert!(parsed(&["--player", "Game_Data", "--arg"]).is_err());
+}
+
+fn assert_option_errors(cases: &[(&[&str], &str)]) {
+    for (args, expected) in cases {
+        let error = parsed(args)
+            .err()
+            .unwrap_or_else(|| panic!("{args:?} parsed"));
+        assert_eq!(error, *expected, "{args:?}");
+    }
+}
+
+#[test]
+fn option_errors_name_the_option_and_value_and_keep_error_order() {
+    assert_option_errors(&[
+        (&["--size", "640"][..], "--size `640` is not WxH"),
+        (
+            &["--size", "widex720"][..],
+            "--size width `wide` is not a number",
+        ),
+        (
+            &["--size", "640xtall"][..],
+            "--size height `tall` is not a number",
+        ),
+        (&["--frames", "many"][..], "--frames `many` is not a number"),
+        (
+            &["--fixed-dt", "soon"][..],
+            "--fixed-dt `soon` is not a number",
+        ),
+        (
+            &["--seed", "several"][..],
+            "--seed `several` is not a number",
+        ),
+        (
+            &["--capture", "out.png"][..],
+            "--capture `out.png` is not FRAME:FILE",
+        ),
+        (
+            &["--capture", "later:out.png"][..],
+            "--capture frame `later` is not a number",
+        ),
+        (
+            &["--screen", "later:out.png"][..],
+            "--screen frame `later` is not a number",
+        ),
+        (
+            &["--key", "1:w"][..],
+            "--key `1:w` is not FRAME:KEY:down|up",
+        ),
+        (
+            &["--key", "1:w:sideways"][..],
+            "--key `1:w:sideways`: the state is down or up",
+        ),
+        (
+            &["--key", "1:banana:down"][..],
+            "--key `1:banana:down`: the engine has no key `banana`",
+        ),
+        (&["--seed"][..], "--seed needs a value"),
+        (&["--bogus", "1"][..], "unknown option --bogus"),
+        (&["--fixed-dt", "10", "--seed"][..], "--seed needs a value"),
+        (
+            &["--seed", "bad", "--frames"][..],
+            "--seed `bad` is not a number",
+        ),
+    ]);
+}
+
+#[test]
+fn option_errors_for_fonts_stand_ins_and_pointer_scripts() {
+    assert_option_errors(&[
+        (
+            &["--player-font", "Arial"][..],
+            "--player-font `Arial` is not NAME=FILE",
+        ),
+        (
+            &["--player-font", "=Arial.ttf"][..],
+            "--player-font `=Arial.ttf` needs a nonempty font name",
+        ),
+        (
+            &["--player-font", "Arial="][..],
+            "--player-font `Arial=` needs a file path",
+        ),
+        (
+            &["--player-font", "Arial= "][..],
+            "--player-font `Arial= ` needs a file path",
+        ),
+        (
+            &["--stand-ins", "pink"][..],
+            "--stand-ins `pink` is declared or magenta",
+        ),
+        (
+            &["--trace-lifecycle", " "][..],
+            "--trace-lifecycle needs a full script type",
+        ),
+        (&["--move", "1", "2"][..], "--move needs FRAME X Y"),
+        (&["--wheel", "1", "2"][..], "--wheel needs FRAME DX DY"),
+        (
+            &["--move", "1", "wide", "2"][..],
+            "--move X `wide` is not a number",
+        ),
+        (
+            &["--wheel", "1", "1", "wide"][..],
+            "--wheel DY `wide` is not a number",
+        ),
+    ]);
+}
+
+#[test]
+fn numeric_option_values_parse() {
+    let ok = parsed(&["--size", "640x480", "--fixed-dt", "16.6", "--seed", "-3"]).unwrap();
+    assert_eq!(ok.size, Some([640, 480]));
+    assert_eq!(ok.seed, Some(-3));
+    assert_eq!(ok.fixed_dt, Some(Duration::from_secs_f64(16.6 / 1000.)));
+}
+
+#[test]
+fn timing_switch_windowed_combinations_follow_the_player_window_rule() {
+    // `player_is_windowed` is the guard `player` uses: pointer events open a
+    // window, screens and reads do not, and every other shape still applies.
+    let windowed = |args: &[&str]| super::player_is_windowed(&parsed(args).expect("parses"));
+    for extra in [
+        &["--size", "64x64"][..],
+        &["--key", "0:w:down"][..],
+        &["--capture", "0:out.png"][..],
+        &["--move", "0", "1", "1"][..],
+        &["--click", "0", "1", "1"][..],
+        &["--wheel", "0", "1", "1"][..],
+    ] {
+        assert!(
+            windowed(&[&["--player", "Game_Data"][..], extra].concat()),
+            "{extra:?}"
+        );
+    }
+    for extra in [
+        &[][..],
+        &["--frames", "3"][..],
+        &["--screen", "0:out.png"][..],
+        &["--screen", "0:out.png", "--size", "64x64"][..],
+        &["--read-target", "0:0:out.png"][..],
+    ] {
+        assert!(
+            !windowed(&[&["--player", "Game_Data"][..], extra].concat()),
+            "{extra:?}"
+        );
+    }
+    // Pointer events open a window, but do not by themselves allow the timers.
+    let moved = parsed(&[
+        "--player",
+        "Game_Data",
+        "--move",
+        "0",
+        "1",
+        "1",
+        "--update-phase-timers",
+    ])
+    .expect("parses");
+    assert_eq!(
+        super::play(moved, std::time::Instant::now()).unwrap_err(),
+        "--update-phase-timers requires a windowed --player run"
+    );
+}
+
+#[test]
+fn player_guard_errors_precede_the_timing_check() {
+    // The game/font guard fires before the windowed-timing guard, which fires
+    // before any preparation would be attempted.
+    let error = super::player(
+        std::path::Path::new("Game_Data"),
+        &parsed(&["snake", "--update-phase-timers"]).expect("parses"),
+        std::time::Instant::now(),
+    )
+    .unwrap_err();
+    assert_eq!(error, "--player takes no game name or --font", "{error}");
+    let error = super::player(
+        std::path::Path::new("Game_Data"),
+        &parsed(&["--player", "Game_Data", "--update-phase-timers"]).expect("parses"),
+        std::time::Instant::now(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        error, "--update-phase-timers requires a windowed --player run",
+        "{error}"
+    );
 }
 
 #[test]

@@ -67,6 +67,8 @@ public static unsafe class AsyncReadBridge
                 -2 => throw new ArgumentException("invalid native file-read argument or range"),
                 -3 => throw new InvalidOperationException("native file-read capacity is exhausted"),
                 -4 => throw new InvalidOperationException("file read is still in progress"),
+                -5 => throw new InvalidOperationException("native file-read reader lock is poisoned"),
+                -6 => throw new InvalidOperationException("native file-read callback panicked"),
                 _ => result,
             };
         }

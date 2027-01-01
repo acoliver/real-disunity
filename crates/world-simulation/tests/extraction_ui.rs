@@ -41,6 +41,7 @@ fn glyphs(object: worldrunner_world_simulation::ObjectHandle, viewport: [u32; 2]
             overlay: true,
             sorting_layer: 3,
             sorting_order: 5,
+            sort_key: worldrunner_world_simulation::DrawSortKey::ungrouped(3, 5),
             color: [0.5, 1., 1., 0.25],
             texture: Some(CoverageTexture {
                 width: 2,

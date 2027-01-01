@@ -20,6 +20,8 @@ internal static class TextLayoutEmitter
             var measures = placed.Measures;
             result.Lines.Add(new UILineInfo { startCharIdx = placed.Line.Start, height = measures.Height, topY = placed.Top, leading = measures.Step - measures.Height });
         }
+        if (input.Chars.Count > 0 && input.Lines.Count > 0)
+            AddCharacter(result, input.Lines[^1].X + input.Lines[^1].Line.Width, input.Lines[^1].Top, 0);
     }
 
     private static float EmitLine(TextLayoutResult result, EmitInput input, (PlacedLine Placed, bool Keep) line, IReadOnlyDictionary<GlyphKey, CharacterInfo> infos)

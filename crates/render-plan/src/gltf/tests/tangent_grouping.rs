@@ -35,31 +35,21 @@ const SHARED: MixedQuad = MixedQuad {
 const SPLIT: MixedQuad = MixedQuad {
     name: "split",
     uv: [[0, 0], [0, MAX_UV], [MAX_UV, MAX_UV], [0, 0]],
-    indices: &[0, 1, 2, 4, 5, 3],
-    splits: &[0, 2],
-    main_frames: &[
-        [0, UNIT, 0, -UNIT],
-        [0, UNIT, 0, -UNIT],
-        [0, UNIT, 0, -UNIT],
-        FALLBACK,
-        FALLBACK,
-        FALLBACK,
-    ],
+    indices: QUAD_INDICES,
+    splits: &[],
+    main_frames: &[[0, UNIT, 0, -UNIT]; 4],
 };
 
+const TILTED: [i64; 4] = [62_379, 998_053, 0, UNIT];
 const AVERAGED: MixedQuad = MixedQuad {
     name: "averaged",
     // Shifting only the valid triangle's third V by 1/16 tilts its tangent
     // about 3.6 degrees from the fallback, within the five-degree grouping threshold.
+    // The collapsed triangle must reuse this valid frame without contributing weight.
     uv: [[0, MAX_UV], [0, 0], [MAX_UV, 4096], [0, MAX_UV]],
     indices: QUAD_INDICES,
     splits: &[],
-    main_frames: &[
-        [31_205, 999_513, 0, UNIT],
-        [62_379, 998_053, 0, UNIT],
-        [31_205, 999_513, 0, UNIT],
-        FALLBACK,
-    ],
+    main_frames: &[TILTED, TILTED, TILTED, FALLBACK],
 };
 
 #[test]
@@ -113,6 +103,7 @@ fn options(space: GltfSpace, max_vertices: usize) -> GltfOptions {
             max_vertices,
             ..GltfLimits::default()
         },
+        ..GltfOptions::default()
     }
 }
 
@@ -237,7 +228,7 @@ fn assert_mixed_mesh(case: &MixedQuad, mesh: &SceneMesh, space: GltfSpace, path:
     for &index in &lod.indices()[3..] {
         assert_eq!(
             frames[index as usize][3],
-            UNIT * GENERATED_W_FACTOR,
+            case.main_frames[3][3] * GENERATED_W_FACTOR,
             "{context}: collapsed corner {index}"
         );
     }
@@ -392,6 +383,62 @@ fn skew_chart() -> Vec<u8> {
         &[origin, u, v, u, v],
         &SKEW_INDICES,
     )
+}
+
+#[test]
+fn competing_groups_choose_the_same_frame_across_corner_orders() {
+    let [origin, u, v] = UNIT_CHART;
+    let points = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Y, Vec3::NEG_X];
+    // The two valid charts share vertex 0. Rotating the X chart changes which
+    // chart sorts first. The collapsed face must choose Y at 0 in either order.
+    for (indices, expected) in [
+        ([0, 1, 2, 0, 3, 4, 0, 1, 3], [0, 1, 2, 5, 3, 4, 5, 1, 3]),
+        ([1, 2, 0, 0, 3, 4, 1, 3, 0], [1, 2, 5, 0, 3, 4, 1, 3, 0]),
+    ] {
+        let bytes = indexed_normal_chart(&points, &[Vec3::Z; 5], &[origin, u, v, u, v], &indices);
+        let space = GltfSpace::Authored;
+        let asset = load_glb(&bytes, options(space, 6)).unwrap();
+        let mesh = asset.meshes()[0].primitives[0].mesh();
+        let mut frames = [
+            TANGENT_X, TANGENT_X, TANGENT_X, FALLBACK, FALLBACK, FALLBACK,
+        ];
+        if indices[0] == 1 {
+            frames.swap(0, 5);
+        }
+        assert_chart_frames(mesh, &expected, &frames, space);
+        assert_vertex_limit(&load_glb(&bytes, options(space, 5)).unwrap_err(), 5);
+    }
+}
+
+#[test]
+fn collinear_float_uvs_stay_collapsed_for_each_origin() {
+    // All three UVs lie on u = 3v. Subtracting (3, 1) in f64 loses 3t
+    // from the first coordinate but rounds the second to -1 + 2^-53.
+    let t = 5.0_f32 * 2.0_f32.powi(-56);
+    for indices in [[1, 2, 0], [2, 0, 1], [0, 1, 2]] {
+        let base = indexed_normal_chart(
+            &[Vec3::ZERO, Vec3::X, Vec3::Y],
+            &[Vec3::Z; 3],
+            &UNIT_CHART,
+            &indices,
+        );
+        let bytes = edit_glb(&base, |doc, bin| {
+            doc["accessors"][2]["componentType"] = json!(5126);
+            doc["accessors"][2]["normalized"] = json!(false);
+            doc["bufferViews"][2]["byteOffset"] = json!(bin.len());
+            doc["bufferViews"][2]["byteLength"] = json!(24);
+            bin.extend(
+                [0.0, 0.0, 3.0, 1.0, 3.0 * t, t]
+                    .into_iter()
+                    .flat_map(f32::to_le_bytes),
+            );
+            doc["buffers"][0]["byteLength"] = json!(bin.len());
+        });
+        let space = GltfSpace::Authored;
+        let asset = load_glb(&bytes, options(space, 3)).unwrap();
+        let mesh = asset.meshes()[0].primitives[0].mesh();
+        assert_chart_frames(mesh, &indices.map(u32::from), &[FALLBACK; 3], space);
+    }
 }
 
 fn indexed_normal_chart(

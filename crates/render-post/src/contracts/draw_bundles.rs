@@ -62,7 +62,7 @@ struct State {
     encoded: AtomicBool,
     admissions: AtomicBool,
     held: Mutex<Held>,
-    admitted: Mutex<Option<Admitted>>,
+    admitted: Mutex<Option<Arc<Admitted>>>,
 }
 
 /// Shared by every clone of an operation, so a list replayed from the same entry keeps its
@@ -90,24 +90,36 @@ impl std::fmt::Debug for DrawRecording {
 pub(super) struct Replay(Arc<Recorded>);
 
 impl DrawRecording {
-    /// Whether `operation` is the one last admitted through this recording, against the same
-    /// views, so its operation-local checks already hold.
-    pub(super) fn was_admitted(&self, device: &wgpu::Device, operation: &TypedOperation) -> bool {
-        let remembered = self
-            .0
-            .admitted
-            .lock()
-            .map(|admitted| admitted.as_ref().map(|a| a.admits(device, operation)));
-        let reason = match remembered {
-            Ok(Some(true)) => return true,
-            Ok(Some(false)) => super::encode_stats::Count::DrawsChanged,
-            _ if self.0.admissions.load(Ordering::Relaxed) => {
-                super::encode_stats::Count::DrawsUnremembered
-            }
-            _ => super::encode_stats::Count::DrawsFresh,
+    #[cfg(test)]
+    pub(super) fn admitted_lock_probe(&self) -> impl Fn() -> bool + Send + Sync + 'static {
+        let state = Arc::downgrade(&self.0);
+        move || {
+            state
+                .upgrade()
+                .is_some_and(|state| state.admitted.try_lock().is_ok())
+        }
+    }
+
+    /// Keep the exact matching snapshot alive even if another admission replaces it.
+    pub(super) fn matching_admission(
+        &self,
+        device: &wgpu::Device,
+        operation: &TypedOperation,
+    ) -> Option<Arc<Admitted>> {
+        // A recording that was never admitted holds no snapshot. Its lock is left alone because
+        // the first lock of a macOS mutex allocates, once for every new operation.
+        if !self.0.admissions.load(Ordering::Relaxed) {
+            encode_stats::add(Count::DrawsFresh, 1);
+            return None;
+        }
+        let snapshot = self.0.admitted.lock().ok().and_then(|slot| slot.clone());
+        let reason = match snapshot {
+            Some(admitted) if admitted.admits(device, operation) => return Some(admitted),
+            Some(_) => Count::DrawsChanged,
+            None => Count::DrawsUnremembered,
         };
-        super::encode_stats::add(reason, 1);
-        false
+        encode_stats::add(reason, 1);
+        None
     }
 
     /// Remembers what `operation` was admitted against. The first admission only notes that the
@@ -117,10 +129,13 @@ impl DrawRecording {
         if !self.0.admissions.swap(true, Ordering::Relaxed) {
             return;
         }
-        let admitted = Admitted::of(device, operation);
-        if let Ok(mut slot) = self.0.admitted.lock() {
-            *slot = admitted;
-        }
+        let admitted = Admitted::of(device, operation).map(Arc::new);
+        let previous = if let Ok(mut slot) = self.0.admitted.lock() {
+            std::mem::replace(&mut *slot, admitted)
+        } else {
+            None
+        };
+        drop(previous);
     }
 
     /// The bundles that stand for `draws` when they were encoded before, recorded now if this is

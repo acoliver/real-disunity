@@ -1,11 +1,11 @@
-//! A test game that reads the post-water depth from a pass at `GamePlace::AfterTransparent`, and
-//! can write depth into the frame ahead of it from a pass at `GamePlace::AfterOpaqueSnapshots`.
+//! A test game that reads the post-water depth from a pass at `FrameState::OverTransparency`, and
+//! can write depth into the frame ahead of it from a pass at `FrameState::OverSnapshots`.
 use super::common::{self, texture_binding};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration,
+    PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::StageDeclarations;
@@ -52,11 +52,23 @@ pub const WRITTEN_DEPTH: f32 = 0.25;
 /// of the linear post-water depth alone writes it in green and leaves the rest zero.
 pub const PROBE: &str = "post-water game probe";
 
-pub const WRITER: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaqueSnapshots), 0);
+pub const WRITER: PassEntry = PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+    feature: worldrunner_render_post::GameFeatureId::new("post-water-game"),
+    pass: "depth-writer",
+    index: 0,
+}));
 /// A pass that reads the post-water depth too early: nothing has produced it yet.
 pub const EARLY_READER: PassEntry =
-    PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaqueSnapshots), 1);
-pub const READER: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterTransparent), 0);
+    PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+        feature: worldrunner_render_post::GameFeatureId::new("post-water-game"),
+        pass: "early-reader",
+        index: 0,
+    }));
+pub const READER: PassEntry = PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+    feature: worldrunner_render_post::GameFeatureId::new("post-water-game"),
+    pass: "post-water-reader",
+    index: 0,
+}));
 
 const FULLSCREEN: &str = "
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -187,7 +199,7 @@ impl GameFeatureFactory for PostWaterGame {
         self.plan.replaces
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![probe()]
     }
 
@@ -291,19 +303,34 @@ impl FrameFeature for PostWaterFeature {
             Ok(())
         };
         if plan.write_depth {
-            add(GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
-                .writing([ColorOutput::Frame])
-                .with_depth(DepthAccess::ReadWrite))?;
+            add(GamePassSpec::new(worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("post-water-game"),
+                pass: "depth-writer",
+                index: 0,
+            })
+            .at(worldrunner_render_post::FrameState::OverSnapshots)
+            .writing([ColorOutput::Frame])
+            .with_depth(DepthAccess::ReadWrite))?;
         }
         if plan.early_reader {
-            add(GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 1)
-                .writing([ColorOutput::Frame])
-                .reading_snapshots(Reading::Linear.reads()))?;
+            add(GamePassSpec::new(worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("post-water-game"),
+                pass: "early-reader",
+                index: 0,
+            })
+            .at(worldrunner_render_post::FrameState::OverSnapshots)
+            .writing([ColorOutput::Frame])
+            .reading_snapshots(Reading::Linear.reads()))?;
         }
         if let Some(reading) = plan.reader {
-            add(GamePassSpec::new(GamePlace::AfterTransparent, 0)
-                .writing([ColorOutput::Target(probe().layer(0))])
-                .reading_snapshots(reading.reads()))?;
+            add(GamePassSpec::new(worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("post-water-game"),
+                pass: "post-water-reader",
+                index: 0,
+            })
+            .at(worldrunner_render_post::FrameState::OverTransparency)
+            .writing([ColorOutput::Target(probe().layer(0))])
+            .reading_snapshots(reading.reads()))?;
         }
         Ok(FeatureDeclaration {
             passes: declared,

@@ -120,7 +120,7 @@ impl UiFrame {
                 width: screen[0],
                 height: screen[1],
                 format: ATLAS_FORMAT,
-                depth_bits: 0,
+                depth_bits: 24,
                 depth_stencil_format: 0,
                 mip_count: 1,
                 auto_generate_mips: false,
@@ -262,7 +262,9 @@ fn screen_projection(screen: [u32; 2], world_per_pixel: f32) -> OffscreenWork {
     }
 }
 
-/// Sets up a depthless scratch pass in screen coordinates.
+/// Sets up the scratch pass in screen coordinates. The target carries a 24-bit depth and
+/// stencil attachment; `UiSchedule::append` clears depth and stencil once per frame, so
+/// depth-testing passes read the far plane, as a depthless pass did.
 fn scratch_setup(screen: [u32; 2]) -> [OffscreenWork; 3] {
     let [screen_width, screen_height] =
         screen.map(|side| f32::from(u16::try_from(side).unwrap_or(u16::MAX)));
@@ -325,7 +327,8 @@ fn scratch_copies(run: &UiRun) -> (OffscreenWork, OffscreenWork) {
     )
 }
 
-/// Each span gets the run's clip and, when the player stored its image, a main texture.
+/// Each span gets the run's clip and, for a stored image or a render texture, a main texture.
+/// Both keep their rows bottom first, as the mesh's texture coordinates count them.
 /// The UI projection has no clip planes, so the view layer leaves `_ProjectionParams` unset.
 /// Supply its Y sign here before any material or global can provide the wrong row convention.
 fn span_properties(clip: [f32; 4], texture: Option<UiTexture>) -> ShaderProperties {
@@ -336,13 +339,18 @@ fn span_properties(clip: [f32; 4], texture: Option<UiTexture>) -> ShaderProperti
         ],
         ..ShaderProperties::default()
     };
-    if let Some(UiTexture::Image(identity)) = texture
-        && identity >= FIRST_PLAYER_TEXTURE
-    {
+    let bound = match texture {
+        Some(UiTexture::Image(identity)) if identity >= FIRST_PLAYER_TEXTURE => {
+            Some(TextureRef::Asset(identity))
+        }
+        Some(UiTexture::Target(id)) => Some(TextureRef::Render(id)),
+        _ => None,
+    };
+    if let Some(texture) = bound {
         block.textures.push((
             MAIN_TEXTURE.to_owned(),
             TextureSlot {
-                texture: TextureRef::Asset(identity),
+                texture,
                 ..TextureSlot::default()
             },
         ));
@@ -466,6 +474,7 @@ mod vertex_tests {
             sorting_layer: 0,
             sorting_order: 0,
             hierarchy_order: 0,
+            pop_of: None,
             clip_rect: [0; 4],
         };
         let mut vertices = UiVertices::default();

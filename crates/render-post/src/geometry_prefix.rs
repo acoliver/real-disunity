@@ -6,6 +6,26 @@ pub(crate) struct GeometryPrefix {
     passes: Vec<PassDeclaration>,
     views: Vec<AttachmentView>,
 }
+
+/// One physical subresource the completed geometry prefix wrote in this frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PrefixCell {
+    pub(crate) texture: wgpu::Texture,
+    pub(crate) mip: u32,
+    pub(crate) layer: u32,
+}
+
+/// What a geometry prefix already did for the frame that completes it.
+#[derive(Default)]
+pub(crate) struct CompletedPrefix {
+    /// The listed entries the prefix recorded.
+    pub(crate) entries: Vec<PassEntry>,
+    /// Resources whose prepared writes the prefix staged into matching textures.
+    pub(crate) prepared: Vec<crate::ResourceRef>,
+    /// Physical subresources written by the prefix through prepared commands, pass attachments,
+    /// or compute storage writes.
+    pub(crate) written_cells: Vec<PrefixCell>,
+}
 impl GeometryPrefix {
     pub(crate) fn new(
         frame: Publications,
@@ -19,15 +39,66 @@ impl GeometryPrefix {
         }
     }
 
+    // A prepared write belongs to one physical mip and layer. Only the same name may
+    // inherit it. A second name would let preparation stage the same write twice.
+    fn inherited_writes(
+        &self,
+        views: &[AttachmentView],
+    ) -> Result<Vec<crate::ResourceRef>, FrameError> {
+        let mut prepared = Vec::new();
+        for old in self.views.iter().filter(|view| view.prepared_contents()) {
+            let resource = old.resource();
+            if let Some(new) = views.iter().find(|view| {
+                view.prepared_contents()
+                    && view.texture() == old.texture()
+                    && view.resource().mip == resource.mip
+                    && view.resource().layer == resource.layer
+            }) {
+                if new.resource() != resource {
+                    return Err(FrameError::AttachmentHazard(new.resource()));
+                }
+                prepared.push(resource);
+            }
+        }
+        Ok(prepared)
+    }
+
+    fn written_cells(&self) -> Vec<PrefixCell> {
+        let mut cells = Vec::new();
+        let mut record = |view: &AttachmentView| {
+            let cell = PrefixCell {
+                texture: view.texture().clone(),
+                mip: view.resource().mip,
+                layer: view.resource().layer,
+            };
+            if !cells.contains(&cell) {
+                cells.push(cell);
+            }
+        };
+        for view in self.views.iter().filter(|view| view.prepared_contents()) {
+            record(view);
+        }
+        for pass in &self.passes {
+            for (resource, _) in pass.written() {
+                if let Some(view) = self.views.iter().find(|view| view.resource() == resource) {
+                    record(view);
+                }
+            }
+        }
+        cells
+    }
+
     pub(crate) fn completed_entries(
         self,
         frame: &Publications,
         passes: &[PassDeclaration],
         views: &[AttachmentView],
-    ) -> Result<Vec<PassEntry>, FrameError> {
+    ) -> Result<CompletedPrefix, FrameError> {
         if !self.frame.same_frame(frame) {
-            return Ok(Vec::new());
+            return Ok(CompletedPrefix::default());
         }
+        let prepared = self.inherited_writes(views)?;
+        let written_cells = self.written_cells();
         let mut entries = Vec::new();
         for produced in self.passes {
             // A depth-only consumer need not include metadata in its suffix plan.
@@ -59,7 +130,11 @@ impl GeometryPrefix {
             }
             entries.push(pass.entry());
         }
-        Ok(entries)
+        Ok(CompletedPrefix {
+            entries,
+            prepared,
+            written_cells,
+        })
     }
 }
 
@@ -69,7 +144,7 @@ impl<F: super::StageFactory> super::PostChain<F> {
         encoder: &wgpu::CommandEncoder,
         passes: &[PassDeclaration],
         views: &[AttachmentView],
-    ) -> Result<Vec<PassEntry>, FrameError> {
+    ) -> Result<CompletedPrefix, FrameError> {
         let frame = Publications::for_encoder(encoder)?;
         self.geometry_prefix
             .take()
@@ -102,9 +177,8 @@ impl<F: super::StageFactory> super::PostChain<F> {
 
 /// The retained features a geometry prefix does not run, and where each one sat.
 pub(super) struct Parked {
-    /// For each registered feature in order, whether it was parked.
-    order: Vec<bool>,
-    features: Vec<crate::frame::RegisteredFeature>,
+    /// The parked features with their registration indices, in ascending order.
+    features: Vec<(usize, crate::frame::RegisteredFeature)>,
 }
 
 impl<F: super::StageFactory> super::PostChain<F> {
@@ -140,10 +214,13 @@ impl<F: super::StageFactory> super::PostChain<F> {
     /// Plans the prefix participants into the pass list of the next geometry prefix, after the
     /// prefix's own passes, and keeps the declarations of those that planned a pass for
     /// [`Self::encode_geometry_prefix`]. The caller orders the list, and discards the plan with
-    /// [`Self::discard_prefix_plan`] when it cannot.
+    /// [`Self::discard_prefix_plan`] when it cannot. For each participant that declares no
+    /// passes, the chain removes its appended passes and views and restores prepared marks
+    /// before planning the next participant.
     ///
     /// # Errors
-    /// The first participant's planning error, which keeps no plan.
+    /// The first participant's planning error, which keeps no plan and rolls back its pass and
+    /// view changes.
     pub fn plan_prefix_features(
         &mut self,
         passes: &mut Vec<PassDeclaration>,
@@ -154,8 +231,20 @@ impl<F: super::StageFactory> super::PostChain<F> {
         let mut planned = Vec::new();
         for (index, feature) in self.features.iter().enumerate() {
             if feature.prefix {
-                let declaration = feature.source.plan(passes, &mut views)?;
-                if !declaration.passes.is_empty() {
+                let checkpoint = views.checkpoint();
+                let pass_checkpoint = passes.len();
+                let declaration = match feature.source.plan(passes, &mut views) {
+                    Ok(declaration) => declaration,
+                    Err(error) => {
+                        views.rollback(checkpoint);
+                        passes.truncate(pass_checkpoint);
+                        return Err(error);
+                    }
+                };
+                if declaration.passes.is_empty() {
+                    views.rollback(checkpoint);
+                    passes.truncate(pass_checkpoint);
+                } else {
                     planned.push((index, declaration));
                 }
             }
@@ -180,38 +269,25 @@ impl<F: super::StageFactory> super::PostChain<F> {
     /// which keep the declarations they were planned with.
     pub(super) fn park_non_prefix_features(&mut self) -> Parked {
         let planned = self.planned_prefix.take().unwrap_or_default();
-        let mut order = Vec::new();
         let mut kept = Vec::new();
         let mut features = Vec::new();
         for (index, mut feature) in std::mem::take(&mut self.features).into_iter().enumerate() {
             if let Some((_, declaration)) = planned.iter().find(|(planned, _)| *planned == index) {
                 feature.declaration = declaration.clone();
                 kept.push(feature);
-                order.push(false);
             } else {
-                features.push(feature);
-                order.push(true);
+                features.push((index, feature));
             }
         }
         self.features = kept;
-        Parked { order, features }
+        Parked { features }
     }
 
     pub(super) fn restore_parked_features(&mut self, parked: Parked) {
-        let mut kept = std::mem::take(&mut self.features).into_iter();
-        let mut features = parked.features.into_iter();
-        self.features = parked
-            .order
-            .into_iter()
-            .map(|was_parked| {
-                if was_parked {
-                    features.next()
-                } else {
-                    kept.next()
-                }
-                .expect("one feature per registration")
-            })
-            .collect();
+        // Ascending, so every feature registered before `index` is already back in place.
+        for (index, feature) in parked.features {
+            self.features.insert(index, feature);
+        }
     }
 
     /// The retained features a frame prepares and draws: every one but the prefix participants

@@ -1,4 +1,5 @@
 use super::CaptureRequestError;
+use crate::capture_pool::CaptureExtents;
 
 /// Deterministic sub-pixel offsets, in output-pixel units.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,11 +189,11 @@ impl RetainedCaptureRecipe {
 
     pub(crate) fn pool_bytes(
         &self,
-        size: [u32; 2],
+        extents: impl Into<CaptureExtents>,
         limit: u64,
         reserved: u64,
     ) -> Result<u64, CaptureRequestError> {
-        Self::pool_reservation_bytes(self.storage_bytes(size)?, limit, reserved)
+        Self::pool_reservation_bytes(self.storage_bytes(extents)?, limit, reserved)
     }
 
     pub(crate) fn pool_reservation_bytes(
@@ -215,8 +216,11 @@ impl RetainedCaptureRecipe {
         Ok(bytes)
     }
 
-    pub(crate) fn storage_bytes(&self, size: [u32; 2]) -> Result<u64, CaptureRequestError> {
-        let bytes = self.storage_requirement(size)?;
+    pub(crate) fn storage_bytes(
+        &self,
+        extents: impl Into<CaptureExtents>,
+    ) -> Result<u64, CaptureRequestError> {
+        let bytes = self.storage_requirement(extents)?;
         if bytes > self.max_bytes {
             return Err(CaptureRequestError::RecipeBudget {
                 required: bytes,
@@ -226,14 +230,25 @@ impl RetainedCaptureRecipe {
         Ok(bytes)
     }
 
-    pub(crate) fn storage_requirement(&self, size: [u32; 2]) -> Result<u64, CaptureRequestError> {
-        if size.contains(&0) {
+    pub(crate) fn storage_requirement(
+        &self,
+        extents: impl Into<CaptureExtents>,
+    ) -> Result<u64, CaptureRequestError> {
+        let CaptureExtents {
+            output: output_size,
+            scene,
+        } = extents.into();
+        if output_size.contains(&0) || scene.contains(&0) {
             return Err(CaptureRequestError::InvalidRecipe);
         }
-        let output_size = size;
-        let size = self.render_size(size)?;
+        let render_size = self.render_size(output_size)?;
         let mut bytes = 0_u64;
         for output in &self.outputs {
+            let size = if self.accumulated() || *output == CaptureOutput::Srgb8 {
+                render_size
+            } else {
+                scene
+            };
             bytes = bytes
                 .checked_add(output_storage(
                     *output,
@@ -244,14 +259,16 @@ impl RetainedCaptureRecipe {
                 .ok_or(CaptureRequestError::InvalidRecipe)?;
         }
         if self.accumulated() {
+            let output_count = u64::try_from(self.outputs.len())
+                .map_err(|_| CaptureRequestError::InvalidRecipe)?;
             let accumulation = u64::from(output_size[0])
                 .checked_mul(u64::from(output_size[1]))
                 .and_then(|n| n.checked_mul(48))
-                .and_then(|n| {
-                    n.checked_mul(u64::try_from(self.outputs.len()).expect("output count"))
-                })
+                .and_then(|n| n.checked_mul(output_count))
                 .ok_or(CaptureRequestError::InvalidRecipe)?;
-            let offscreen = u64::from(size[0]) * u64::from(size[1]) * 4;
+            let offscreen = (u64::from(render_size[0]) * u64::from(render_size[1]))
+                .checked_mul(4)
+                .ok_or(CaptureRequestError::InvalidRecipe)?;
             bytes = bytes
                 .checked_add(offscreen)
                 .and_then(|n| n.checked_add(accumulation))

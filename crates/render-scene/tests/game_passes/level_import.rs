@@ -6,9 +6,9 @@ use super::fixture::{Rig, SIZE, quad_scene};
 use std::sync::Arc;
 use std::time::Duration;
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
-    ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext,
+    PreparedFeature, ResourceRef,
 };
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::StageDeclarations;
@@ -25,6 +25,16 @@ use worldrunner_render_scene::{
     },
     wgpu,
 };
+
+const FEATURE: GameFeatureId = GameFeatureId::new("level-import");
+
+const fn game_id(pass: &'static str, index: u32) -> GamePassId {
+    GamePassId {
+        feature: FEATURE,
+        pass,
+        index,
+    }
+}
 
 /// The four-layer target the kernel writes layer 2 of, through a one-layer import.
 const LAYERS: &str = "level.layers";
@@ -130,7 +140,8 @@ fn declare_source(resources: &GameResources) -> Result<(GameTexture, Vec<u8>), G
     Ok((texture, sampled))
 }
 
-const ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0);
+const PASS_ID: GamePassId = game_id("level-import-scene-input", 0);
+const ENTRY: PassEntry = PassEntry::new(PassSlot::Game(PASS_ID));
 
 /// The pass that loads the sampled level into [`OUT`], and the kernel when the game writes.
 struct Parts {
@@ -160,7 +171,8 @@ impl FrameFeature for Game {
         passes: &mut Vec<PassDeclaration>,
         views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
-        let spec = GamePassSpec::new(GamePlace::BeforeOpaque, ENTRY.occurrence())
+        let spec = GamePassSpec::new(PASS_ID)
+            .at(FrameState::UnderOpaque)
             .writing([ColorOutput::Target(ResourceRef::new(OUT))]);
         Ok(FeatureDeclaration {
             passes: vec![self.0.targets.plan_pass(&spec, passes, views)?],
@@ -300,7 +312,7 @@ impl GameFeatureFactory for LevelGame {
         "level import"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![
             TargetDeclaration::new(
                 LAYERS,

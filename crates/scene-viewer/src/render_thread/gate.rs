@@ -55,6 +55,11 @@ impl Gate {
         }
     }
 
+    /// Number of frames that have reached the gate, including frames that passed while open.
+    pub(crate) fn arrivals(&self) -> u64 {
+        *self.0.arrivals.lock().unwrap()
+    }
+
     /// Opens the gate after `delay` on another thread, and reports through the returned flag
     /// whether it has. A test whose frame call returns while the flag is clear saw a frame
     /// return before the render work finished.

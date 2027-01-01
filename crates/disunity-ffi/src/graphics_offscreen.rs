@@ -95,6 +95,7 @@ pub unsafe extern "C" fn disunity_offscreen_record(
     if work.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `work` is readable for one record, and the null check above rejects null.
     let work = unsafe { *work };
     mutate(world, |s| {
         let native = work.to_native(s)?;

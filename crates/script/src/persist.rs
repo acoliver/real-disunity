@@ -13,6 +13,8 @@
 //! A scheduler thread that has run is saved where it stopped: its frames, locals and closures,
 //! so it continues in the middle of its function after a restore. A thread that has not run yet
 //! is saved as the function it was spawned with, which may be a closure, and its arguments.
+//! A wait that was woken and has not run yet is saved with the values it resumes with, so it
+//! resumes once with them after a restore.
 //! Finished coroutines are saved as finished, and a suspended coroutine that a thread or the
 //! data holds is saved where it stopped.
 
@@ -41,6 +43,10 @@ pub struct SavedThread {
     /// arguments are roots of the graph. A thread that had run has `None`; its coroutines are
     /// the graph's captured threads, in the order of the threads that have run.
     pub start: Option<usize>,
+    /// For a wait that was woken and has not run, how many values it resumes with. The values
+    /// are roots of the graph, so they keep nil positions and the identity of shared tables.
+    #[serde(default)]
+    pub woken: Option<usize>,
 }
 
 /// How a saved thread is scheduled besides when it wakes: its clock, the wait it is in, the
@@ -91,14 +97,9 @@ impl GameScripts {
     ) -> Result<LuaSnapshot, ScriptError> {
         let names = permanent_names(self.lua(), self.natives(), permanents)?;
         let (records, clocks) = {
-            let scheduler = self.scheduler().lock().expect("scheduler");
+            let scheduler = crate::error::lock(self.scheduler(), "scheduler")?;
             if scheduler.is_running() {
                 return Err(refused("cannot save from inside a scheduler thread".into()));
-            }
-            if !scheduler.is_saveable() {
-                return Err(refused(
-                    "cannot save a wait that was woken and has not run".into(),
-                ));
             }
             if options.persisted.is_none() && !scheduler.is_plain() {
                 return Err(refused(
@@ -165,7 +166,7 @@ impl GameScripts {
         let lua = self.lua().clone();
         let names = permanent_names(&lua, self.natives(), permanents)?;
         let live = !snapshot.threads.is_empty();
-        if live && !self.scheduler().lock().expect("scheduler").is_idle() {
+        if live && !crate::error::lock(self.scheduler(), "scheduler")?.is_idle() {
             return Err(refused(
                 "cannot restore threads into a scheduler that already has threads".into(),
             ));
@@ -178,36 +179,14 @@ impl GameScripts {
             .collect();
         let known = self.permanents_for(&names, &listed);
         let restored = self.restore_graph(&snapshot.graph, &known)?;
-        let mut scheduled = Vec::new();
-        let mut running = restored.threads.iter();
-        let saved_threads = snapshot.threads.iter().zip(&snapshot.schedules);
-        for (index, (saved, schedule)) in saved_threads.enumerate() {
-            let (thread, start) = match saved.start {
-                Some(count) => {
-                    let standin = standins[index].clone().expect("a stand-in");
-                    let start = start_of(&restored.roots, index, count)?;
-                    standin.reset(start.0.clone())?;
-                    (standin, Some(start))
-                }
-                None => match running.next() {
-                    Some(thread) => (thread.clone(), None),
-                    None => return Err(refused(format!("thread {index} is not in the snapshot"))),
-                },
-            };
-            scheduled.push(Restored {
-                thread,
-                start,
-                wake: wake_of(saved.wake),
-                schedule: schedule.clone(),
-            });
-        }
+        let scheduled = scheduled_threads(snapshot, &standins, &restored.roots, &restored.threads)?;
         for (root, value) in &restored.roots {
             if !is_start_root(root) {
                 set_root(&lua, root, value.clone())?;
             }
         }
         if live {
-            let mut scheduler = self.scheduler().lock().expect("scheduler");
+            let mut scheduler = crate::error::lock(self.scheduler(), "scheduler")?;
             scheduler
                 .restore(&snapshot.clocks, scheduled)
                 .map_err(refused)?;
@@ -235,6 +214,12 @@ fn thread_starts(
         if start.is_none() {
             running.push(record.thread.clone());
         }
+        let woken = record.woken.as_ref().map(|resume| {
+            for (n, value) in resume.iter().enumerate() {
+                values.push((woken_root(index, n + 1), value.clone()));
+            }
+            resume.len()
+        });
         threads.push(SavedThread {
             wake: match record.wake {
                 Wake::NextAdvance => SavedWake::NextAdvance,
@@ -242,9 +227,48 @@ fn thread_starts(
                 Wake::UntilWoken => SavedWake::UntilWoken,
             },
             start,
+            woken,
         });
     }
     (threads, running)
+}
+
+fn scheduled_threads(
+    snapshot: &LuaSnapshot,
+    standins: &[Option<Thread>],
+    roots: &[(String, Value)],
+    threads: &[Thread],
+) -> Result<Vec<Restored>, ScriptError> {
+    let mut scheduled = Vec::new();
+    let mut running = threads.iter();
+    for (index, (saved, schedule)) in snapshot.threads.iter().zip(&snapshot.schedules).enumerate() {
+        let (thread, start) = match saved.start {
+            Some(count) => {
+                let Some(standin) = standins.get(index).and_then(Clone::clone) else {
+                    return Err(refused(format!("thread {index} has no start stand-in")));
+                };
+                let start = start_of(roots, index, count)?;
+                standin.reset(start.0.clone())?;
+                (standin, Some(start))
+            }
+            None => {
+                let Some(thread) = running.next() else {
+                    return Err(refused(format!("thread {index} is not in the snapshot")));
+                };
+                (thread.clone(), None)
+            }
+        };
+        scheduled.push(Restored {
+            thread,
+            start,
+            wake: wake_of(saved.wake),
+            schedule: schedule.clone(),
+            woken: saved
+                .woken
+                .map(|count| root_values(roots, |n| woken_root(index, n), count)),
+        });
+    }
+    Ok(scheduled)
 }
 
 fn wake_of(wake: SavedWake) -> Wake {
@@ -281,6 +305,12 @@ fn argument_root(index: usize, n: usize) -> String {
     format!("scheduler thread {index} argument {n}")
 }
 
+/// The name of the root that holds value `n` (from 1) a woken wait of thread `index` resumes
+/// with.
+fn woken_root(index: usize, n: usize) -> String {
+    format!("scheduler thread {index} woken {n}")
+}
+
 fn is_start_root(name: &str) -> bool {
     name.starts_with("scheduler thread ")
 }
@@ -297,15 +327,35 @@ fn start_of(
             "thread {index}'s function is not a function in this state"
         )));
     };
-    let args = (1..=count)
-        .map(|n| find(argument_root(index, n)).cloned().unwrap_or(Value::Nil))
-        .collect();
+    let args = root_values(roots, |n| argument_root(index, n), count);
     Ok((function.clone(), args))
 }
 
+/// Values 1 to `count` of the roots `name` names; a nil value has no root.
+fn root_values(
+    roots: &[(String, Value)],
+    name: impl Fn(usize) -> String,
+    count: usize,
+) -> MultiValue {
+    (1..=count)
+        .map(|n| {
+            let root = name(n);
+            roots
+                .iter()
+                .find(|(other, _)| *other == root)
+                .map_or(Value::Nil, |(_, value)| value.clone())
+        })
+        .collect()
+}
+
 fn set_root(lua: &Lua, root: &str, value: Value) -> Result<(), ScriptError> {
+    if root.is_empty() {
+        return Err(refused("cannot restore an empty root path".into()));
+    }
     let path = segments(root)?;
-    let (leaf, parent) = path.split_last().expect("paths have a segment");
+    let Some((leaf, parent)) = path.split_last() else {
+        return Err(refused(format!("cannot restore {root}: its path is empty")));
+    };
     let Value::Table(parent) = lookup(lua, parent)? else {
         return Err(refused(format!(
             "cannot restore {root}: its parent is not a table"
@@ -369,4 +419,17 @@ fn identity(value: &Value) -> usize {
 
 pub(crate) fn refused(message: String) -> ScriptError {
     ScriptError::Sandbox { message }
+}
+
+#[cfg(test)]
+mod tests {
+    use mlua::{Lua, Value};
+
+    use super::set_root;
+
+    #[test]
+    fn empty_restore_root_reports_its_path_problem() {
+        let error = set_root(&Lua::new(), "", Value::Nil).unwrap_err();
+        assert!(error.to_string().contains("empty root path"));
+    }
 }

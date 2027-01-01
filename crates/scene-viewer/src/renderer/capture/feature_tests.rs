@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
-    CaptureJitter, CaptureOutput, RetainedCaptureOutcome, RetainedCaptureRecipe, RetainedEvent,
+    CaptureJitter, CaptureOutput, RetainedCaptureOutcome, RetainedCaptureProducts,
+    RetainedCaptureRecipe, RetainedEvent,
 };
 use worldrunner_render_scene::{
     compositor::FeatureTarget,
@@ -74,6 +75,7 @@ fn direct(
     let format = texture.format();
     let mut readback = worldrunner_render_post::Readback::new(
         renderer.context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         worldrunner_render_post::FrameConfig::new([viewport.width, viewport.height], format, 1),
         1024 * 1024,
     )
@@ -87,6 +89,33 @@ fn direct(
         .unwrap();
     (viewport, format, bytes)
 }
+fn assert_feature_products(renderer: &Renderer, products: RetainedCaptureProducts) {
+    assert!(products.srgb8.is_some());
+    assert!(products.linear_hdr.is_some());
+    for (feature, image) in [
+        (FeatureTarget::Depth, products.depth.unwrap()),
+        (
+            FeatureTarget::AmbientOcclusion,
+            products.ambient_occlusion.unwrap(),
+        ),
+        (
+            FeatureTarget::SsrConfidence,
+            products.ssr_confidence.unwrap(),
+        ),
+    ] {
+        let (viewport, format, bytes) = direct(renderer, feature);
+        assert_eq!(
+            image,
+            ScalarImage::from_native(viewport, format, &bytes).unwrap()
+        );
+    }
+    let (viewport, format, bytes) = direct(renderer, FeatureTarget::Normals);
+    assert_eq!(
+        products.normals.unwrap(),
+        LinearRgbaImage::from_native(viewport, format, &bytes).unwrap()
+    );
+}
+
 #[test]
 fn feature_readbacks_equal_existing_targets_at_native_extents() {
     for (samples, half) in [(1, false), (4, true)] {
@@ -104,30 +133,7 @@ fn feature_readbacks_equal_existing_targets_at_native_extents() {
             panic!("recipe result");
         };
         assert_eq!(actual, id);
-        assert!(products.srgb8.is_some());
-        assert!(products.linear_hdr.is_some());
-        for (feature, image) in [
-            (FeatureTarget::Depth, products.depth.unwrap()),
-            (
-                FeatureTarget::AmbientOcclusion,
-                products.ambient_occlusion.unwrap(),
-            ),
-            (
-                FeatureTarget::SsrConfidence,
-                products.ssr_confidence.unwrap(),
-            ),
-        ] {
-            let (viewport, format, bytes) = direct(&renderer, feature);
-            assert_eq!(
-                image,
-                ScalarImage::from_native(viewport, format, &bytes).unwrap()
-            );
-        }
-        let (viewport, format, bytes) = direct(&renderer, FeatureTarget::Normals);
-        assert_eq!(
-            products.normals.unwrap(),
-            LinearRgbaImage::from_native(viewport, format, &bytes).unwrap()
-        );
+        assert_feature_products(&renderer, *products);
     }
 }
 #[test]
@@ -187,6 +193,21 @@ fn write_confidence_lanes(
     }
 }
 
+fn assert_full_capture_admission(host: &mut RetainedHost) {
+    let recipe = RetainedCaptureRecipe::new(
+        1,
+        1,
+        CaptureJitter::None,
+        false,
+        vec![CaptureOutput::SsrConfidence],
+        400_000,
+    )
+    .unwrap();
+    // Four-sample logical storage is 378672 bytes; the padded allocation
+    // would exceed this budget. Admission must agree with actual capture.
+    assert!(host.request_capture_recipe(0, recipe).is_ok());
+}
+
 #[test]
 fn ssr_feature_readbacks_preserve_contiguous_sample_lanes() {
     for (samples, half, full, expected) in [
@@ -201,18 +222,7 @@ fn ssr_feature_readbacks_preserve_contiguous_sample_lanes() {
     ] {
         let (mut host, renderer) = setup_policy(samples, half, full);
         if full {
-            let recipe = RetainedCaptureRecipe::new(
-                1,
-                1,
-                CaptureJitter::None,
-                false,
-                vec![CaptureOutput::SsrConfidence],
-                400_000,
-            )
-            .unwrap();
-            // Four-sample logical storage is 378672 bytes; the padded allocation
-            // would exceed this budget. Admission must agree with actual capture.
-            assert!(host.request_capture_recipe(0, recipe).is_ok());
+            assert_full_capture_admission(&mut host);
         }
         let scheduler = &renderer.presentation.scheduler;
         let texture = scheduler
@@ -235,14 +245,16 @@ fn ssr_feature_readbacks_preserve_contiguous_sample_lanes() {
         let scene = scheduler.targets().texture();
         let outputs = &[CaptureOutput::SsrConfidence];
         let mut readback = Products::new(
-            device,
+            &renderer.context,
             crate::renderer::execution::OutputShape::of(scene),
             scene,
             outputs,
             None,
         )
         .unwrap();
-        readback.features(device, scheduler, outputs).unwrap();
+        readback
+            .features(&renderer.context, scheduler, outputs)
+            .unwrap();
         let mut encoder = renderer.context.submission().begin(device).unwrap();
         readback.encode(&mut encoder, scene, scene).unwrap();
         encoder.finish().submit().unwrap().index().unwrap();

@@ -241,9 +241,11 @@ fn light_group(
 ) -> wgpu::BindGroup {
     let buffer = worldrunner_render_gpu::resource::upload_buffer(
         context.device(),
+        context.submission().census(),
         "depth only caster frame",
         wgpu::BufferUsages::UNIFORM,
         &crate::shadows::light_frame(&rig.frame, matrix).to_bytes(),
-    );
+    )
+    .unwrap();
     crate::draw::decals::empty_group(context.device(), pipelines.frame_layout(), &buffer)
 }

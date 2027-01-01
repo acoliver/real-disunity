@@ -28,9 +28,7 @@ mod camera;
 mod capture_pool;
 mod navigation;
 mod presentation;
-mod presentation_budget;
 pub use capture_pool::CapturePoolPolicy;
-pub use presentation_budget::{PresentationBudget, PresentationBudgetPolicy};
 mod window_size;
 pub use presentation::planning::{PresentationCapture, PresentationPlanning, plan_presentation};
 pub use window_size::{DisplayInfo, WindowMode, WindowSizeUnit};
@@ -74,15 +72,15 @@ pub mod entry_observation {
     };
 }
 pub use worldrunner_render_scene::compositor::FrameProfile;
+pub use worldrunner_render_scene::draw::DeferredRoute;
 use worldrunner_render_scene::{CameraPose, shadows::DirectionalShadowSettings};
+pub use worldrunner_render_scene::{GameMaterialProgram, GameMaterialPrograms};
 
 /// Explicit caller-owned desktop presentation settings.
 #[derive(Clone, Debug)]
 pub struct ViewerOptions {
     /// Platform activity reason for retained runs; defaults to "Retained scene execution".
     pub activity_reason: ActivityReason,
-    /// Presentation descriptor-byte limit, including replacement overlap. Default: 1 GiB.
-    pub presentation_budget: PresentationBudgetPolicy,
     /// Retained recipe storage policy, shared by desktop and windowless hosts.
     pub capture_pool: CapturePoolPolicy,
     /// Raster camera convention; use the shared right-handed default unless selected explicitly.
@@ -131,21 +129,107 @@ pub struct ViewerOptions {
     pub game: GameRendering,
 }
 
+/// What a game registers for a scene's declared vertex formats.
+pub struct DeclaredGameRegistration {
+    /// The material programs that draw the declared formats.
+    pub programs: worldrunner_render_scene::GameMaterialPrograms,
+    /// The deferred route the programs fill, if the game declares one.
+    pub route: Option<worldrunner_render_scene::draw::DeferredRoute>,
+}
+
+/// The game callback that builds its [`DeclaredGameRegistration`] on a renderer's device.
+#[derive(Clone)]
+pub struct DeclaredRegistration(std::sync::Arc<dyn RegistrationCallback + Send + Sync>);
+
+/// Inputs available while a game's declared programs and route are registered.
+pub struct DeclaredRegistrationContext<'a> {
+    /// The GPU device and submission authority used by the renderer.
+    pub gpu: &'a worldrunner_render_scene::device::GpuContext,
+    /// Resources declared for the callback's renderer generation.
+    pub resources: &'a worldrunner_render_scene::compositor::GameResources,
+    scene: Option<worldrunner_render_scene::compositor::GameSceneInstance>,
+}
+
+impl DeclaredRegistrationContext<'_> {
+    /// Returns this renderer's scene receiver.
+    pub fn scene<S: worldrunner_render_scene::compositor::GameScene>(
+        &self,
+    ) -> Result<std::sync::Arc<S>, worldrunner_render_post::FrameError> {
+        self.scene
+            .as_ref()
+            .ok_or(worldrunner_render_post::FrameError::UnsupportedEffect(
+                "no game scene receiver registered",
+            ))?
+            .scene::<S>()
+    }
+}
+
+trait RegistrationCallback {
+    fn register(
+        &self,
+        context: &DeclaredRegistrationContext<'_>,
+    ) -> Result<DeclaredGameRegistration, String>;
+}
+
+impl<F> RegistrationCallback for F
+where
+    F: Fn(&DeclaredRegistrationContext<'_>) -> Result<DeclaredGameRegistration, String>,
+{
+    fn register(
+        &self,
+        context: &DeclaredRegistrationContext<'_>,
+    ) -> Result<DeclaredGameRegistration, String> {
+        self(context)
+    }
+}
+
+impl DeclaredRegistration {
+    pub fn new(
+        register: impl Fn(&DeclaredRegistrationContext<'_>) -> Result<DeclaredGameRegistration, String>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        Self(std::sync::Arc::new(register))
+    }
+
+    pub fn register(
+        &self,
+        context: &DeclaredRegistrationContext<'_>,
+    ) -> Result<DeclaredGameRegistration, String> {
+        self.0.register(context)
+    }
+}
+
 /// A game's additions to the stock render of a retained scene.
 ///
 /// The viewer registers the inventoried factories on every renderer it builds, at startup and
 /// after every reconfiguration, so the game's passes take part in each frame the viewer draws and
 /// its persistent targets survive replacement. The viewer itself knows nothing of what they draw.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct GameRendering {
     /// The game's feature factories and the targets they declare. A factory that draws the
     /// scene's terrain surface or water itself declares it, and the stock passes then skip it.
     pub passes: worldrunner_render_scene::compositor::GamePasses,
+    /// Registers game material programs and the deferred route for each resident scene.
+    pub declared: Option<DeclaredRegistration>,
+}
+
+impl std::fmt::Debug for GameRendering {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("GameRendering")
+            .field("passes", &self.passes)
+            .field("declared", &self.declared.is_some())
+            .finish()
+    }
 }
 
 /// Startup, presentation or scene rendering failed.
 #[derive(Debug, thiserror::Error)]
 pub enum ViewerError {
+    #[error("declared game registration failed: {0}")]
+    DeclaredRegistration(String),
     #[error("initial content supplier failed: {0}")]
     InitialContent(String),
     #[error("initial scene is unavailable before selected-adapter startup")]
@@ -226,6 +310,33 @@ pub enum ViewerError {
     Shadow(#[from] worldrunner_render_scene::shadows::ShadowError),
 }
 
+impl ViewerError {
+    /// Returns required and available bytes for a capacity refusal.
+    #[must_use]
+    pub fn capacity_refusal(&self) -> Option<(u64, u64)> {
+        use worldrunner_render_gpu::configuration::ConfigurationError;
+        fn memory(refusal: &worldrunner_render_gpu::census::MemoryRefusal) -> Option<(u64, u64)> {
+            refusal
+                .cause
+                .is_none()
+                .then_some((refusal.bytes, refusal.free))
+        }
+        match self {
+            Self::Configuration(ConfigurationError::Budget { required, budget }) => {
+                Some((*required, *budget))
+            }
+            Self::Configuration(ConfigurationError::Memory(refusal)) => memory(refusal),
+            Self::Draw(error) => error.memory_refusal().and_then(memory),
+            Self::Schedule(error) => error.memory_refusal().and_then(memory),
+            Self::Configuration(ConfigurationError::Allocation(error))
+            | Self::Readback(worldrunner_render_post::ReadbackError::Config(error))
+            | Self::Post(error) => error.memory_refusal().and_then(memory),
+            Self::Shadow(error) => error.memory_refusal().and_then(memory),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -247,3 +358,6 @@ pub use retained::{
     LocalLightDiagnosticsError, LocalLightFrameStatistics, LocalLightHistogram,
     LocalLightHistogramSummary, MAX_UNTAKEN_LIGHT_DIAGNOSTICS, UnmeasuredFrame,
 };
+
+#[cfg(test)]
+mod capacity_refusal_tests;

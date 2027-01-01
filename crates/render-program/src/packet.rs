@@ -431,7 +431,7 @@ impl ProgramRuntime {
         let vertex_buffers = packet
             .vertex_inputs
             .iter()
-            .map(|input| Ok(self.store.buffer(input.buffer)?.buffer.clone()))
+            .map(|input| Ok(self.store.buffer(input.buffer)?.buffer.resource()))
             .collect::<Result<_, ProgramError>>()?;
         let geometry = self.prepared_geometry(packet.geometry)?;
         let draw = RecordableDraw {
@@ -468,7 +468,7 @@ impl ProgramRuntime {
                 count,
                 base_vertex,
             } => PreparedGeometry::Indexed {
-                buffer: self.store.buffer(buffer)?.buffer.clone(),
+                buffer: self.store.buffer(buffer)?.buffer.resource(),
                 format,
                 first,
                 count,

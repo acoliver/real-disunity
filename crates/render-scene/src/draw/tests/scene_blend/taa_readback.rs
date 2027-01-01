@@ -37,6 +37,7 @@ fn pane_scene(depth_write: bool) -> RenderScene {
 fn read_depth(context: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
     Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([TARGET; 2], texture.format(), 1),
         1_000_000,
     )

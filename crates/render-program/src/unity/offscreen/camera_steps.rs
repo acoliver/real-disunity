@@ -144,7 +144,7 @@ pub(super) fn camera_step(
     )?;
     Ok(Step::Camera {
         id: pass.id,
-        pass,
+        pass: Box::new(pass),
         draws,
     })
 }

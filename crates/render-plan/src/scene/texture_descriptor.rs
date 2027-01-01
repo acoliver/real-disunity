@@ -8,7 +8,7 @@
 
 use super::{
     SceneResources, SceneTexture, SceneValidationError, TexelFormat, TextureColorSpace,
-    validate_extent, validate_texel_layout,
+    TextureHandle, validate_extent, validate_texel_layout,
 };
 use crate::scene::{SceneSpecularCube, SceneSpecularCubeFormat, SceneSpecularPreparation};
 
@@ -56,6 +56,23 @@ impl SceneDdsFormat {
         match self {
             Self::Bc4R | Self::Bc5Rg => matches!(color_space, TextureColorSpace::Linear),
             Self::Bc1Rgba | Self::Bc3Rgba | Self::Bc7Rgba => true,
+        }
+    }
+
+    /// Block format and color space of a supported DX10 DDS payload.
+    #[must_use]
+    pub const fn from_dxgi(code: u32) -> Option<(Self, TextureColorSpace)> {
+        use TextureColorSpace::{Linear, Srgb};
+        match code {
+            71 => Some((Self::Bc1Rgba, Linear)),
+            72 => Some((Self::Bc1Rgba, Srgb)),
+            77 => Some((Self::Bc3Rgba, Linear)),
+            78 => Some((Self::Bc3Rgba, Srgb)),
+            80 => Some((Self::Bc4R, Linear)),
+            83 => Some((Self::Bc5Rg, Linear)),
+            98 => Some((Self::Bc7Rgba, Linear)),
+            99 => Some((Self::Bc7Rgba, Srgb)),
+            _ => None,
         }
     }
 
@@ -183,6 +200,10 @@ impl SceneCubeDescriptor {
 
 impl SceneDdsDescriptor {
     fn validate(&self) -> Result<(), SceneValidationError> {
+        self.payload_bytes().map(|_| ())
+    }
+
+    pub(in crate::scene) fn payload_bytes(&self) -> Result<u64, SceneValidationError> {
         const PART: &str = "released dds texture";
         validate_extent(PART, self.width, self.height, self.mips)?;
         if !self.format.admits(self.color_space) {
@@ -191,10 +212,12 @@ impl SceneDdsDescriptor {
             });
         }
         let overflow = SceneValidationError::ArithmeticOverflow { part: PART };
-        let minimum = self
+        let payload = self
             .format
             .chain_bytes(self.width, self.height, self.mips)
-            .and_then(|chain| chain.checked_add(DDS_HEADER_BYTES))
+            .ok_or_else(|| overflow.clone())?;
+        let minimum = payload
+            .checked_add(DDS_HEADER_BYTES)
             .ok_or_else(|| overflow.clone())?;
         if self.logical_bytes < minimum {
             return Err(SceneValidationError::ByteLengthMismatch {
@@ -209,7 +232,7 @@ impl SceneDdsDescriptor {
         if isize::try_from(self.logical_bytes).is_err() {
             return Err(overflow);
         }
-        Ok(())
+        Ok(payload)
     }
 }
 
@@ -372,15 +395,23 @@ impl SceneResources {
             .ok_or_else(total_overflow)
     }
 
-    /// Returns the cached total with the texture at `index` replaced, without publishing it.
+    /// Returns the cached total with the named textures replaced, without publishing it. The old
+    /// sizes all leave the total before a new one enters it.
     pub(super) fn total_replacing(
         &self,
-        index: usize,
-        replacement: &SceneTexture,
+        replacements: &[(TextureHandle, SceneTexture)],
     ) -> Result<u64, SceneValidationError> {
-        self.logical_bytes
-            .checked_sub(self.textures[index].logical_source_bytes())
-            .and_then(|rest| rest.checked_add(replacement.logical_source_bytes()))
+        let kept = replacements
+            .iter()
+            .try_fold(self.logical_bytes, |total, (handle, _)| {
+                let index = usize::try_from(handle.raw()).expect("u32 table index fits usize");
+                total.checked_sub(self.textures[index].logical_source_bytes())
+            });
+        replacements
+            .iter()
+            .try_fold(kept.ok_or_else(total_overflow)?, |total, (_, texture)| {
+                total.checked_add(texture.logical_source_bytes())
+            })
             .ok_or_else(total_overflow)
     }
 

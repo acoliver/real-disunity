@@ -117,6 +117,10 @@ public static partial class DisunityHost
 internal static class PlanJson
 {
     public static string Str(this JsonElement value, string name) => value.GetProperty(name).GetString() ?? "";
+    /// <summary>A number the plan stores as a JSON number, or as text (<c>NaN</c>, <c>Infinity</c>, <c>-Infinity</c>) when it is not finite.</summary>
+    public static float Number(this JsonElement value) => value.ValueKind == JsonValueKind.String
+        ? float.Parse(value.GetString()!, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture)
+        : value.GetSingle();
     public static float Float(this JsonElement value, string name) => value.GetProperty(name).GetSingle();
     public static int Int(this JsonElement value, string name) => value.GetProperty(name).GetInt32();
     public static bool Bool(this JsonElement value, string name) => value.GetProperty(name).GetBoolean();
@@ -125,7 +129,7 @@ internal static class PlanJson
     public static int? Index(this JsonElement value, string name) =>
         value.GetProperty(name).ValueKind == JsonValueKind.Null ? null : value.GetProperty(name).GetInt32();
     public static float[] Floats(this JsonElement value, string name) =>
-        value.GetProperty(name).EnumerateArray().Select(item => item.GetSingle()).ToArray();
+        value.GetProperty(name).EnumerateArray().Select(item => item.Number()).ToArray();
     public static Vector2 Vec2(this JsonElement value, string name)
     {
         var v = value.Floats(name);

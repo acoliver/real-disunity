@@ -37,42 +37,46 @@ fn quality_preset_and_scale_are_validated() {
     assert_eq!(FxaaQuality::default().kernel, FxaaKernel::Sobel);
 }
 
+fn fixture_value(kind: u8, x: u16, y: u16) -> f32 {
+    match kind {
+        0 => {
+            if x > y {
+                0.75
+            } else {
+                0.125
+            }
+        }
+        1 => {
+            if x == y {
+                0.75
+            } else {
+                0.125
+            }
+        }
+        2 => {
+            if x > y {
+                0.289_062_5
+            } else {
+                0.203_125
+            }
+        }
+        4 => {
+            if x > y {
+                0.28125
+            } else {
+                0.203_125
+            }
+        }
+        _ => 0.375,
+    }
+}
+
 fn fixture(kind: u8) -> super::filter_reference::Image {
     let size = [9_u16, 7];
     let mut pixels = Vec::new();
     for y in 0..size[1] {
         for x in 0..size[0] {
-            let value = match kind {
-                0 => {
-                    if x > y {
-                        0.75
-                    } else {
-                        0.125
-                    }
-                }
-                1 => {
-                    if x == y {
-                        0.75
-                    } else {
-                        0.125
-                    }
-                }
-                2 => {
-                    if x > y {
-                        0.289_062_5
-                    } else {
-                        0.203_125
-                    }
-                }
-                4 => {
-                    if x > y {
-                        0.28125
-                    } else {
-                        0.203_125
-                    }
-                }
-                _ => 0.375,
-            };
+            let value = fixture_value(kind, x, y);
             pixels.push([value, value, value, 0.625]);
         }
     }

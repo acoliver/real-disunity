@@ -3,8 +3,9 @@ mod index;
 
 pub use index::{PickIndex, PickWork};
 
-use crate::{RenderScene, SceneMeshLod, SceneObject, SceneTransform};
+use crate::{RenderScene, SceneMaterial, SceneMesh, SceneMeshLod, SceneObject, SceneTransform};
 use glam::{DVec3, Mat4, Vec3};
+use std::sync::Arc;
 use worldrunner_camera::ScreenRay;
 
 /// Caller-selected identity. Retained initial objects use IDs `0..object_count`.
@@ -23,7 +24,24 @@ pub struct PickHit {
     pub barycentric: [f64; 3],
 }
 
+/// The mesh and material tables a pick reads, shared with the scene they came from. Holding
+/// them keeps no texture alive.
+#[derive(Clone, Debug)]
+pub struct PickTables {
+    meshes: Arc<Vec<SceneMesh>>,
+    materials: Arc<Vec<SceneMaterial>>,
+}
+
 impl RenderScene {
+    /// The tables picks against this scene read.
+    #[must_use]
+    pub fn pick_tables(&self) -> PickTables {
+        PickTables {
+            meshes: self.geometry().shared_meshes(),
+            materials: self.resources().shared_materials(),
+        }
+    }
+
     /// Picks resident LOD-zero triangles using scene-space metres, without GPU work.
     /// Objects need unique IDs, validated transforms and handles into this scene's
     /// resource tables. Filtering precedes bounds tests. Exact ties choose the lowest `ObjectId`,
@@ -33,6 +51,23 @@ impl RenderScene {
     /// deformation, fade dithering, billboard replacement and terrain are excluded.
     /// The ray direction is normalized here; a nonfinite or zero ray returns None.
     pub fn pick(
+        &self,
+        ray: ScreenRay,
+        objects: impl IntoIterator<Item = (ObjectId, SceneObject)>,
+        include: impl FnMut(ObjectId) -> bool,
+    ) -> Option<PickHit> {
+        self.pick_tables().pick(ray, objects, include)
+    }
+}
+
+impl PickTables {
+    /// Whether both are the same allocations, so an index built from one serves the other.
+    #[must_use]
+    pub fn shares_tables(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.meshes, &other.meshes) && Arc::ptr_eq(&self.materials, &other.materials)
+    }
+
+    fn pick(
         &self,
         ray: ScreenRay,
         objects: impl IntoIterator<Item = (ObjectId, SceneObject)>,
@@ -64,7 +99,7 @@ impl RenderScene {
     /// World AABB of the placement's LOD-zero bounds. The per-placement query and the
     /// `PickIndex` both take their bounds from here, so they reject the same rays.
     pub(crate) fn world_bounds(&self, object: SceneObject) -> (DVec3, DVec3) {
-        let lod = &self.geometry().meshes()[object.mesh().raw() as usize].lods()[0];
+        let lod = &self.meshes[object.mesh().raw() as usize].lods()[0];
         let model = model_matrix(object.transform()).as_dmat4();
         let (minimum, maximum) = lod.bounds_meters();
         let center = model.transform_point3((minimum + maximum) * 0.5);
@@ -85,7 +120,7 @@ impl RenderScene {
         object: SceneObject,
         nearest: &mut Option<PickHit>,
     ) {
-        let lod = &self.geometry().meshes()[object.mesh().raw() as usize].lods()[0];
+        let lod = &self.meshes[object.mesh().raw() as usize].lods()[0];
         let model = model_matrix(object.transform()).as_dmat4();
         // The rasterizer reverses its front-face convention for a mirror. Inverse-
         // transforming the ray cancels the same reversal, so local winding is authoritative.
@@ -129,7 +164,7 @@ impl RenderScene {
             }
             slots[*material_slot].material()
         });
-        self.resources().materials()[handle.raw() as usize].double_sided()
+        self.materials[handle.raw() as usize].double_sided()
     }
 }
 

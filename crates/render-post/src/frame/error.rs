@@ -1,5 +1,5 @@
 //! The ways a frame's declarations, preparation or recording are refused.
-use super::{PassEntry, PreparedRefusal, ResourceRef};
+use super::{GraphError, PassEntry, PreparedRefusal, ResourceRef};
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum FrameError {
@@ -31,6 +31,8 @@ pub enum FrameError {
     DuplicatePass(PassEntry),
     #[error(transparent)]
     ResourceContract(#[from] crate::contracts::ContractError),
+    #[error(transparent)]
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
     #[error("feature requests an undeclared pass entry {0}")]
     MissingPass(PassEntry),
     #[error("resource has no preceding producer: {0:?}")]
@@ -41,6 +43,8 @@ pub enum FrameError {
     AttachmentHazard(ResourceRef),
     #[error("attachment or pipeline contract is incompatible in slot {0}")]
     AttachmentContract(PassEntry),
+    #[error("pass ordering graph refused: {0}")]
+    Graph(#[from] Box<GraphError>),
     #[error("frame does not support requested effect {0}")]
     UnsupportedEffect(&'static str),
     #[error("attachment view does not match its declared subresource: {0:?}")]
@@ -95,4 +99,24 @@ pub enum FrameError {
         label: &'static str,
         entry: PassEntry,
     },
+}
+
+impl From<GraphError> for FrameError {
+    fn from(error: GraphError) -> Self {
+        Self::Graph(Box::new(error))
+    }
+}
+
+impl FrameError {
+    /// A frame can run out of space while validating its resource contracts.
+    #[must_use]
+    pub fn memory_refusal(&self) -> Option<&worldrunner_render_gpu::census::MemoryRefusal> {
+        match self {
+            Self::Memory(refusal)
+            | Self::ResourceContract(crate::contracts::ContractError::Memory(refusal)) => {
+                Some(refusal)
+            }
+            _ => None,
+        }
+    }
 }

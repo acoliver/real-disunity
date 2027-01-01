@@ -1,6 +1,8 @@
 //! Storage lent to one mapping pass and returned after the build consumes its input.
 
+use std::ops::Range;
 use std::sync::{Arc, Weak};
+use std::time::Instant;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -36,7 +38,7 @@ pub(in crate::offscreen) struct FrameStorage {
     pub(super) unmemoized_lights: bool,
     // The previous update's mapping of each renderer, with its stable frame id.
     renderer_cache: Vec<Option<Cached>>,
-    renderer_cache_ids: Vec<RendererId>,
+    renderer_cache_ids: Vec<Option<RendererId>>,
     pub(in crate::offscreen) empty_slots: Arc<Vec<MaterialId>>,
     /// What the script mesh draws of the last update made, which the next shares.
     pub(in crate::offscreen) mesh_draws: crate::offscreen::mesh_draw_memory::MeshDrawMemory,
@@ -50,7 +52,11 @@ pub(in crate::offscreen) struct FrameStorage {
     pub(in crate::offscreen) item_layers: [Option<Arc<PropertyLayer>>; 3],
     pub(crate) retained_lists: Vec<Option<RetainedList>>,
     pub(crate) retained_list_position: usize,
+    previous_retained_list_count: usize,
     pub(crate) retained_culls: FxHashMap<u64, RetainedCull>,
+    retained_world: Option<u64>,
+    pub(crate) current_cull_ids: FxHashSet<u64>,
+    previous_cull_ids: FxHashSet<u64>,
     pub(crate) next_revision: u64,
 }
 
@@ -71,19 +77,24 @@ pub(crate) struct RetainedList {
     pub(crate) culled: Arc<super::super::script::Culled>,
     pub(crate) cull_mask: u32,
     pub(crate) candidates: Vec<RetainedCandidate>,
+    /// The mesh box of each candidate of a shadow list; empty for a drawing list, which reads none.
+    pub(crate) mesh_bounds: Vec<Option<[u32; 6]>>,
+    pub(crate) materials: Vec<RetainedMaterial>,
     pub(crate) list: Arc<DrawList>,
     pub(crate) counts: RetainedCounts,
 }
+
+/// The material generation and shader revision a retained list read.
+pub(crate) type RetainedMaterial = (worldrunner_world_simulation::graphics::MaterialId, u64, u64);
 
 /// One candidate renderer's inputs as the resolution read them.
 #[derive(Clone)]
 pub(crate) struct RetainedCandidate {
     pub(crate) index: usize,
     pub(crate) revision: Option<u64>,
-    pub(crate) usable: bool,
-    /// `(material id, generation, shader revision)` for each slot material
-    /// the candidate reads, in slot order.
-    pub(crate) materials: Vec<(worldrunner_world_simulation::graphics::MaterialId, u64, u64)>,
+    pub(crate) usable: Option<bool>,
+    /// The candidate's range in `RetainedList::materials`.
+    pub(crate) materials: Range<usize>,
 }
 
 /// The report counts one resolution produced.
@@ -107,15 +118,33 @@ pub(crate) struct RetainedCull {
     pub(crate) culled: Arc<super::super::script::Culled>,
     pub(crate) kept: usize,
     pub(crate) out_by_planes: usize,
+    pub(crate) box_changes: Option<u64>,
+    pub(crate) mesh_bounds: Vec<Option<[u32; 6]>>,
 }
 
 /// What taking the renderer cache did, for the report.
 pub(super) struct CacheTake {
-    /// The entries were dropped because the snapshot's renderer count changed.
+    /// At least one held mapping was discarded because its renderer left the table.
     pub(super) dropped: bool,
     /// The entries the cache held and the renderers the snapshot has.
     pub(super) held: usize,
     pub(super) asked: usize,
+}
+
+/// Where each id sits in the last update's table.
+fn held_positions(ids: &[Option<RendererId>]) -> FxHashMap<RendererId, usize> {
+    ids.iter()
+        .enumerate()
+        .filter_map(|(position, id)| id.map(|id| (id, position)))
+        .collect()
+}
+
+/// The retained storage counts and time spent releasing stale entries in one pass.
+pub(crate) struct RetentionCounts {
+    pub(crate) lists: usize,
+    pub(crate) candidates: usize,
+    pub(crate) culls: usize,
+    pub(crate) drop_ns: u128,
 }
 
 #[derive(Default)]
@@ -150,9 +179,20 @@ impl FrameStorage {
         self.materials_written.clear();
         self.renderers_written.clear();
         self.retained_list_position = 0;
-        if !self.cache_drain() {
+        self.current_cull_ids.clear();
+        // Renderer indices and revisions are local to one world. An empty table
+        // gives no new identity, so keep the previous pass's reuse window.
+        let world = snapshot
+            .renderers
+            .first()
+            .map(|renderer| renderer.component.identity_parts().0)
+            .or(self.retained_world);
+        if !self.cache_drain() || world != self.retained_world {
+            self.retained_world = world;
             self.retained_lists.clear();
             self.retained_culls.clear();
+            self.previous_retained_list_count = 0;
+            self.previous_cull_ids.clear();
         }
         let mut frame = self.frame.take().unwrap_or_default();
         frame.blit_mesh = None;
@@ -170,31 +210,95 @@ impl FrameStorage {
         matches!(self.cache, DrainCache::Enabled)
     }
 
+    /// Drops retention entries beyond the pass-specific reuse windows.
+    pub(super) fn finish_retention(&mut self) -> RetentionCounts {
+        let started = crate::update_timing::Profile::enabled().then(Instant::now);
+        if self.cache_drain() {
+            self.trim_lists();
+            self.trim_culls();
+        } else {
+            self.previous_retained_list_count = 0;
+            self.current_cull_ids.clear();
+            self.previous_cull_ids.clear();
+        }
+        let drop_ns = started.map_or(0, |started| started.elapsed().as_nanos());
+        RetentionCounts {
+            lists: self.retained_lists.iter().flatten().count(),
+            candidates: self
+                .retained_lists
+                .iter()
+                .flatten()
+                .map(|list| list.candidates.len())
+                .sum(),
+            culls: self.retained_culls.len(),
+            drop_ns,
+        }
+    }
+
+    fn trim_lists(&mut self) {
+        if self.retained_list_position == 0 {
+            return;
+        }
+        let keep = self
+            .retained_list_position
+            .max(self.previous_retained_list_count);
+        self.retained_lists.truncate(keep);
+        if self.retained_lists.capacity() >= self.retained_lists.len().saturating_mul(4) {
+            self.retained_lists.shrink_to_fit();
+        }
+        self.previous_retained_list_count = self.retained_list_position;
+    }
+
+    fn trim_culls(&mut self) {
+        if self.current_cull_ids.is_empty() {
+            return;
+        }
+        self.retained_culls.retain(|id, _| {
+            self.current_cull_ids.contains(id) || self.previous_cull_ids.contains(id)
+        });
+        self.previous_cull_ids.clear();
+        self.previous_cull_ids.extend(self.current_cull_ids.drain());
+    }
+
     /// The renderers the last update mapped, now reordered by their stable frame ids.
     pub(super) fn take_renderer_cache(&mut self, count: usize) -> (Vec<Option<Cached>>, CacheTake) {
         let mut old_ids = std::mem::take(&mut self.renderer_cache_ids);
         let mut cache = std::mem::take(&mut self.renderer_cache);
         let held = cache.len();
-        let had_cache = held > 0;
-        let count_changed = held != count;
-        if count_changed {
-            old_ids.clear();
-            cache.clear();
-        } else {
-            for index in 0..count {
-                let Some(id) = self.renderer_ids.get(index) else {
-                    continue;
-                };
-                if let Some(position) = old_ids.iter().position(|held| *held == id) {
-                    cache.swap(index, position);
-                    old_ids.swap(index, position);
+        // Room for every new index, so that an entry can move past the old end of a table that grew.
+        let room = held.max(count);
+        cache.resize_with(room, || None);
+        old_ids.resize(room, None);
+        let mut positions = None;
+        for index in 0..count {
+            let Some(id) = self.renderer_ids.get(index) else {
+                continue;
+            };
+            if old_ids.get(index).copied().flatten() == Some(id) {
+                continue;
+            }
+            let positions = positions.get_or_insert_with(|| held_positions(&old_ids));
+            if let Some(position) = positions.get(&id).copied() {
+                let displaced = old_ids.get(index).copied().flatten();
+                cache.swap(index, position);
+                old_ids.swap(index, position);
+                positions.insert(id, index);
+                if let Some(displaced) = displaced {
+                    positions.insert(displaced, position);
                 }
             }
         }
+        let mut dropped = cache.iter().skip(count).any(Option::is_some);
         cache.resize_with(count, || None);
-        let dropped = count_changed || cache.iter().any(Option::is_none);
+        old_ids.resize(count, None);
+        for index in 0..count {
+            if old_ids.get(index).copied().flatten() != self.renderer_ids.get(index) {
+                dropped |= cache[index].take().is_some();
+                old_ids[index] = self.renderer_ids.get(index);
+            }
+        }
         let taken = CacheTake {
-            dropped: self.cache_drain() && had_cache && dropped,
+            dropped: self.cache_drain() && dropped,
             held,
             asked: count,
         };
@@ -206,13 +310,9 @@ impl FrameStorage {
     }
 
     pub(super) fn keep_renderer_cache(&mut self, cache: Vec<Option<Cached>>) {
-        let mut renderer_cache_ids = Vec::with_capacity(cache.len());
-        for index in 0..cache.len() {
-            if let Some(id) = self.renderer_ids.get(index) {
-                renderer_cache_ids.push(id);
-            }
-        }
-        self.renderer_cache_ids = renderer_cache_ids;
+        self.renderer_cache_ids = (0..cache.len())
+            .map(|index| self.renderer_ids.get(index))
+            .collect();
         self.renderer_cache = cache;
     }
 
@@ -254,6 +354,7 @@ impl FrameStorage {
         mut frame: OffscreenFrame,
         mut placements: Vec<Placed>,
     ) {
+        frame.clear_split_prefixes();
         for renderer in frame.renderers.values_mut().rev() {
             // A mapping the renderer cache still holds stays in the frame, so that the next
             // update that reuses it finds its entry in place.
@@ -280,5 +381,63 @@ impl FrameStorage {
         placements.clear();
         self.placements = placements;
         self.frame = Some(frame);
+    }
+}
+
+#[cfg(test)]
+mod recycle_prefix_tests {
+    use std::sync::Arc;
+
+    use worldrunner_render_program::ids::TextureId;
+    use worldrunner_render_program::unity::offscreen::frame::{
+        Attachment, Attachments, DrawList, DrawRaster, GlobalState, OffscreenFrame, Record,
+    };
+
+    use super::{FrameStorage, Placed};
+
+    #[test]
+    fn recycle_releases_split_prefix_before_reclaiming_draw_lists() {
+        fn assert_send<T: Send>() {}
+        fn assert_sync<T: Sync>() {}
+        assert_send::<OffscreenFrame>();
+        assert_sync::<OffscreenFrame>();
+        let list = Arc::new(DrawList {
+            camera_ui: None,
+            target: Attachments::single(
+                Some(Attachment {
+                    texture: TextureId(1),
+                    mip: 0,
+                }),
+                None,
+            ),
+            raster: DrawRaster::default(),
+            values: Arc::default(),
+            front_face: wgpu::FrontFace::Ccw,
+            draws: Vec::new(),
+        });
+        let frame = OffscreenFrame {
+            records: vec![
+                Record::Globals(Arc::new(GlobalState::default())),
+                Record::Draws(Arc::clone(&list)),
+            ],
+            ..OffscreenFrame::default()
+        };
+        let prefix = Arc::new(GlobalState::default());
+        let prefix_weak = Arc::downgrade(&prefix);
+        frame.register_split_prefixes(vec![(1..2, prefix)]);
+        let weak = Arc::downgrade(&list);
+        drop(list);
+        let mut storage = FrameStorage::default();
+        storage.recycle(frame, Vec::<Placed>::new());
+        assert_eq!(
+            storage.draws.len(),
+            1,
+            "the split prefix must not keep the DrawList alive"
+        );
+        assert!(weak.upgrade().is_none(), "recycling releases the DrawList");
+        assert!(
+            prefix_weak.upgrade().is_none(),
+            "recycling releases the split prefix origin"
+        );
     }
 }

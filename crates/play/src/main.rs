@@ -27,17 +27,14 @@ use worldrunner_world_simulation::{PointerButton, PointerEvent};
 mod player_font_tests;
 mod update_timings;
 
-/// The window a player opens in when `--size` is not given.
-const WINDOW_SIZE: [u32; 2] = [1920, 1080];
-
 const USAGE: &str = "usage: play <snake|pong|breakout> [--size WxH] [--frames N] [--fixed-dt MS]
             [--key FRAME:KEY:down|up]... [--capture FRAME:FILE.png]... [--font FILE.ttf] [--seed N]
-            [--move FRAME X Y]... [--click FRAME X Y]... [--wheel FRAME DX DY]...
+            [--move FRAME X Y]... [--button FRAME:BUTTON:down|up]... [--click FRAME X Y]... [--wheel FRAME DX DY]...
        play shader-census <player data directory> [texture property]...
        play compute-census <player data directory>
        play --player <player data directory> [--scene FILE] [--frames N] [--fixed-dt MS]
             [--size WxH] [--key FRAME:KEY:down|up]... [--capture FRAME:FILE.png]... [--arg VALUE]...
-            [--move FRAME X Y]... [--click FRAME X Y]... [--wheel FRAME DX DY]...
+            [--move FRAME X Y]... [--button FRAME:BUTTON:down|up]... [--click FRAME X Y]... [--wheel FRAME DX DY]...
             [--session SOCKET] [--screen FRAME:FILE.png]... [--stand-ins declared|magenta]
             [--report-each-frame] [--update-phase-timers] [--trace-lifecycle SCRIPT] [--global NAME=v0,v1,v2,v3]...
             [--player-font NAME=FILE]... [--read-target FRAME:RECORD:FILE.png]... [--plugins DIRECTORY]...";
@@ -78,6 +75,15 @@ struct Arguments {
 }
 
 impl Arguments {
+    fn client_extent(&self) -> [u32; 2] {
+        let default = if self.player.is_some() {
+            [1920, 1080]
+        } else {
+            [960, 540]
+        };
+        self.size.unwrap_or(default)
+    }
+
     fn player_windowed(&self) -> bool {
         self.session_socket.is_none()
             && self.screens.is_empty()
@@ -130,6 +136,28 @@ fn pointer_move(option: &str, frame: u64, x: f64, y: f64) -> Result<ScheduledPoi
     })
 }
 
+/// `FRAME:BUTTON:down|up`, with BUTTON `left`, `middle` or `right`.
+fn button(text: &str) -> Result<ScheduledPointer, String> {
+    let [frame, button, state] = text.split(':').collect::<Vec<_>>()[..] else {
+        return Err(format!("--button `{text}` is not FRAME:BUTTON:down|up"));
+    };
+    let button = match button {
+        "left" => PointerButton::Left,
+        "middle" => PointerButton::Middle,
+        "right" => PointerButton::Right,
+        _ => return Err(format!("--button `{text}`: unknown button `{button}`")),
+    };
+    let pressed = match state {
+        "down" => true,
+        "up" => false,
+        _ => return Err(format!("--button `{text}`: the state is down or up")),
+    };
+    Ok(ScheduledPointer {
+        frame: number(frame, "--button frame")?,
+        event: PointerEvent::Button { button, pressed },
+    })
+}
+
 fn click(frame: u64, x: f64, y: f64) -> Result<[ScheduledPointer; 3], String> {
     let movement = pointer_move("--click", frame, x, y)?;
     let release = frame
@@ -164,6 +192,13 @@ fn wheel(frame: u64, dx: f64, dy: f64) -> Result<ScheduledPointer, String> {
     })
 }
 
+fn frame_file(option: &str, value: &str) -> Result<(u64, PathBuf), String> {
+    let (frame, file) = value
+        .split_once(':')
+        .ok_or_else(|| format!("{option} `{value}` is not FRAME:FILE"))?;
+    Ok((number(frame, &format!("{option} frame"))?, file.into()))
+}
+
 fn option(arguments: &mut Arguments, name: &str, value: &str) -> Result<(), String> {
     match name {
         "--size" => {
@@ -182,22 +217,9 @@ fn option(arguments: &mut Arguments, name: &str, value: &str) -> Result<(), Stri
             ));
         }
         "--key" => arguments.keys.push(key(value)?),
-        "--capture" => {
-            let (frame, file) = value
-                .split_once(':')
-                .ok_or_else(|| format!("--capture `{value}` is not FRAME:FILE"))?;
-            arguments
-                .captures
-                .push((number(frame, "--capture frame")?, file.into()));
-        }
-        "--screen" => {
-            let (frame, file) = value
-                .split_once(':')
-                .ok_or_else(|| format!("--screen `{value}` is not FRAME:FILE"))?;
-            arguments
-                .screens
-                .push((number(frame, "--screen frame")?, file.into()));
-        }
+        "--button" => arguments.pointer_events.push(button(value)?),
+        "--capture" => arguments.captures.push(frame_file("--capture", value)?),
+        "--screen" => arguments.screens.push(frame_file("--screen", value)?),
         "--read-target" => {
             let read = TargetRead::parse(value)
                 .and_then(|read| read.check_new(&arguments.reads).map(|()| read))
@@ -221,21 +243,7 @@ fn option(arguments: &mut Arguments, name: &str, value: &str) -> Result<(), Stri
             arguments.stand_ins = StandInLook::from_name(value)
                 .ok_or_else(|| format!("--stand-ins `{value}` is declared or magenta"))?;
         }
-        "--global" => {
-            let global = SuppliedGlobal::parse(value)
-                .map_err(|reason| format!("--global `{value}`: {reason}"))?;
-            if arguments
-                .globals
-                .iter()
-                .any(|held| held.name() == global.name())
-            {
-                return Err(format!(
-                    "--global `{value}`: {} is given twice",
-                    global.name()
-                ));
-            }
-            arguments.globals.push(global);
-        }
+        "--global" => option_global(arguments, value)?,
         "--trace-lifecycle" => {
             if value.trim().is_empty() {
                 return Err("--trace-lifecycle needs a full script type".into());
@@ -245,6 +253,23 @@ fn option(arguments: &mut Arguments, name: &str, value: &str) -> Result<(), Stri
         "--arg" => arguments.command_line.push(value.to_owned()),
         _ => return Err(format!("unknown option {name}")),
     }
+    Ok(())
+}
+
+fn option_global(arguments: &mut Arguments, value: &str) -> Result<(), String> {
+    let global =
+        SuppliedGlobal::parse(value).map_err(|reason| format!("--global `{value}`: {reason}"))?;
+    if arguments
+        .globals
+        .iter()
+        .any(|held| held.name() == global.name())
+    {
+        return Err(format!(
+            "--global `{value}`: {} is given twice",
+            global.name()
+        ));
+    }
+    arguments.globals.push(global);
     Ok(())
 }
 
@@ -310,13 +335,120 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Arguments, String> {
     Ok(arguments)
 }
 
+/// Pointer events also open a player window, but do not by themselves enable timers.
+fn player_is_windowed(arguments: &Arguments) -> bool {
+    arguments.player_windowed()
+        || (arguments.session_socket.is_none()
+            && !arguments.pointer_events.is_empty()
+            && arguments.screens.is_empty()
+            && arguments.reads.is_empty())
+}
+
+struct PlayerRun<'a> {
+    data: &'a std::path::Path,
+    arguments: &'a Arguments,
+    origin: std::time::Instant,
+    /// The screen the player reads as its own; `None` when nothing displays or reads it.
+    screen: Option<[u32; 2]>,
+    dt: Duration,
+    windowed: bool,
+}
+
+impl PlayerRun<'_> {
+    /// Builds the run's launch, preparing the player.
+    fn prepare(&self, scene: &str) -> Result<worldrunner_play::PreparedPlayer, String> {
+        let launch = PlayerLaunch {
+            arguments: &self.arguments.command_line,
+            screen: self.screen,
+            plugins: &self.arguments.plugins,
+            player_fonts: &self.arguments.player_fonts,
+            globals: &self.arguments.globals,
+            stand_ins: self.arguments.stand_ins,
+            report_each_frame: self.arguments.report_each_frame,
+            update_phase_timers: self.arguments.update_phase_timers,
+            lifecycle_trace: self.arguments.lifecycle_trace.as_deref(),
+            read_targets: &self.arguments.reads,
+            seed: self.arguments.seed,
+        };
+        worldrunner_play::startup::measure("prepare_player", || {
+            prepare_player(self.data, scene, launch).map_err(|error| error.to_string())
+        })
+    }
+
+    fn window(
+        &self,
+        frames: Option<u64>,
+        requested: &[(u64, PathBuf)],
+        fixed_dt: Option<Duration>,
+    ) -> PlayerWindow {
+        PlayerWindow {
+            title: format!("Disunity: {}", self.data.display()),
+            size: self.arguments.client_extent(),
+            fixed_dt,
+            max_frames: frames,
+            capture_frames: BTreeSet::new(),
+            capture_files: requested.to_vec(),
+            keys: self.arguments.keys.clone(),
+            pointer_events: self.arguments.pointer_events.clone(),
+        }
+    }
+
+    fn run(&self, prepared: &worldrunner_play::PreparedPlayer) -> Result<(), String> {
+        if let Some(path) = &self.arguments.session_socket {
+            return self.session(prepared, path);
+        }
+        if !self.arguments.screens.is_empty() {
+            let window = self.window(
+                Some(self.arguments.frames.unwrap_or(1)),
+                &self.arguments.screens,
+                Some(self.dt),
+            );
+            return play_player_windowless(prepared, &window)
+                .map(drop)
+                .map_err(|error| error.to_string());
+        }
+        if self.windowed {
+            return self.windowed_run(prepared);
+        }
+        run_player(prepared, self.arguments.frames.unwrap_or(1), self.dt)
+            .map_err(|error| error.to_string())
+    }
+
+    fn session(
+        &self,
+        prepared: &worldrunner_play::PreparedPlayer,
+        path: &std::path::Path,
+    ) -> Result<(), String> {
+        let session_window = self.window(None, &self.arguments.captures, self.arguments.fixed_dt);
+        worldrunner_play::play_player_windowless_session(prepared, &session_window, path, self.dt)
+            .map(drop)
+            .map_err(|error| error.to_string())
+    }
+
+    fn windowed_run(&self, prepared: &worldrunner_play::PreparedPlayer) -> Result<(), String> {
+        let _profile = if self.arguments.update_phase_timers {
+            Some(update_timings::begin()?)
+        } else {
+            None
+        };
+        let window = self.window(
+            self.arguments.frames,
+            &self.arguments.captures,
+            self.arguments.fixed_dt,
+        );
+        worldrunner_play::play_player_window_from(prepared, &window, self.origin)
+            .map(drop)
+            .map_err(|error| error.to_string())
+    }
+}
+
 fn launch_screen(arguments: &Arguments) -> Option<[u32; 2]> {
     (arguments.session_socket.is_some()
         || arguments.player_windowed()
         || !arguments.pointer_events.is_empty()
         || !arguments.screens.is_empty()
         || !arguments.reads.is_empty())
-    .then_some(arguments.size.unwrap_or(WINDOW_SIZE))
+    .then_some(arguments.client_extent())
 }
 
 /// Starts a player's scene, `level0` unless `--scene` names another. `--session` gives the
@@ -337,78 +469,33 @@ fn player(
     if arguments.game.is_some() || arguments.font.is_some() {
         return Err("--player takes no game name or --font".into());
     }
-    let scene = arguments.scene.as_deref().unwrap_or("level0");
-    let screen = launch_screen(arguments);
-    let launch = PlayerLaunch {
-        arguments: &arguments.command_line,
-        screen,
-        plugins: &arguments.plugins,
-        player_fonts: &arguments.player_fonts,
-        globals: &arguments.globals,
-        stand_ins: arguments.stand_ins,
-        report_each_frame: arguments.report_each_frame,
-        update_phase_timers: arguments.update_phase_timers,
-        lifecycle_trace: arguments.lifecycle_trace.as_deref(),
-        read_targets: &arguments.reads,
-        seed: arguments.seed,
+    let windowed = player_is_windowed(arguments);
+    if arguments.update_phase_timers && !windowed {
+        return Err("--update-phase-timers requires a windowed --player run".into());
+    }
+    let run = PlayerRun {
+        data,
+        arguments,
+        origin,
+        screen: launch_screen(arguments),
+        dt: arguments
+            .fixed_dt
+            .unwrap_or(Duration::from_nanos(1_000_000_000 / 60)),
+        windowed,
     };
-    let prepared = worldrunner_play::startup::measure("prepare_player", || {
-        prepare_player(data, scene, launch).map_err(|error| error.to_string())
-    })?;
-    let dt = arguments
-        .fixed_dt
-        .unwrap_or(Duration::from_nanos(1_000_000_000 / 60));
-    let window = |frames: Option<u64>, requested: &[(u64, PathBuf)], fixed_dt| PlayerWindow {
-        title: format!("Disunity: {}", data.display()),
-        size: screen.unwrap_or(WINDOW_SIZE),
-        fixed_dt,
-        max_frames: frames,
-        capture_frames: BTreeSet::new(),
-        capture_files: requested.to_vec(),
-        keys: arguments.keys.clone(),
-        pointer_events: arguments.pointer_events.clone(),
-    };
-    if let Some(path) = &arguments.session_socket {
-        let session_window = window(None, &arguments.captures, arguments.fixed_dt);
-        return worldrunner_play::play_player_windowless_session(
-            &prepared,
-            &session_window,
-            path,
-            dt,
-        )
-        .map(drop)
-        .map_err(|error| error.to_string());
-    }
-    if !arguments.screens.is_empty() {
-        let window = window(
-            Some(arguments.frames.unwrap_or(1)),
-            &arguments.screens,
-            Some(dt),
-        );
-        return play_player_windowless(&prepared, &window)
-            .map(drop)
-            .map_err(|error| error.to_string());
-    }
-    if screen.is_some() && arguments.reads.is_empty() {
-        let _profile = arguments.update_phase_timers.then(update_timings::begin);
-        let window = window(arguments.frames, &arguments.captures, arguments.fixed_dt);
-        return worldrunner_play::play_player_window_from(&prepared, &window, origin)
-            .map(drop)
-            .map_err(|error| error.to_string());
-    }
-    run_player(&prepared, arguments.frames.unwrap_or(1), dt).map_err(|error| error.to_string())
+    let prepared = run.prepare(arguments.scene.as_deref().unwrap_or("level0"))?;
+    run.run(&prepared)
 }
 
-/// Plays `prepared` in a window of `--size` (else `size`) and writes the requested captures.
+/// Plays `prepared` in a window and writes the requested captures.
 fn play_game(
     prepared: worldrunner_play::Prepared,
     title: String,
-    size: [u32; 2],
     arguments: Arguments,
 ) -> Result<(), String> {
     let window = PlayerWindow {
         title,
-        size: arguments.size.unwrap_or(size),
+        size: arguments.client_extent(),
         fixed_dt: arguments.fixed_dt,
         max_frames: arguments.frames,
         capture_frames: BTreeSet::new(),
@@ -434,7 +521,7 @@ fn check_screens(arguments: &Arguments) -> Result<(), String> {
         || !arguments.captures.is_empty()
     {
         return Err(
-            "--screen writes from a windowless run, which takes no --key, --move, --click, --wheel or --capture".into(),
+            "--screen writes from a windowless run, which takes no --key, --move, --button, --click, --wheel or --capture".into(),
         );
     }
     Ok(())
@@ -491,7 +578,7 @@ fn check_reads(arguments: &Arguments) -> Result<(), String> {
         || !arguments.screens.is_empty()
     {
         return Err(
-            "--read-target reads from a headless run, which takes no --screen, --key, --move, --click, --wheel or --capture"
+            "--read-target reads from a headless run, which takes no --screen, --key, --move, --button, --click, --wheel or --capture"
                 .into(),
         );
     }
@@ -513,12 +600,7 @@ fn play(arguments: Arguments, origin: std::time::Instant) -> Result<(), String> 
     let game = arguments.game.ok_or("name a game")?;
     let prepared = prepare(game, arguments.font.as_deref(), arguments.seed)
         .map_err(|error| error.to_string())?;
-    play_game(
-        prepared,
-        format!("Disunity: {}", game.name()),
-        [960, 540],
-        arguments,
-    )
+    play_game(prepared, format!("Disunity: {}", game.name()), arguments)
 }
 
 fn check_pointer_scripts(arguments: &Arguments) -> Result<(), String> {
@@ -535,7 +617,7 @@ fn check_pointer_scripts(arguments: &Arguments) -> Result<(), String> {
             event.frame
         ));
     }
-    let size = arguments.size.unwrap_or(WINDOW_SIZE);
+    let size = arguments.client_extent();
     for event in &arguments.pointer_events {
         if let PointerEvent::Moved([x, y]) = event.event
             && (x >= f64::from(size[0]) || y >= f64::from(size[1]))

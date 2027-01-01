@@ -16,6 +16,9 @@
 //!   waits for the submission, and writes the changed buffers back before the read returns. It
 //!   reads meshes, textures and samplers through [`GpuFlush`], so one the flush names for the
 //!   first time is there for that flush.
+//! * A window's frame whose pending work holds a dispatch starts the same flush itself, since
+//!   only a flush runs dispatches. That frame waits for the render thread and the GPU, as a
+//!   script flush does. A headless frame counts a pending dispatch and does not run it.
 //!
 
 use std::cell::Cell;
@@ -51,7 +54,6 @@ use crate::counts_line::names_line;
 use crate::counts_line::top_counts_line;
 use crate::global_listing::GlobalListing;
 use crate::gpu_device::DeviceSource;
-use crate::gpu_device::PlayerStartupInputs;
 use crate::gpu_device::headless_gpu_instance;
 use crate::gpu_device::player_device;
 use crate::offscreen::ComputeAdapter;
@@ -132,7 +134,7 @@ pub struct GpuWorkReport {
     pub global_listings: Vec<GlobalListing>,
     /// Frames whose snapshot held work.
     pub frames_with_work: u64,
-    /// Flushes the managed engine asked for.
+    /// Flushes asked for by the managed engine, or by a window's frame with a pending dispatch.
     pub flushes: u64,
     /// Records the world listed, the frame records built from them and the dispatches among them.
     pub records: usize,
@@ -299,6 +301,32 @@ impl GpuWorkReport {
         }
         let room = MAX_TRACES.saturating_sub(self.traces.len());
         self.traces.extend(report.traces.iter().take(room).cloned());
+        self.add_render_counts(report, source);
+        self.unset_constants.extend(report.unset_constants.clone());
+        for (name, count) in &report.census {
+            *self.census.entry(name.clone()).or_default() += count;
+        }
+        self.pixel_reads += report.pixel_reads;
+        for (reason, count) in &report.pixel_reads_refused {
+            *self.pixel_reads_refused.entry(reason.clone()).or_default() += count;
+        }
+        for entry in &report.unmatched_passes {
+            let name = format!(
+                "{} selected {:?}, the shader's {} passes have {:?}",
+                entry.key, entry.selected, entry.passes, entry.tags
+            );
+            *self.unmatched_passes.entry(name).or_default() += entry.draws;
+        }
+        for entry in &report.partial_reads {
+            let name = format!(
+                "{} {} of {} levels, read by the pass with {} {:?}",
+                entry.texture, entry.written, entry.total, entry.key, entry.tag
+            );
+            *self.partial_reads.entry(name).or_default() += entry.reads;
+        }
+    }
+
+    fn add_render_counts(&mut self, report: &Report, source: &'static str) {
         self.camera_renders += report.camera_draws.len();
         self.camera_draws += report.camera_draws.iter().map(|c| c.drawn).sum::<usize>();
         self.camera_unmatched += report
@@ -341,28 +369,6 @@ impl GpuWorkReport {
             ));
         }
         self.add_texture_counts(report);
-        self.unset_constants.extend(report.unset_constants.clone());
-        for (name, count) in &report.census {
-            *self.census.entry(name.clone()).or_default() += count;
-        }
-        self.pixel_reads += report.pixel_reads;
-        for (reason, count) in &report.pixel_reads_refused {
-            *self.pixel_reads_refused.entry(reason.clone()).or_default() += count;
-        }
-        for entry in &report.unmatched_passes {
-            let name = format!(
-                "{} selected {:?}, the shader's {} passes have {:?}",
-                entry.key, entry.selected, entry.passes, entry.tags
-            );
-            *self.unmatched_passes.entry(name).or_default() += entry.draws;
-        }
-        for entry in &report.partial_reads {
-            let name = format!(
-                "{} {} of {} levels, read by the pass with {} {:?}",
-                entry.texture, entry.written, entry.total, entry.key, entry.tag
-            );
-            *self.partial_reads.entry(name).or_default() += entry.reads;
-        }
     }
 
     /// Adds the counts of the draws left out for want of a texture and of the draws and
@@ -411,6 +417,32 @@ impl GpuWorkReport {
         if let Some(line) = self.global_reads.line(TOP_UNREAD_GLOBALS) {
             eprintln!("[gpu] {line}");
         }
+    }
+
+    fn print_failure_counts(&self) {
+        for (title, counts) in [
+            ("skipped records", &self.skipped),
+            ("skipped renderers", &self.renderers_skipped),
+            ("failures", &self.failures),
+            ("notes", &self.notes),
+            ("causes", &self.causes),
+            ("errors", &self.errors),
+        ] {
+            for (name, count) in counts {
+                eprintln!("[gpu] {title}: {name} {count}");
+            }
+        }
+        for (cause, example) in &self.examples {
+            eprintln!("[gpu] example of {cause}: {example}");
+        }
+        eprintln!(
+            "[gpu] camera renders {}, draws recorded {}, draws left out for want of a pass {}",
+            self.camera_renders, self.camera_draws, self.camera_unmatched
+        );
+        eprintln!(
+            "[gpu] draw lists {}, draws recorded {}, draws left out for want of a pass, texture or channel {}",
+            self.list_renders, self.list_draws, self.list_unmatched
+        );
     }
 
     fn print_unset_constants(&self) {
@@ -465,29 +497,7 @@ impl GpuWorkReport {
             "[gpu] frames with work {}, flushes {}, records {}, built {}, dispatches {}",
             self.frames_with_work, self.flushes, self.records, self.built, self.dispatches
         );
-        for (title, counts) in [
-            ("skipped records", &self.skipped),
-            ("skipped renderers", &self.renderers_skipped),
-            ("failures", &self.failures),
-            ("notes", &self.notes),
-            ("causes", &self.causes),
-            ("errors", &self.errors),
-        ] {
-            for (name, count) in counts {
-                eprintln!("[gpu] {title}: {name} {count}");
-            }
-        }
-        for (cause, example) in &self.examples {
-            eprintln!("[gpu] example of {cause}: {example}");
-        }
-        eprintln!(
-            "[gpu] camera renders {}, draws recorded {}, draws left out for want of a pass {}",
-            self.camera_renders, self.camera_draws, self.camera_unmatched
-        );
-        eprintln!(
-            "[gpu] draw lists {}, draws recorded {}, draws left out for want of a pass, texture or channel {}",
-            self.list_renders, self.list_draws, self.list_unmatched
-        );
+        self.print_failure_counts();
         self.print_texture_lines(&stand_in_lines);
         for (title, counts) in [
             ("draws without a pass", &self.unmatched_passes),
@@ -565,6 +575,12 @@ pub struct PlayerGpu {
     render_drain: Rc<RefCell<RenderDrain>>,
 }
 
+#[derive(Clone, Copy)]
+struct BuildReportSource<'a> {
+    origin: &'a str,
+    source: &'a str,
+}
+
 fn selected_adapter_line(info: &wgpu::AdapterInfo) -> String {
     #[derive(serde::Serialize)]
     struct SelectedAdapter<'a> {
@@ -629,14 +645,13 @@ impl PlayerGpu {
     /// Fails with the reason when the machine has no adapter, the device cannot be had or the
     /// program runtime cannot reserve its arena.
     pub fn headless(data: &Path, launch: &GpuLaunch) -> Result<Self, String> {
-        let inputs = PlayerStartupInputs::capture();
         let settings = launch.settings();
         let setup = VulkanSetup::acquire();
         let instance = headless_gpu_instance(&setup);
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
                 .map_err(|error| format!("no adapter: {error}"))?;
-        Self::headless_on_adapter(&adapter, data, &inputs, settings, setup)
+        Self::headless_on_adapter(&adapter, data, settings, setup)
     }
 
     /// The headless player on a device made from `adapter`. `setup` is the instance and adapter's
@@ -644,23 +659,29 @@ impl PlayerGpu {
     fn headless_on_adapter(
         adapter: &wgpu::Adapter,
         data: &Path,
-        inputs: &PlayerStartupInputs,
         settings: Settings,
         setup: VulkanSetup,
     ) -> Result<Self, String> {
-        let wanted = player_device(adapter, inputs);
+        let wanted = player_device(adapter, adapter.get_info().into())?;
         let (device, queue, negotiated) =
             pollster::block_on(request_device(adapter, &wanted.requirements))
                 .map_err(|error| format!("no device: {error}"))?;
         drop(setup);
         let info = adapter.get_info();
+        let authority = SubmissionAuthority::new(queue);
+        worldrunner_render_scene::device::configure_memory_census(
+            &wanted.identity,
+            authority.census(),
+        );
         let player = Self::build(
             device,
-            SubmissionAuthority::new(queue),
-            AllocationBudget(wanted.choice.bytes),
+            authority,
+            AllocationBudget(wanted.capacity),
             data,
-            &format!("adapter {} ({:?})", info.name, info.backend),
-            wanted.choice.source,
+            BuildReportSource {
+                origin: &format!("adapter {} ({:?})", info.name, info.backend),
+                source: "the device memory census",
+            },
             settings,
         )?;
         player.set_indirect_draws(negotiated.supports_indirect_draws());
@@ -690,33 +711,35 @@ impl PlayerGpu {
         data: &Path,
         launch: &GpuLaunch,
     ) -> Result<Self, String> {
-        let inputs = PlayerStartupInputs::capture();
         let settings = launch.settings();
-        let adapter = source.adapter()?;
-        Self::shared_on_adapter(source, &adapter, data, &inputs, settings)
+        let (adapter, identity) = source.adapter()?;
+        Self::shared_on_adapter(source, &adapter, identity, data, settings)
     }
 
     fn shared_on_adapter(
         source: &mut dyn DeviceSource,
         adapter: &wgpu::Adapter,
+        identity: worldrunner_scene_viewer::AdapterIdentity,
         data: &Path,
-        inputs: &PlayerStartupInputs,
         settings: Settings,
     ) -> Result<Self, String> {
-        let wanted = player_device(adapter, inputs);
+        let wanted = player_device(adapter, identity)?;
         let (device, authority) = source.device(&wanted.requirements)?;
         let info = adapter.get_info();
         eprintln!("{}", selected_adapter_line(&info));
+        let capacity = authority.census().capacity().unwrap_or(wanted.capacity);
         let player = Self::build(
             device,
             authority,
-            AllocationBudget(wanted.choice.bytes),
+            AllocationBudget(capacity),
             data,
-            &format!(
-                "adapter {} ({:?}), shared with the viewer",
-                info.name, info.backend
-            ),
-            wanted.choice.source,
+            BuildReportSource {
+                origin: &format!(
+                    "adapter {} ({:?}), shared with the viewer",
+                    info.name, info.backend
+                ),
+                source: "the device memory census",
+            },
             settings,
         )?;
         player.set_indirect_draws(
@@ -748,8 +771,10 @@ impl PlayerGpu {
             authority,
             budget,
             data,
-            "the caller's device",
-            "caller",
+            BuildReportSource {
+                origin: "the caller's device",
+                source: "caller",
+            },
             Settings::cameras(),
         )
     }
@@ -761,10 +786,10 @@ impl PlayerGpu {
         authority: SubmissionAuthority,
         budget: AllocationBudget,
         data: &Path,
-        origin: &str,
-        source: &str,
+        report_source: BuildReportSource<'_>,
         settings: Settings,
     ) -> Result<Self, String> {
+        let BuildReportSource { origin, source } = report_source;
         let mut runtime = ProgramRuntime::new(device.clone(), authority.clone(), budget);
         runtime.count_viewer();
         let limits = device.limits();
@@ -776,11 +801,11 @@ impl PlayerGpu {
             AllocationBudget(budget.0.saturating_mul(4)),
         )
         .map_err(|error| format!("no renderer configuration: {error}"))?;
+        // The arena bounds future work. The runtime checks device capacity as it allocates.
         let reservation = renderer
-            .reserve::<()>(
+            .reserve_within_budget::<()>(
                 &limits,
                 ProgramRuntime::arena_allocations_within(budget.0, &limits),
-                None,
             )
             .map_err(|error| format!("no arena reservation: {error:?}"))?;
         let arena = runtime

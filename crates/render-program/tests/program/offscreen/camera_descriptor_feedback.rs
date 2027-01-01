@@ -134,44 +134,7 @@ fn frames(rig: &mut Rig) -> [OffscreenFrame; 3] {
         values: vec!["Alpha".to_owned()],
     };
     for (index, center) in [-0.75, -0.25, 0.25, 0.75].into_iter().enumerate() {
-        let id = index as u64 + 1;
-        let shader_id = ShaderId(id);
-        rig.state.add_shader(
-            shader_id,
-            if index == 3 {
-                literal_shader()
-            } else {
-                albedo_shader(GROUPS[index])
-            },
-        );
-        let mut item = material([1.0; 4], QUEUES[index]);
-        item.shader = Some(shader_id);
-        if index < COLORS.len() {
-            let texture = TextureId(100 + id);
-            rig.state
-                .set_texture(
-                    &mut rig.runtime,
-                    &source(texture.0, [1, 1], COLORS[index].to_vec()),
-                )
-                .unwrap();
-            item.properties.textures.insert(
-                "_Albedo".to_owned(),
-                TextureInput {
-                    texture,
-                    sampler: None,
-                },
-            );
-        }
-        let mut draw = renderer(id, LEFT, [0.25, 1.0, center, 0.0]);
-        if index == 3 {
-            let mesh = MeshId(20);
-            rig.state
-                .set_mesh(&mut rig.runtime, mesh, &literal_quad(center))
-                .unwrap();
-            draw.mesh = mesh;
-        }
-        original.materials.insert(MaterialId(id), item);
-        original.renderers.insert(RendererId(id), draw);
+        add_descriptor_draw(rig, &mut original, index, center);
     }
     let mut feedback = original.clone();
     feedback
@@ -192,6 +155,47 @@ fn frames(rig: &mut Rig) -> [OffscreenFrame; 3] {
         .values
         .set("_Tint", PropertyValue::Vector(REPLACEMENT_TINT));
     [original, feedback, restored]
+}
+
+fn add_descriptor_draw(rig: &mut Rig, frame: &mut OffscreenFrame, index: usize, center: f32) {
+    let id = index as u64 + 1;
+    let shader_id = ShaderId(id);
+    rig.state.add_shader(
+        shader_id,
+        if index == 3 {
+            literal_shader()
+        } else {
+            albedo_shader(GROUPS[index])
+        },
+    );
+    let mut item = material([1.0; 4], QUEUES[index]);
+    item.shader = Some(shader_id);
+    if index < COLORS.len() {
+        let texture = TextureId(100 + id);
+        rig.state
+            .set_texture(
+                &mut rig.runtime,
+                &source(texture.0, [1, 1], COLORS[index].to_vec()),
+            )
+            .unwrap();
+        item.properties.textures.insert(
+            "_Albedo".to_owned(),
+            TextureInput {
+                texture,
+                sampler: None,
+            },
+        );
+    }
+    let mut draw = renderer(id, LEFT, [0.25, 1.0, center, 0.0]);
+    if index == 3 {
+        let mesh = MeshId(20);
+        rig.state
+            .set_mesh(&mut rig.runtime, mesh, &literal_quad(center))
+            .unwrap();
+        draw.mesh = mesh;
+    }
+    frame.materials.insert(MaterialId(id), item);
+    frame.renderers.insert(RendererId(id), draw);
 }
 
 fn reports(operations: &OffscreenOperations, refused: bool) {

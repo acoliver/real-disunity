@@ -62,7 +62,6 @@ mod session_socket;
 pub use session_driver::play_player_windowless_session;
 #[cfg(test)]
 mod shader_fixture;
-pub mod storage_budget;
 mod target_read;
 mod textures;
 #[cfg(test)]
@@ -117,6 +116,8 @@ pub enum PlayError {
     Layouts(#[from] worldrunner_unity_import::script_layouts::LayoutError),
     #[error(transparent)]
     Host(#[from] worldrunner_disunity_runtime::HostError),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
     #[error("{0}: {1}")]
     Io(PathBuf, std::io::Error),
     #[error("{0}")]

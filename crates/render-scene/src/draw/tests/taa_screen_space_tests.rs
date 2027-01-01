@@ -100,7 +100,7 @@ fn scene(feature: Feature, variant: Variant) -> RenderScene {
         width: 1,
         height: 1,
         mips: 1,
-        bytes: Box::new([70, 70, 80, 255]),
+        bytes: [70, 70, 80, 255].into(),
     };
     let object = |mesh, material| {
         SceneObject::new(
@@ -195,6 +195,7 @@ fn render(
     let view = output.create_view(&TextureViewDescriptor::default());
     let mut readback = Readback::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([TARGET, TARGET], COLOR_FORMAT, 1),
         1 << 20,
     )

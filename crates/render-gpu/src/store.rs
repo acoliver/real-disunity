@@ -10,7 +10,7 @@ use crate::texture::{TextureUpload, UploadError};
 pub struct CanonicalTextureStore {
     device: wgpu::Device,
     authority: crate::submission::SubmissionAuthority,
-    textures: HashMap<String, wgpu::Texture>,
+    textures: HashMap<String, crate::census::Tracked<wgpu::Texture>>,
 }
 
 impl CanonicalTextureStore {
@@ -30,7 +30,7 @@ impl CanonicalTextureStore {
         label: &str,
         usage: wgpu::TextureUsages,
         prepare: impl FnOnce() -> Result<TextureUpload<'a>, UploadError>,
-    ) -> Result<wgpu::Texture, UploadError> {
+    ) -> Result<crate::census::Tracked<wgpu::Texture>, UploadError> {
         if let Some(texture) = self.textures.get(content_id) {
             return Ok(texture.clone());
         }

@@ -22,7 +22,7 @@ impl World {
             &mut self
                 .objects
                 .get_mut(object.0)
-                .expect("validated object")
+                .ok_or(WorldError::StaleObject(object))?
                 .parent,
             parent,
         );
@@ -177,7 +177,7 @@ impl World {
         let mutation = self.reserve_mutation()?;
         self.objects
             .get_mut(object.0)
-            .expect("validated object")
+            .ok_or(WorldError::StaleObject(object))?
             .active = active;
         if changed {
             self.graphics.ui_parts_epoch += 1;

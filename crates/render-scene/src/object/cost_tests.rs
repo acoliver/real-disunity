@@ -47,7 +47,7 @@ fn steady_state_object_frames_build_no_pipelines_bind_groups_or_sets() {
     };
     let draw = |rig: &mut Rig<'_>| {
         render(&context, target, &mut rig.gpu, |pass, gpu| {
-            gpu.draw_color(pass, &built.pipelines, None);
+            gpu.draw_color(pass, &built.pipelines, None).unwrap();
         });
     };
     let uploaded = built.pipelines.object_runtime_stats();
@@ -100,7 +100,7 @@ fn preparing_before_the_pass_builds_every_pipeline_the_pass_draws_with() {
         },
         &mut rig.gpu,
         |pass, gpu| {
-            gpu.draw_color(pass, &built.pipelines, None);
+            gpu.draw_color(pass, &built.pipelines, None).unwrap();
         },
     );
     assert_eq!(built.pipelines.object_runtime_stats(), prepared);
@@ -121,7 +121,7 @@ fn a_second_scene_shares_the_pipelines_the_first_compiled() {
     for _ in 0..2 {
         let mut rig = Rig::new(&context, &built.pipelines, &scenes::scene(&specs));
         render(&context, target, &mut rig.gpu, |pass, gpu| {
-            gpu.draw_color(pass, &built.pipelines, None);
+            gpu.draw_color(pass, &built.pipelines, None).unwrap();
         });
         stats.push(built.pipelines.object_runtime_stats());
     }
@@ -175,7 +175,7 @@ fn the_object_prepass_prepares_before_its_pass_and_steady_state_frames_build_not
                     mode.format(),
                     &mut rig.gpu,
                     |pass, gpu| {
-                        drop(gpu.draw_prepass(pass, &prepass, &group));
+                        gpu.draw_prepass(pass, &prepass, &group).unwrap();
                     },
                 );
                 assert_eq!(

@@ -29,23 +29,29 @@ def host_block(frame):
 
 
 def adapter_line(name="AMD"):
-    return (f'[gpu] selected_adapter={{"name":"{name}",'
-            '"device_type":"DiscreteGpu","backend":"Vulkan",'
-            '"pid":42,"vendor":4098,"device":29772,'
-            '"device_pci_bus_id":"0000:03:00.0",'
-            '"driver":"AMD RADV","driver_info":"Mesa 24.1.0"}')
+    return ("[gpu] selected_adapter=" + json.dumps({
+            "name": name, "device_type": "DiscreteGpu", "backend": "Vulkan",
+            "pid": 42, "vendor": 4098, "device": 29772,
+            "device_pci_bus_id": "0000:03:00.0", "driver": "AMD RADV",
+            "driver_info": "Mesa 24.1.0"}, separators=(",", ":")))
 
 
-def cli_command(log):
+def packet(fresh, reused, validated=0):
+    return (f" draws_validated={validated} draws_fresh_checked={fresh}"
+            f" draws_packet_reused={reused}")
+
+
+def cli_command(log, last=1):
     return [sys.executable, "-B", str(Path(__file__).with_name("update_window.py")),
-            log, "1", "1"]
+            log, "1", str(last)]
 
 
 REPLAY_FIELDS = ("eligible", "disabled", "missing_none", "missing_ordinary", "missing_sync",
                  "effects", "effects_imports", "effects_tracker", "effects_constants",
                  "stamp_list", "stamp_list_shape", "stamp_list_draws", "stamp_list_values",
-                 "stamp_globals", "stamp_state_names",
-                 "stamp_record", "stamp_draws", "stamp_world")
+                 "stamp_globals", "stamp_globals_reads", "stamp_globals_rest",
+                 "stamp_globals_no_plan", "stamp_globals_repack", "stamp_globals_effects",
+                 "global_diffs", "stamp_state_names", "stamp_record", "stamp_draws", "stamp_world", "repacked")
 
 
 def plain_row(frame, total=0.1, dropped=0):
@@ -130,7 +136,7 @@ class UpdateWindow(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)["selected_adapter"]["status"], "missing")
 
     def test_adapter_timing_tokens_are_not_updates_in_text_or_binary_streams(self):
-        name = "[upd] F1 fake"
+        name = "[upd] F1 fake [advance-phase] f1"
         adapter = adapter_line(name)
         for lines in ([adapter, row(1, 0.1)],
                       [adapter.encode("utf-8"), row(1, 0.1).encode("utf-8")]):
@@ -138,6 +144,42 @@ class UpdateWindow(unittest.TestCase):
                 result = summarize(lines, 1, 1)
                 self.assertEqual(result["included"], 1)
                 self.assertEqual(result["selected_adapter"]["name"], name)
+
+    def test_cli_rejects_selected_timer_joined_to_adapter_in_either_order(self):
+        for timer in (row(1, 0.1), host_block(1)[0]):
+            for joined in (timer + " " + adapter_line(), adapter_line() + timer):
+                with self.subTest(joined=joined[:42]):
+                    payload = (joined + "\n" + row(1, 0.1) + "\n").encode()
+                    result = subprocess.run(cli_command("-"), input=payload, capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, b"")
+                    self.assertIn(b"multiple timer headers", result.stderr)
+
+    def test_adapter_tokens_never_supply_or_select_a_timer(self):
+        name = '"} [gpu] selected_adapter={ [upd] F1 fake [advance-phase] f1'
+        good = adapter_line(name)
+        selected = row(1, 0.1)
+        outside = row(2, 0.2)
+        cases = ((good, "hardware"), (good + outside, "malformed"),
+                 (outside + good, "missing"), (good + good, "malformed"),
+                 (good + "[up{}d] F1 fake", "malformed"),
+                 ('[gpu] selected_adapter="[upd] F1 fake"', "malformed"),
+                 ('[gpu] selected_adapter={"name":"bad [upd] F1 ', "malformed"))
+        for line, status in cases:
+            for lines in ([line, selected], [line.encode(), selected.encode()]):
+                with self.subTest(line=line[:42], kind=type(lines[0])):
+                    result = summarize(lines, 1, 1)
+                    self.assertEqual(result["selected_adapter"]["status"], status)
+                    self.assertEqual(result["elapsed_ms"], 100)
+
+    def test_bad_adapter_records_stay_bounded(self):
+        marker = b"[gpu] selected_adapter="
+        deep = marker + b"[" * 1500 + b'"[upd] F1 fake"' + b"]" * 1500
+        selected = row(1, 0.1).encode()
+        self.assertEqual(summarize([deep, selected], 1, 1)["selected_adapter"]["status"],
+                         "malformed")
+        duplicate = [adapter_line().encode(), adapter_line().encode(), marker + b"\xff", selected]
+        self.assertEqual(summarize(duplicate, 1, 1)["selected_adapter"]["status"], "duplicate")
 
     def test_inclusive_window_elapsed_keeps_dropped_updates(self):
         lines = [row(9, 1), row(10, 0.1), row(11, 0.9, 1), row(12, 0.2), row(13, 1)]
@@ -157,9 +199,34 @@ class UpdateWindow(unittest.TestCase):
         self.assertEqual(result["elapsed_ms"], 1000)
         self.assertEqual(result["dropped_frames"], [10, 11])
         self.assertEqual(result["included"], 0)
-        self.assertEqual(result["update_ms"], {"samples": 0, "sum": 0, "median": None, "p90": None})
+        self.assertEqual(result["update_ms"],
+                         {"samples": 0, "sum": 0, "median": None, "p90": None, "p95": None})
         for key in ("phases_ms", "details_ms", "host_ms", "counters"):
             self.assertEqual(result[key], {})
+
+    def test_update_p95_uses_nearest_rank_at_distribution_boundaries(self):
+        for count, p90, p95 in ((19, 118, 119), (20, 118, 119),
+                                (21, 119, 120), (40, 136, 138)):
+            with self.subTest(samples=count):
+                lines = [plain_row(i, (100 + i) / 1000) for i in range(1, count + 1)]
+                lines = lines[::2] + lines[1::2]
+                result = summarize(lines, 1, count)["update_ms"]
+                self.assertEqual((result["samples"], result["p90"], result["p95"]),
+                                 (count, p90, p95))
+
+    def test_cli_emits_update_p95_only_for_included_window_updates(self):
+        lines = [plain_row(frame, (999 if frame == 10 else 100 + frame) / 1000,
+                           int(frame == 10)) for frame in range(1, 21)]
+        lines.append(plain_row(21, 9.999))
+        result = subprocess.run(cli_command("-", 20), input=("\n".join(lines) + "\n").encode(),
+                                capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = json.loads(result.stdout)
+        self.assertNotIn("p95", summary["phases_ms"]["game"])
+        update = summary["update_ms"]
+        self.assertEqual((update["samples"], update["p90"], update["p95"]), (19, 119, 120))
+        self.assertEqual((update["sum"], summary["elapsed_ms"], summary["dropped_frames"]),
+                         (2100, 3099, [10]))
 
     def test_exclusive_phases_partition_update_and_drains_stay_separate(self):
         result = summarize([row(12, 0.2)], 12, 12)
@@ -210,6 +277,81 @@ class UpdateWindow(unittest.TestCase):
         for entry in (block[0], block[-1]):
             with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, "duplicate host"):
                 summarize([*block, entry, row(1, 0.1)], 1, 1)
+
+    def test_joined_selected_host_and_update_headers_fail_closed_in_either_order(self):
+        host = host_block(1)[0]
+        update = row(1, 0.1)
+        for joined in (f"{host} {update}", f"{update} {host}"):
+            with self.subTest(joined=joined[:40]), self.assertRaisesRegex(
+                    ValueError, "multiple timer headers"):
+                summarize([joined], 1, 1)
+
+    def test_joined_selected_updates_and_truncated_update_headers_fail_closed(self):
+        valid = row(1, 0.1)
+        joined_rows = (f"{row(1, 0.1)} {row(1, 0.2)}",
+                       f"[upd] F1 truncated {valid}",
+                       f"[upd] F1 truncated {host_block(1)[0]}")
+        for joined in joined_rows:
+            with self.subTest(joined=joined[:40]), self.assertRaisesRegex(
+                    ValueError, "multiple timer headers"):
+                summarize([joined], 1, 1)
+
+    def test_joined_host_records_cannot_hide_a_stage_from_a_complete_window(self):
+        host = host_block(1)
+        lines = [row(1, 0.1), host[0] + host[1], *host[2:]]
+        with self.assertRaisesRegex(ValueError, "multiple timer headers"):
+            summarize(lines, 1, 1)
+
+    def test_joined_outside_and_selected_records_fail_in_either_order(self):
+        selected = host_block(1)[0]
+        outside = row(2, 0.2)
+        for joined in (outside + selected, selected + outside):
+            with self.subTest(joined=joined[:40]), self.assertRaisesRegex(
+                    ValueError, "multiple timer headers"):
+                summarize([row(1, 0.1), joined], 1, 1)
+
+    def test_joined_outside_records_do_not_change_prefixed_selected_update(self):
+        expected = summarize([row(1, 0.1)], 1, 1)
+        lines = [row(2, 0.2) + host_block(3)[0], "unrelated text [upd] fake F1",
+                 "prefix" + row(1, 0.1)]
+        self.assertEqual(summarize(lines, 1, 1), expected)
+
+    def test_auxiliary_records_cannot_share_a_line_with_a_selected_timer(self):
+        host = host_block(1)
+        update = plain_row(1) + offer(True, built=2)
+        repeats = ("[drain-phase] f1 drain=1 offscreen_build_metrics ns=0" + offer(True, built=2),
+                   "[list-runs] F1 offer0=0 records_planned=1 records_reused=0 "
+                   "draws_planned=7 replay_sync=1 list_runs=-")
+        for timer, rest in ((update, host), (host[0], [update, *host[1:]])):
+            for repeat in repeats:
+                for joined in (timer + repeat, repeat + timer):
+                    with self.subTest(joined=joined[:42]), self.assertRaisesRegex(
+                            ValueError, "multiple timer headers"):
+                        summarize([joined, *rest], 1, 1)
+
+    def test_auxiliary_frames_do_not_select_unrelated_timers(self):
+        selected = row(1, 0.1)
+        drain = "[drain-phase] f1 drain=1 offscreen_build_metrics ns=0" + offer(True, built=2)
+        runs = ("[list-runs] F1 offer0=0 records_planned=1 records_reused=0 "
+                "draws_planned=7 replay_sync=1 list_runs=-")
+        lines = [drain + runs, row(2, 0.1) + drain, runs + host_block(2)[0], selected]
+        self.assertEqual(summarize(lines, 1, 1), summarize([selected], 1, 1))
+
+    def test_cli_rejects_a_repeated_drain_instead_of_counting_the_build_twice(self):
+        build = offer(True, built=2)
+        drain = "[drain-phase] f1 drain=1 offscreen_build_metrics ns=0" + build
+        line = plain_row(1) + build + " " + drain
+        result = subprocess.run(cli_command("-"), input=line.encode(), capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(b"multiple timer headers", result.stderr)
+
+    def test_cli_joined_records_fail_without_json(self):
+        payload = (f"{host_block(1)[0]} {row(1, 0.1)}\n").encode()
+        result = subprocess.run(cli_command("-"), input=payload, capture_output=True, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(b"multiple timer headers", result.stderr)
 
     def test_repeated_mapper_counters_sum_per_update_and_exclude_dropped_updates(self):
         measured = (" renderer_list_ns=1200000 renderer_list_calls=2"
@@ -324,6 +466,141 @@ class UpdateWindow(unittest.TestCase):
         for detail in ("operations_reused=-1", "draws_recorded=1.5", "bundles_built=x"):
             with self.subTest(detail=detail), self.assertRaises(ValueError):
                 summarize([row(1, 0.1) + " " + detail], 1, 1)
+
+    def test_two_complete_encode_counter_groups_sum_within_an_update(self):
+        def complete(first):
+            return (" operations_validated=%d operations_reused=%d draws_validated=%d"
+                    " draws_fresh_checked=%d draws_packet_reused=%d draws_recorded=%d"
+                    " bundles_built=%d bundles_executed=%d passes_begun=%d"
+                    " draw_ops_fresh=%d draw_ops_unremembered=%d draw_ops_changed=%d"
+                    % tuple(first + i for i in range(12)))
+        encode = summarize([row(1, 0.1) + complete(1) + complete(13)], 1, 1)["encode_counters"]
+        self.assertEqual(set(encode), set(
+            "operations_validated operations_reused draws_validated draws_fresh_checked"
+            " draws_packet_reused draws_recorded bundles_built bundles_executed passes_begun"
+            " draw_ops_fresh draw_ops_unremembered draw_ops_changed".split()))
+        for index, key in enumerate(encode):
+            self.assertEqual(encode[key],
+                             {"samples": 1, "sum": (index + 1) + (index + 13),
+                              "median": (index + 1) + (index + 13),
+                              "p90": (index + 1) + (index + 13)}, key)
+
+    def test_packet_counters_report_per_update_stats_and_exclude_dropped_updates(self):
+        # Fresh checks and packet reuse each accrue per update. The
+        # dropped update (99 of each) must not leak into samples, sums or p90.
+        lines = [row(1, 0.1) + packet(4, 0, 2),
+                 row(2, 0.1) + packet(0, 4, 2),
+                 row(3, 0.9, 1) + packet(99, 99, 99),
+                 row(4, 0.1) + packet(2, 2, 2),
+                 row(5, 0.1) + packet(0, 6, 2)]
+        encode = summarize(lines, 1, 5)["encode_counters"]
+        self.assertEqual(encode["draws_fresh_checked"],
+                         {"samples": 4, "sum": 6, "median": 1.0, "p90": 4})
+        self.assertEqual(encode["draws_packet_reused"],
+                         {"samples": 4, "sum": 12, "median": 3.0, "p90": 6})
+        self.assertEqual(encode["draws_validated"]["sum"], 8)
+        self.assertNotIn("draws_fresh_checked",
+                         summarize(lines, 1, 5)["counters"])
+
+    def test_retained_list_counters_parse_as_fixed_numeric_fields(self):
+        line = (row(1, 0.1) + " list_hits=5 list_miss_no_held=1"
+                " list_miss_context=2"
+                " list_miss_candidate_revision=4 list_miss_usability=5"
+                " list_miss_materials=6 list_miss_override_material=7"
+                " list_miss_mesh_bounds=8")
+        result = summarize([line], 1, 1)
+        expected = {
+            "list_hits": 5,
+            "list_miss_no_held": 1,
+            "list_miss_context": 2,
+            "list_miss_candidate_revision": 4,
+            "list_miss_usability": 5,
+            "list_miss_materials": 6,
+            "list_miss_override_material": 7,
+            "list_miss_mesh_bounds": 8,
+        }
+        self.assertEqual({key: result["counters"][key] for key in expected}, expected)
+
+    def test_packet_counters_sum_within_an_update_and_distinguish_absent_from_zero(self):
+        absent = summarize([row(1, 0.1)], 1, 1)
+        self.assertEqual(absent["encode_counters"], {})
+        # The A, B, A, B case needs both keys present even when one side is
+        # zero: an explicit zero is a sample, an absent key is not.
+        zero = summarize([row(1, 0.1) + " draws_fresh_checked=0 draws_packet_reused=0",
+                          row(2, 0.1) + " draws_fresh_checked=3 draws_packet_reused=2"], 1, 2)
+        encode = zero["encode_counters"]
+        self.assertEqual(encode["draws_fresh_checked"],
+                         {"samples": 2, "sum": 3, "median": 1.5, "p90": 3})
+        self.assertEqual(encode["draws_packet_reused"],
+                         {"samples": 2, "sum": 2, "median": 1.0, "p90": 2})
+        # Repeated fields on one update sum before the per-update stats.
+        repeated = summarize(
+            [row(1, 0.1) + " draws_fresh_checked=1 draws_packet_reused=1"
+             " draws_fresh_checked=2 draws_packet_reused=3"], 1, 1)["encode_counters"]
+        self.assertEqual(repeated["draws_fresh_checked"],
+                         {"samples": 1, "sum": 3, "median": 3, "p90": 3})
+        self.assertEqual(repeated["draws_packet_reused"]["sum"], 4)
+
+    def test_negative_or_malformed_packet_counters_fail(self):
+        for detail in ("draws_fresh_checked=-1", "draws_packet_reused=-1",
+                       "draws_fresh_checked=1.5", "draws_packet_reused=x"):
+            with self.subTest(detail=detail), self.assertRaises(ValueError):
+                summarize([row(1, 0.1) + " " + detail], 1, 1)
+
+    def test_cli_reports_both_packet_counters_for_a_multi_update_window(self):
+        # One stdin window holds a repeat, an explicit zero, a dropped update
+        # with huge counts, and out-of-window noise. The CLI JSON must report
+        # both counters exactly and keep the dropped counts out of every stat.
+        payload = ("\n".join([
+            row(0, 0.1) + packet(9, 9, 9),
+            row(1, 0.1) + packet(4, 0, 2),
+            row(2, 0.1) + " draws_fresh_checked=1 draws_packet_reused=1"
+            " draws_fresh_checked=2 draws_packet_reused=3",
+            row(3, 0.9, 1) + packet(99, 99, 99),
+            row(4, 0.1) + " draws_fresh_checked=0 draws_packet_reused=0",
+            row(5, 0.1) + packet(0, 6, 2),
+        ]) + "\n").encode("utf-8")
+        result = subprocess.run(cli_command("-", 5), input=payload,
+                                capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = json.loads(result.stdout)
+        self.assertEqual((summary["first"], summary["last"],
+                          summary["included"], summary["dropped_frames"]),
+                         (1, 5, 4, [3]))
+        self.assertEqual(summary["encode_counters"], {
+            "draws_fresh_checked": {"samples": 4, "sum": 7, "median": 1.5, "p90": 4},
+            "draws_packet_reused": {"samples": 4, "sum": 10, "median": 2.0, "p90": 6},
+            "draws_validated": {"samples": 2, "sum": 4, "median": 2.0, "p90": 2}})
+        self.assertNotIn("draws_fresh_checked", summary["counters"])
+        self.assertNotIn("draws_packet_reused", summary["counters"])
+
+    def test_cli_packet_counters_distinguish_absent_from_explicit_zero(self):
+        payload = (row(1, 0.1) + "\n" + row(2, 0.1)
+                   + " draws_fresh_checked=0 draws_packet_reused=0\n").encode("utf-8")
+        result = subprocess.run(cli_command("-", 2), input=payload,
+                                capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        encode = json.loads(result.stdout)["encode_counters"]
+        self.assertEqual(encode["draws_fresh_checked"],
+                         {"samples": 1, "sum": 0, "median": 0, "p90": 0})
+        self.assertEqual(encode["draws_packet_reused"],
+                         {"samples": 1, "sum": 0, "median": 0, "p90": 0})
+
+    def test_cli_rejects_negative_or_fractional_packet_counters_without_a_summary(self):
+        for detail in ("draws_fresh_checked=-1", "draws_packet_reused=-1",
+                       "draws_fresh_checked=1.5", "draws_packet_reused=2.5"):
+            with self.subTest(detail=detail):
+                result = subprocess.run(cli_command("-"),
+                                        input=(row(1, 0.1) + " " + detail + "\n").encode("utf-8"),
+                                        capture_output=True, check=False)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, b"")
+                # Negatives name the key; fractional values surface as the
+                # raw int() error carrying the offending value.
+                self.assertTrue(
+                    detail.partition("=")[0].encode("utf-8") in result.stderr
+                    or detail.partition("=")[2].encode("utf-8") in result.stderr,
+                    result.stderr)
 
     def test_plan_timings_and_offscreen_offer_timings_sum_and_keep_existing_fields(self):
         measured = (

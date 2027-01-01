@@ -26,7 +26,7 @@ pub enum BloomKernel {
 impl BloomKernel {
     pub(crate) fn validate(self, count: u32) -> Result<(), PostError> {
         if let Self::SeparablePyramid(levels) = self {
-            for level in levels.iter().take(usize::try_from(count).unwrap()) {
+            for (level, _) in levels.iter().zip(0..count) {
                 if level.radius > MAX_GAUSSIAN_RADIUS
                     || level
                         .tint
@@ -65,7 +65,7 @@ fn fold_weights(weights: &[f32]) -> GaussianWeights {
         .chunks(2)
         .enumerate()
         .map(|(index, pair)| {
-            let first = f32::from(u16::try_from(index * 2 + 1).unwrap());
+            let first = exact_usize(index * 2 + 1);
             let second = pair.get(1).copied().unwrap_or(0.0);
             let weight = pair[0] + second;
             GaussianTap {
@@ -87,14 +87,14 @@ pub(crate) fn discrete_weights(radius: u32) -> Result<Vec<f32>, PostError> {
     if radius == 0 {
         return Ok(vec![1.0]);
     }
-    let sigma = f32::from(u16::try_from(radius).unwrap()) / 3.0;
+    let sigma = exact_radius(radius) / 3.0;
     Ok(normalized_weights(radius, sigma))
 }
 
 fn normalized_weights(radius: u32, sigma: f32) -> Vec<f32> {
     let mut weights: Vec<_> = (0..=radius)
         .map(|i| {
-            let distance = f32::from(u16::try_from(i).unwrap()) / sigma;
+            let distance = exact_radius(i) / sigma;
             (-0.5 * distance * distance).exp()
         })
         .collect();
@@ -115,7 +115,7 @@ pub fn gaussian_extents(
     if size.contains(&0) {
         return Err(PostError::EmptyExtent);
     }
-    if !(1..=u32::try_from(MAX_BLOOM_LEVELS).unwrap()).contains(&count) {
+    if !usize::try_from(count).is_ok_and(|count| (1..=MAX_BLOOM_LEVELS).contains(&count)) {
         return Err(PostError::UnsupportedProfile("Gaussian bloom level count"));
     }
     let mut next = size.map(|side| side.div_ceil(2));
@@ -143,14 +143,11 @@ impl crate::GaussianKernelRule {
             return Err(PostError::UnsupportedProfile("Gaussian bloom radius"));
         }
         let (support, sigma) = match self {
-            Self::RadiusThird => (radius, f32::from(u16::try_from(radius).unwrap()) / 3.0),
+            Self::RadiusThird => (radius, exact_radius(radius) / 3.0),
             Self::AxisClampedPairs => {
                 let pairs = radius.min(extent.max(1)).div_ceil(2);
                 let support = 2 * pairs;
-                (
-                    support,
-                    (f32::from(u16::try_from(support).unwrap()) + 0.5) / 3.0,
-                )
+                (support, (exact_radius(support) + 0.5) / 3.0)
             }
         };
         Ok((support, if radius == 0 { 0.0 } else { sigma }))
@@ -162,4 +159,17 @@ impl crate::GaussianKernelRule {
         }
         Ok(fold_weights(&normalized_weights(support, sigma)))
     }
+}
+
+fn exact_radius(value: u32) -> f32 {
+    let [low0, low1, high0, high1] = value.to_le_bytes();
+    f32::from(u16::from_le_bytes([high0, high1])) * 65_536.0
+        + f32::from(u16::from_le_bytes([low0, low1]))
+}
+
+fn exact_usize(value: usize) -> f32 {
+    let bytes = value.to_le_bytes();
+    let low = u16::from_le_bytes([bytes[0], bytes[1]]);
+    let high = u16::from_le_bytes([bytes[2], bytes[3]]);
+    f32::from(high) * 65_536.0 + f32::from(low)
 }

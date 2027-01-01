@@ -4,11 +4,11 @@ using UnityEngine.Rendering;
 namespace UnityEngine;
 
 /// <summary>
-/// The base of every component that draws: <see cref="SpriteRenderer"/>, <see cref="MeshRenderer"/> and
-/// <see cref="SkinnedMeshRenderer"/>. A renderer has its own <see cref="enabled"/> and is not a
-/// <see cref="Behaviour"/>. The settings are held by the native component, so a clone from <c>Instantiate</c> has
-/// its own. Materials, property blocks and the per-renderer material instances stay in managed memory, see
-/// <see cref="sharedMaterials"/>. Nothing draws mesh renderers yet, so <see cref="isVisible"/> is always false.
+/// The base of every component that draws: <see cref="SpriteRenderer"/>, <see cref="MeshRenderer"/>,
+/// <see cref="SkinnedMeshRenderer"/> and <see cref="ParticleSystemRenderer"/>. A renderer has its own
+/// <see cref="enabled"/> and is not a <see cref="Behaviour"/>. The settings are held by the native component, so a clone
+/// from <c>Instantiate</c> has its own. Materials, property blocks and the per-renderer material instances stay in
+/// managed memory, see <see cref="sharedMaterials"/>. <see cref="isVisible"/> stays false because visibility is not tracked.
 /// A sprite renderer keeps the settings its native sprite does not hold (shadow, probe and priority settings) on
 /// the managed component, where nothing reads them; their defaults are the ones a sprite has: no shadows, no probes.
 /// Sorting layers come from <see cref="SortingLayer"/>: Default (id 0) and, for a player, the layers of its plan.
@@ -32,7 +32,7 @@ public abstract partial class Renderer : NativeComponent
         set => Update(r => { r.enabled = value ? 1u : 0u; return r; });
     }
 
-    /// <summary>Always false: nothing draws yet, so nothing is ever seen by a camera.</summary>
+    /// <summary>Always false: the host does not track which renderers a camera sees.</summary>
     public bool isVisible => false;
 
     /// <summary>Skips drawing without touching <see cref="enabled"/>.</summary>

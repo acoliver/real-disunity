@@ -19,6 +19,25 @@ use crate::{
 /// Unity's `ShaderCompilerPlatform` for Vulkan.
 pub const VULKAN: u32 = 18;
 
+/// Fails if a player has shaders and none lists a Vulkan platform.
+///
+/// # Errors
+/// Fails when a serialized file cannot be read or a shader cannot be decoded, or when the player
+/// has shaders and none has a Vulkan platform.
+pub fn require_vulkan_shader(paths: &[PathBuf]) -> Result<(), PlayerError> {
+    let mut census = VulkanCensus::default();
+    for path in paths {
+        let mut open = OpenFile::open(path)?;
+        for path_id in shader_ids(&open) {
+            let platforms = shader_platforms(&mut open, path_id)?;
+            if census.platform(&platforms).is_some() {
+                return Ok(());
+            }
+        }
+    }
+    census.finish()
+}
+
 /// Tells the Vulkan platform of each shader of a player, and whether the player has any.
 /// Every walk that collects a player's Vulkan programs passes its shaders through one census, so
 /// that a player whose shaders have none is named, not read as having no programs.
@@ -52,6 +71,16 @@ impl VulkanCensus {
     }
 }
 
+/// The path IDs of the shaders in `open`, in file order.
+fn shader_ids(open: &OpenFile) -> Vec<i64> {
+    open.file
+        .objects()
+        .iter()
+        .filter(|object| object.class_id == ClassId::SHADER)
+        .map(|object| object.path_id)
+        .collect()
+}
+
 /// Visits each shader with its open file, object path ID and Vulkan platform index.
 pub(crate) fn visit_vulkan_shaders(
     paths: &[PathBuf],
@@ -60,14 +89,7 @@ pub(crate) fn visit_vulkan_shaders(
     let mut census = VulkanCensus::default();
     for path in paths {
         let mut open = OpenFile::open(path)?;
-        let shaders: Vec<i64> = open
-            .file
-            .objects()
-            .iter()
-            .filter(|object| object.class_id == ClassId::SHADER)
-            .map(|object| object.path_id)
-            .collect();
-        for path_id in shaders {
+        for path_id in shader_ids(&open) {
             let platforms = shader_platforms(&mut open, path_id)?;
             let Some(platform) = census.platform(&platforms) else {
                 continue;

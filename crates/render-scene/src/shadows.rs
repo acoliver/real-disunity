@@ -163,6 +163,29 @@ pub enum ShadowError {
     Offscreen(#[from] OffscreenError),
 }
 
+impl ShadowError {
+    /// The census refusal that stopped a shadow pass or the preparation of its scene.
+    #[must_use]
+    pub fn memory_refusal(&self) -> Option<&worldrunner_render_gpu::census::MemoryRefusal> {
+        match self {
+            Self::Memory(refusal)
+            | Self::DepthMap(worldrunner_render_shadow::DepthMapError::Memory(refusal)) => {
+                Some(refusal)
+            }
+            Self::Schedule(error) => error.memory_refusal(),
+            Self::Draw(error) | Self::Offscreen(OffscreenError::Draw(error)) => {
+                error.memory_refusal()
+            }
+            Self::Post(error)
+            | Self::Offscreen(
+                OffscreenError::Post(error)
+                | OffscreenError::Output(worldrunner_render_post::ReadbackError::Config(error)),
+            ) => error.memory_refusal(),
+            _ => None,
+        }
+    }
+}
+
 /// The colour attachments a [`ShadowedScene`]'s receivers draw into, and the retained
 /// generation whose unchanged streamed chunk buffers it shares.
 #[derive(Clone, Copy, Debug)]
@@ -206,8 +229,16 @@ pub struct ShadowedScene {
     object_caster: crate::object::program::Context,
     terrain_caster: terrain_caster::TerrainCaster,
     caster_slope_bits: u32,
-    depth_frames: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
-    depth_slots: Vec<Vec<(wgpu::Buffer, wgpu::BindGroup)>>,
+    depth_frames: Vec<(
+        worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+        crate::draw::decals::EmptyGroup,
+    )>,
+    depth_slots: Vec<
+        Vec<(
+            worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+            crate::draw::decals::EmptyGroup,
+        )>,
+    >,
     _depth_zero_lights: Vec<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
     frame_slot: usize,
     shadow_layout: wgpu::BindGroupLayout,
@@ -269,14 +300,15 @@ impl ShadowedScene {
             &pipelines,
             previous,
         )?;
+        let empty_palette = gpu.empty_decal_palette();
         let (depth_frames, first_zero_lights) =
-            resources::depth_frames(context, pipelines.frame_layout())?;
+            resources::depth_frames(context, pipelines.frame_layout(), &empty_palette)?;
         let layers = settings::cascade_layers(Some(effects));
         let map = ShadowMap::new(context, settings, &shadow_layout, layers)?;
         let (second_frames, second_zero_lights) =
-            resources::depth_frames(context, pipelines.frame_layout())?;
+            resources::depth_frames(context, pipelines.frame_layout(), &empty_palette)?;
         let (third_frames, third_zero_lights) =
-            resources::depth_frames(context, pipelines.frame_layout())?;
+            resources::depth_frames(context, pipelines.frame_layout(), &empty_palette)?;
         let depth_slots = vec![depth_frames.clone(), second_frames, third_frames];
         let depth_zero_lights = vec![first_zero_lights, second_zero_lights, third_zero_lights];
         Ok(Self {
@@ -549,7 +581,12 @@ pub fn capture_scene_shadowed(
         "shadows require an environmental profile",
     ))?;
     settings.validate_light(effects)?;
-    let mut target = OffscreenTarget::new(context.device(), view.viewport())?;
+    let mut target = OffscreenTarget::with_max_readback_bytes(
+        context.device(),
+        context.submission().census(),
+        view.viewport(),
+        crate::offscreen::DEFAULT_MAX_READBACK_BYTES,
+    )?;
     let mut renderer = ShadowedScene::new(
         context,
         crate::draw::PreparedScene::new(scene)?,

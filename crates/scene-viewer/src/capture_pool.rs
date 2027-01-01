@@ -1,14 +1,32 @@
 use crate::{CaptureRequestError, RetainedCaptureRecipe, ViewerError};
-use worldrunner_render_gpu::configuration::{AllocationBudgetPolicy, ConfigurationError};
 
-/// Retained recipe storage policy, fixed for the host. The effective capacity can
-/// change with the published scene's sample count or ambient occlusion format.
+/// Display and scene products may come from different textures on an upscaled frame.
+#[derive(Clone, Copy)]
+pub(crate) struct CaptureExtents {
+    pub output: [u32; 2],
+    pub scene: [u32; 2],
+}
+
+impl From<[u32; 2]> for CaptureExtents {
+    fn from(size: [u32; 2]) -> Self {
+        Self {
+            output: size,
+            scene: size,
+        }
+    }
+}
+
+/// Retained recipe storage policy, fixed for the host. Derived capacity is based on
+/// the declared recipes and initial settings, then follows the published scene's
+/// effective sample count and ambient occlusion format. Actual requests still obey
+/// their recipe byte limits and the pool capacity.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CapturePoolPolicy {
     /// Positive byte capacity. The default is 256 MiB.
     Fixed(u64),
-    /// Largest declared recipe at `max_extent`, plus rounded and capped headroom.
-    /// Declarations describe individual requests, not concurrent reservations.
+    /// Capacity for the largest declared recipe at `max_extent`, plus rounded and
+    /// capped headroom. Recipe byte limits apply to actual requests; declarations
+    /// describe individual requests, not concurrent reservations.
     Derived {
         recipes: Vec<RetainedCaptureRecipe>,
         /// Nonzero maximum physical surface extent used for sizing and queued reservations.
@@ -51,19 +69,18 @@ impl CapturePoolPolicy {
     pub(crate) fn reservation_bytes(
         &self,
         recipe: &RetainedCaptureRecipe,
-        size: [u32; 2],
+        extents: CaptureExtents,
         limit: u64,
         reserved: u64,
     ) -> Result<u64, CaptureRequestError> {
-        let current = recipe.pool_bytes(size, limit, reserved)?;
-        match self {
-            Self::Fixed(_) => Ok(current),
-            Self::Derived { max_extent, .. } => RetainedCaptureRecipe::pool_reservation_bytes(
-                current.max(recipe.storage_requirement(*max_extent)?),
-                limit,
-                reserved,
-            ),
-        }
+        let current = recipe.storage_bytes(extents)?;
+        let reservation = match self {
+            Self::Fixed(_) => current,
+            Self::Derived { max_extent, .. } => {
+                current.max(recipe.storage_requirement(*max_extent)?)
+            }
+        };
+        RetainedCaptureRecipe::pool_reservation_bytes(reservation, limit, reserved)
     }
 
     pub(crate) fn effective_bytes(
@@ -71,7 +88,7 @@ impl CapturePoolPolicy {
         samples: u32,
         ao_format: wgpu::TextureFormat,
     ) -> Result<u64, CaptureRequestError> {
-        let (recipes, size, policy) = match self {
+        let (recipes, size, headroom_bytes, granularity_bytes, cap_bytes) = match self {
             Self::Fixed(bytes) => return Ok(*bytes),
             Self::Derived {
                 recipes,
@@ -82,11 +99,9 @@ impl CapturePoolPolicy {
             } => (
                 recipes,
                 *max_extent,
-                AllocationBudgetPolicy::Derived {
-                    headroom_bytes: *headroom_bytes,
-                    granularity_bytes: *granularity_bytes,
-                    cap_bytes: *cap_bytes,
-                },
+                *headroom_bytes,
+                *granularity_bytes,
+                *cap_bytes,
             ),
         };
         let mut required = 0;
@@ -94,12 +109,15 @@ impl CapturePoolPolicy {
             let mut recipe = recipe.clone();
             recipe.frame_samples = samples;
             recipe.ao_format = ao_format;
-            required = required.max(recipe.storage_bytes(size)?);
+            required = required.max(recipe.storage_requirement(size)?);
         }
-        match policy.resolve::<std::convert::Infallible>(required) {
-            Ok(budget) => Ok(budget.0),
-            Err(ConfigurationError::Budget { budget, .. }) => Ok(budget),
-            Err(_) => Err(CaptureRequestError::InvalidRecipe),
+        if granularity_bytes == 0 {
+            return Err(CaptureRequestError::InvalidRecipe);
         }
+        let rounded = required
+            .checked_add(headroom_bytes)
+            .and_then(|bytes| bytes.checked_next_multiple_of(granularity_bytes))
+            .ok_or(CaptureRequestError::InvalidRecipe)?;
+        Ok(cap_bytes.map_or(rounded, |cap| rounded.min(cap)))
     }
 }

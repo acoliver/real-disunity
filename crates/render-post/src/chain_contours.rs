@@ -16,7 +16,7 @@ impl<F: StageFactory> PostChain<F> {
             return Ok(());
         }
         let contour = mask
-            .map(|mask| ContourComposite::new(device, mask, table))
+            .map(|mask| ContourComposite::new(device, &self.census, mask, table))
             .transpose()?;
         // A factory with no slot-dependent effects normally shares one schedule. Once a mask
         // activates, keep separate schedules so another admitted slot can remain contour-free.
@@ -39,11 +39,14 @@ impl<F: StageFactory> PostChain<F> {
                 .map(|set| vec![set])
         };
         self.factory.settle_build(built.is_ok());
-        let mut sets = built?;
+        let sets = built?;
         if sets.len() == 3 {
             self.configured = sets;
         } else {
-            self.configured[slot] = sets.pop().expect("one admitted slot replacement");
+            let mut replacement = sets.into_iter();
+            self.configured[slot] = replacement.next().ok_or(PostError::UnsupportedProfile(
+                "contour build produced no slot replacement",
+            ))?;
         }
         self.contours[slot] = contour;
         Ok(())
@@ -56,11 +59,22 @@ impl<F: StageFactory> PostChain<F> {
         contour: Option<&ContourComposite>,
     ) -> Result<StageSet, PostError> {
         let mut set = if let Some(contour) = contour {
-            self.factory
-                .build_contours(device, &self.targets, &self.persistent, slot, contour)?
+            self.factory.build_contours(
+                device,
+                &self.census,
+                &self.targets,
+                &self.persistent,
+                slot,
+                contour,
+            )?
         } else {
-            self.factory
-                .build_for_slot(device, &self.targets, &self.persistent, slot)?
+            self.factory.build_for_slot(
+                device,
+                &self.census,
+                &self.targets,
+                &self.persistent,
+                slot,
+            )?
         };
         set.validate(device)?;
         for stage in &mut set.stages {
@@ -88,6 +102,42 @@ fn unchanged(
 
 #[cfg(test)]
 mod tests {
+    fn contour_fixture(
+        device: &wgpu::Device,
+        resolve: crate::PostResolve,
+    ) -> (crate::PostChain<crate::ToneMapOutput>, wgpu::Texture) {
+        let settings = crate::HdrPostSettings {
+            resolve,
+            adaptive: Some(super::super::post_effect_tests::adaptive()),
+            sharpen: Some(crate::CasSettings { sharpness: 0.5 }),
+            ..Default::default()
+        };
+        let chain = super::super::post_effect_tests::chain(device, &settings, [32, 24]);
+        let mask = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: crate::targets::extent([32, 24]),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        (chain, mask)
+    }
+
+    fn assert_stage_order(names: &[&str], resolve: crate::PostResolve) {
+        let position = |name| names.iter().position(|n| *n == name).unwrap();
+        assert!(position("histogram") < position("tone"));
+        assert!(position("tone") < position("contour composite"));
+        assert!(position("contour composite") < names.len() - 1);
+        if resolve.active_fxaa().is_some() {
+            assert!(position("contour composite") < position("fxaa"));
+        } else {
+            assert!(names[..position("tone")].iter().any(|n| n.contains("taa")));
+        }
+    }
+
     #[test]
     fn contour_hdr_stage_order_keeps_history_and_metering_upstream() {
         let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
@@ -95,24 +145,7 @@ mod tests {
             crate::PostResolve::fxaa(0.75, crate::FxaaQuality::default()),
             crate::PostResolve::taa(0.9),
         ] {
-            let settings = crate::HdrPostSettings {
-                resolve,
-                adaptive: Some(super::super::post_effect_tests::adaptive()),
-                sharpen: Some(crate::CasSettings { sharpness: 0.5 }),
-                ..Default::default()
-            };
-            let mut chain = super::super::post_effect_tests::chain(&device, &settings, [32, 24]);
-            let mask = device.create_texture(&wgpu::TextureDescriptor {
-                label: None,
-                size: crate::targets::extent([32, 24]),
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::R8Uint,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            });
+            let (mut chain, mask) = contour_fixture(&device, resolve);
             let plain: Vec<_> = chain.configured[0]
                 .stages
                 .iter()
@@ -123,7 +156,13 @@ mod tests {
                 .resources
                 .textures
                 .iter()
-                .filter(|texture| chain.configured[1].resources.textures.contains(texture))
+                .filter(|texture| {
+                    chain.configured[1]
+                        .resources
+                        .textures
+                        .iter()
+                        .any(|t| t.resource() == texture.resource())
+                })
                 .cloned()
                 .collect();
             if resolve.active_taa().is_some() {
@@ -136,25 +175,19 @@ mod tests {
                     &worldrunner_render_plan::SceneContours::default(),
                 )
                 .unwrap();
-            assert!(
-                history
+            assert!(history.iter().all(|texture| {
+                chain.configured[0]
+                    .resources
+                    .textures
                     .iter()
-                    .all(|texture| chain.configured[0].resources.textures.contains(texture))
-            );
+                    .any(|t| t.resource() == texture.resource())
+            }));
             let names: Vec<_> = chain.configured[0]
                 .stages
                 .iter()
                 .map(|s| s.id.name)
                 .collect();
-            let position = |name| names.iter().position(|n| *n == name).unwrap();
-            assert!(position("histogram") < position("tone"));
-            assert!(position("tone") < position("contour composite"));
-            assert!(position("contour composite") < names.len() - 1);
-            if resolve.active_fxaa().is_some() {
-                assert!(position("contour composite") < position("fxaa"));
-            } else {
-                assert!(names[..position("tone")].iter().any(|n| n.contains("taa")));
-            }
+            assert_stage_order(&names, resolve);
             chain
                 .set_contours(
                     &device,
@@ -162,11 +195,13 @@ mod tests {
                     &worldrunner_render_plan::SceneContours::default(),
                 )
                 .unwrap();
-            assert!(
-                history
+            assert!(history.iter().all(|texture| {
+                chain.configured[0]
+                    .resources
+                    .textures
                     .iter()
-                    .all(|texture| chain.configured[0].resources.textures.contains(texture))
-            );
+                    .any(|t| t.resource() == texture.resource())
+            }));
             let restored: Vec<_> = chain.configured[0]
                 .stages
                 .iter()
@@ -188,6 +223,7 @@ mod tests {
         let config = crate::FrameConfig::new([32, 24], wgpu::TextureFormat::Rgba16Float, 1);
         let mut chain = crate::PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             crate::Resources::default(),
             factory,
@@ -232,5 +268,93 @@ mod tests {
         assert!(chain.configured[1].resources.textures.is_empty());
         assert_eq!(chain.configured[1].stages.len(), 1);
         assert!(chain.contours.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn census_contour_buffers_count_once_across_composite_and_stages() {
+        use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass};
+        let (device, queue) = crate::gpu_tests::gpu();
+        let census = MemoryCensus::new();
+        let factory = crate::ToneMapOutput::new(
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            1.0,
+            crate::ToneMap::Reinhard,
+        )
+        .unwrap();
+        let config = crate::FrameConfig::new([32, 24], wgpu::TextureFormat::Rgba16Float, 1);
+        let mut chain = crate::PostChain::new(
+            &device,
+            &census,
+            config,
+            crate::Resources::default(),
+            factory,
+            crate::SceneDepth::Independent,
+        )
+        .unwrap();
+        let before = census.snapshot().get(ResourceClass::Uniform);
+        let mask = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: crate::targets::extent([32, 24]),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let table = worldrunner_render_plan::SceneContours::default();
+        chain.set_contours(&device, Some(&mask), &table).unwrap();
+        // The composite's two buffers count once. The stage set built for
+        // the active slot clones the same tracked owners, which share one
+        // count per entry, so the total does not grow again.
+        let expected = before + 256 * 96 + 32 + 16;
+        assert_eq!(
+            census.snapshot().get(ResourceClass::Uniform),
+            expected,
+            "composite buffers plus the 16-byte exposure binding built for the contour stage"
+        );
+        assert_eq!(
+            census
+                .snapshot()
+                .owners()
+                .iter()
+                .filter(|(owner, _)| owner == "contour style table")
+                .map(|(_, bytes)| *bytes)
+                .sum::<u64>(),
+            256 * 96
+        );
+        let authority = crate::test_authority(&queue);
+        let mut encoder = authority.begin(&device).unwrap();
+        chain
+            .contour_composite()
+            .unwrap()
+            .prepare(&device, &mut encoder, 1, [0.0, 0.0])
+            .unwrap();
+        chain
+            .contour_composite()
+            .unwrap()
+            .prepare(&device, &mut encoder, 2, [0.0, 0.0])
+            .unwrap();
+        assert_eq!(census.snapshot().get(ResourceClass::Uniform), expected);
+        let prepared = encoder.finish();
+        prepared.cancel();
+        chain.set_contours(&device, None, &table).unwrap();
+        assert_eq!(
+            census.snapshot().get(ResourceClass::Uniform),
+            before,
+            "clearing the slot releases the composite and its stage clones"
+        );
+        drop(chain);
+        assert_eq!(census.snapshot().get(ResourceClass::Uniform), before);
+    }
+
+    #[test]
+    fn contour_empty_stage_decision_does_not_inspect_configured_styles() {
+        let table = worldrunner_render_plan::SceneContours::default();
+        assert!(super::unchanged(None, None, &table));
+        let mut styles = vec![None; 256];
+        styles[1] = Some(worldrunner_render_plan::SceneContourStyle::default());
+        let configured = worldrunner_render_plan::SceneContours::new([32, 24], styles).unwrap();
+        assert!(super::unchanged(None, None, &configured));
     }
 }

@@ -141,6 +141,7 @@ impl Buffers {
             && (!needs.skin || big_enough(&self.skin, u64::from(needs.records) * SKIN_STRIDE))
     }
 
+    /// `None` when the buffers exceed the device limit or `census` refuses one of them.
     fn allocate(device: &wgpu::Device, census: &MemoryCensus, needs: Needs) -> Option<Self> {
         let capacity = (u64::from(needs.records) * STRIDE).checked_next_power_of_two()?;
         let limits = device.limits();
@@ -152,37 +153,40 @@ impl Buffers {
             "view instance buffer of {capacity} bytes exceeds the device's storage binding limit"
         );
         let create = |label, size| {
-            Arc::new(
-                census
-                    .create_buffer(
-                        device,
-                        label,
-                        ResourceClass::Instance,
-                        &wgpu::BufferDescriptor {
-                            label: Some(label),
-                            size,
-                            usage: wgpu::BufferUsages::VERTEX
-                                | wgpu::BufferUsages::STORAGE
-                                | wgpu::BufferUsages::COPY_DST
-                                | wgpu::BufferUsages::COPY_SRC,
-                            mapped_at_creation: false,
-                        },
-                    )
-                    .expect("view instance buffer fits the device memory"),
-            )
+            census
+                .create_buffer(
+                    device,
+                    label,
+                    ResourceClass::Instance,
+                    &wgpu::BufferDescriptor {
+                        label: Some(label),
+                        size,
+                        usage: wgpu::BufferUsages::VERTEX
+                            | wgpu::BufferUsages::STORAGE
+                            | wgpu::BufferUsages::COPY_DST
+                            | wgpu::BufferUsages::COPY_SRC,
+                        mapped_at_creation: false,
+                    },
+                )
+                .ok()
+                .map(Arc::new)
+        };
+        let skin_bytes = (capacity / STRIDE * SKIN_STRIDE).max(wgpu::COPY_BUFFER_ALIGNMENT);
+        let current = create("view instances", capacity)?;
+        let previous = if needs.previous {
+            Some(create("view previous instances", capacity)?)
+        } else {
+            None
+        };
+        let skin = if needs.skin {
+            Some(create("view skin instances", skin_bytes)?)
+        } else {
+            None
         };
         Some(Self {
-            current: create("view instances", capacity),
-            previous: needs
-                .previous
-                .then(|| create("view previous instances", capacity)),
-            skin: needs.skin.then(|| {
-                let slots = capacity / STRIDE;
-                create(
-                    "view skin instances",
-                    (slots * SKIN_STRIDE).max(wgpu::COPY_BUFFER_ALIGNMENT),
-                )
-            }),
+            current,
+            previous,
+            skin,
         })
     }
 }
@@ -204,11 +208,8 @@ pub(super) struct IndirectResident {
     buffer: Arc<Tracked<Buffer>>,
     records: Arc<[(SelectedRange, std::ops::Range<u32>, IndirectArgs)]>,
     bounds: Arc<Tracked<Buffer>>,
-    cull_groups: Option<Arc<Tracked<Buffer>>>,
-    culled: Option<Arc<Tracked<Buffer>>>,
+    culling: Option<cull::Culling>,
 }
-
-type CullBuffers = (Arc<Tracked<Buffer>>, Arc<Tracked<Buffer>>);
 
 impl Resident {
     pub(crate) fn gathered_bounds(&self) -> Option<&Buffer> {
@@ -230,6 +231,7 @@ pub(super) struct Compaction {
     scratch: parking_lot::RwLock<gather::Scratch>,
     /// The plan and run lists of the view's last gather, built again by each one.
     workspace: parking_lot::RwLock<Workspace>,
+    cull_parameters: cull::Parameters,
     #[cfg(test)]
     pub observed: Observed,
 }
@@ -339,9 +341,8 @@ impl SceneGpu {
         let buffers = if needs.records == 0 {
             latest.buffers.clone()
         } else if let Some(buffers) =
-            Self::gather_buffers(context.device(), &self.instances.census, &latest, needs)
+            self.stage_gather(context, compaction, &mut work, &latest, needs, key.content)
         {
-            self.stage_gather(context, compaction, &mut work, &buffers, needs, key.content);
             #[cfg(test)]
             compaction
                 .observed
@@ -357,7 +358,7 @@ impl SceneGpu {
             &groups,
             &work.plan().copies,
             buffers.as_ref(),
-            cascade.is_some(),
+            cascade.map(|_| &compaction.cull_parameters),
         );
         let resident = Resident {
             key: Some(key),
@@ -384,7 +385,7 @@ impl SceneGpu {
             return;
         }
         #[cfg(test)]
-        if !cull::enabled() {
+        if !self.cascade_culling.load() {
             return;
         }
         let compaction = &self.views[selection_reuse::view_index(Some(cascade))].compaction;
@@ -395,10 +396,7 @@ impl SceneGpu {
         let Some(indirect) = resident.indirect else {
             return;
         };
-        let Some(groups) = indirect.cull_groups.as_ref() else {
-            return;
-        };
-        let Some(output) = indirect.culled.as_ref() else {
+        let Some(culling) = indirect.culling.as_ref() else {
             return;
         };
         for index in 0..indirect.records.len() {
@@ -416,11 +414,12 @@ impl SceneGpu {
         cull::dispatch(
             context,
             &cull::CullingBuffers {
+                parameters: &culling.parameters,
                 instances: &buffers.current,
                 bounds: &indirect.bounds,
-                groups,
+                groups: &culling.groups,
                 arguments: &indirect.buffer,
-                output,
+                output: &culling.output,
                 matrix: cascade.matrix,
                 instance_count,
                 group_count: u32::try_from(indirect.records.len())
@@ -447,7 +446,7 @@ impl SceneGpu {
         groups: &[SelectedRange],
         copies: &[plan::Gather],
         buffers: Option<&Buffers>,
-        cascade: bool,
+        cascade: Option<&cull::Parameters>,
     ) -> Option<IndirectResident> {
         if !self.indirect_draws.load() || groups.is_empty() {
             return None;
@@ -494,18 +493,17 @@ impl SceneGpu {
         }
         context.upload_buffer(&buffer, 0, &bytes);
         let bounds = self.stage_gathered_bounds(context, copies)?;
-        let cull_buffers = if cascade {
-            Some(self.stage_cull_buffers(context, buffers?.current.as_ref(), &records)?)
+        let culling = if let Some(kept) = cascade {
+            let source = buffers?.current.as_ref();
+            Some(self.stage_cull_buffers(context, source, &records, kept)?)
         } else {
             None
         };
-        let (cull_groups, culled) = cull_buffers.unzip();
         Some(IndirectResident {
             buffer,
             records: Arc::from(records),
             bounds,
-            cull_groups,
-            culled,
+            culling,
         })
     }
 
@@ -514,7 +512,8 @@ impl SceneGpu {
         context: &mut PrepareContext<'_>,
         source: &Buffer,
         records: &[(SelectedRange, std::ops::Range<u32>, IndirectArgs)],
-    ) -> Option<CullBuffers> {
+        kept: &cull::Parameters,
+    ) -> Option<cull::Culling> {
         let table_size = u64::try_from(records.len()).ok()?.checked_mul(16)?;
         let limits = context.device().limits();
         if table_size > limits.max_buffer_size
@@ -556,7 +555,12 @@ impl SceneGpu {
                 },
             )
             .ok()?;
-        Some((Arc::new(table), Arc::new(output)))
+        let parameters = kept.buffer(context.device(), &self.instances.census).ok()?;
+        Some(cull::Culling {
+            groups: Arc::new(table),
+            output: Arc::new(output),
+            parameters,
+        })
     }
 
     fn upload_cull_groups(
@@ -729,26 +733,41 @@ impl SceneGpu {
         }
     }
 
-    /// Brings the mirror up to date for the plan's batches, then stages the view's dispatch.
+    /// Brings the mirror up to date for the plan's batches, then stages the view's dispatch and
+    /// returns the buffers it writes. The view buffers, the mirror and the run list are all
+    /// obtained before anything is staged, so `None`, when one of them does not fit, leaves the
+    /// transaction as it was and the view draws by range.
     fn stage_gather(
         &self,
         context: &mut PrepareContext<'_>,
         compaction: &Compaction,
         work: &mut Workspace,
-        buffers: &Buffers,
+        latest: &Resident,
         needs: Needs,
         generation: u64,
-    ) {
+    ) -> Option<Buffers> {
+        let census = &self.instances.census;
+        let buffers = Self::gather_buffers(context.device(), census, latest, needs)?;
         let halves = mirror::Halves {
             previous: needs.previous,
             skin: needs.skin,
         };
-        let mirror =
-            self.gather
-                .mirror
-                .prepare(context, &self.instances, work.keys(), halves, generation);
-        let mut bases = mirror.layout.bases(work.keys().len());
-        let runs = work.runs(|key| bases.base(key));
+        let laid = self.gather.mirror.lay_out(
+            context,
+            &self.instances,
+            work.keys(),
+            halves,
+            generation,
+        )?;
+        let runs = {
+            let mut bases = laid.state.layout.bases(work.keys().len());
+            work.runs(|key| bases.base(key))
+        };
+        let list = compaction
+            .scratch
+            .write()
+            .runs_holding(context.device(), census, runs.len())?;
+        let mirror = self.gather.mirror.refresh(context, &self.instances, laid);
         let bindings = gather::Bindings {
             mirror: mirror.buffers.as_ref().expect("allocated gather mirror"),
             current: &buffers.current,
@@ -759,13 +778,9 @@ impl SceneGpu {
                 .filter(|_| needs.previous),
             skin: buffers.skin.as_deref().map(|b| &**b).filter(|_| needs.skin),
         };
-        self.gather.dispatch(
-            context,
-            &compaction.scratch,
-            &self.instances.census,
-            runs,
-            &bindings,
-        );
+        self.gather
+            .dispatch(context, &compaction.scratch, &list, runs, &bindings);
+        Some(buffers)
     }
 
     /// Records a view's selection: one draw per (batch, LOD) group from the view buffer when
@@ -802,9 +817,10 @@ impl SceneGpu {
         };
         let culled = cascade
             .and(resident.indirect.as_ref())
-            .and_then(|indirect| indirect.culled.as_deref());
+            .and_then(|indirect| indirect.culling.as_ref())
+            .map(|culling| &*culling.output);
         #[cfg(test)]
-        let culled = culled.filter(|_| cull::enabled());
+        let culled = culled.filter(|_| self.cascade_culling.load());
         sink.instances(
             culled.unwrap_or(&buffers.current),
             buffers.previous.as_deref().map(|buffer| &**buffer),
@@ -829,97 +845,3 @@ pub(super) use test_hooks::Observed;
 pub(crate) use test_hooks::{CommittedGather, CompactionBytes};
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-impl SceneGpu {
-    /// Whether the scene draws compacted groups from indirect arguments, set by tests.
-    pub(crate) fn set_indirect_draws_for_test(&self, supported: bool) {
-        self.indirect_draws.store(supported);
-    }
-
-    pub(crate) fn set_cascade_culling_for_test(enabled: bool) {
-        cull::set_enabled(enabled);
-    }
-
-    pub(crate) fn cascade_cull_dispatches_for_test(&self, view: usize) -> usize {
-        self.views[view].compaction.observed.cull_dispatches.load()
-    }
-
-    pub(crate) fn cascade_cull_matrix_for_test(&self, view: usize) -> Option<glam::Mat4> {
-        self.views[view]
-            .compaction
-            .observed
-            .cull_matrix
-            .load()
-            .map(|bits| glam::Mat4::from_cols_array(&bits.map(f32::from_bits)))
-    }
-
-    pub(crate) fn indirect_cull_ranges_for_test(&self, view: usize) -> Vec<(u32, u32)> {
-        self.views[view]
-            .compaction
-            .committed
-            .read()
-            .indirect
-            .as_ref()
-            .map_or(&[][..], |indirect| indirect.records.as_ref())
-            .iter()
-            .map(|(group, _, _)| (group.slots.start, group.slots.end - group.slots.start))
-            .collect()
-    }
-
-    pub(crate) fn indirect_args_buffer_for_test(&self, view: usize) -> Option<(Buffer, usize)> {
-        self.views[view]
-            .compaction
-            .committed
-            .read()
-            .indirect
-            .as_ref()
-            .map(|indirect| (Buffer::clone(&indirect.buffer), indirect.records.len()))
-    }
-
-    /// The committed indirect argument records of `view`, paired with the group and indices.
-    pub(super) fn indirect_records_for_test(
-        &self,
-        view: usize,
-    ) -> Vec<(
-        (crate::instances::BatchKey, usize),
-        std::ops::Range<u32>,
-        IndirectArgs,
-    )> {
-        let resident = self.views[view].compaction.committed.read().clone();
-        resident
-            .indirect
-            .as_ref()
-            .map_or(&[][..], |indirect| indirect.records.as_ref())
-            .iter()
-            .map(|(group, indices, args)| ((group.key, group.lod), indices.clone(), *args))
-            .collect()
-    }
-
-    /// The `(batch, LOD)` groups of the view's last published selection, in view order.
-    pub(crate) fn published_groups_for_test(
-        &self,
-        view: usize,
-    ) -> Option<Vec<(crate::instances::BatchKey, usize)>> {
-        let selection = self.views[view].published.read();
-        let plan = Plan::new(&selection.ranges)?;
-        Some(
-            plan.groups
-                .iter()
-                .map(|group| (group.key, group.lod))
-                .collect(),
-        )
-    }
-
-    /// The instance counts of the view's last published selection groups, in view order.
-    pub(crate) fn published_group_counts_for_test(&self, view: usize) -> Option<Vec<u32>> {
-        let selection = self.views[view].published.read();
-        let plan = Plan::new(&selection.ranges)?;
-        Some(
-            plan.groups
-                .iter()
-                .map(|group| group.slots.end - group.slots.start)
-                .collect(),
-        )
-    }
-}

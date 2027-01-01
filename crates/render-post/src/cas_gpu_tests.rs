@@ -17,6 +17,7 @@ impl StageFactory for CasOnly {
     fn build(
         &self,
         device: &wgpu::Device,
+        _census: &worldrunner_render_gpu::census::MemoryCensus,
         _: &FrameTargets,
         _: &Resources,
     ) -> Result<StageSet, PostError> {
@@ -83,6 +84,7 @@ fn gpu_sharpen(
     let size = extent(image);
     let chain = PostChain::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size, wgpu::TextureFormat::Rgba16Float, 1),
         Resources::default(),
         CasOnly {
@@ -106,6 +108,7 @@ fn gpu_sharpen(
     queue.submit([encoder.finish()]);
     let raw = Readback::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size, target.format(), 1),
         1_000_000,
     )

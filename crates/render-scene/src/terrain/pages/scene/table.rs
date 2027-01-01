@@ -1,10 +1,5 @@
 use super::ScenePages;
-use worldrunner_render_plan::TerrainPageSettings;
 use worldrunner_render_post::FrameError;
-
-pub(super) fn bytes(settings: TerrainPageSettings, slots: u32) -> u64 {
-    48 + (u64::from(settings.parts().maximum_selected_pages) + u64::from(slots)) * 16
-}
 
 pub(super) fn upload(
     pages: &ScenePages,
@@ -62,11 +57,7 @@ pub(super) fn allocate(
             )
         })
         .collect::<Result<_, _>>()
-        .map_err(|refusal| {
-            worldrunner_render_gpu::configuration::DriverAllocationError::OutOfMemory(
-                refusal.to_string(),
-            )
-        })?;
+        .map_err(worldrunner_render_gpu::census::MemoryRefusal::into_driver_error)?;
     scope.finish()?;
 
     Ok(tables)

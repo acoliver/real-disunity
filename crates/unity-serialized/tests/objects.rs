@@ -297,3 +297,19 @@ fn rejects_negative_or_oversized_string_lengths_and_each_truncated_transform() {
         }
     }
 }
+
+#[test]
+fn a_wrong_class_error_names_the_class_it_found() {
+    for (class_id, name) in [
+        (23, "MeshRenderer"),
+        (850_595_691, "LightingSettings"),
+        (999_999, "class 999999"),
+    ] {
+        let bytes = game_object_bytes(false, "Go");
+        let error = decode_one::<Transform>(ClassId(class_id), bytes, false).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("object 7 is a {name}, not a Transform")
+        );
+    }
+}

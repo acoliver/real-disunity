@@ -166,6 +166,29 @@ fn expected_exposure(bins: &[u32; 256], a: AdaptiveExposure) -> f64 {
     }
 }
 
+fn expected_bins(image: Image, a: AdaptiveExposure, size: [u32; 2], case: &str) -> [u32; 256] {
+    let mut expected = [0u32; 256];
+    for n in 0..size[0] * size[1] {
+        let bin = expected_bin(image, a, n);
+        if let Image::Gradient | Image::Hashed = image {
+            // The intended bins are their own CPU bins: a check on the fixture.
+            let intended = if let Image::Hashed = image {
+                hash(n)
+            } else {
+                n
+            } % 256;
+            let black =
+                bin == 0 && matches!(a.metering, ExposureMetering::InterpolatedPercentile(_));
+            assert!(
+                black || bin == usize::try_from(intended).unwrap(),
+                "{case}: pixel {n}"
+            );
+        }
+        expected[bin] += 1;
+    }
+    expected
+}
+
 #[test]
 fn gpu_meter_counts_every_pixel_once_and_exposes_from_its_bins() {
     let (device, queue) = crate::gpu_tests::gpu();
@@ -173,25 +196,7 @@ fn gpu_meter_counts_every_pixel_once_and_exposes_from_its_bins() {
         for image in IMAGES {
             for size in SIZES {
                 let case = format!("{:?} {image:?} {size:?}", a.metering);
-                let mut expected = [0u32; 256];
-                for n in 0..size[0] * size[1] {
-                    let bin = expected_bin(image, a, n);
-                    if let Image::Gradient | Image::Hashed = image {
-                        // The intended bins are their own CPU bins: a check on the fixture.
-                        let intended = if let Image::Hashed = image {
-                            hash(n)
-                        } else {
-                            n
-                        } % 256;
-                        let black = bin == 0
-                            && matches!(a.metering, ExposureMetering::InterpolatedPercentile(_));
-                        assert!(
-                            black || bin == usize::try_from(intended).unwrap(),
-                            "{case}: pixel {n}"
-                        );
-                    }
-                    expected[bin] += 1;
-                }
+                let expected = expected_bins(image, a, size, &case);
                 let observed = meter(&device, &queue, image, a, size);
                 assert_eq!(
                     observed.bins.iter().sum::<u32>(),

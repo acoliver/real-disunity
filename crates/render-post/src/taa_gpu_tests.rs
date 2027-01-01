@@ -242,6 +242,7 @@ impl StageFactory for Resolve {
     fn build(
         &self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         _: &FrameTargets,
         _: &Resources,
     ) -> Result<StageSet, PostError> {
@@ -260,9 +261,11 @@ impl StageFactory for Resolve {
         };
         let format = self.output.format();
         if format == wgpu::TextureFormat::Rgba32Float {
-            taa_gpu::append_resolve(device, &mut set, &inputs, self.settings, format);
+            taa_gpu::append_resolve(device, census, &mut set, &inputs, self.settings, format)
+                .expect("TAA resolve stages build");
         } else {
-            taa_gpu::append(device, &mut set, &inputs, self.settings);
+            taa_gpu::append(device, census, &mut set, &inputs, self.settings)
+                .expect("TAA stages build");
         }
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("TAA test passes"),
@@ -315,6 +318,7 @@ fn read_depth(gpu: (&wgpu::Device, &wgpu::Queue), texture: &wgpu::Texture) -> Ve
     let size = [texture.width(), texture.height()];
     Readback::new(
         gpu.0,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size, texture.format(), 1),
         1_000_000,
     )
@@ -358,7 +362,12 @@ fn write_inputs(
 /// as `case.depth_history`, or zeros.
 fn run_with_depth(case: &Case) -> (Vec<[f64; 4]>, Vec<[f32; 4]>, Vec<f32>) {
     let (device, queue) = crate::gpu_tests::gpu();
-    let targets = taa_gpu::allocate(&device, case.size());
+    let targets = taa_gpu::allocate(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        case.size(),
+    )
+    .unwrap();
     let gpu = (&device, &queue);
     encode_case(case, gpu, &targets);
     (
@@ -391,8 +400,10 @@ fn encode_case(
         .velocity
         .as_ref()
         .map(|v| velocity_tests::upload((device, queue), v));
+    let census = worldrunner_render_gpu::census::MemoryCensus::new();
     let chain = PostChain::new(
         device,
+        &census,
         FrameConfig::new(size, taa_gpu::FORMAT, 1),
         Resources::default(),
         Resolve {
@@ -401,10 +412,10 @@ fn encode_case(
             color: view(&color),
             depth,
             uniform,
-            history: targets.history.clone(),
-            output: targets.output.clone(),
-            depth_history: targets.depth_history.clone(),
-            depth_output: targets.depth_output.clone(),
+            history: targets.history.resource(),
+            output: targets.output.resource(),
+            depth_history: targets.depth_history.resource(),
+            depth_output: targets.depth_output.resource(),
             velocity,
         },
         crate::SceneDepth::Independent,
@@ -463,6 +474,20 @@ fn translation(ndc: [f64; 2]) -> Mat4 {
 
 fn top_row(size: [i32; 2]) -> Image {
     Image::from_fn(size, |_, y| gray(if y == 1 { 1.0 } else { 0.0 }))
+}
+
+/// A static pixel on a step from 0.25 to 1.0 under a history of 4.0: the history is clipped to
+/// the brightest neighbour, 1.0, and blended as 0.1 * 0.25 + 0.9 * 1.0.
+#[test]
+fn default_settings_keep_nine_tenths_of_history_clipped_to_the_box() {
+    let step = Image::from_fn([9, 7], |x, _| gray(if x < 4 { 0.25 } else { 1.0 }));
+    let mut case = Case::new(step, Image::from_fn([9, 7], |_, _| gray(4.0)));
+    case.settings = TaaSettings::default();
+    let (out, _) = run(&case);
+    for (x, want) in [(1, 0.25), (3, 0.925), (4, 1.0), (7, 1.0)] {
+        let got = out[3 * 9 + x][0];
+        assert!((got - want).abs() < 2e-3, "pixel {x}: {got}, want {want}");
+    }
 }
 
 #[test]

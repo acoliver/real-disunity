@@ -6,7 +6,7 @@ use worldrunner_render_post::{BufferReadback, FrameError as ScheduleError};
 pub(super) fn uniforms(context: &GpuContext, renderer: &ShadowedScene) -> Vec<Vec<u8>> {
     let mut encoder = context.submission().begin(context.device()).unwrap();
     let mut buffers = vec![renderer.gpu.frame_buffer(), &renderer.map.uniform];
-    buffers.extend(renderer.depth_frames.iter().map(|(buffer, _)| buffer));
+    buffers.extend(renderer.depth_frames.iter().map(|(buffer, _)| &**buffer));
     let mut captures: Vec<_> = buffers
         .iter()
         .map(|buffer| {

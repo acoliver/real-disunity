@@ -64,7 +64,7 @@ fn read(
 ) -> Vec<u8> {
     let context = rig.context;
     let device = context.device();
-    let capture = TermCapture::new(device, [SIZE; 2], term);
+    let capture = TermCapture::new(device, context.submission().census(), [SIZE; 2], term).unwrap();
     rig.prime();
     let mut encoder = context.submission().begin(device).unwrap();
     rig.gpu
@@ -107,14 +107,14 @@ fn replays() -> usize {
             };
             let before = pipelines.object_runtime_stats().pipelines_built;
             let drawn = read(&mut rig, term, |encoder, capture, gpu| {
-                capture.replay(encoder, gpu, &pipelines, inputs);
+                capture.replay(encoder, gpu, &pipelines, inputs).unwrap();
             });
             assert!(
                 pipelines.object_runtime_stats().pipelines_built > before,
                 "{config}: the replay built no object pipeline on the program runtime"
             );
             let untouched = read(&mut rig, term, |encoder, capture, _| {
-                capture.record(encoder, inputs, |_| {});
+                capture.record(encoder, inputs, |_| Ok(())).unwrap();
             });
             // Every term of this scene writes something, so equal bytes are never two blanks.
             assert!(
@@ -247,18 +247,21 @@ fn gather_scene_replays_every_term_through_encode_with_frame() {
     gpu.set_frame(context.submission(), uniform);
 
     for (term, _) in TERMS {
-        let capture = TermCapture::new(device, [SIZE; 2], term);
+        let capture =
+            TermCapture::new(device, context.submission().census(), [SIZE; 2], term).unwrap();
         let mut encoder = context.submission().begin(device).unwrap();
         gpu.flush_instances_encoded(device, &mut encoder).unwrap();
-        capture.encode_with_frame(
-            device,
-            &mut encoder,
-            &gpu,
-            FrameBindings {
-                shadow: None,
-                frame: Some(&frame),
-            },
-        );
+        capture
+            .encode_with_frame(
+                device,
+                &mut encoder,
+                &gpu,
+                FrameBindings {
+                    shadow: None,
+                    frame: Some(&frame),
+                },
+            )
+            .unwrap();
         encoder.finish().submit().unwrap().index().unwrap();
         let replay = pipelines_for(device, term, None, Some(false));
         let gathered = replay.for_receiver(SceneSsaoReceiver::DepthAwareGather);

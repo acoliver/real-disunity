@@ -5,7 +5,8 @@ pub(super) mod table;
 mod test_hooks;
 use super::{
     composition::{LayerSample, compose_page},
-    mip_gpu::PageWriter,
+    layered_gpu::LayeredGpuError,
+    mip_gpu::{PageEncodeError, PageWriter},
     residency::{PageCacheError, ResidentPages},
     selection::{PageKey, PageSelection},
     view,
@@ -265,7 +266,7 @@ impl ScenePages {
             } else {
                 self.writer
                     .encode(device, encoder, &self.cache, pending, &image)
-                    .map_err(preparation_error)?;
+                    .map_err(page_error)?;
             }
         }
         self.prepare_draw(device, encoder, &protected)?;
@@ -285,7 +286,7 @@ impl ScenePages {
         } else {
             source
                 .encode_page(device, encoder, &self.writer, &self.cache, pending)
-                .map_err(preparation_error)
+                .map_err(page_error)
         }
     }
 
@@ -402,6 +403,18 @@ impl ScenePages {
     }
 }
 
+/// A page failure as the frame's error, keeping a refused allocation typed.
+fn page_error(error: PageEncodeError) -> FrameError {
+    match error {
+        PageEncodeError::Memory(refusal)
+        | PageEncodeError::Contract(worldrunner_render_post::contracts::ContractError::Memory(
+            refusal,
+        ))
+        | PageEncodeError::Layered(LayeredGpuError::Memory(refusal)) => FrameError::Memory(refusal),
+        other => preparation_error(other),
+    }
+}
+
 fn preparation_error(error: impl std::fmt::Display) -> FrameError {
     FrameError::FeaturePreparation {
         feature: "terrain material pages",
@@ -431,10 +444,11 @@ fn allocate_pages(
             "page slots must hold the bounded selection tree",
         ));
     }
-    let bytes = table::bytes(settings, slots);
-    let reserved = bytes.checked_mul(6).ok_or(ConfigurationError::Invalid(
-        "page table allocation overflow",
-    ))?;
+    let layout = settings
+        .layout(slots, if layered.is_some() { 3 } else { 2 })
+        .ok_or(ConfigurationError::Invalid("page allocation layout"))?;
+    let bytes = layout.table_bytes_per_copy();
+    let reserved = layout.table_reservation_bytes();
     let page_budget = budget
         .0
         .checked_sub(reserved)
@@ -449,23 +463,11 @@ fn allocate_pages(
             "page table exceeds device limits",
         ));
     }
-    let cache = if let Some(source) = &layered {
-        ResidentPages::new_layered(
-            device,
-            authority,
-            settings,
-            slots,
-            AllocationBudget(page_budget),
-            source,
-        )?
+    let page_budget = AllocationBudget(page_budget);
+    let cache = if let Some(source) = layered {
+        ResidentPages::new_layered(device, authority, settings, slots, page_budget, source)?
     } else {
-        ResidentPages::new(
-            device,
-            authority,
-            settings,
-            slots,
-            AllocationBudget(page_budget),
-        )?
+        ResidentPages::new(device, authority, settings, slots, page_budget)?
     };
     let tables =
         table::allocate(device, authority, bytes).map_err(ConfigurationError::Allocation)?;

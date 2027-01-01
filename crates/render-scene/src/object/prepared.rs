@@ -14,10 +14,13 @@
 //! Nothing is built in a steady-state frame: pairs are made the first time a frame prepares for
 //! a context, or the first time a draw needs one, and kept as long as the context lives.
 
+pub(crate) mod declared;
 #[cfg(test)]
 mod test_hooks;
 use crate::terrain::program::RuntimeTarget;
-use std::collections::BTreeMap;
+pub(crate) use declared::PreparedImportRefresh;
+pub use declared::{ConstantsFault, GameProgramError};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use worldrunner_render_plan::{SceneAlphaMode, SceneBlend};
@@ -65,16 +68,19 @@ const MAP_SEMANTICS: [&str; 8] = [
 /// contact heights.
 pub(crate) fn imports(
     views: &MaterialViews<'_>,
-    uniform: &Buffer,
+    uniform: &worldrunner_render_gpu::census::Tracked<Buffer>,
     sampler: &Sampler,
-    heights: &Buffer,
+    heights: &worldrunner_render_gpu::census::Tracked<Buffer>,
 ) -> ImportTable {
     let mut table = ImportTable::new()
-        .with(Import::buffer(named(semantic::MATERIAL), uniform.clone()))
+        .with(Import::buffer(
+            named(semantic::MATERIAL),
+            uniform.resource(),
+        ))
         .with(Import::sampler(named(semantic::SAMPLER), sampler.clone()))
         .with(Import::buffer(
             named(semantic::CONTACT_HEIGHTS),
-            heights.clone(),
+            heights.resource(),
         ));
     for (name, view) in MAP_SEMANTICS
         .into_iter()
@@ -116,7 +122,7 @@ pub(crate) struct PreparedObjects {
     /// The material whose group an unmasked caster binds for each material.
     caster_classes: Vec<usize>,
     /// The scene palette every table lends to the programs of skinned geometry.
-    palette: Option<Buffer>,
+    palette: Option<worldrunner_render_gpu::census::Tracked<Buffer>>,
     /// Sets are built against the runtime of a family, whose program fixes their layout, so they
     /// are kept per family and dropped when it is.
     sets: parking_lot::RwLock<BTreeMap<SetKey, (WeakFamily, PreparedSet)>>,
@@ -127,8 +133,16 @@ pub(crate) struct PreparedObjects {
     /// list is the one it prepared last looks up none of them.
     prepared: parking_lot::RwLock<Vec<PreparedList>>,
     /// How many times `pipeline` was asked for a pair.
+    /// The game programs declared-format levels draw with.
+    declared: declared::Declared,
     #[cfg(test)]
     lookups: crossbeam_utils::atomic::AtomicCell<usize>,
+    /// How many times the caster classes were found.
+    #[cfg(test)]
+    pub(crate) classifications: usize,
+    /// How many times `warm` was asked to prepare every material.
+    #[cfg(test)]
+    pub(crate) warms: crossbeam_utils::atomic::AtomicCell<usize>,
 }
 
 /// The pipeline index, material and vertex format of a pipeline a scene draws with.
@@ -150,7 +164,7 @@ impl PreparedObjects {
     pub(crate) fn new(
         authority: SubmissionAuthority,
         materials: Vec<LentMaterial>,
-        palette: Option<Buffer>,
+        palette: Option<worldrunner_render_gpu::census::Tracked<Buffer>>,
     ) -> Self {
         let mut objects = Self {
             authority,
@@ -162,15 +176,25 @@ impl PreparedObjects {
             sets: parking_lot::RwLock::default(),
             pipelines: parking_lot::RwLock::default(),
             prepared: parking_lot::RwLock::default(),
+            declared: declared::Declared::default(),
             #[cfg(test)]
             lookups: crossbeam_utils::atomic::AtomicCell::default(),
+            #[cfg(test)]
+            classifications: 0,
+            #[cfg(test)]
+            warms: crossbeam_utils::atomic::AtomicCell::default(),
         };
         objects.extend(materials);
         objects
     }
 
-    pub(crate) fn skin_palette(&self) -> Option<&Buffer> {
-        self.palette.as_ref()
+    #[cfg(test)]
+    pub(crate) fn declared_program_counts(&self, format_id: u16) -> Vec<usize> {
+        self.declared.program_counts(format_id)
+    }
+
+    pub(crate) fn skin_palette(&self) -> Option<worldrunner_render_gpu::census::Tracked<Buffer>> {
+        self.palette.clone()
     }
 
     /// Writes `bytes` at `offset` of the scene palette, ahead of the next submitted frame.
@@ -192,7 +216,7 @@ impl PreparedObjects {
         if let Some(palette) = &self.palette {
             table.insert(Import::buffer(
                 named(semantic::SKIN_PALETTE),
-                palette.clone(),
+                palette.resource(),
             ));
         }
         Arc::new(table)
@@ -206,21 +230,33 @@ impl PreparedObjects {
             let lent = self.lend(material.table);
             self.tables.push(lent);
         }
-        self.caster_classes = casting::classes(&self.caster_reads, &self.tables);
+        self.classify_casters();
     }
 
-    /// Takes the resources a material is now bound to, and forgets the sets and pipelines made
-    /// from the old ones.
-    pub(crate) fn replace(&mut self, material: usize, table: ImportTable) {
-        self.tables[material] = self.lend(table);
-        self.caster_classes = casting::classes(&self.caster_reads, &self.tables);
+    /// Takes the resources each named material is now bound to, and forgets the sets and
+    /// pipelines made from the old ones.
+    pub(crate) fn replace(&mut self, replaced: Vec<(usize, ImportTable)>) {
+        let owners: BTreeSet<_> = replaced.iter().map(|(material, _)| *material).collect();
+        for (material, table) in replaced {
+            self.tables[material] = self.lend(table);
+        }
+        self.classify_casters();
         self.sets
             .get_mut()
-            .retain(|(_, owner, _), _| *owner != material);
+            .retain(|(_, owner, _), _| !owners.contains(owner));
         self.pipelines
             .get_mut()
-            .retain(|(_, _, owner, _), _| *owner != material);
+            .retain(|(_, _, owner, _), _| !owners.contains(owner));
         self.prepared.get_mut().clear();
+    }
+
+    /// Finds the material whose group an unmasked caster binds, for every material.
+    fn classify_casters(&mut self) {
+        self.caster_classes = casting::classes(&self.caster_reads, &self.tables);
+        #[cfg(test)]
+        {
+            self.classifications += 1;
+        }
     }
 
     /// The pipeline index and material that a draw of `pipeline` and `material` records with in
@@ -382,6 +418,8 @@ impl PreparedObjects {
     /// Prepares the material sets of every material for the runtime of `context`, so that the
     /// first frame finds them. A refusal is left for the draw that needs the pipeline to report.
     pub(crate) fn warm(&self, context: &Context) {
+        #[cfg(test)]
+        self.warms.fetch_add(1);
         if self.tables.is_empty() {
             return;
         }
@@ -419,13 +457,7 @@ impl PreparedObjects {
         let sets = self.sets.read();
         let layout = vertex_layout(context.previous_transforms(), geometry);
         let mut state = context.state(key);
-        if crate::pipeline::mirrored(index) {
-            use wgpu::FrontFace;
-            state.raster.front_face = match state.raster.front_face {
-                FrontFace::Ccw => FrontFace::Cw,
-                FrontFace::Cw => FrontFace::Ccw,
-            };
-        }
+        mirror(&mut state, index);
         let owners: [Keepalive; 1] = [self.tables[material].clone()];
         runtime.prepare_pipeline(
             &PipelineDraw {
@@ -465,5 +497,16 @@ impl PreparedObjects {
             ));
         }
         Ok(key)
+    }
+}
+
+/// Turns the front face of `state` for a mirrored pipeline `index`.
+fn mirror(state: &mut worldrunner_render_program::state::RenderState, index: usize) {
+    if crate::pipeline::mirrored(index) {
+        use wgpu::FrontFace;
+        state.raster.front_face = match state.raster.front_face {
+            FrontFace::Ccw => FrontFace::Cw,
+            FrontFace::Cw => FrontFace::Ccw,
+        };
     }
 }

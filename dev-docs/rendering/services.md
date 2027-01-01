@@ -67,7 +67,7 @@ Admission and completion progress never block the event thread. Backend drawable
 
 `ExposureOwnership::SceneLinear` supplies a scene multiplier. `PostProcess` leaves scene exposure at one and retains authored stops as provenance; callers must avoid applying both exposure paths. Shared CPU kernels and `lighting_wgsl!` expose the same mathematical conventions without selecting an application-specific look.
 
-Shadow clients configure coverage, fitting and sampling explicitly using `DirectionalShadowConfig`, `DirectionalFit`, receiver descriptors and the shared `shadow_wgsl!` kernels. `DepthMapBudget` distinguishes allocation limits from readback limits. `begin_depth_pass` clears to far depth and stores even when there are no draws, preventing stale occluders. A disabled diagnostic readback is not a reason to reject otherwise valid depth-map rendering.
+Shadow clients configure coverage, fitting and sampling explicitly using `DirectionalShadowConfig`, `DirectionalFit`, receiver descriptors and the shared `shadow_wgsl!` kernels. The memory census admits depth textures and readback buffers, while device texture and buffer dimensions are validated before creation. `begin_depth_pass` clears to far depth and stores even when there are no draws, preventing stale occluders. A disabled diagnostic readback is not a reason to reject otherwise valid depth-map rendering.
 
 ## Post/output and ordered capture
 

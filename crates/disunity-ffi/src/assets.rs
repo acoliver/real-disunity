@@ -10,10 +10,10 @@ pub extern "C" fn disunity_asset_create(world: u64, identity: u64) -> DisunityRe
     })
 }
 
-/// Makes `identity` receive message 14 once a frame, after `Update` coroutines, where
-/// Unity runs work posted to the main thread's synchronization context, and message 15 once
-/// a frame after the scripts' `LateUpdate`, where the canvas events are raised. `enabled` 0
-/// stops both.
+/// Makes `identity` receive message 13 once a frame after animator evaluation and before
+/// scripts' `LateUpdate`, message 14 after `Update` coroutines, where Unity runs work posted to
+/// the main thread's synchronization context, and message 15 once a frame after the scripts'
+/// `LateUpdate`, where the canvas events are raised. `enabled` 0 stops all three.
 #[unsafe(no_mangle)]
 pub extern "C" fn disunity_world_delayed_tasks(
     world: u64,
@@ -51,6 +51,7 @@ pub unsafe extern "C" fn disunity_asset_alive(
         return DisunityResult::invalid_argument();
     }
     crate::callbacks::observe(world, |s| {
+        // SAFETY: The caller provides one writable `alive` and the null check above rejects null.
         unsafe { *alive = u32::from(s.native.script_asset_alive(identity)) };
         Ok(())
     })
@@ -105,6 +106,7 @@ pub unsafe extern "C" fn disunity_body_sleeping(
             .native
             .body_sleeping(body)
             .map_err(crate::errors::AbiError::from)?;
+        // SAFETY: The caller provides one writable `sleeping` and the null check above rejects null.
         unsafe { *sleeping = u32::from(value) };
         Ok(())
     })

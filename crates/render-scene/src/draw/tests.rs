@@ -52,6 +52,7 @@ mod contours;
 mod curved_wind;
 mod decal_mip_bias;
 pub(crate) mod decals;
+mod declared_arena;
 mod environment;
 mod fade_coverage;
 mod fade_handoff;
@@ -66,6 +67,7 @@ pub(crate) mod impostor;
 mod impostor_flat_mask;
 mod impostor_mip_bias;
 mod indirect_args;
+mod instance_refusal;
 pub(crate) mod layered_terrain;
 mod local_lights;
 mod lod;
@@ -84,10 +86,13 @@ mod normal_frames;
 mod pass_pipelines;
 mod program_frame;
 mod relief_mip_bias;
+mod replace_batch;
 mod resident_sampling;
 mod retained;
+pub(crate) use retained::{buffer_bytes, register_failure};
 mod scene_blend;
 mod selection_reuse;
+mod shared_geometry;
 pub(crate) mod skinning;
 mod skinning_bounds;
 mod skinning_compaction;
@@ -674,11 +679,13 @@ fn draw_resident(
     let color_view = color.create_view(&TextureViewDescriptor::default());
     let depth = depth_texture(
         device,
+        context.submission().census(),
         Viewport {
             width: TARGET,
             height: TARGET,
         },
-    );
+    )
+    .unwrap();
     let depth_view = depth.create_view(&TextureViewDescriptor::default());
     assert_eq!(depth.format(), DEPTH_FORMAT);
 

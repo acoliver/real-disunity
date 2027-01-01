@@ -28,7 +28,6 @@ use std::collections::VecDeque;
 use worldrunner_render_gpu::census::{ResourceClass, Tracked};
 use worldrunner_render_gpu::submission::Publications;
 use worldrunner_render_post::contracts::AsyncReadback;
-use worldrunner_render_program::runtime::ExternalHold;
 
 /// The most slots a ring may have: windows in flight at once.
 pub const MAX_WINDOW_SLOTS: u32 = 8;
@@ -251,8 +250,6 @@ pub(super) struct WindowRing {
     slots: Vec<Slot>,
     /// The slots in flight, oldest first. Answers are delivered in this order.
     order: VecDeque<usize>,
-    /// Keeps the staging counted in the factory's runtime ledger while the store lives.
-    _hold: ExternalHold,
 }
 
 impl WindowRing {
@@ -373,7 +370,7 @@ impl WindowRing {
                 && let SlotState::Recorded { request, .. } =
                     std::mem::replace(&mut slot.state, SlotState::Taken)
             {
-                slot.state = match AsyncReadback::begin(&slot.buffer) {
+                slot.state = match AsyncReadback::begin(&slot.buffer, None) {
                     Ok(mapping) => SlotState::Mapping { request, mapping },
                     Err(error) => SlotState::Failed(error.to_string()),
                 };
@@ -491,16 +488,20 @@ impl GameResources {
                 limit,
             }));
         }
-        let hold = self.admit(target, slot_bytes * u64::from(declaration.slots))?;
+        let reservation = self
+            .authority
+            .census()
+            .reserve(
+                ResourceClass::Staging,
+                target,
+                slot_bytes * u64::from(declaration.slots),
+            )
+            .map_err(GameResourceError::from)?;
         let mut slots = Vec::with_capacity(declaration.slots as usize);
         for _ in 0..declaration.slots {
-            let buffer = self
-                .authority
-                .census()
+            let buffer = reservation
                 .create_buffer(
                     &self.device,
-                    target,
-                    ResourceClass::Staging,
                     &wgpu::BufferDescriptor {
                         label: Some(target),
                         size: slot_bytes,
@@ -523,7 +524,6 @@ impl GameResources {
             max_extent,
             slots,
             order: VecDeque::with_capacity(declaration.slots as usize),
-            _hold: hold,
         });
         Ok(GameWindowReadback {
             store: self.id,

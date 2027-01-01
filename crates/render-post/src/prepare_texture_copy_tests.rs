@@ -213,6 +213,13 @@ fn a_texture_copy_staged_after_a_dispatch_copies_what_the_dispatch_wrote() {
     );
 }
 
+fn doubled_texture_bytes() -> Vec<u8> {
+    [200_u32, 202, 204, 206]
+        .iter()
+        .flat_map(|word| word.to_le_bytes())
+        .collect()
+}
+
 #[test]
 fn a_texture_copy_between_two_dispatches_stays_between_them() {
     let (device, queue) = crate::gpu_tests::gpu();
@@ -271,11 +278,7 @@ fn a_texture_copy_between_two_dispatches_stays_between_them() {
         })
         .unwrap();
     prepared.submit().unwrap().index().unwrap();
-    let expected: Vec<u8> = [200_u32, 202, 204, 206]
-        .iter()
-        .flat_map(|word| word.to_le_bytes())
-        .collect();
-    assert_eq!(bytes(&device, &queue, &copied), expected);
+    assert_eq!(bytes(&device, &queue, &copied), doubled_texture_bytes());
 }
 
 #[test]

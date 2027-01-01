@@ -42,7 +42,7 @@ fn transfer_versions_cover_rows_not_padding_image_gaps_or_tail() {
 }
 
 pub(super) fn read(device: &wgpu::Device, staging: &wgpu::Buffer) -> Vec<u8> {
-    let mut pending = AsyncReadback::begin(staging).unwrap();
+    let mut pending = AsyncReadback::begin(staging, None).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         device.poll(wgpu::PollType::Poll).unwrap();

@@ -26,6 +26,7 @@ Minimal copy-only presentation:
 ```rust,ignore
 let mut output = PostChain::new(
     device,
+    census,
     FrameConfig::new([width, height], scene_format, samples),
     Resources::default(),
     CopyOutput::new(device, surface_format),
@@ -83,33 +84,61 @@ Each pass is one *entry*, `PassEntry { slot, occurrence }`. `PassSlot` is the ro
 
 Transparent entries (`TransparentWater` and `TransparentAlpha`) follow the same authored order, so water and alpha features in separate entries, or two water bodies in `TransparentWater` and `TransparentWater#1`, draw in the order the frame lists them. Each transparent entry holds at most one transparent feature: the executor does not sort packets across features inside one entry, and a second feature there fails as `FrameError::TransparentOrdering(entry)`. A later water entry refracts the snapshot taken before it, so listing another `AfterOpaqueSnapshot` between two water entries is how the second shows the first.
 
-In a frozen mixed plan, a native operation after `BeforePost` can read the finished scene colour but cannot overwrite it. If `BeforePost` also writes an auxiliary output, native operations may still write that output when it uses a separate subresource.
+In a frozen mixed plan, `FrameState::Final` finishes the scene colour. A later native operation may read it, but a later overlapping write is refused. An auxiliary output remains writable when it uses a separate subresource.
 
 In a frozen plan with the stock mesh alpha pass, a later pass or typed program operation cannot both read reflection radiance and write the colour target the stock alpha pass drew into.
 This returns `FrameError::UnsupportedEffect("late reflection resolve with stock mesh alpha")`.
 The ordinary resource, attachment and stock-role checks still apply; the caller owns the remaining order, including where snapshots and other transparent entries run.
 
-### Game places in the pass list
+### Game passes in the pass list
 
-`PassSlot::Game(GamePlace)` lets a host add its own passes to the authored list without a second scheduler. `GamePlace::AfterDepthPrepass`, `BeforeOpaque`, `AfterOpaque`, `AfterOpaqueSnapshots` and `AfterTransparent` name where a producer of the stock forward frame places them; `AfterOpaque` runs before the contour IDs and the opaque snapshots, so the snapshots include what it drew, and `AfterOpaqueSnapshots` runs after the snapshot passes and before the water and every other transparent pass, so a pass there samples the snapshots and draws over the opaque scene ahead of the transparents; entries of one place run in occurrence order (`PassEntry::nth(PassSlot::Game(place), n)`). They are ordinary entries: the same attachment, `MissingProducer` and `DuplicatePass` rules validate them, and an entry that reads a target no earlier entry stored is refused by that target's name before any feature prepares. `PrepareContext::passes()` and `PrepareContext::pass(entry)` give a feature the validated declaration of the entry it records into.
+A game pass has a stable identity. `GamePassId` contains a feature name, a pass name and an index. The index distinguishes passes with the same name. `PassEntry` occurrence is zero for every game pass. `PassSlot::Game(id)` places that identity in the authored pass list.
+
+`PassDeclaration.game` carries ordering data. Set `prefix` for a pass in the depth prefix. Set `over_stock_gbuffer` when it must follow the stock deferred G-buffer pass. A prefix pass without that flag may run on either side of the G-buffer. Prefix passes have no frame state. Other passes use `UnderOpaque`, `OverOpaque`, `OverSnapshots`, `OverTransparency` or `Final`.
+
+`UnderOpaque` places a pass before deferred lighting and Opaque. `OverOpaque` places it after Opaque and before contour IDs and the opaque snapshots. The snapshots therefore include its writes. `OverSnapshots` places it after the snapshots and before water and the other transparent passes. `OverTransparency` places it after the transparent passes. `Final` places it after the other stock work. The states keep this order in a frame that lists no stock pass between them. A pass that reads a snapshot from an earlier state is refused with `GraphError::ReadBeforeWriter`, which names the reader and the snapshot pass. A frozen plan that lists the reader too early returns `FrameError::MissingProducer`, which names the snapshot.
+
+`over` names feature identities this pass must follow when their passes share a resource or a relevant dependency. A feature with no pass in the frame adds no edge. The planner adds an edge when named passes write a shared resource, or when passes in the same window have a read/write dependency. A declaration must be met separately for every resource the reader touches that the named feature writes; the named feature may also write that resource again in a later state. A declaration whose named order cannot be met returns `GraphError::OrderNotMet`. Passes of one feature that touch the same subresource run in listed order. Unordered passes are placed late. Registration order is preserved when no edge separates them. Unordered game and stock writers of the same target return `GraphError::NoOrder` naming both passes; an existing edge between them resolves the conflict. Same-window writers of frame colour and frame depth also require an ordering edge.
+
+The graph uses `GameOrder::reads` to plan resource dependencies. Frame validation uses each matching `FeaturePass::reads` to check producers and attachment hazards. List a sampled resource in both declarations. Attachments and storage writes provide the planner's write set, and frame validation checks the actual pass declarations.
+
+The graph can refuse unordered writers with `GraphError::NoOrder`, reads with no available contents with `NoContents`, reads unordered with multiple writers with `OpenRead`, reads before every writer with `ReadBeforeWriter`, missing required states with `MissingState`, states on prefix passes with `StateInPrefix`, unmet declared orders with `OrderNotMet`, and cycles with `Cycle`. Scene planning wraps these errors in `FrameError::Graph`, except `NoContents`, which it reports as `FrameError::MissingProducer` naming the resource, as frame validation does.
+
+`PassSlot::forward_position` describes stock roles only and returns `None` for a game pass. `PrepareContext::passes()` and `PrepareContext::pass(entry)` return validated declarations. A pass may sample or load only a resource an earlier entry stored. A read with no earlier producer fails as `FrameError::MissingProducer` before any feature prepares.
 
 A feature's `prepare` stages transfers and compute work on its `PrepareContext` without reaching the frame's encoder. `copy_buffer` and `copy_buffer_region` stage a buffer-to-buffer copy, `upload_buffer` stages bytes written into the frame authority's reusable staging, `dispatch` stages one compute pass, and `copy_texture(source, destination, size)` stages a texture-to-texture copy between `wgpu::TexelCopyTextureInfo` regions (any mip, origin and array layer, whole blocks for a compressed format). `finish` encodes everything staged into the frame's encoder in staging order, after every preparation has succeeded and before the frame's passes record, so a dispatch sees the copies staged before it and a copy sees the output of a dispatch staged before it. A cancelled frame, or one whose preparation fails, encodes none of it. A caller that keeps a result across frames, such as a resident array filled by a staged copy, marks it ready from `PrepareContext::publish`, which runs only after the frame submits, so a dropped frame leaves it to be staged again. Tests: `prepare_context_tests` (buffer copies, upload and dispatch order) and `prepare_texture_copy_tests` (a texture copy lands before a dispatch that samples it, a copy staged after a dispatch copies its output, mip, origin and layer addressing, and a cancelled or failed frame copies nothing).
 
 ```rust,ignore
-// In a feature's `plan`: one pass before Opaque that writes `target a`, one that samples it.
-let writer = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0);
-let reader = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 1);
-// In `prepare`: the exact attachments of the entry being recorded.
-let declaration = context.pass(writer)?;
+let writer_feature = GameFeatureId::new("surface-writer");
+let reader_feature = GameFeatureId::new("surface-reader");
+let target = ResourceRef::new("surface target");
+let mut writer = PassDeclaration::new(PassSlot::Game(GamePassId {
+    feature: writer_feature,
+    pass: "write-surface",
+    index: 0,
+}));
+writer.game.as_mut().unwrap().state = Some(FrameState::UnderOpaque);
+writer.color = Some(surface_attachment(target));
+let mut reader = PassDeclaration::new(PassSlot::Game(GamePassId {
+    feature: reader_feature,
+    pass: "read-surface",
+    index: 0,
+}));
+reader.game.as_mut().unwrap().state = Some(FrameState::Final);
+reader.game.as_mut().unwrap().over.push(writer_feature);
+reader.game.as_mut().unwrap().reads.push(target);
+let mut reader_feature_pass = FeaturePass::new(reader.slot);
+reader_feature_pass.reads.push(target);
+let declaration = context.pass(writer.entry())?;
 ```
 
-`GamePlace::AfterDepthPrepass` passes belong to the depth prefix: they load and write the prepass's depth and colour products, so the depth pyramid, the occlusion metadata, SSAO and Opaque read what they added. A frozen plan is held to that. Such a pass must follow the `DepthNormalPrepass` entry, and the `DepthPyramid`, `OcclusionMetadata`, `Ssao` stages and `Opaque` must follow it (`FrameError::StockOrder`). A pass may read Opaque's depth after the last prefix writer of that depth or the last Opaque writer. This also applies to native operations in `FrameEntries::Mixed`. An early read returns `FrameError::IncompleteDepth` naming the reader and the depth resource.
+A pass with `prefix: true` must follow `DepthNormalPrepass`. A pass with `over_stock_gbuffer: true` also follows `DeferredGbuffer`; other prefix passes may appear on either side of it. The depth pyramid, occlusion metadata, SSAO and Opaque follow prefix passes. These frozen-list violations return `FrameError::StockOrder`. A pass may read Opaque's depth after the last prefix writer of that depth or the last Opaque writer. This also applies to native operations in `FrameEntries::Mixed`. An early read returns `FrameError::IncompleteDepth` naming the reader and depth resource.
 
-A route that submits the depth prefix ahead of the frame (`PostChain::encode_geometry_prefix`) runs these passes inside it. The chain holds the features that draw them as prefix participants, registered with `PostChain::register_prefix`. Before encoding a prefix, the caller plans them into the prefix's pass list with `PostChain::plan_prefix_features` and orders the list. `encode_geometry_prefix` then prepares and draws only those participants beside the borrowed prefix features, parks every other retained feature, and restores them in registration order. In the frame that completes the prefix, a participant whose declared entries the prefix completed is neither prepared, committed nor drawn again. A participant whose entries the prefix did not all complete runs as usual, as it does in every frame drawn whole. A participant that plans no pass into a prefix takes no part in it: `plan_prefix_features` keeps no declaration for it, so the prefix parks it like any other retained feature, and the frame prepares, commits and finishes it as usual, as it does in a frame without a prefix. A caller that cannot encode the prefix it planned (its list cannot be ordered, or preparing its own features fails) drops the kept declarations with `PostChain::discard_prefix_plan`, so no later prefix encodes with them; `has_prefix_plan` reports whether any are kept. Tests: `frame/prefix_participant_tests.rs` and, in `render-scene`, `tests/game_passes/prefix_idle.rs` and `src/compositor/game/inputs_tests.rs`.
+A route that submits the depth prefix ahead of the frame (`PostChain::encode_geometry_prefix`) runs these passes inside it. The chain holds the features that draw them as prefix participants, registered with `PostChain::register_prefix`. Before encoding a prefix, the caller plans them into the prefix's pass list with `PostChain::plan_prefix_features` and orders the list. `encode_geometry_prefix` then prepares and draws only those participants beside the borrowed prefix features, parks every other retained feature, and restores them in registration order. In the frame that completes the prefix, a participant whose declared entries the prefix completed is neither prepared, committed nor drawn again. A participant whose entries the prefix did not all complete runs as usual, as it does in every frame drawn whole. A participant that plans no pass into a prefix takes no part in it: `plan_prefix_features` keeps no declaration for it, so the prefix parks it like any other retained feature, and the frame prepares, commits and finishes it as usual, as it does in a frame without a prefix. A caller that cannot encode the prefix it planned (its list cannot be ordered, or preparing its own features fails) drops the kept declarations with `PostChain::discard_prefix_plan`, so no later prefix encodes with them; `has_prefix_plan` reports whether any are kept. The chain removes appended passes and views and restores prepared marks when a participant declares no passes or fails to plan. A completing frame inherits a prepared write from the same frame's prefix only when both plans mark the same resource on the same texture as prepared. Naming the same prepared mip and layer under another name is an attachment hazard. Tests: `tests/geometry_prefix_planning.rs`, `frame/prefix_participant_tests.rs` and, in `render-scene`, `tests/game_passes/prefix_idle.rs` and `src/compositor/game/inputs_tests.rs`.
 
-A game pass that samples a stock snapshot declares the read in its `FeaturePass::reads` (`opaque snapshot color`, `opaque snapshot depth` and `opaque snapshot device depth`), which the frame validates like any other read: the snapshot writers must come earlier in the ordered list, so a reader at `AfterOpaqueSnapshots` validates and one at `BeforeOpaque` or `AfterOpaque` is `FrameError::MissingProducer` naming the snapshot. The depth snapshot pass writes the linear and the device depth as its two colour attachments; none of the three snapshot names may be written twice in a frame (`FrameError::AttachmentHazard`).
+A game pass that samples a stock snapshot lists that resource in both `GameOrder::reads` and `FeaturePass::reads`. The snapshot producer must appear earlier in the frame. The depth snapshot pass writes linear and device depth as colour attachments. The snapshot resources cannot be written twice in one frame (`FrameError::AttachmentHazard`).
 
-`render-scene` documents the placement helpers a game calls. Tests: `a_context_reports_the_declaration_of_each_entry_the_frame_opens`, `frame/frozen_prefix_tests.rs`, `frame/game_tests.rs` and the forward-order tests in `render-scene`.
+Tests: `frame/frozen_prefix_tests.rs`, `frame/frozen_tests.rs`, `frame/game_tests.rs` and the forward-order tests in `render-scene`.
 
 ### Prepared commands
 
@@ -131,7 +160,7 @@ Call `CompiledOperations::resource_intervals` with the current registry to inspe
 
 `contracts::TypedOperation` lists work for the executor: raster passes with checked draw packets (`TypedWork::Draws`), fullscreen draws, compute, resolves and copies. `ResourceRegistry::compile_operations` takes ownership of the operation vector and checks the whole list before anything is encoded: every operation declares its texture and buffer uses, each write takes the next version of the subresource it writes, and each read names the version it reads. A read without a producer, a read of a stale version, overlapping incompatible access, a missing usage flag and a stale or leased-out allocation are `ContractError`s. `CompiledOperations::encode_checked` encodes the list in order and `PassId::Operation` names each operation in the frame's timing.
 
-`CompiledOperations::last_texture_writer` borrows the checked view of the last write to a texture, mip and layer and returns its operation index and ID. Reads leave the writer unchanged. A final discard returns `None`. A draw-free `Draws` pass that loads and stores the cell, such as a depth-only clear, also leaves the writer unchanged.
+`CompiledOperations::last_texture_writer` borrows the checked view of the last write to a texture, mip and layer and returns its operation index and ID. Reads leave the writer unchanged. A final discard returns `None`. A `Draws` pass that loads and stores the cell also leaves the writer unchanged when it has no draws, such as a depth-only clear, or when the cell is a colour attachment that no draw may write (`CheckedDraw::may_write_color`: empty write mask, no elements or no instances). `contracts::writes_texture_contents` answers by the same rule whether operations that are not yet compiled would give a cell a writer.
 
 Call `packet.unused_outputs(&registry, &external_keys)?` before retirement to investigate redundant work. Supply every local key visible outside the packet. See [typed operations](../../dev-docs/rendering/typed-operations.md).
 

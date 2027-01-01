@@ -26,7 +26,7 @@ fn ready_script(world: &mut World, type_name: &str) -> (ObjectHandle, ComponentH
 fn start_all(world: &mut World) {
     for task in world.phase_tasks(ScriptMessage::Start) {
         if let crate::timeline::Task::Work(LifecycleWork { script, .. }) = task {
-            world.lifecycle.mark_started(script);
+            world.lifecycle.mark_started(script).unwrap();
         }
     }
 }
@@ -56,7 +56,7 @@ fn a_script_waiting_for_start_with_no_per_frame_messages_starts_in_the_next_phas
         queued_scripts(&mut world, ScriptMessage::FixedUpdate),
         vec![(script, ScriptMessage::Start)]
     );
-    world.lifecycle.mark_started(script);
+    world.lifecycle.mark_started(script).unwrap();
     for message in &MESSAGES[..4] {
         assert!(
             queued_scripts(&mut world, *message).is_empty(),
@@ -130,6 +130,28 @@ fn setting_a_scripts_messages_moves_it_between_phases() {
         .unwrap();
     assert_phases_match(&mut world);
     world.lifecycle.assert_index_matches_scripts();
+}
+
+#[test]
+fn scripts_of_one_type_keep_separate_sets() {
+    let mut world = world();
+    let (_, first) = ready_script(&mut world, "Actor");
+    let (_, second) = ready_script(&mut world, "Actor");
+    start_all(&mut world);
+    world
+        .set_script_messages(first, ScriptMessages::UPDATE)
+        .unwrap();
+    assert_eq!(
+        queued_scripts(&mut world, ScriptMessage::Update),
+        vec![
+            (first, ScriptMessage::Update),
+            (second, ScriptMessage::Update)
+        ]
+    );
+    assert_eq!(
+        queued_scripts(&mut world, ScriptMessage::LateUpdate),
+        vec![(second, ScriptMessage::LateUpdate)]
+    );
 }
 
 #[test]

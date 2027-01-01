@@ -21,11 +21,16 @@ fn gpu_native_rcas_follows_resolve_and_cas() {
         let config = FrameConfig::new([7, 3], wgpu::TextureFormat::Rgba16Float, 1);
         let chain = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             Resources::default(),
             ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
                 .unwrap()
-                .with_effects(&device, settings)
+                .with_effects(
+                    &device,
+                    &worldrunner_render_gpu::census::MemoryCensus::new(),
+                    settings,
+                )
                 .unwrap(),
             crate::SceneDepth::Independent,
         )
@@ -36,7 +41,12 @@ fn gpu_native_rcas_follows_resolve_and_cas() {
         assert!(image.chunks_exact(4).all(|pixel| pixel[3] == 191));
         let schedule = chain
             .factory()
-            .build(&device, chain.targets(), &Resources::default())
+            .build(
+                &device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                chain.targets(),
+                &Resources::default(),
+            )
             .unwrap();
         let names: Vec<_> = schedule.stages.iter().map(|s| s.id.name).collect();
         assert_eq!(&names[names.len() - 2..], ["cas", "rcas"]);
@@ -66,11 +76,16 @@ fn gpu_native_rcas_setting_does_not_change_upscaled_bytes() {
             .with_render_extent([4, 2]);
         let chain = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             Resources::default(),
             ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
                 .unwrap()
-                .with_effects(&device, settings)
+                .with_effects(
+                    &device,
+                    &worldrunner_render_gpu::census::MemoryCensus::new(),
+                    settings,
+                )
                 .unwrap(),
             crate::SceneDepth::Independent,
         )
@@ -79,7 +94,12 @@ fn gpu_native_rcas_setting_does_not_change_upscaled_bytes() {
         results.push(capture(&device, &queue, &chain));
         let schedule = chain
             .factory()
-            .build(&device, chain.targets(), &Resources::default())
+            .build(
+                &device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                chain.targets(),
+                &Resources::default(),
+            )
             .unwrap();
         assert_eq!(
             schedule
@@ -122,6 +142,7 @@ impl StageFactory for NativeOnly {
     fn build(
         &self,
         device: &wgpu::Device,
+        _census: &worldrunner_render_gpu::census::MemoryCensus,
         targets: &FrameTargets,
         _: &Resources,
     ) -> Result<StageSet, PostError> {
@@ -158,6 +179,7 @@ fn verify_linear(
     let config = FrameConfig::new(size, wgpu::TextureFormat::Rgba32Float, 1);
     let chain = PostChain::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         NativeOnly(NativeRcasSettings {
@@ -175,10 +197,15 @@ fn verify_linear(
         &output.create_view(&wgpu::TextureViewDescriptor::default()),
     );
     queue.submit([encoder.finish()]);
-    let bytes = Readback::new(device, config, 4096)
-        .unwrap()
-        .read(device, &crate::test_authority(queue), &output)
-        .unwrap();
+    let bytes = Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config,
+        4096,
+    )
+    .unwrap()
+    .read(device, &crate::test_authority(queue), &output)
+    .unwrap();
     let expected = fixture(size.map(|v| i32::try_from(v).unwrap()), pattern).sharpen(0.75);
     for (actual, expected) in bytes.chunks_exact(16).zip(expected.pixels) {
         for (channel, expected) in expected.into_iter().enumerate() {
@@ -219,12 +246,14 @@ fn chain(
 ) -> PostChain<ToneMapOutput> {
     PostChain::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([7, 3], wgpu::TextureFormat::Rgba16Float, 1),
         Resources::default(),
         ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
             .unwrap()
             .with_effects(
                 device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
                 HdrPostSettings {
                     native_rcas,
                     ..HdrPostSettings::default()
@@ -249,10 +278,15 @@ fn capture(
         &output.create_view(&wgpu::TextureViewDescriptor::default()),
     );
     queue.submit([encoder.finish()]);
-    Readback::new(device, config, 4096)
-        .unwrap()
-        .read(device, &crate::test_authority(queue), &output)
-        .unwrap()
+    Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config,
+        4096,
+    )
+    .unwrap()
+    .read(device, &crate::test_authority(queue), &output)
+    .unwrap()
 }
 
 fn srgb(v: f64) -> f64 {
@@ -263,64 +297,74 @@ fn srgb(v: f64) -> f64 {
     }
 }
 
+fn assert_rcas_domain(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    baseline: &[u8],
+    domain: RcasDomain,
+) -> Vec<u8> {
+    let census = worldrunner_render_gpu::census::MemoryCensus::new();
+    let chain = chain(
+        device,
+        Some(NativeRcasSettings {
+            stops: 0.75,
+            domain,
+        }),
+    );
+    paint(device, queue, chain.targets().texture(), 1);
+    let mut expected = fixture([7, 3], 1);
+    for pixel in &mut expected.pixels {
+        for value in &mut pixel[..3] {
+            *value = ToneMapOutput::evaluate(*value, 1.0);
+            if domain == RcasDomain::EncodedOutput {
+                *value = srgb(*value);
+            }
+        }
+    }
+    expected = expected.sharpen(0.75);
+    let actual = capture(device, queue, &chain);
+    assert!(actual[9 * 4] < baseline[9 * 4]);
+    assert!(actual[10 * 4] > baseline[10 * 4]);
+    for (a, e) in actual.chunks_exact(4).zip(expected.pixels) {
+        for c in 0..4 {
+            let value = if c == 3 || domain == RcasDomain::EncodedOutput {
+                e[c]
+            } else {
+                srgb(e[c])
+            };
+            assert!(
+                (f64::from(a[c]) - value.clamp(0.0, 1.0) * 255.0).abs() <= 1.0,
+                "{domain:?} channel {c}: {} != {value}",
+                a[c]
+            );
+        }
+    }
+    let schedule = chain
+        .factory()
+        .build(device, &census, chain.targets(), &Resources::default())
+        .unwrap();
+    assert_eq!(
+        schedule
+            .stages
+            .iter()
+            .map(|s| s.id.name)
+            .collect::<Vec<_>>(),
+        ["tone", "rcas"]
+    );
+    actual
+}
+
 #[test]
 fn gpu_native_rcas_domains_match_independent_reference() {
     let (device, queue) = crate::gpu_tests::gpu();
-    let baseline = chain(&device, None);
-    paint(&device, &queue, baseline.targets().texture(), 1);
-    let baseline = capture(&device, &queue, &baseline);
+    let baseline_chain = chain(&device, None);
+    paint(&device, &queue, baseline_chain.targets().texture(), 1);
+    let baseline = capture(&device, &queue, &baseline_chain);
     assert_edge(&baseline);
-    let mut results = Vec::new();
-    for domain in [RcasDomain::DisplayLinear, RcasDomain::EncodedOutput] {
-        let chain = chain(
-            &device,
-            Some(NativeRcasSettings {
-                stops: 0.75,
-                domain,
-            }),
-        );
-        paint(&device, &queue, chain.targets().texture(), 1);
-        let mut expected = fixture([7, 3], 1);
-        for pixel in &mut expected.pixels {
-            for value in &mut pixel[..3] {
-                *value = ToneMapOutput::evaluate(*value, 1.0);
-                if domain == RcasDomain::EncodedOutput {
-                    *value = srgb(*value);
-                }
-            }
-        }
-        expected = expected.sharpen(0.75);
-        let actual = capture(&device, &queue, &chain);
-        assert!(actual[9 * 4] < baseline[9 * 4]);
-        assert!(actual[10 * 4] > baseline[10 * 4]);
-        for (a, e) in actual.chunks_exact(4).zip(expected.pixels) {
-            for c in 0..4 {
-                let value = if c == 3 || domain == RcasDomain::EncodedOutput {
-                    e[c]
-                } else {
-                    srgb(e[c])
-                };
-                assert!(
-                    (f64::from(a[c]) - value.clamp(0.0, 1.0) * 255.0).abs() <= 1.0,
-                    "{domain:?} channel {c}: {} != {value}",
-                    a[c]
-                );
-            }
-        }
-        let schedule = chain
-            .factory()
-            .build(&device, chain.targets(), &Resources::default())
-            .unwrap();
-        assert_eq!(
-            schedule
-                .stages
-                .iter()
-                .map(|s| s.id.name)
-                .collect::<Vec<_>>(),
-            ["tone", "rcas"]
-        );
-        results.push(actual);
-    }
+    let results: Vec<_> = [RcasDomain::DisplayLinear, RcasDomain::EncodedOutput]
+        .into_iter()
+        .map(|domain| assert_rcas_domain(&device, &queue, &baseline, domain))
+        .collect();
     assert_ne!(results[0], results[1]);
 }
 
@@ -330,6 +374,7 @@ fn gpu_native_rcas_default_is_byte_identical() {
     let candidate = chain(&device, None);
     let control = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         candidate.targets().config(),
         Resources::default(),
         ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard).unwrap(),

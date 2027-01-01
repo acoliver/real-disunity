@@ -1,11 +1,8 @@
 //! Which pass of a shader the player's cameras draw, with predicted passes from synthetic shaders.
 //!
-//! The rule rests on counts from the Unity 6000.3.15f1 player of Old World: 603 of its 664
-//! passes have no `LightMode` tag, 147 of its 171 shaders have none that has one, every shader a
-//! camera drew in a run has exactly one pass and that pass has no tag, and no pass carries the
-//! `Always` or `SRPDefaultUnlit` value that the camera selects. A pass with no tag therefore
-//! counts as `Always`, the camera's last choice, and any tagged pass the camera selects wins over
-//! it. A pass tagged with a value the camera does not select is never drawn.
+//! A pass with no `LightMode` tag counts as `Always`, the camera's last choice, and any tagged pass
+//! the camera selects wins over it. A pass tagged with a value the camera does not select is never
+//! drawn.
 //!
 //! A renderer list asks for its own tags and never for `Always`. For a list a pass with no tag
 //! counts as `SRPDefaultUnlit`, so only a list that names `SRPDefaultUnlit` draws it, and a pass

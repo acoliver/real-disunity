@@ -179,7 +179,7 @@ fn batch_scene(count: u16, tags: &[&str]) -> (GraphicsSnapshot, Available, super
         buffer,
         offset: 0,
         size: 16,
-        metadata: vec![("_Tint".into(), 0), ("_Offset".into(), 4)],
+        metadata: vec![("_Tint".into(), 0), ("_Offset".into(), 4)].into(),
         visible: vec![0],
         pass_tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
         layer: 0,
@@ -202,6 +202,7 @@ fn batch_scene(count: u16, tags: &[&str]) -> (GraphicsSnapshot, Available, super
     let mut ready = ready(&current, &[TEXTURE]);
     ready.buffers.insert(buffer, runtime_buffer);
     for info in ready.shaders.values_mut() {
+        let info = Arc::make_mut(info);
         info.light_modes = if tags.is_empty() {
             Vec::new()
         } else {

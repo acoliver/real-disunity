@@ -26,6 +26,8 @@ pub(crate) trait TestFrameHost: Assets {
     fn graphics_snapshot(
         &mut self,
     ) -> Result<worldrunner_world_simulation::graphics::GraphicsSnapshot, PlayError>;
+
+    fn flush_pending_dispatches(&mut self) -> Result<(), PlayError>;
 }
 
 #[cfg(test)]
@@ -34,6 +36,10 @@ impl TestFrameHost for DisunityHost {
         &mut self,
     ) -> Result<worldrunner_world_simulation::graphics::GraphicsSnapshot, PlayError> {
         Ok(DisunityHost::graphics_snapshot(self)?)
+    }
+
+    fn flush_pending_dispatches(&mut self) -> Result<(), PlayError> {
+        Ok(DisunityHost::flush_pending_dispatches(self)?)
     }
 }
 
@@ -99,8 +105,9 @@ impl PlayerGpu {
     /// the viewer ran this packet; a newer packet can replace it before encoding.
     ///
     /// # Errors
-    /// Fails if the snapshot or first build is refused, the packet is empty, or it cannot
-    /// export the written screen as the viewer's game screen.
+    /// Fails if a compute dispatch is pending, since only a flush runs one and a flush would take
+    /// the work the packet must hold. Fails too if the snapshot or first build is refused, the
+    /// packet is empty, or it cannot export the written screen as the viewer's game screen.
     pub fn frame_for_viewer_with_terminal(
         &self,
         host: &mut DisunityHost,
@@ -128,6 +135,11 @@ impl PlayerGpu {
         ui: Option<&UiFrame>,
         request: Option<&AuthoredProducerRequest>,
     ) -> Result<TerminalFrame<Option<ProducerDiagnostic>>, PlayError> {
+        if host.has_pending_dispatch()? {
+            return Err(PlayError::Invalid(
+                "terminal frame has a pending dispatch, which its packet cannot run".into(),
+            ));
+        }
         let BuiltOperations {
             mut operations,
             diagnostic,
@@ -145,6 +157,10 @@ impl PlayerGpu {
     /// submitted and nothing waits on the GPU here: storage the GPU has finished with is freed,
     /// and the rest goes when a later frame finds its submission complete.
     ///
+    /// A pending compute dispatch is the exception. The host first flushes all the pending work,
+    /// as a script's flush does, which waits for the render thread and the GPU. A flush that
+    /// fails is counted in the report, and the frame goes on.
+    ///
     /// Operations that draw into the screen name it as the viewer's game screen, so the frame that
     /// runs them shows the result; the texture is [`Self::game_screen`]. Nothing is read back for
     /// the window. Operations the viewer replaces before it renders never run, and the viewer
@@ -159,8 +175,23 @@ impl PlayerGpu {
         host: &mut FrameHost,
         ui: Option<&UiFrame>,
     ) -> Result<Option<PendingOffscreen>, PlayError> {
+        self.flush_dispatches(host);
         self.frame_with(host, Delivery::Viewer, ui, Capture::None)
             .map(|built| built.map(|operations| operations.operations.into_pending()))
+    }
+
+    /// Flushes a pending dispatch before the frame borrows what the flush handler borrows. The
+    /// handler counts the failures it returns; one it could not count, as after a panic, is
+    /// counted here.
+    fn flush_dispatches(&self, host: &mut FrameHost) {
+        let counted = || self.report.borrow().errors.values().sum::<usize>();
+        let before = counted();
+        if let Err(error) = host.flush_pending_dispatches()
+            && counted() == before
+        {
+            let mut report = self.report.borrow_mut();
+            *report.errors.entry(error.to_string()).or_default() += 1;
+        }
     }
 
     fn frame_with(

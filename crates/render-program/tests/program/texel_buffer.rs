@@ -67,56 +67,64 @@ fn gpu_missing_components_match_vulkan_defaults() {
     let mut runtime = ProgramRuntime::new(gpu.device, gpu.authority, crate::common::AMPLE);
     for (base, scalar) in [("float", "f32"), ("uint", "u32"), ("int", "i32")] {
         for components in [1, 2] {
-            let suffix = if components == 1 { "" } else { "2" };
-            let name = format!("{base}{suffix}-expanded");
-            let element = if components == 1 {
-                scalar.into()
-            } else {
-                format!("vec2<{scalar}>")
-            };
-            let typed = stage(&name, StageKind::Compute);
-            let typed = typed.with_declarations(declarations(&typed));
-            let padding = if components == 1 { "0, 0, 1" } else { "0, 1" };
-            let text = format!(
-                "
+            assert_missing_components(&mut runtime, base, scalar, components);
+        }
+    }
+}
+
+fn assert_missing_components(
+    runtime: &mut worldrunner_render_program::runtime::ProgramRuntime,
+    base: &str,
+    scalar: &str,
+    components: usize,
+) {
+    let suffix = if components == 1 { "" } else { "2" };
+    let name = format!("{base}{suffix}-expanded");
+    let element = if components == 1 {
+        scalar.into()
+    } else {
+        format!("vec2<{scalar}>")
+    };
+    let typed = stage(&name, StageKind::Compute);
+    let typed = typed.with_declarations(declarations(&typed));
+    let padding = if components == 1 { "0, 0, 1" } else { "0, 1" };
+    let text = format!(
+        "
 @group(0) @binding(0) var<storage, read> input: array<{element}>;
 @group(0) @binding(1) var<storage, read_write> output: array<vec4<{scalar}>>;
 @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
     output[id.x] = vec4<{scalar}>(input[id.x + 1u], {padding});
 }}"
-            );
-            let reference = StageProgram::new(
-                StageModule {
-                    source: StageSource::Wgsl(text.into()),
-                    entry_point: "main".into(),
-                    kind: StageKind::Compute,
-                },
-                typed.declarations().clone(),
-            )
-            .unwrap();
-            let input: Vec<u32> = (0..5 * components)
-                .map(|i| {
-                    if scalar == "f32" {
-                        (f32::from(u16::try_from(i).unwrap()) - 7.0).to_bits()
-                    } else {
-                        (i32::try_from(i).unwrap() * 13 - 97).cast_unsigned()
-                    }
-                })
-                .collect();
-            let mut expected = vec![];
-            for element in 1..5 {
-                expected
-                    .extend_from_slice(&input[element * components..(element + 1) * components]);
-                expected.resize(expected.len() + 3 - components, 0);
-                expected.push(if scalar == "f32" { 1.0f32.to_bits() } else { 1 });
+    );
+    let reference = StageProgram::new(
+        StageModule {
+            source: StageSource::Wgsl(text.into()),
+            entry_point: "main".into(),
+            kind: StageKind::Compute,
+        },
+        typed.declarations().clone(),
+    )
+    .unwrap();
+    let input: Vec<u32> = (0..5 * components)
+        .map(|i| {
+            if scalar == "f32" {
+                (f32::from(u16::try_from(i).unwrap()) - 7.0).to_bits()
+            } else {
+                (i32::try_from(i).unwrap() * 13 - 97).cast_unsigned()
             }
-            let expected = crate::common::words_to_bytes(&expected);
-            let typed_output = dispatch(&mut runtime, &typed, &input, expected.len());
-            let reference_output = dispatch(&mut runtime, &reference, &input, expected.len());
-            assert_eq!(typed_output, reference_output, "{name}");
-            assert_eq!(typed_output, expected, "{name}");
-        }
+        })
+        .collect();
+    let mut expected = vec![];
+    for element in 1..5 {
+        expected.extend_from_slice(&input[element * components..(element + 1) * components]);
+        expected.resize(expected.len() + 3 - components, 0);
+        expected.push(if scalar == "f32" { 1.0f32.to_bits() } else { 1 });
     }
+    let expected = crate::common::words_to_bytes(&expected);
+    let typed_output = dispatch(runtime, &typed, &input, expected.len());
+    let reference_output = dispatch(runtime, &reference, &input, expected.len());
+    assert_eq!(typed_output, reference_output, "{name}");
+    assert_eq!(typed_output, expected, "{name}");
 }
 
 #[test]

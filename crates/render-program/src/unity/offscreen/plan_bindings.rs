@@ -8,10 +8,18 @@ use super::build_metrics::BuildSpan;
 use super::constant_sets::{DerivedSets, SetStack};
 use super::error::OffscreenError;
 use super::frame_draws::BindingRanges;
-use super::packed_blocks::{Block, GlobalScope, PackedBlocks};
+use super::packed_blocks::{Block, BlockTarget, GlobalBlockRequest, GlobalScope, PackedBlocks};
 use super::plan::{BindingAction, DrawPlan, DrawSpec, PendingConstant, ProgramEntry, Services};
 use super::sampling;
 use super::selection::Selection;
+
+#[derive(Clone, Copy)]
+struct ConstantBinding<'a, 'b> {
+    spec: &'a DrawSpec<'b>,
+    entry: &'a Arc<ProgramEntry>,
+    index: usize,
+    slot: &'a Slot,
+}
 
 impl Services<'_> {
     /// Reuse retained binding descriptions when valid, otherwise build a complete new plan.
@@ -34,6 +42,16 @@ impl Services<'_> {
         chosen: &mut Selection,
         blocks: &mut PackedBlocks,
     ) -> Result<DrawPlan, OffscreenError> {
+        self.reset_apply(chosen);
+        let mut plan = self.new_plan(chosen);
+        let mark = self.draws.binding_mark();
+        self.apply_bindings(spec, chosen, &mut plan, blocks)?;
+        plan.bindings = self.draws.ranges(mark);
+        chosen.applied = true;
+        Ok(plan)
+    }
+
+    fn reset_apply(&self, chosen: &mut Selection) {
         #[cfg(feature = "test-support")]
         if let Some(metrics) = self.metrics {
             metrics
@@ -41,22 +59,46 @@ impl Services<'_> {
                 .set(metrics.draw_plans_applied.get() + 1);
         }
         chosen.applied = false;
-        let entry = &chosen.entry;
-        let slots = entry.program.layout().slots();
-        let mut plan = DrawPlan {
-            entry: entry.clone(),
+    }
+
+    fn new_plan(&self, chosen: &Selection) -> DrawPlan {
+        DrawPlan {
+            entry: chosen.entry.clone(),
             state: chosen.state.clone(),
             bindings: BindingRanges::default(),
             facts: self.probing.then(Box::default),
             stand_ins: Vec::new(),
             unset: chosen.unset.clone(),
-        };
-        let mut textures = chosen.textures.iter_mut().peekable();
-        let mark = self.draws.binding_mark();
+        }
+    }
+
+    fn clear_sampler_states(&mut self, count: usize) {
         self.draws.sampler_states.clear();
-        self.draws
-            .sampler_states
-            .resize(entry.sampler_slots.len(), None);
+        self.draws.sampler_states.resize(count, None);
+    }
+
+    fn merge_sampler(&mut self, sampler: usize, read: sampling::Sampled) {
+        let state = &mut self.draws.sampler_states[sampler];
+        #[cfg(feature = "test-support")]
+        if let Some(metrics) = self.metrics {
+            metrics
+                .sampler_states_merged
+                .set(metrics.sampler_states_merged.get() + 1);
+        }
+        *state = Some(sampling::merge(state.as_ref(), read));
+    }
+
+    fn apply_bindings(
+        &mut self,
+        spec: &DrawSpec<'_>,
+        chosen: &mut Selection,
+        plan: &mut DrawPlan,
+        blocks: &mut PackedBlocks,
+    ) -> Result<(), OffscreenError> {
+        let entry = &chosen.entry;
+        let slots = entry.program.layout().slots();
+        let mut textures = chosen.textures.iter_mut().peekable();
+        self.clear_sampler_states(entry.sampler_slots.len());
         let mut any_unfiltered = false;
         for action in &entry.binding_actions {
             match *action {
@@ -70,7 +112,16 @@ impl Services<'_> {
                         binding: slot.binding,
                         what: "a uniform buffer no parameter describes",
                     })?;
-                    self.bind_constants(spec, entry, constant, slot, &mut plan, blocks)?;
+                    self.bind_constants(
+                        ConstantBinding {
+                            spec,
+                            entry,
+                            index: constant,
+                            slot,
+                        },
+                        plan,
+                        blocks,
+                    )?;
                 }
                 BindingAction::Texture { slot: index } => {
                     let slot = &slots[index];
@@ -81,18 +132,11 @@ impl Services<'_> {
                             what: "a texture no parameter names",
                         },
                     )?;
-                    let (id, read) = self.bind_texture(spec, entry, slot, &mut plan, texture)?;
+                    let (id, read) = self.bind_texture(spec, entry, slot, plan, texture)?;
                     self.draws.textures.push(id);
                     any_unfiltered |= read.unfiltered;
                     if let Some(sampler) = entry.sampler_indices[index] {
-                        let state = &mut self.draws.sampler_states[sampler];
-                        #[cfg(feature = "test-support")]
-                        if let Some(metrics) = self.metrics {
-                            metrics
-                                .sampler_states_merged
-                                .set(metrics.sampler_states_merged.get() + 1);
-                        }
-                        *state = Some(sampling::merge(state.as_ref(), read));
+                        self.merge_sampler(sampler, read);
                     }
                 }
             }
@@ -104,9 +148,7 @@ impl Services<'_> {
         for input in &mut chosen.storage {
             self.bind_storage(spec, input)?;
         }
-        plan.bindings = self.draws.ranges(mark);
-        chosen.applied = true;
-        Ok(plan)
+        Ok(())
     }
 
     /// Rebind a retained selection's plan whose invariants still hold: the same program entry
@@ -165,10 +207,7 @@ impl Services<'_> {
         blocks: &mut PackedBlocks,
     ) -> Result<(), OffscreenError> {
         let slots = entry.program.layout().slots();
-        self.draws.sampler_states.clear();
-        self.draws
-            .sampler_states
-            .resize(entry.sampler_slots.len(), None);
+        self.clear_sampler_states(entry.sampler_slots.len());
         let mut any_unfiltered = false;
         let mut textures = chosen.textures.iter_mut().peekable();
         for action in &entry.binding_actions {
@@ -183,7 +222,16 @@ impl Services<'_> {
                         binding: slot.binding,
                         what: "a uniform buffer no parameter describes",
                     })?;
-                    self.bind_constants(spec, entry, constant, slot, plan, blocks)?;
+                    self.bind_constants(
+                        ConstantBinding {
+                            spec,
+                            entry,
+                            index: constant,
+                            slot,
+                        },
+                        plan,
+                        blocks,
+                    )?;
                 }
                 BindingAction::Texture { slot: index } => {
                     let slot = &slots[index];
@@ -212,13 +260,16 @@ impl Services<'_> {
 
     fn bind_constants(
         &mut self,
-        spec: &DrawSpec<'_>,
-        entry: &Arc<ProgramEntry>,
-        index: usize,
-        slot: &Slot,
+        binding: ConstantBinding<'_, '_>,
         plan: &mut DrawPlan,
         blocks: &mut PackedBlocks,
     ) -> Result<(), OffscreenError> {
+        let ConstantBinding {
+            spec,
+            entry,
+            index,
+            slot,
+        } = binding;
         // A storage buffer is not packed from the layers' values: `require_buffers` found its
         // buffer, and `bind_storage` binds it.
         let wgpu::BindingType::Buffer {
@@ -279,18 +330,31 @@ impl Services<'_> {
     ) -> Result<Arc<Block>, OffscreenError> {
         let values = stack.values();
         let counters = &self.runtime.counters;
-        let shared = self.global_blocks.get(
+        let shared = self.global_blocks.get(GlobalBlockRequest {
             scope,
-            blocks,
-            (entry, index, min_len),
-            values,
+            draw: blocks,
+            target: BlockTarget {
+                entry,
+                index,
+                min_len,
+            },
+            layers: values,
             counters,
-            self.metrics,
-        )?;
+            metrics: self.metrics,
+        })?;
         Ok(match shared {
             Some(shared) => shared,
             None => blocks
-                .get((entry, index, min_len), values, counters, self.metrics)?
+                .get(
+                    BlockTarget {
+                        entry,
+                        index,
+                        min_len,
+                    },
+                    values,
+                    counters,
+                    self.metrics,
+                )?
                 .clone(),
         })
     }

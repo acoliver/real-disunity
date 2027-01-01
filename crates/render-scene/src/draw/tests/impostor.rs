@@ -344,7 +344,7 @@ fn half_color_scene() -> RenderScene {
     let SceneTexture::Texels { bytes, .. } = &mut textures[0] else {
         unreachable!()
     };
-    for texel in bytes.chunks_exact_mut(4) {
+    for texel in std::sync::Arc::make_mut(bytes).chunks_exact_mut(4) {
         for channel in &mut texel[..3] {
             if *channel == 255 {
                 *channel = 200;

@@ -70,6 +70,9 @@ public static partial class DisunityHost
                     (source.extent_x, source.extent_y, source.extent_z) = (bounds.extents.x, bounds.extents.y, bounds.extents.z);
                 }
                 break;
+            case ParticleSystemRenderer particles:
+                source.skin_mesh = particles.DrawnMesh?.ShadowMeshId ?? 0;
+                break;
             case SpriteRenderer sprite:
                 source.sprite_mode = sprite.ShadowMode;
                 break;
@@ -122,6 +125,7 @@ public static partial class DisunityHost
         }
         value.Handle = handle;
         value.gameObject = owner;
+        if (value is ParticleSystem system) system.ObserveAttachment();
         NativeComponents.Add(handle, value);
         if (value is RectTransform rect) owner.Transform = rect;
         AnnounceAttachment(value);

@@ -119,6 +119,10 @@ Its fixtures expose
 the raw fetched vec4 with a documented post-DXC edit, because HLSL otherwise
 reconstructs or discards the missing channels.
 
+## Moving a SPIR-V descriptor set
+
+`StageModule::with_set_moved(from, to)` returns a copy of a SPIR-V stage with the resources of set `from` in set `to`. Binding numbers and names stay the same. It refuses WGSL, malformed SPIR-V and a destination set that already holds a resource.
+
 ## SPIR-V non-finite constants
 
 Compilers write NaN and infinity as `OpConstant` bit patterns, alone and inside
@@ -315,6 +319,7 @@ Both reduce to the same internal lists, so layouts, constant buffers and targets
   This is why a texture that names its own slot as its sampler, a texture with no sampler slot and a combined image sampler that was split all lay out alike.
 
 This crate runs SPIR-V only.
+Players with shaders but no Vulkan shader stop at startup with `NoSpirvPrograms`.
 On macOS the engine uses the Linux build's data, because the macOS build of the same Steam build ships no shader with a Vulkan platform (the Linux and Windows builds ship 171), and loading the macOS build's shaders fails with `PlayerError::NoSpirvPrograms` ("no SPIR-V programs; Metal programs unsupported").
 
 ### Player bindings
@@ -477,7 +482,7 @@ Several runtimes and other renderer crates can record into the same frame; `test
 - **Budget.** Buffers, textures, render targets and their depth attachments, readback staging buffers and the staging of a recorded write are preflighted with `AllocationSet::validate` and added to the bytes already live.
   Over the budget is `ProgramError::OverBudget`, and nothing is created.
   A runtime built with `count_viewer()` (Play's) has the device's budget, shared with the viewer on the same device: admission subtracts the bytes the authority's `MemoryCensus` counts that this runtime does not hold itself (`ProgramRuntime::viewer_bytes`), so `OverBudget { budget }` reports the budget less those bytes, while `budget()` stays the configured one.
-  The runtime never records into the census itself, and a viewer that releases its census entries gives the room back to the next admission.
+  The census counts each live resource once, through its owner or the runtime. A viewer that releases its census entries gives the room back to the next admission.
   A runtime without it has an allotment of its own (render-scene's runtimes for games and scene programs): its budget bounds what it and its owners hold, whatever else the renderer counts in the census.
   Pipelines, shader modules, bind groups and the sampler are not counted, because an `AllocationSet` describes buffer, texture and readback storage only.
   `live_bytes` reports the total.
@@ -522,7 +527,7 @@ frame.finish().submit()?;
   `TargetSignature::new` refuses what the runtime does not draw into, by name: more than one sample (`UnsupportedTarget::Multisampled`), other than one color attachment (`ColorAttachments`), a depth format with a stencil aspect (`Stencil`) and a depth attachment without depth (`NotDepth`).
   The pipeline cache key includes the signature.
 - **Arena.** `ProgramRuntime::arena_allocations(bytes)` is the storage the renderer reserves through its configuration, so the renderer's budget refuses an arena that does not fit.
-  `open_arena` refuses a reservation smaller than the runtime's budget (`ArenaTooSmall`), so everything the runtime admits lies within storage the renderer counted once.
+  `open_arena` refuses a reservation smaller than the runtime's budget (`ArenaTooSmall`), so the renderer’s budget covers everything the runtime admits. The arena itself allocates no device memory. Play reserves it against the configured budget with `reserve_within_budget` and checks the device capacity when admitting each allocation.
   It also refuses a runtime that already holds allocations made before any arena (`ArenaAfterAllocations`), because the reservation could not cover them and would be given back while they are live; open the first arena before allocating.
   A `ProgramArena` belongs to the runtime that opened it (`ForeignArena`).
 - **Admission.** `admit_draws` takes the frame's encoder, the arena, the signature and the packets.
@@ -653,7 +658,7 @@ A renderer that already owns buffers, textures and samplers can have a program d
 - **External holds.** `ProgramRuntime::hold_external(label, bytes)` counts the bytes of a resource its owner creates and keeps itself in `live_bytes` and against the runtime's budget until the returned `ExternalHold` drops, and refuses by name (`OverBudget`) with nothing counted when they do not fit.
   An owner calls it before it creates the resource, so one budget bounds what the owner holds and what the runtime allocates.
   `hold_counted_external(label, bytes)` is the same hold for bytes the owner also counts in the authority's census (render-scene's `GameResources` counts every declared buffer, texture and staging ring that way): the ledger remembers that part of its holds and the census bytes admission subtracts from the budget of a `count_viewer()` runtime are the census total less it, so those bytes count once.
-  Call it before the census counts the resource, as with `hold_external`. `hold_external` bytes are not in the census and nothing of them is taken out of it.
+  Call it before the census counts the resource, as with `hold_external`. For `hold_external`, the runtime keeps the census entry until the hold drops.
   `tests/program/budget.rs` tracks viewer bytes in the census and shows a runtime without `count_viewer()` ignoring them, an allocation that fits the budget alone refused at the smaller budget and admitted when the entry drops, and a counted hold subtracted once.
   The bytes count as given (render-gpu `AllocationSet::external`): the owner has checked its resource against the device, so no buffer rule applies, and a texture of three one-byte texels or one larger than `max_buffer_size` is held like any other; zero bytes are refused.
   `tests/program/budget.rs` fills the budget from outside and shows the runtime's own allocation refused, then admitted after the hold drops, and holds byte counts no buffer could have.
@@ -685,6 +690,7 @@ Neither consumer needs the adapter feature in production.
 `AdmittedOffscreen::texture_writer` resolves the final checked writer of a texture mip and layer, including the admitted operation index.
 `export_writer` additionally requires the exact resource/texture export.
 A discarded final write has no export writer.
+`OffscreenOperations::writes_contents` answers before admission whether the built operations leave new contents in a mip and layer, by the same rule (`render-post`'s `writes_texture_contents`), and `OffscreenOperations::export` refuses a cell they do not.
 `ids`, `layers` and `sampler` (mesh, texture and shader ids, property layers and sampler states) are neutral too.
 
 For a standalone target diagnostic, call `OffscreenOperations::diagnostic_external_keys` before admission to include the staging buffers that the host reads after submission.
@@ -712,6 +718,10 @@ An intervening globals record can move a list without changing its inputs. The o
 If the list counts differ or either build is synchronous, lookup uses the record index instead.
 The arena keeps one set of retained lists per build kind, so a successful synchronous segment never replaces the entries an ordinary frame left. Each kind keeps the lists of its own last successful build, even when that build kept none.
 A segment that writes a texture or replaces a buffer or shader an ordinary list reads still invalidates that list, because stamp validation is unchanged.
+A synchronous segment retry may provide sparse `RecordSlots`: `original_len` is the segment's record count before recovery pruning, and each ordinal identifies one record in the compacted retry.
+The mapping applies only to a retained synchronous retry build; diagnostic checks and ordinary full-frame builds use no mapping.
+Ordinals must increase strictly, stay below `original_len` and provide one slot per surviving record.
+The builder adds the segment offset to each ordinal for selection reuse; `Refusal::record` still indexes the compacted input.
 A missing entry alone does not establish that the previous build discarded a reusable list. The last build of that kind can have a different kind of record at that index.
 If the slot exists, the first input mismatch ends the comparison. Only a matching stamp reaches the check that applies the retained effects.
 A list can replay its packets and skip diagnostics when some draws had no matching pass, lacked a texture input, buffer input or mesh channel, or sampled an overlapping attachment.

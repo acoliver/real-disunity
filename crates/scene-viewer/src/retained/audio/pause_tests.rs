@@ -8,32 +8,7 @@ fn independent() -> PlaybackOptions {
     }
 }
 
-#[test]
-fn pause_before_null_startup_survives_setup_and_closed_controls_fail() {
-    let mut audio = AudioService::default();
-    audio.pause(0x8000_0001, ExistingVoices::Suspend).unwrap();
-    assert_eq!(audio.pause_mask().unwrap(), 0x8000_0001);
-    audio.null_device();
-    assert_eq!(audio.pause_mask().unwrap(), 0x8000_0001);
-    let sound = audio.load_wav(&clip()).unwrap();
-    assert!(matches!(
-        audio.play(&sound, 1.0),
-        Err(AudioServiceError::Audio(AudioError::Paused))
-    ));
-    let voice = audio.play_with_options(&sound, independent()).unwrap();
-    audio.take_event();
-    audio.advance(Duration::from_secs(1));
-    assert_eq!(
-        audio.take_event(),
-        Some(RetainedEvent::AudioFinished { voice })
-    );
-    audio.resume(1).unwrap();
-    assert_eq!(
-        audio.command(AudioCommand::PauseMask).unwrap(),
-        AudioReply::PauseMask(0x8000_0000)
-    );
-    audio.resume(0x8000_0000).unwrap();
-    audio.shutdown();
+fn assert_closed_controls(audio: &mut AudioService, sound: &crate::ClipHandle) {
     assert!(matches!(
         audio.pause(1, ExistingVoices::Suspend),
         Err(AudioServiceError::Unavailable(AudioStatus::Closed))
@@ -60,9 +35,59 @@ fn pause_before_null_startup_survives_setup_and_closed_controls_fail() {
         ));
     }
     assert!(matches!(
-        audio.play_with_options(&sound, independent()),
+        audio.play_with_options(sound, independent()),
         Err(AudioServiceError::Unavailable(AudioStatus::Closed))
     ));
+}
+
+#[test]
+fn pause_before_null_startup_survives_setup_and_closed_controls_fail() {
+    let mut audio = AudioService::default();
+    audio.pause(0x8000_0001, ExistingVoices::Suspend).unwrap();
+    assert_eq!(audio.pause_mask().unwrap(), 0x8000_0001);
+    audio.null_device();
+    assert_eq!(audio.pause_mask().unwrap(), 0x8000_0001);
+    let sound = audio.load_wav(&clip()).unwrap();
+    assert!(matches!(
+        audio.play(&sound, 1.0),
+        Err(AudioServiceError::Audio(AudioError::Paused))
+    ));
+    let voice = audio.play_with_options(&sound, independent()).unwrap();
+    audio.take_event();
+    audio.advance(Duration::from_secs(1));
+    assert_eq!(
+        audio.take_event(),
+        Some(RetainedEvent::AudioFinished { voice })
+    );
+    audio.resume(1).unwrap();
+    assert_eq!(
+        audio.command(AudioCommand::PauseMask).unwrap(),
+        AudioReply::PauseMask(0x8000_0000)
+    );
+    audio.resume(0x8000_0000).unwrap();
+    audio.shutdown();
+    assert_closed_controls(&mut audio, &sound);
+}
+
+fn pause_and_check_blocked_play(audio: &mut AudioService, sound: &crate::ClipHandle) {
+    audio.advance(Duration::from_millis(250));
+    assert_eq!(
+        audio
+            .command(AudioCommand::Pause {
+                bits: 2,
+                existing: ExistingVoices::Continue,
+            })
+            .unwrap(),
+        AudioReply::Applied
+    );
+    assert!(matches!(
+        audio.command(AudioCommand::PlayWithOptions {
+            clip: sound.clone(),
+            options: PlaybackOptions::new(1.0),
+        }),
+        Err(AudioServiceError::Audio(AudioError::Paused))
+    ));
+    audio.advance(Duration::from_millis(250));
 }
 
 #[test]
@@ -89,24 +114,7 @@ fn null_commands_suspend_without_completion_and_resume_the_same_cursor() {
         .unwrap();
     let eligible = audio.play_on_bus(&sound, 1.0, "shared").unwrap();
     audio.take_event();
-    audio.advance(Duration::from_millis(250));
-    assert_eq!(
-        audio
-            .command(AudioCommand::Pause {
-                bits: 2,
-                existing: ExistingVoices::Continue
-            })
-            .unwrap(),
-        AudioReply::Applied
-    );
-    assert!(matches!(
-        audio.command(AudioCommand::PlayWithOptions {
-            clip: sound.clone(),
-            options: PlaybackOptions::new(1.0)
-        }),
-        Err(AudioServiceError::Audio(AudioError::Paused))
-    ));
-    audio.advance(Duration::from_millis(250));
+    pause_and_check_blocked_play(&mut audio, &sound);
     audio.pause(0, ExistingVoices::Suspend).unwrap();
     let AudioReply::Playing(independent) = audio
         .command(AudioCommand::PlayWithOptions {

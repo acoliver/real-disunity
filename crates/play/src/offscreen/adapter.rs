@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 use worldrunner_render_program::ids::TextureId;
@@ -15,8 +16,7 @@ use worldrunner_render_program::unity::offscreen::frame::{
     ChannelFormat, Mesh, MeshChannel, MeshIndices, OffscreenFrame, SubMesh,
 };
 use worldrunner_render_program::unity::offscreen::{
-    BuildKind, BuildMetrics, BuildOffer, OffscreenError, OffscreenOperations, OffscreenState,
-    Refusal,
+    BuildMetrics, BuildOffer, OffscreenError, OffscreenOperations, OffscreenState,
 };
 use worldrunner_world_simulation::graphics::{
     ComputeBufferId, ShaderId as WorldShaderId, WorldShader,
@@ -46,6 +46,8 @@ mod reclaim;
 mod reclaim_targets_test;
 #[cfg(test)]
 mod residency_tests;
+#[cfg(test)]
+mod shader_sharing_tests;
 mod terminal;
 mod texture_refs;
 mod textures;
@@ -97,8 +99,51 @@ pub struct OffscreenAdapter {
 
 struct RegisteredShader {
     source: WorldShader,
-    info: ShaderInfo,
+    info: Arc<ShaderInfo>,
     revision: u64,
+}
+
+fn mapper_counters(report: &Report) -> String {
+    format!(
+        concat!(
+            "globals_records={} globals_clones={} view_layers_built={} ",
+            "renderer_list_ns={} renderer_list_calls={} mesh_list_ns={} mesh_list_calls={} ",
+            "renderers_reused={} renderers_remapped={} remap_view={} remap_mesh={} ",
+            "remap_slots={} remap_readings={} remap_new={} renderer_cache_dropped={} ",
+            "renderer_cache_prev={} renderer_cache_now={} per_draw_builds={} ",
+            "main_light_picks={} renderer_mappings={} light_agreements={} ",
+            "retained_lists={} retained_candidates={} retained_culls={} retained_drop_ns={} {}"
+        ),
+        report.globals_records,
+        report.globals_clones,
+        report.view_layers_built,
+        report.renderer_list_ns,
+        report.renderer_list_calls,
+        report.mesh_list_ns,
+        report.mesh_list_calls,
+        report.renderers_reused,
+        report.renderer_remaps,
+        report.remap_view,
+        report.remap_mesh,
+        report.remap_slots,
+        report.remap_readings,
+        report.remap_new,
+        report.renderer_cache_dropped,
+        report.renderer_cache_prev,
+        report.renderer_cache_now,
+        report.per_draw_builds,
+        report.main_light_picks,
+        report.renderer_mappings,
+        report.agreements,
+        report.retained_lists,
+        report.retained_candidates,
+        report.retained_culls,
+        report.retained_drop_ns,
+        report
+            .lists
+            .retained_misses
+            .counters(report.lists.retained_hits),
+    )
 }
 
 impl OffscreenAdapter {
@@ -217,7 +262,37 @@ impl OffscreenAdapter {
         let mut notes = Report::default();
         let (mut available, wanted) =
             self.register_frame_assets(&work, assets, gpu, &mut notes, inputs.settling);
-        available.default_textures = self.defaults.clone();
+        self.configure_available(&mut available, gpu, inputs);
+        let adapted = adapt_retained(
+            work,
+            FrameAssets::resident(&available, &self.residency, &wanted),
+            &self.settings,
+            (inputs.probe, inputs.producer),
+            &mut self.frame_storage,
+            Some(&mut self.materials),
+        );
+        self.variants_made |= !adapted.frame.probe.variants.is_empty();
+        crate::update_timing::Profile::detail("mapper_counters", || {
+            mapper_counters(&adapted.report)
+        });
+        self.finish_frame(adapted, notes)
+    }
+
+    fn finish_frame(&mut self, mut adapted: Adapted, notes: Report) -> Adapted {
+        for spec in &adapted.frame.render_textures {
+            self.targets.insert(spec.id, self.epoch);
+        }
+        adapted.report.absorb_failures(notes);
+        adapted
+    }
+
+    fn configure_available(
+        &mut self,
+        available: &mut Available,
+        gpu: &mut Gpu<'_>,
+        inputs: AdaptInputs<'_>,
+    ) {
+        available.default_textures.clone_from(&self.defaults);
         available.test_variants = inputs.probe && !self.variants_made;
         available.buffers.clone_from(inputs.buffers);
         available.float32_filterable = gpu
@@ -230,53 +305,6 @@ impl OffscreenAdapter {
             let blit = gpu.state.set_mesh(gpu.runtime, BLIT_MESH, &blit_mesh());
             self.blit_mesh = blit.is_ok();
         }
-        let mut adapted = adapt_retained(
-            work,
-            FrameAssets::resident(&available, &self.residency, &wanted),
-            &self.settings,
-            (inputs.probe, inputs.producer),
-            &mut self.frame_storage,
-            Some(&mut self.materials),
-        );
-        self.variants_made |= !adapted.frame.probe.variants.is_empty();
-        crate::update_timing::Profile::detail("mapper_counters", || {
-            format!(
-                concat!(
-                    "globals_records={} globals_clones={} view_layers_built={} ",
-                    "renderer_list_ns={} renderer_list_calls={} mesh_list_ns={} mesh_list_calls={} ",
-                    "renderers_reused={} renderers_remapped={} remap_view={} remap_mesh={} ",
-                    "remap_slots={} remap_readings={} remap_new={} renderer_cache_dropped={} ",
-                    "renderer_cache_prev={} renderer_cache_now={} per_draw_builds={} ",
-                    "main_light_picks={} renderer_mappings={} light_agreements={}"
-                ),
-                adapted.report.globals_records,
-                adapted.report.globals_clones,
-                adapted.report.view_layers_built,
-                adapted.report.renderer_list_ns,
-                adapted.report.renderer_list_calls,
-                adapted.report.mesh_list_ns,
-                adapted.report.mesh_list_calls,
-                adapted.report.renderers_reused,
-                adapted.report.renderer_remaps,
-                adapted.report.remap_view,
-                adapted.report.remap_mesh,
-                adapted.report.remap_slots,
-                adapted.report.remap_readings,
-                adapted.report.remap_new,
-                adapted.report.renderer_cache_dropped,
-                adapted.report.renderer_cache_prev,
-                adapted.report.renderer_cache_now,
-                adapted.report.per_draw_builds,
-                adapted.report.main_light_picks,
-                adapted.report.renderer_mappings,
-                adapted.report.agreements,
-            )
-        });
-        for spec in &adapted.frame.render_textures {
-            self.targets.insert(spec.id, self.epoch);
-        }
-        adapted.report.absorb_failures(notes);
-        adapted
     }
 
     fn register_frame_assets(
@@ -286,7 +314,7 @@ impl OffscreenAdapter {
         gpu: &mut Gpu<'_>,
         notes: &mut Report,
         settling: Settling,
-    ) -> (Available, BTreeSet<u64>) {
+    ) -> (Available, Arc<BTreeSet<u64>>) {
         let snapshot = work.snapshot;
         let mut available = Available::default();
         let texture_references = reclaim::texture_references(&mut self.texture_sections, work);
@@ -307,14 +335,16 @@ impl OffscreenAdapter {
             .ids
             .extend(work.ui.into_iter().flat_map(UiFrame::meshes));
         let mut wanted = texture_references.stored;
-        wanted.extend(
-            prior_textures
-                .into_iter()
-                .filter_map(ids::stored_texture_of),
-        );
+        for identity in prior_textures
+            .into_iter()
+            .filter_map(ids::stored_texture_of)
+        {
+            texture_refs::add_name(&mut wanted, identity);
+        }
         // What the snapshot names is stamped before anything is uploaded, so that making room for
         // one upload never gives back another the snapshot is about to use.
         self.stamp(&meshes.ids, &wanted);
+        self.release_unnamed_mesh_versions(gpu);
         self.register_meshes(meshes, assets, gpu, notes, settling);
         self.register_defaults(gpu.state, gpu.runtime, notes);
         self.register_textures(&wanted, assets, gpu, notes, settling);
@@ -382,7 +412,7 @@ impl OffscreenAdapter {
             if let Some(held) = self.shaders.get(id)
                 && held.source == *shader
             {
-                available.shaders.insert(*id, held.info.clone());
+                available.shaders.insert(*id, Arc::clone(&held.info));
                 available.shader_revisions.insert(*id, held.revision);
                 continue;
             }
@@ -402,7 +432,7 @@ impl OffscreenAdapter {
                             .entry(format!("shader pass tag {PASS_TAG}={mode}"))
                             .or_default() += 1;
                     }
-                    let info = ShaderInfo {
+                    let info = Arc::new(ShaderInfo {
                         passes: loaded.passes,
                         has_untagged: light_modes.len() < passes,
                         light_modes,
@@ -411,13 +441,13 @@ impl OffscreenAdapter {
                         fill: loaded
                             .fill
                             .in_colour_space(self.settings.linear_colour_space),
-                    };
+                    });
                     state.add_shader(ids::shader(*id), loaded.program);
                     self.shaders.insert(
                         *id,
                         RegisteredShader {
                             source: shader.clone(),
-                            info: info.clone(),
+                            info: Arc::clone(&info),
                             revision: self.epoch,
                         },
                     );
@@ -436,14 +466,16 @@ impl OffscreenAdapter {
         runtime: &mut ProgramRuntime,
         notes: &mut Report,
     ) {
-        for texture in self.wanted_defaults.clone() {
-            if self.defaults.contains(&texture) {
+        let wanted_defaults = &self.wanted_defaults;
+        let defaults = &mut self.defaults;
+        let look = self.settings.stand_in_look;
+        for texture in wanted_defaults {
+            if defaults.contains(texture) {
                 continue;
             }
-            let look = self.settings.stand_in_look;
             match state.set_texture(runtime, &texture.texture(look)) {
                 Ok(()) => {
-                    self.defaults.insert(texture);
+                    defaults.insert(*texture);
                 }
                 Err(error) => notes.fail("defaulttexture", None, &error),
             }
@@ -515,7 +547,7 @@ pub fn build(
     arena: &ProgramArena,
     adapted: &mut Adapted,
 ) -> Result<OffscreenOperations, OffscreenError> {
-    build_for(state, runtime, arena, adapted, BuildKind::Ordinary, None)
+    build_for(state, runtime, arena, adapted, BuildOffer::default(), None)
 }
 
 /// What a build may use to give storage back when the budget refuses the frame: the adapter that
@@ -531,7 +563,7 @@ pub(super) fn build_for(
     runtime: &mut ProgramRuntime,
     arena: &ProgramArena,
     adapted: &mut Adapted,
-    kind: BuildKind,
+    offer: BuildOffer<'_>,
     reclaiming: Option<Reclaiming<'_>>,
 ) -> Result<OffscreenOperations, OffscreenError> {
     let _span = crate::update_timing::Profile::span("build");
@@ -542,9 +574,10 @@ pub(super) fn build_for(
     });
     let before = metrics.as_ref().map(|_| runtime.stats());
     let offer = BuildOffer {
-        kind,
         replay: metrics.as_ref().map(|metrics| &metrics.replay),
+        ..offer
     };
+    let kind = offer.kind;
     let mut built = state.build_offer(runtime, arena, &adapted.frame, offer, metrics.as_ref());
     let mut cause = None;
     if let (Err(first), Some(room)) = (&built, reclaiming)
@@ -564,9 +597,11 @@ pub(super) fn build_for(
         Err(first) => {
             let refused = Refused {
                 cause: cause.unwrap_or_else(|| first.error.to_string()),
-                first,
-                offer,
-                metrics: metrics.as_ref(),
+                build: isolation::RefusedBuild {
+                    first,
+                    offer,
+                    metrics: metrics.as_ref(),
+                },
             };
             let rebuilt = rebuild_keeping_snapshot_copies(state, runtime, arena, adapted, refused);
             adapted.report.phases.build += started.elapsed();
@@ -591,11 +626,10 @@ pub(super) fn build_for(
 
 /// A build of the whole frame that the state refused, with what builds the frame again.
 struct Refused<'a> {
-    first: Refusal,
-    /// The error that refused the frame first, which `first` is when the frame was built once.
+    build: isolation::RefusedBuild<'a>,
+    /// The error that refused the frame first, which `build.first` is when the frame was built
+    /// once.
     cause: String,
-    offer: BuildOffer<'a>,
-    metrics: Option<&'a BuildMetrics>,
 }
 
 /// Builds the frame again without the parts the state refuses. A frame that loses a texture
@@ -609,15 +643,8 @@ fn rebuild_keeping_snapshot_copies(
     refused: Refused<'_>,
 ) -> Result<OffscreenOperations, OffscreenError> {
     let copies = snapshot_copy_count(&adapted.frame);
-    let operations = isolation::rebuild_without_unusable_parts(
-        state,
-        runtime,
-        arena,
-        adapted,
-        refused.first,
-        refused.offer,
-        refused.metrics,
-    )?;
+    let operations =
+        isolation::rebuild_without_unusable_parts(state, runtime, arena, adapted, refused.build)?;
     if snapshot_copy_count(&adapted.frame) != copies {
         return Err(OffscreenError::Refused(format!(
             "a drained camera list's texture snapshot could not be recorded after {}",

@@ -1,5 +1,6 @@
 use std::{
     collections::VecDeque,
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -212,7 +213,7 @@ impl VideoCore {
                 Ok(message) => self.accept(message),
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => {
-                    // A worker that left without a verdict has panicked.
+                    // The worker always leaves a verdict unless its run was stopped.
                     if matches!(self.outcome, Outcome::Open) {
                         self.accept(DecodeMessage::Failed(VideoError::WorkerStopped));
                     }
@@ -240,8 +241,7 @@ impl VideoCore {
         worker.cancel.store(true, Ordering::Release);
         // Releases a worker blocked on a full queue.
         drop(worker.receiver);
-        // Joining leaves no picture alive on the worker. A panicked worker takes the
-        // decoder with it, so the next `start` reports `WorkerStopped`.
+        // Joining leaves no picture alive on the worker and brings the decoder back.
         self.idle = worker.thread.join().ok().flatten();
     }
 }
@@ -258,7 +258,11 @@ fn decode_worker(
     cancel: &AtomicBool,
     sender: &SyncSender<DecodeMessage>,
 ) -> Box<dyn VideoDecoder> {
-    if let Err(error) = decode_run(decoder.as_mut(), rate, cancel, sender) {
+    // Every run rewinds the decoder first, so a panic leaves nothing stale for the next one.
+    let run = catch_unwind(AssertUnwindSafe(|| {
+        decode_run(decoder.as_mut(), rate, cancel, sender)
+    }));
+    if let Err(error) = run.unwrap_or(Err(VideoError::WorkerStopped)) {
         // A closed channel means the run was stopped and nobody wants the verdict.
         let _ = sender.send(DecodeMessage::Failed(error));
     }
@@ -319,3 +323,6 @@ fn video_error(error: DecoderError) -> VideoError {
         Err(error) => VideoError::Decoder(error),
     }
 }
+
+#[cfg(test)]
+mod tests;

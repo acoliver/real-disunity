@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_gpu::tolerance_test_support::{assert_code_within, encoded_steps};
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PlanningViews, PrepareContext, PreparedAccess, PreparedFeature, ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration,
+    PlanningViews, PrepareContext, PreparedAccess, PreparedFeature, ResourceRef,
 };
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -205,7 +205,7 @@ impl GameFeatureFactory for BlockGame {
         "blocks"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![declaration()]
     }
 
@@ -303,17 +303,27 @@ impl FrameFeature for BlockFeature {
             Fault::PreparedRead => reads.push(target.layer(0)),
             _ => {}
         }
-        let reader = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
-            .writing([ColorOutput::Frame])
-            .reading(knobs.read.iter().map(|layer| target.layer(*layer)));
+        let reader = GamePassSpec::new(worldrunner_render_post::GamePassId {
+            feature: worldrunner_render_post::GameFeatureId::new("prepared"),
+            pass: "draw",
+            index: 0,
+        })
+        .at(worldrunner_render_post::FrameState::UnderOpaque)
+        .writing([ColorOutput::Frame])
+        .reading(knobs.read.iter().map(|layer| target.layer(*layer)));
         let mut declared = Vec::new();
         if knobs.reader_first {
             declared.push(self.targets.plan_pass(&reader, passes, views)?);
         }
         self.targets.plan_prepared(&reads, &writes, views)?;
         if knobs.fault == Fault::ColorOutput {
-            let spec = GamePassSpec::new(GamePlace::BeforeOpaque, 1)
-                .writing([ColorOutput::Target(target.layer(0))]);
+            let spec = GamePassSpec::new(worldrunner_render_post::GamePassId {
+                feature: worldrunner_render_post::GameFeatureId::new("prepared"),
+                pass: "draw",
+                index: 1,
+            })
+            .at(worldrunner_render_post::FrameState::UnderOpaque)
+            .writing([ColorOutput::Target(target.layer(0))]);
             declared.push(self.targets.plan_pass(&spec, passes, views)?);
         }
         if !knobs.reader_first {
@@ -356,7 +366,13 @@ impl BlockFrame {
         if parts.reader.is_some() {
             return Ok(());
         }
-        let entry = GamePassSpec::new(GamePlace::BeforeOpaque, 0).entry();
+        let entry = GamePassSpec::new(worldrunner_render_post::GamePassId {
+            feature: worldrunner_render_post::GameFeatureId::new("prepared"),
+            pass: "draw",
+            index: 0,
+        })
+        .at(worldrunner_render_post::FrameState::UnderOpaque)
+        .entry();
         let target = PassTarget::of(context, entry)?;
         let state = target.render_state(RasterState {
             cull: None,

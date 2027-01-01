@@ -60,6 +60,7 @@ pub trait VideoDecoder: Send {
     /// increasing indices, and it may skip some.
     fn frame(&mut self, index: u64) -> Result<Decoded, DecoderError>;
 
-    /// Returns to index 0. The player calls this before every run.
+    /// Returns to index 0. The player calls this before every run, including the one
+    /// after a failure or panic in `frame`, so it must reset all decoding state.
     fn rewind(&mut self) -> Result<(), DecoderError>;
 }

@@ -17,7 +17,7 @@ internal static class NativeLibrary
     internal static void Configure(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        var fullPath = Path.GetFullPath(path);
+        var fullPath = NormalizePath(path);
         if (!File.Exists(fullPath))
         {
             throw new FileNotFoundException("native engine library not found", fullPath);
@@ -26,7 +26,8 @@ internal static class NativeLibrary
         {
             if (_path != null && !string.Equals(_path, fullPath, StringComparison.Ordinal))
             {
-                throw new InvalidOperationException("the native engine image cannot change in a live process");
+                throw new InvalidOperationException(
+                    $"the native engine image cannot change in a live process: configured '{_path}', requested '{fullPath}'");
             }
             _path = fullPath;
         }
@@ -81,6 +82,31 @@ internal static class NativeLibrary
     {
         var process = Environment.ProcessPath;
         return process != null
-            && string.Equals(Path.GetFullPath(process), path, StringComparison.Ordinal);
+            && string.Equals(NormalizePath(process), NormalizePath(path), StringComparison.Ordinal);
+    }
+
+    internal static string MapWindowsPrefix(string path)
+    {
+        const string prefix = @"\\?\";
+        if (!path.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            return path;
+        }
+
+        var extendedPath = path[prefix.Length..];
+        if (extendedPath.StartsWith("UNC\\", StringComparison.OrdinalIgnoreCase))
+        {
+            return @"\\" + extendedPath[4..];
+        }
+
+        return extendedPath.Length >= 2 && char.IsAsciiLetter(extendedPath[0]) && extendedPath[1] == ':'
+            ? extendedPath
+            : path;
+    }
+
+    private static string NormalizePath(string path)
+    {
+        var fullPath = Path.GetFullPath(path);
+        return OperatingSystem.IsWindows() ? MapWindowsPrefix(fullPath) : fullPath;
     }
 }

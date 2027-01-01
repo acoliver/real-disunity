@@ -147,7 +147,7 @@ pub(crate) fn not_held(pptr: PPtr) -> String {
 }
 
 /// A float as the loader parses it; Rust writes infinities as `inf`, which .NET does not read.
-struct FloatText(f64);
+pub(crate) struct FloatText(pub(crate) f64);
 
 impl Display for FloatText {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {

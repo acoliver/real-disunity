@@ -1,7 +1,9 @@
-//! The game places that sit among the stock snapshot passes, and the place before post.
+//! Game passes ordered among the stock snapshot passes, and the last ones before post.
 use super::{reading, writing};
 use crate::frame::validate_stock_order;
 use crate::*;
+
+use crate::game_pass_test_support::{declaration, game_slot};
 
 #[test]
 fn a_game_pass_after_the_opaque_snapshots_reads_what_the_snapshot_passes_wrote() {
@@ -10,8 +12,9 @@ fn a_game_pass_after_the_opaque_snapshots_reads_what_the_snapshot_passes_wrote()
     let mut device = depth.color.clone().unwrap();
     device.resource = ResourceRef::new("opaque snapshot device depth");
     depth.additional_colors.push(device.clone());
-    let place = PassSlot::Game(GamePlace::AfterOpaqueSnapshots);
-    let reader = writing(place, 0, "game output");
+    let place = game_slot("over-snapshots", 0);
+    let mut reader = declaration("over-snapshots", 0, FrameState::OverSnapshots);
+    reader.color = writing(PassSlot::AfterOpaqueSnapshot, 0, "game output").color;
     let mut read = reading(PassEntry::new(place), "opaque snapshot color");
     read.passes[0].reads.push(device.resource);
 
@@ -54,12 +57,14 @@ fn a_frozen_plan_lists_the_games_passes_before_post_after_every_other_role() {
         pass.color.as_mut().unwrap().load = AttachmentLoad::Load;
         pass
     };
-    let before_post = PassSlot::Game(GamePlace::BeforePost);
     let opaque = writing(PassSlot::Opaque, 0, "scene color");
-    let transparent = loading(PassSlot::Game(GamePlace::AfterTransparent), 0);
+    let mut transparent = declaration("over-transparency", 0, FrameState::OverTransparency);
+    transparent.color = loading(PassSlot::Opaque, 0).color;
     let screen = loading(PassSlot::ScreenSpaceAfterTransparent, 0);
-    let first = loading(before_post, 0);
-    let second = loading(before_post, 1);
+    let mut first = declaration("final-output", 0, FrameState::Final);
+    first.color = loading(PassSlot::Opaque, 0).color;
+    let mut second = declaration("final-output", 1, FrameState::Final);
+    second.color = loading(PassSlot::Opaque, 0).color;
 
     let ordered = [
         opaque.clone(),
@@ -83,7 +88,7 @@ fn a_frozen_plan_lists_the_games_passes_before_post_after_every_other_role() {
         assert_eq!(
             validate_stock_order(&passes, &[]),
             Err(FrameError::StockOrder {
-                pass: PassEntry::nth(before_post, 0),
+                pass: PassEntry::new(game_slot("final-output", 0)),
                 needs: late.entry(),
             }),
             "{} listed after the pass before post",
@@ -93,7 +98,7 @@ fn a_frozen_plan_lists_the_games_passes_before_post_after_every_other_role() {
     assert_eq!(
         validate_stock_order(&[opaque, second, first], &[]),
         Ok(()),
-        "occurrences in one place keep the order the plan lists them in"
+        "game pass IDs keep the order the plan lists them in"
     );
 }
 
@@ -114,4 +119,17 @@ fn declared_reflection_resolve_to_an_auxiliary_opaque_still_follows_every_opaque
     );
     passes.swap(1, 2);
     assert_eq!(validate_stock_order(&passes, &[]), Ok(()));
+}
+
+#[test]
+fn a_non_scene_writer_after_final_is_admitted() {
+    let opaque = writing(PassSlot::Opaque, 0, "scene color");
+    let mut final_scene = declaration("final-output", 0, FrameState::Final);
+    final_scene.color = writing(PassSlot::Opaque, 0, "scene color").color;
+    let mut later_game = declaration("diagnostic-writer", 0, FrameState::OverTransparency);
+    later_game.color = writing(PassSlot::Opaque, 0, "diagnostic output").color;
+    assert_eq!(
+        validate_stock_order(&[opaque, final_scene, later_game], &[]),
+        Ok(())
+    );
 }

@@ -28,12 +28,20 @@ cargo run -p worldrunner-play -- breakout --frames 300 --fixed-dt 20 --key 30:a:
 - `--seed N`: Seed the game's `Random` before the scene loads, so runs with `--fixed-dt` and the same keys repeat exactly.
   Without it, as in Unity, each run differs.
 - `--font FILE`: The TrueType file to use for Unity's built-in Arial.
-- `--move FRAME X Y`: move to top-left client physical pixels `(X,Y)` before game update FRAME, without pressing a button.
-- `--click FRAME X Y`: move to top-left client physical pixels `(X,Y)`, press left before game update FRAME, then release before FRAME+1. Coordinates use the client area in physical pixels, with no DPI division. For a windowed run with `--frames`, the release must fall within the run.
+- `--move FRAME X Y`: move to `(X,Y)` before game update FRAME without pressing a button.
+- `--click FRAME X Y`: move to `(X,Y)`, press left before game update FRAME, then release before FRAME+1. For a windowed run with `--frames`, the release must fall within the run.
+  Both commands use physical pixels from the top left of the client area, with no DPI division. Play requires `0 <= X < width` and `0 <= Y < height`.
+  The default size is 960×540 for built-in games and 1920×1080 for `--player`. `--size` overrides either default.
 - `--wheel FRAME DX DY`: deliver a signed line-unit wheel delta before game update FRAME. Pointer scripts work in a window or a `--player` session. Play rejects them with `--screen` and `--read-target`.
   On Linux the default is the font `fc-match Arial` selects, usually Liberation Sans, whose metrics match Arial.
+- `--button FRAME:BUTTON:down|up`: press or release `left`, `middle` or `right` at the current
+  pointer position before game update FRAME. Schedule the release explicitly.
 
-With `--key`, `--move`, `--click` or `--wheel`, the script supplies all game input. Desktop
+Pointer events on the same frame run in command-line order. For example,
+`--move 2 23 17 --button 2:right:down --move 3 31 19 --button 4:right:up`
+presses the right button at `(23,17)`, drags to `(31,19)` and releases on frame 4.
+
+With `--key`, `--move`, `--button`, `--click` or `--wheel`, the script supplies all game input. Desktop
 keyboard, pointer and focus events do not affect the game during that run. An
 interactive run without those flags takes input from the window and cancels held
 input on focus loss. Both use the same world input queue.
@@ -84,6 +92,7 @@ Use `run_until` to check the result after presentation. Its conditions are `labe
 
 `timeout_ticks` includes the final update. If the condition holds when Play presents that update, the wait succeeds. A limit of zero times out immediately without advancing.
 A failed wait returns an error such as `condition timed out: label_present:Clicked`. Read `ui_tree` and request a `capture` to inspect that tick before stepping again.
+A `step` or `run_until` reply arrives only after the viewer's presentation of its own final update, so the reply describes the image just presented. If the viewer refuses that update, Play replies once with `settings refused: update discarded before presentation` and discards the rest of the step or wait without replaying it; the consumed tick stays counted and later commands work normally.
 Step at least once before sending `capture`. An earlier request returns an error and leaves scheduled files untouched.
 Capture paths are relative to the player process unless absolute.
 Play reports success only after writing the PNG. If the write fails, the reply names the frame and path, then Play ends the session with the same error.
@@ -100,7 +109,7 @@ Direct input commands acknowledge the input when Play accepts it. Use `step` or 
 
 Key actions are `down`, `up` and `tap`. Buttons are `left`, `middle` and `right`. An unknown key or button returns one error and leaves the connection open.
 
-`--key`, `--move`, `--click`, `--wheel` and `--capture` run at their scheduled game frames and produce no socket replies.
+`--key`, `--move`, `--button`, `--click`, `--wheel` and `--capture` run at their scheduled game frames and produce no socket replies.
 A failed scheduled write stops Play and closes the socket without replying to the unfinished command. Play reports the frame and path.
 For example, with `--capture 0:first.png`, sending `{"command":"step","ticks":2}` writes `first.png` at frame 0 and returns one reply at frame 1, tick 2.
 
@@ -148,6 +157,9 @@ See "Player native plugins" in `docs/unity-projects.md`.
 
 Each synchronous drain lends its renderer, material and camera tables to successive segment builds.
 The `sync_build_counts` row of `[drain-phase]` includes the number of completed segment builds and the renderer and material table sizes.
+A synchronous segment's record slots use its original record extent, captured before refusal recovery prunes records, and carry surviving original ordinals through texture and record filtering.
+Recovery checks of individual textures and records do not use slot mappings; only the compacted retry build does.
+An ordinary build retried after reclaim remains unmapped because it rebuilds the full frame.
 Refusal handling can filter the segment’s records and texture inputs without altering the next segment.
 
 Each scene mapping adds one group of counters to `[upd]`.
@@ -161,9 +173,9 @@ The same group reports whether the renderer cache that Play keeps from one updat
 `renderers_reused` counts the renderers whose view, mesh, material slots and texture readings were unchanged, so only their placement was recomputed.
 `renderers_remapped` counts the renderers mapped from scratch. `remap_new`, `remap_view`, `remap_mesh`, `remap_slots` and `remap_readings` split it by reason and sum to it.
 `remap_new` is a renderer with no cache entry, `remap_view` one whose view changed apart from its placement, `remap_mesh` one whose mesh resolves differently, `remap_slots` one whose material slots map to other materials and `remap_readings` one whose texture readings changed.
-`renderer_cache_dropped` is 1 when the whole cache was discarded because the snapshot's renderer count differed from the previous update's, and `renderer_cache_prev` and `renderer_cache_now` are the previous and current renderer counts.
+`renderer_cache_dropped` is 1 when at least one held mapping was discarded because its renderer left the snapshot. The other mappings stay. `renderer_cache_prev` and `renderer_cache_now` are the previous and current renderer counts.
 The first update has nothing to drop and reports 0.
-`per_draw_builds` counts per-draw layers built, `main_light_picks` and `light_agreements` count the main-light picks and camera light agreements worked out rather than taken from the memo, and `renderer_mappings` counts renderer slot lists mapped rather than taken from the drain's cache.
+`per_draw_builds` counts per-draw layers built, `main_light_picks` and `light_agreements` count the main-light picks and camera light agreements worked out rather than taken from the memo, and `renderer_mappings` counts renderer slot lists mapped rather than taken from the drain's cache. `retained_lists`, `retained_candidates` and `retained_culls` report the retained list, candidate and cull counts after the pass. `retained_drop_ns` measures nanoseconds spent dropping stale retained entries during that pass.
 
 During the subsequent offscreen build, `renderer_list_plan_ns` and `mesh_list_plan_ns` measure attempts to plan lists that missed replay.
 Each timer includes the replay check and excludes nested constant packing.
@@ -171,19 +183,24 @@ Each timer includes the replay check and excludes nested constant packing.
 Replay hits, empty lists, camera UI and lists with mixed producers contribute to neither pair.
 Recovery uses separate measurements. The attempt counts can therefore differ from `lists_built`.
 
-Each update also reports one `encode_counters` group after the viewer has admitted and encoded its frame: `operations_validated`, `operations_reused`, `draws_validated`, `draws_recorded`, `bundles_built`, `bundles_executed`, `passes_begun`, `draw_ops_fresh`, `draw_ops_unremembered` and `draw_ops_changed`.
+Each update also reports `encode_counters` groups after the viewer has admitted and encoded its frame: `operations_validated`, `operations_reused`, `draws_validated`, `draws_fresh_checked`, `draws_packet_reused`, `draws_recorded`, `bundles_built`, `bundles_executed`, `passes_begun`, `draw_ops_fresh`, `draw_ops_unremembered` and `draw_ops_changed`.
 `operations_reused` counts operations admitted without their own checks because the same operation was admitted unchanged before, and `operations_validated` counts those checked in full.
 A draw operation checked in full is also counted by why its remembered admission did not apply: `draw_ops_fresh` when its recording was never admitted before (the operation was authored this update), `draw_ops_unremembered` when it was admitted once and nothing is remembered yet, and `draw_ops_changed` when it differs from what its recording remembers.
 `draws_recorded` counts draws recorded one at a time. `bundles_built` and `bundles_executed` count draw lists recorded as render bundles and replayed in a pass, so a hit on the replay shows as `bundles_executed` with few `draws_recorded`.
-The counts are those of the update thread since the previous update, and a group appears only when update timers are on.
+Each thread that admits and encodes reports its own counts: the render thread reports at the end of every frame it draws, the offscreen build thread reports after each profiled job, and main reports when the update completes. The waiting thread merges the offscreen build thread's group into its current update, so an update can carry several groups per thread. The render thread's groups land in the update that is current when main collects its finished frames, so an update can carry the groups of several frames, or none. Groups collected into an update that is then refused for its memory budget are discarded with it. A group appears only when update timers are on.
 The window report gives each key's per-update samples, sum, median and p90 under `encode_counters`; a key absent from the log has no entry.
 
+For a reused draw operation, `draws_fresh_checked` counts distinct packets checked for fresh geometry and bindings. `draws_packet_reused` counts distinct packets whose earlier check still applies.
+For example, one operation can draw A, B, A, B. Its first reused admission checks two packets and reports `(2, 0)`. With both checks cached and the backing unchanged, the next admission reports `(0, 2)`.
+The registry still checks declared accesses and versions. Replacing a backing invalidates cached freshness checks. These counts measure work, not elapsed time.
+
 The list planning timers are part of `offscreen_offer_plan`, which also covers other records in the initial offer.
-Read `offscreen_offer_pack_constants` separately for packing. Both fields use seconds on `[upd]`.
+Read `offscreen_offer_pack_constants` separately for packing. `offscreen_offer_targets`, `offscreen_offer_upload` and `offscreen_offer_finish` cover target preparation, upload planning and the final assembly steps.
+All five `offscreen_offer_*` timings use seconds on `[upd]`.
 The window report sums repeated fields within each update, converts times to milliseconds in `details_ms` and sums calls in `counters`.
 Adding these nested timings to `build` would double count them. They do not predict the savings from a cache change.
 For complete per-offer coverage, `details_ms.unattributed_list_plan` is `offscreen_offer_plan` minus both list-planning timers, summed per update and excluding dropped updates.
-The report emits this residual only when each producer timer covers every offer; old captures and incomplete groups leave it absent.
+Each `offscreen_offer_targets` starts a new build. The report emits this residual only when every build has one plan and both list timers. A timer from another build cannot fill a gap.
 A cache comparison requires all three terms to reconcile, and over-attribution beyond 500 ns of seconds-field rounding per offer is an error.
 
 Each offscreen build can append a group of counters to `[upd]`, including builds during synchronous drains.
@@ -232,7 +249,7 @@ Ordered graphics building, submission, and CPU result application count toward `
 Play still checks resource generations and revisits the scene tables for changed resources or unresolved objects. The scene tables keep an entry for each listed object and update in time proportional to the objects that changed: they compare an unchanged frame with the last one by walking both lists together, and they place again only objects whose view changed, new objects, objects using a changed texture or a mesh whose content appeared or went, and objects the viewer does not show yet. Removed objects are dropped from the same entries, with no per-frame set of all ids.
 The parts of the scene step, `presentation_export`, `scene_fetch`, `ui_prepare`, `scene_tables`, `ui_update` and `lights_camera`, nest inside `play_scene` and report their exclusive wall time in the scene phase. `play_scene` keeps only the time outside them and outside `snapshot` and `adapt`.
 
-For the UI work inside `extract_ui_refresh`, `[upd]` reports `ui_leaf_patches` in objects and `ui_whole_refreshes` in partitions. `ui_fallbacks` counts the subset of whole refreshes that followed a failed patch. See the [prepare profile](../disunity-ffi/abi/prepare-profile.md) for the counting rules.
+For the UI work inside `extract_ui_refresh`, `[upd]` reports `ui_leaf_patches` in objects and `ui_whole_refreshes` in partitions. `ui_fallbacks` counts the subset of whole refreshes that followed a failed patch. `ui_canvases` and `ui_draws` give the totals, and `ui_changed` lists each canvas that was refreshed. See the [prepare profile](../disunity-ffi/abi/prepare-profile.md) for the counting rules.
 
 `[advance-phase]` partitions the host advance into scheduler, dispatch, callback check/resume and trailing render. The `managed_attribution` JSON rows report nested managed timings: `ticks` excludes timed children and `inclusive` includes them. Camera bins use the first and last explicit camera and the first read as boundaries. `[update-views]` counts views the offscreen build cache actually made and reused during advance. `[native-mutate]` samples one in 1024 mutations and separates store-lock acquisition from work under the lock. Managed and native attribution is emitted after advance. Timings are update-thread wall time; CPU reads and polls can include GPU waits. Example: `play --player /path/to/Game_Data --size 1280x720 --update-phase-timers`. For each synchronous drain, `[drain-phase]` lists the drain's spans in order, from its snapshot to the drain end. A synchronous pixel read stages only the requested rectangle for ordinary color formats, and publishes its result before managed code can issue the next blit.
 
@@ -294,7 +311,7 @@ cargo run -p worldrunner-play -- --player OW_Data --frames 43 --size 1920x1080 -
 Every player run draws with reversed depth: near is 1 and far is 0, depth clears to 0, a pass's `ZTest LEqual` is `GreaterEqual` (and `Less` is `Greater`), a shadow lookup's comparison is `GreaterEqual`, and a camera's `unity_MatrixVP` maps near to w and far to 0.
 There is no setting for it, so the GPU side and the managed side cannot disagree:
 
-- `prepare_player`: Writes `"reversed_z_buffer": true` into the bridge's request, and the managed `PlayerDevice` declares a reversed depth buffer (`SystemInfo.usesReversedZBuffer`).
+- `prepare_player`: Stops at startup with `NoSpirvPrograms` when a player has shaders but none with Vulkan, and writes `"reversed_z_buffer": true` into the bridge's request, so the managed `PlayerDevice` declares a reversed depth buffer (`SystemInfo.usesReversedZBuffer`).
 - `OffscreenState`: Clears depth to `1 - d`, reverses depth tests and the shadow comparison, and negates the constant and slope terms of a depth bias.
 - `clip_from_gl`: The adapter builds the clip space of every camera render and renderer list view with it.
   It also negates clip Y, ahead of the negation every compiled player stage applies, so the scene's up lands in the last rows and a render texture's rows are bottom first like a stored texture's (a shader's texture coordinate, a pixel read and a blit then agree on which row is which).
@@ -304,7 +321,7 @@ The evidence is an Old World RomeTurn42 run, frame 16 (board 133, posts 3214, 32
 With forward depth (clear 1, `ZTest LEqual` as `LessEqual`), every camera texture held one value across the screen: the normals were exactly (0, 0, -1, 0) and the depth 0.0076.
 With reversed depth and the request field declaring it to the managed side, the normals varied across the screen (mean z -0.99) and real geometry won the depth test.
 
-`_ZBufferParams` is the projection's near and far planes as `(f/n - 1, 1, (f/n - 1)/f, 1/f)`, the reversed-depth pair, and `unity_MatrixInvV` is the inverse of `unity_MatrixV` (see `builtins` for the captured run's evidence and for what is still left missing). `glstate_matrix_projection` shares `unity_MatrixVP`'s reversed depth. It also shares its clip Y for a camera whose destination is a render texture or explicit target buffers, and keeps OpenGL's clip Y for a presenting camera. Intermediate attachments do not change the camera's convention. Both context and command-buffer camera setup capture the destination when called. Command-buffer setup preserves the existing attachments and `CameraTarget` binding. Both destinations store color and depth bottom first and use `_ProjectionParams.x = -1` for screen-space sampling.
+`_ZBufferParams` is the projection's near and far planes as `(f/n - 1, 1, (f/n - 1)/f, 1/f)`, the reversed-depth pair, and `unity_MatrixInvV` is the inverse of `unity_MatrixV` (see `builtins` for the captured run's evidence and for what is still left missing). `glstate_matrix_projection` shares `unity_MatrixVP`'s reversed depth. It also shares its clip Y, for every camera: one that renders to a texture and one that presents to the screen get the same matrix. Command-buffer setup preserves the existing attachments and `CameraTarget` binding. Render textures and the screen both store color and depth bottom first and use `_ProjectionParams.x = -1` for screen-space sampling.
 A depth clear record maps its value d to 1 - d, so a record that clears to 1 stores 0.
 A windowed player run (`--size`, `--capture` or `--key`) draws the same way.
 
@@ -342,13 +359,13 @@ The path is `PlayerLaunch::globals` to `PreparedPlayer::globals` to `PlayerGpu::
 `play_player_windowless` makes the viewer's `SharedGpu` (`SharedGpu::headless`, so there is no event loop and no display), builds `PlayerGpu` on its device with `window_gpu` and `SharedDevice`, and plays the scene in `RetainedHost::windowless` with the same `PlayerRetainedDriver` and `WindowScript` that `play_player_window` runs, so there is one path from the world to a captured frame.
 The loop calls `WindowlessRetained::frame` and `poll` until the script closes the session, and fails when no frame is submitted for five minutes or a capture does not arrive in that time.
 
-The viewer holds the presentation allocations of a player's scene to `PRESENTATION_BUDGET` (`retained_driver.rs`): the scene's live allocation peak plus 64 MiB, rounded up to 64 MiB, capped at 2 GiB. A scene above the cap is refused with the viewer's typed budget error. Old World's RomeTurn42 with its units and animals drawn needs 1,115,354,872 bytes, over the viewer's fixed 1 GiB default.
-If the viewer later refuses queued settings, Play reports their generation, required peak and actual budget in bytes.
+The viewer and Play's program storage share one device memory census, which tracks live and reserved allocations. Play sets no separate limit on the viewer. Settings that need more than the free device capacity are refused. Play reports the refused generation, required bytes and available bytes. The last published scene stays available, and Play offers a later lighting update through the normal retained path.
 The last published scene stays available. On the next update Play resends the UI overlay, even if the camera still has to wait for drawable geometry or a usable lens.
 After a settings refusal, a direct session capture waits for the next submitted frame without advancing the game. It captures that frame unless newer work is queued. Scheduled captures keep their accepted generation.
 If the UI plan and viewport are unchanged, Play reuses the prepared frame. Play offers new lighting when it changes.
 A resize changes the presentation peak, so Play also tries the refused lighting again at the new size.
 When the run ends, Play names requested frames lost to refused settings, including captures requested only in memory.
+It also names frames whose captures were still pending when the viewer shut down, for example when the window was closed first.
 
 The viewer renders at a fixed time (`RenderClock::Fixed`), so a frame does not depend on the wall clock.
 
@@ -381,7 +398,7 @@ It is in `play` because it needs the world's types (`world-simulation`), the imp
   `DisunityHost::graphics_snapshot()` takes it directly from the engine image's world without serialization, and `GpuFlush::snapshot()` does the same inside a flush.
   Each call drains pending work.
   Both callers share the world's retained global section when replay starts from the same live global generation; an edit leaves held snapshots unchanged.
-  Play can reuse the mapped starting state across generations when keywords, property names and value bits match and the lights, environment, supplied globals and texture revisions are unchanged.
+  Play reuses the mapped starting state while the world's global generation, the lights, the environment, the supplied globals and the texture revisions are unchanged. A new generation maps it again, even when the values are the same.
   Direct writes keep their place in the work list. Play compares the resulting shader values by bits, so a change from positive to negative zero reaches the next draw and a repeat of negative zero needs no new globals record.
   If several writes restore the previous values and keywords before the next record, Play omits the redundant globals record. This keeps later draw lists at their original replay positions. A draw between the writes still sees the intermediate state, including during a synchronous flush.
   A frame with no work still lists every live render texture, because the host gives back the render textures a snapshot omits.
@@ -403,7 +420,8 @@ It is in `play` because it needs the world's types (`world-simulation`), the imp
   A blit with a material has no renderer and no camera, so the adapter gives it the identity as `unity_ObjectToWorld`, `unity_WorldToObject` and `unity_MatrixVP` (`blit_layer`, the frame's `blit_values`): its quad is in clip space, and a pass that places the quad by those matrices drew nothing before.
   A record that names a destroyed texture, camera or material, or something the host cannot supply, is skipped and counted by reason in the `Report`.
   A renderer the cameras can see that the frame leaves out is counted in `Report::renderers_skipped` (the `[gpu] skipped renderers:` line of `play`) by cause: `MeshUnavailable`, `EmptySlot` (a slot with no usable material before one that has), `NoMaterial` (no slot names a material), and, when the slots name materials but none of them can be drawn, the cause of the first one left out, `ShaderUnavailable` (the material's shader has no source or failed to load) or `StaleMaterial`. A skinned renderer with no root bone in the world has no placement and is counted as `SkinnedNotDrawn`.
-  A dispatch is not a frame record: `Adapted::dispatches` says how many records come before it, and the render textures its properties name are in the frame.
+  A dispatch is not a frame record: `Adapted::placements` says how many records come before it, and the render textures its properties name are in the frame.
+  Only the synchronous flush runs a placed dispatch (see "Wiring a frame").
 - Renderer sets (`GraphicsSnapshot::record_sets`): A camera render becomes a render-program `Camera` whose `renderers` holds its set (a renderer's id is its index in the snapshot's `renderers`), so the camera draws those renderers that its mask also admits.
   A camera render with no set, which the world leaves for a camera it cannot read, is skipped as a stale camera.
   Records that share a set share a camera of the frame, and the probe's scratch renders of a camera draw the same set.
@@ -465,6 +483,8 @@ The same mapping serves the values of a material and of a property block.
 `OffscreenHost` is the player's side of a device: the `ProgramRuntime` and its arena (made once), the `OffscreenState`, the `OffscreenAdapter` and a `ComputeAdapter`.
 `ComputeAdapter` asks a `ComputeSupply` for the `StageProgram` of a kernel, the way `ShaderSupply` gives a shader's passes, and keeps it until the shader's generation rises.
 A dispatch is prepared by name: the properties pack into the kernel's constant buffers, the textures the properties name bind to the texture parameters the kernel declares (`StageProgram::texture_targets`), and the kernel's named storage buffers bind to game buffers from a pool shared by frame offers and synchronous flushes (`StageProgram::buffer_targets`).
+Ordinary frames, terminal frames and synchronous flushes start one pool update per snapshot before mapping draws.
+Play passes the adapter the handles it obtained for materials, batches and indirect arguments and counts upload failures under `materialbuffer:BufferUpload`. A missing buffer is handled separately as a stale reference.
 The pool skips uploads at an unchanged snapshot generation, writes changed data in queue order, and replaces the allocation when the data outgrows it.
 Released storage remains held until the submission authority reports completion.
 A reference to a missing buffer retires it immediately. Since snapshots only include referenced buffers, an unreferenced buffer expires after three idle offers.
@@ -594,20 +614,19 @@ The records the adapter generated are in `Report::built` and counted in the cens
 ### The storage budget
 
 The program runtime holds all GPU storage the host makes (stored textures and meshes, render textures, constants and the staging of pixel reads) under one budget.
-The budget is a total, not a buffer size: it is not tied to the device's `max_buffer_size`, and the runtime reserves its arena in buffers the device can hold (`ProgramRuntime::arena_allocations_within`). wgpu 30 reports no memory size for an adapter, so `storage_budget::choose` picks it with one rule on every adapter, from the two sizes the platform does publish (a size that is not known counts as none):
+The budget is a total, not a buffer size: it is not tied to the device's `max_buffer_size`, and the runtime reserves its arena in buffers the device can hold (`ProgramRuntime::arena_allocations_within`). The budget is the capacity of the device memory census, the same figure the viewer's allocations are checked against:
 
-- the adapter's device-local memory, which `AdapterMemory::probe` reads where the platform publishes it (Linux amdgpu through sysfs, and NVIDIA through `nvidia-smi`'s `memory.total` when it is installed): dedicated VRAM, or an integrated GPU's carve-out;
-- a quarter of the host's `MemAvailable`, which is what a software adapter such as lavapipe and an integrated GPU, whose textures live in host memory, can use.
+- A positive capacity set with `MemoryCensus::set_capacity` takes precedence. Setting it to zero restores the adapter-based calculation.
+- Otherwise the capacity is the memory the adapter can use, less 512 MiB of headroom for the driver. `AdapterMemory::probe` reads the size where the platform publishes it: Linux amdgpu through sysfs, NVIDIA through `nvidia-smi`'s `memory.total` when it is installed, and macOS integrated Apple GPUs as two thirds of `hw.memsize`. An integrated GPU's figure includes the system memory it maps.
+- When the reported size is zero or unknown, or the adapter is software, virtual or unclassified, the census assumes 8 GiB, which gives a budget of 7.5 GiB.
 
-The budget is the larger of the two and no less than 512 MiB, except on a discrete GPU, which never takes the host's share (below).
-An adapter that publishes no size on a host that publishes none (Metal and Direct3D today, which have no reader yet) gets 512 MiB: the same rule with both sizes unknown.
+The memory the host has free does not change the budget.
 `play` has no option for the budget: a run that left one out drew a different frame of the same game than a run that gave it, and the frame looked valid either way.
-A discrete GPU gets its device-local memory when the probe knows it, whatever the host has: a 5 GiB Quadro P2000 on a host with 28 GiB free used to get 7 GiB, ran out of device memory and killed the process.
-A discrete GPU whose size no probe can read (an NVIDIA card without `nvidia-smi`, or a driver that publishes nothing) gets 512 MiB and the `[gpu] adapter` line says the size is unknown.
-The budget counts what the runtime reserves, and the adapter can hold less (the viewer and the driver use memory too). The viewer's resident scene is counted in the memory census the runtime's submission authority shares with it, so the runtime (built with `ProgramRuntime::count_viewer`) admits an allocation against the budget less the census bytes the runtime does not hold itself (`ProgramRuntime::viewer_bytes`): a 5 GiB card with 2 GiB of viewer scene admits 3 GiB of Play storage, and the refusal is `ProgramError::OverBudget` with that smaller budget, so the reclaim below gives storage back. `storage_budget()` and the `[gpu]` device line keep the configured budget; the holdings line of a refusal adds `viewer N` for the census bytes. Viewer allocations made outside the census stay uncounted, and the device-failure lowering below covers them.
+A known positive size of 512 MiB or less leaves zero usable bytes. The runtime opens an empty arena in that case. Otherwise, it rounds the arena reservation up to the copy alignment without increasing the budget. Opening an arena allocates no buffers.
+The runtime checks each allocation against the smaller of its budget and the device capacity, when known. It charges the shared census as storage comes into use and returns the bytes when the storage is released. The viewer's resident scene is counted in the memory census the runtime's submission authority shares with it, so the runtime (built with `ProgramRuntime::count_viewer`) admits an allocation against the budget less the census bytes the runtime does not hold itself (`ProgramRuntime::viewer_bytes`): on a 5 GiB card, the 512 MiB driver allowance leaves 4.5 GiB. If the viewer holds 2 GiB, Play can use 2.5 GiB. A refusal reports `ProgramError::OverBudget` with that smaller budget so the runtime can reclaim storage. `storage_budget()` and the `[gpu]` device line keep the configured budget; the holdings line of a refusal adds `viewer N` for the census bytes. Viewer allocations made outside the census stay uncounted, and the device-failure lowering below covers them.
 When the device itself refuses a buffer or texture allocation, the runtime holds nothing for it, returns the reservation and lowers its budget to the bytes it already holds, since the device has no more to give. It reports the failure as `ProgramError::OverBudget` (required is the held bytes plus the failed allocation, budget is the lowered budget), so the reclaim below gives back what the snapshot does not name and asks again, and the process does not fail. The budget never rises again during the run. `storage_budget()` and the holdings line of a refusal report show the lowered budget. A validation failure stays `ProgramError::Gpu`, and a device failure outside the counted storage (a pipeline or a bind group) stays `ProgramError::OutOfDeviceMemory`.
 
-The `[gpu] adapter` report line names the budget and which rule chose it.
+The `[gpu] adapter` report line gives the budget and names the census as its source.
 When an allocation would not fit, the host gives back what the snapshot being mapped does not name, least recently named first: stored meshes, stored textures and render textures.
 A snapshot names a render texture when a record reads or draws into it, or a property of a material, a renderer or the globals holds it.
 A render texture given back is made again, empty, by the next frame that names it.
@@ -690,7 +709,7 @@ It persists from frame to frame like a render texture of the world, so a draw wi
 A target that names the camera target with no screen set is left out as `UnboundTarget`, as it was before.
 A `CameraRender` record always names a render texture, so it never draws into the screen; a camera with no texture draws through its command buffers.
 
-`OffscreenHost::screen_written` says whether work (a frame or a flush) has drawn into the screen's colour since the last `OffscreenHost::take_screen_written`, which also starts the count again.
+`OffscreenHost::screen_written` says whether work (a frame or a flush) has written the screen's colour (a draw with an empty colour write mask, or one that planning left out, writes nothing) since the last `OffscreenHost::take_screen_written`, which also starts the count again.
 `PlayerGpu::set_screen` sets the size, and `PlayerGpu::frame_for_viewer` and `PlayerGpu::frame` number the screen with the frame whose work or flush drew into it (`PlayerGpu::drawn_screen`).
 Tests read the screen back with `OffscreenHost::read_screen`, the copy and read a `ReadPixels` uses, in a submission of its own that it waits for.
 The result is a `ScreenImage { width, height, rgba, frame }`: 8-bit RGBA as the sRGB texture stores it, rows top first (the GPU copy is bottom first, so its rows are turned over).
@@ -706,7 +725,8 @@ Ordinary window frames require no screen readback or sprite upload.
 A requested window capture reads the composed output, including the UI, and holds the game until it arrives.
 
 For each synchronous segment, Play checks the admitted operations for a write to mip 0, layer 0 of the current screen colour texture.
-A depth-only clear that loads and stores the colour leaves its previous writer in place, even when both operations share a segment.
+A depth-only clear that loads and stores the colour leaves its previous writer in place, even when both operations share a segment, and so does a pass whose draws all have an empty colour write mask.
+A viewer frame's `export_screen` asks the built operations by the same rule, so it names the screen only when the admitted packet has a writer for it.
 Only a successful submission publishes that writer with the texture. If a later segment fails, the earlier write still counts.
 The handoff carries the allocation, subresource version, operation and its index in the admitted packet, together with the submission serial on the shared authority.
 A new allocation inherits no writer, and withdrawing the screen forgets the old one.
@@ -718,21 +738,24 @@ The flush uses the existing submission path without adding an export or a wait.
 `run_player` makes one and fails naming the missing adapter or device when the machine has none, registers its flush handler with `DisunityHost::set_gpu_flush` before the scene loads, and after each advance calls `PlayerGpu::frame`, which takes `graphics_snapshot()`.
 A frame whose snapshot holds no work returns at once and leaves the device alone, so the run is the one it was before.
 With work, the records are adapted, built, admitted against a frame of the authority, encoded, submitted and waited for; the counts of records, dispatches, skips and failures print at the end as `[gpu]` lines.
+A headless frame counts a dispatch still pending at this point and does not run it.
 
 The flush handler and `PlayerGpu::frame` read meshes, textures and samplers through `StoredAssetReader`, so a mesh or texture the first flush names is read for that flush.
 `tests` in `gpu_flush_tests.rs` runs a managed fixture whose flush reads a stored texture, its sampler and a stored mesh with no frame before it.
 
 `play_player_window` (the windowed built player, used when `play --player` gets `--size`, `--capture` or `--key`) runs the same offscreen work and answers the same synchronous flushes as the headless run.
 It makes the viewer's `ViewerStart` first and builds its `PlayerGpu` on the one device the viewer makes through `ViewerStart::gpu` (`PlayerGpu::shared`; a machine whose device cannot be made fails the run naming the reason), installs it before the scene loads, calls `PlayerGpu::frame_for_viewer` once per update after the frame's meshes are refreshed and before the frame's UI and textures go to the viewer, and prints the `[gpu]` report when the window closes.
-`frame_for_viewer` builds the frame's operations and returns them without submitting or waiting; the driver hands them to `RetainedHost::offer_program_entries`, and the viewer runs them and samples any exported `GAME_SCREEN` in its opaque pass in the same submission, through the same authority.
+A window's frame with a pending dispatch waits for the render thread and the GPU, as a script flush does: `frame_for_viewer` first calls `DisunityHost::flush_pending_dispatches`, which runs the flush handler over all the pending work, in call order, and the frame then takes what is left.
+A flush that fails there is counted in `[gpu] errors:` and the run goes on; one the GPU refuses whole ends the run, as any refused flush does.
+A terminal capture (`frame_for_viewer_with_terminal`) with a pending dispatch fails naming it, because a flush would take the work its packet must hold.
+Otherwise `frame_for_viewer` builds the frame's operations and returns them without submitting or waiting; the driver hands them to `RetainedHost::offer_program_entries`, and the viewer runs them and samples any exported `GAME_SCREEN` in its opaque pass in the same submission, through the same authority.
 Storage the GPU has finished with is freed by the non-blocking `OffscreenHost::collect_completed`, and a frame that must give meshes, textures or render textures back for room collects only what the GPU has finished (`Settling::Poll`): the bytes of the viewer's work still in flight stay counted, and an allocation they leave without room is refused as over budget until a later frame collects them.
-The synchronous paths (`PlayerGpu::frame`, which only a run with no viewer uses, and a flush) wait (`Settling::Wait`).
+The synchronous paths (`PlayerGpu::frame`, which only a run with no viewer uses, and a flush, the one a window's frame starts included) wait (`Settling::Wait`).
 The window samples a frame's screen in that same submission.
 A script's synchronous flush still runs and waits in its own submission, between the viewer's frames.
 A script's `Texture2D.ReadPixels` after a `Graphics.Blit` therefore fills its texture, and `Apply` stores the new texels under a higher generation, which `PlayerTextures::refresh` and the UI's image generations pick up in the same frame.
-What the player asks of an adapter (storage images, buffer size from the storage budget, block compression, filterable 32-bit floats) is one function in `gpu_device.rs`, used by the headless player, the compute census and the window.
+What the player asks of an adapter (storage images, buffer size from the census capacity, block compression, filterable 32-bit floats) is one function in `gpu_device.rs`, used by the headless player, the compute census and the window.
 The window's own textures (sprites, UI graphics and mesh slots, `PlayerTextures`) go to that same device, so a stored DXT1, DXT5 or BC4 texture reaches the viewer as a block-compressed DDS container when the device has `TEXTURE_COMPRESSION_BC` (a quarter or an eighth of the RGBA8 memory and no CPU decode at load) and as decoded RGBA8 texels otherwise. BC7 is decoded on every device, because turning its rows over for the viewer's bottom-first layout would mean re-encoding each block.
-Each startup snapshots host `MemAvailable` once, so repeated device requests in that startup use identical inputs while retaining the adaptive budget policy.
 The original games' driver (`play_game_window`) draws 2D worlds through `RetainedUpdate::World`, has no player GPU and runs no offscreen work.
 Both drivers share the window script (`window_script.rs`): scheduled keys and the step of each game frame, requested captures with the hold that keeps a capture to its frame, and the frame after which the window closes.
 A run with no viewer, including one that only reads targets, keeps the player's own device and its submit-and-wait path (`gpu_player/frame.rs`) to measure the game and its GPU work.
@@ -783,8 +806,7 @@ come from a cull of the exact camera component, the culling mask must admit the 
 GameObject layer, and the queue range must include the span's effective material queue. The
 last matching draw in the frame wins, including draws drained by a synchronous flush. Each
 span uses the globals and keywords from the selected draw. A visible camera span without a
-matching list refuses the frame and names the camera. Screen Space - Overlay spans use
-frame-end globals at the frame tail, even when the canvas names an event camera.
+matching list refuses the frame and names the camera. Screen Space - Overlay spans use the globals at the last drawn UI overlay renderer list whose subset includes `UIToolkit_UGUI`. With no such list they use frame-end globals. Synchronous prefixes retain the globals from their last overlay list until the final batch; a final-batch list supersedes the prefix capture.
 
 The atlas is cleared once. Consecutive, non-overlapping runs at the same draw position share a
 scratch pass. Each pass copies its run rectangles from the atlas into scratch before drawing
@@ -894,6 +916,7 @@ text, clipping and unchanged-frame UI update counts without opening a window.
 It checks every pixel of the first and fourth window captures and that the update with the script's clears numbered the screen.
 A separate managed readback fixture checks that the first update after a resize flushes into the new screen allocation before any viewer submission.
 `offscreen/tests/reclaim/pending_completion.rs` holds completion bookkeeping after GPU execution and checks that an evicted texture remains charged until completion is recorded, then releases exactly its bytes and admits the next upload.
+It also holds that record on another thread while `OffscreenHost::settle` and a waiting upload retry run, and checks that both wait for it before they collect.
 `offscreen/adapter/reclaim_targets_test.rs` checks that render textures held by global, material, and per-draw properties stay named while an unreferenced texture does not.
 Viewer and compositor tests cover row order, UI ordering, dropped writers and resize.
 `screen_run_tests.rs` runs the fixtures through `play_player_windowless`.
@@ -967,15 +990,20 @@ The other statuses are `software`, `unknown`, `missing`, `malformed` and `duplic
 For a hardware comparison, verify each PID against the process presenting to the measured window.
 Match the device, driver, API, save, route, effective settings, sync and focus across uncontended runs.
 Use the same external presentation events and clock for both runs. The update intervals below
-describe work inside Play and cannot establish the rate of presentation.
+measure wall time between submissions. They cannot establish GPU time or presentation rate.
+`update_ms` reports the median and nearest-rank p90 and p95 for included updates.
 Repeat for a steady interval and compare the phase sums, medians and nearest-rank p90 values in milliseconds.
 `elapsed_ms` sums every `[upd] total` in the range, including dropped updates, from the submission before the first selected update to the last selected submission.
 For the first submission of a run, the interval starts at window-loop startup.
 Like `[upd-summary]`, `update_ms` and the phase statistics exclude dropped updates; detail and host statistics and counters also exclude them.
-An all-dropped range still reports elapsed time, with zero update samples and `null` for median and p90.
+An all-dropped range still reports elapsed time, with zero update samples and `null` for median, p90 and p95.
 Only the five entries in `phases_ms` partition `update_ms`, up to rounding in the log.
 The `game` phase includes host and script execution and cannot identify individual gameplay systems.
-In `details_ms`, `advance` and `sync_drain` are inclusive, and `sync_drain_exclusive` excludes nested spans and is already counted in `render`.
+In `details_ms`, `advance` measures the whole game loop. The `game_loop` field includes its own exclusive time plus `host_advance`.
+For example, a 12 ms advance can report 9 ms of `game_loop`, including 3 ms of `host_advance`.
+`sync_drain` is inclusive. Its `sync_drain_exclusive` time already counts toward `render`.
+Read `drains` for the call count. A drain can report zero `sync_render_drain` time when no render thread is attached.
+These CPU wall times can include waits. Adding them to phase totals double counts work.
 The `gap` is already part of `total`.
 `host_ms.total_inclusive` includes the five `[advance-phase]` stages plus `host_ms.remainder`, the time outside those stages.
 The host timings overlap the submission phases; do not add them to those phases or add the inclusive host total to its parts.
@@ -983,6 +1011,7 @@ If any host record is present for a frame but a stage or the footer is missing, 
 Repeated build counters are summed within each update.
 `builds` splits the offscreen builds of the interval into `ordinary` and `synchronous` by each build's `replay_sync` flag, and sums `lists_replayed`, `lists_built` and the `replay_*` counts for each kind.
 Builds without a flag are `unclassified`, `total` covers all three, and `total.lists_built` equals `counters.lists_built`.
+`replay_repacked` is a subset of `lists_replayed`. An older build that omits the count contributes to `without_replay_detail`; an explicit zero counts as reported.
 Each build is read once from its group in the `[upd]` row; the `[drain-phase]` and `[list-runs]` rows repeat the same builds and are ignored.
 A field is `null` when no build of that kind reports it, and `without_replay_detail` counts builds that lack at least one `replay_*` field, so missing detail does not look like zero misses.
 Missing or duplicate updates invalidate the range.

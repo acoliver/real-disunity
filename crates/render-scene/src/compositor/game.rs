@@ -8,7 +8,7 @@
 //! owns the renderer needs no knowledge of it.
 //!
 //! The feature is an ordinary [`FrameFeature`](worldrunner_render_post::FrameFeature). It plans
-//! passes with [`GameTargets::plan_pass`], which places them in a [`GamePlace`] of the forward
+//! passes with [`GameTargets::plan_pass`], which places them in a [`FrameState`] of the forward
 //! frame, attaches the targets the game declared (and optionally the frame's colour and depth)
 //! and orders reads after writes through the frame's own validation. In `prepare` it asks
 //! [`PassTarget`] for the attachments and depth rules of the entry it records into, prepares its
@@ -35,46 +35,70 @@
 //! and draws are made with that store's program runtime.
 //!
 //! A pass that draws over the opaque scene with a copy of it, as a water surface does, is placed
-//! at [`GamePlace::AfterOpaqueSnapshots`] and declares the snapshots it samples with
+//! at [`FrameState::OverSnapshots`] and declares the snapshots it samples with
 //! [`GamePassSpec::reading_snapshots`]. [`GameFeatureFactory::snapshot_reads`] reserves them and
 //! [`FrameSnapshotHandle`] lends them to the frame that wrote them.
 //!
 //! A pass that draws over the finished scene colour, as blended particles do, is placed at
-//! [`GamePlace::BeforePost`], after every other writer of the colour and before the post chain
+//! [`FrameState::Final`], after every other writer of the colour and before the post chain
 //! reads it, and blends with the colour states it sets on the [`PassTarget::render_state`] it
 //! draws with. With [`DepthAccess::ReadOnlySampled`] it tests the frame's
 //! depth and samples the same depth in that pass ([`PassTarget::sampled_depth`]).
 //!
-//! [`GamePlace`]: worldrunner_render_post::GamePlace
-//! [`GamePlace::AfterOpaqueSnapshots`]: worldrunner_render_post::GamePlace::AfterOpaqueSnapshots
-//! [`GamePlace::BeforePost`]: worldrunner_render_post::GamePlace::BeforePost
+//! [`FrameState`]: worldrunner_render_post::FrameState
+//! [`FrameState::OverSnapshots`]: worldrunner_render_post::FrameState::OverSnapshots
+//! [`FrameState::Final`]: worldrunner_render_post::FrameState::Final
+mod box_copy;
 mod camera;
+#[cfg(test)]
+mod camera_tests;
+mod chunk_draws;
 mod compute;
 mod declared_textures;
 #[cfg(test)]
 mod declaring;
 mod engine;
 mod environment;
+mod external;
 mod frame_start;
 mod lent;
 mod level_import;
+mod level_reducer;
 mod occlusion;
+mod order;
+mod page_arrays;
+#[cfg(test)]
+mod page_arrays_tests;
+#[cfg(test)]
+mod page_arrays_transaction_tests;
 mod pass_target;
 mod plan;
 mod plan_memo;
+mod prepared_draw;
 mod registry;
 mod replacement;
 mod resources;
 mod sampled;
+#[cfg(test)]
+mod scene_instance_tests;
 mod scene_meshes;
 mod scene_textures;
 mod shadows;
 mod snapshots;
+mod source;
 mod targets;
 mod terrain;
+#[cfg(test)]
+mod test_rig;
 
+pub use box_copy::OpaqueBoxCopy;
+pub use box_copy::box_mean;
+pub use box_copy::device_depth_filterable;
+pub use box_copy::output_extent;
+pub use box_copy::replicated_grid;
 pub use camera::FrameCamera;
 pub use camera::FrameCameraHandle;
+pub use chunk_draws::GameChunkDraws;
 pub use compute::GameComputeSpec;
 pub use declared_textures::GameTextureDeclaration;
 pub use declared_textures::GameTextureLevel;
@@ -94,20 +118,45 @@ pub use environment::FrameEnvironment;
 pub use environment::FrameEnvironmentHandle;
 pub use lent::FrameInputError;
 pub use level_import::LevelAccess;
+pub use level_reducer::{
+    LevelReducer, LevelReducerError, ReduceKernel, ReduceRequest, ReducedLevel,
+};
 pub use occlusion::FrameOcclusion;
 pub use occlusion::FrameOcclusionHandle;
 pub use occlusion::OcclusionDepth;
+pub(crate) use order::place_after_prepass;
+pub(crate) use order::reconcile_loads;
+pub use page_arrays::PageArrays;
+pub use page_arrays::PageArraysDescription;
+pub use page_arrays::PageArraysError;
+pub use page_arrays::PagePlan;
+pub use page_arrays::PageRequest;
+pub use page_arrays::PageState;
+pub use page_arrays::PageWork;
+pub use page_arrays::PageWrite;
 pub use pass_target::PassTarget;
 pub use plan::ColorOutput;
 pub use plan::DepthAccess;
 pub use plan::GamePassSpec;
-pub(crate) use plan::place_after_prepass;
 pub use plan::prepass_writes_frame_depth;
-pub(crate) use plan::reconcile_loads;
+pub use prepared_draw::GameDraw;
+pub use prepared_draw::GameDrawGeometry;
+pub use prepared_draw::IndexDeclaration;
+pub use prepared_draw::IndexedGeometry;
+pub use prepared_draw::ReadyDraw;
+pub use prepared_draw::VertexGeometry;
+pub use prepared_draw::VertexInputDeclaration;
 pub use registry::GameBuild;
 pub use registry::GameFeatureFactory;
 pub use registry::GamePasses;
+pub use registry::GameReturns;
+pub use registry::GameScene;
+pub use registry::GameSceneInstance;
+pub use registry::GameSubmission;
+pub use registry::GameSubmissionKind;
 pub(crate) use registry::Installed;
+pub use registry::RouteHandle;
+pub(crate) use registry::SceneInstance;
 pub use replacement::StockReplacement;
 pub use resources::GameBlockDestination;
 pub use resources::GameBuffer;
@@ -119,6 +168,7 @@ pub use resources::GameResourceError;
 pub use resources::GameResources;
 pub use resources::GameSampler;
 pub use resources::GameTexture;
+pub use resources::GameTextureRegion;
 pub use resources::GameWindowDeclaration;
 pub use resources::GameWindowRead;
 pub use resources::GameWindowReadback;
@@ -135,6 +185,7 @@ pub use scene_textures::FrameSceneTextureError;
 pub use scene_textures::FrameSceneTextures;
 pub use scene_textures::FrameSceneTexturesHandle;
 pub use scene_textures::FrameWaterNormalError;
+pub use scene_textures::SceneViewCache;
 pub use shadows::CascadeSelection;
 pub use shadows::FrameShadowHandle;
 pub use shadows::FrameShadows;
@@ -146,29 +197,43 @@ pub use snapshots::PostWaterDepth;
 pub use snapshots::SnapshotImage;
 pub use snapshots::SnapshotReads;
 pub use snapshots::SnapshotStatistics;
+pub use source::{GameFramePlan, GamePassSource, GamePlanView, GamePlannedPass, RecordedPass};
 pub use targets::GameTargets;
+pub use targets::TargetBackingId;
 pub use targets::TargetDeclaration;
 pub use targets::TargetExtent;
 pub use targets::TargetLifetime;
-pub(crate) use targets::TargetStore;
+pub(crate) use targets::{TargetPlan, TargetStore};
 pub use terrain::FrameTerrainError;
 pub use terrain::FrameTerrainHandle;
 #[cfg(test)]
 pub(crate) use terrain::probe as terrain_probe;
 
 impl super::FrameRenderer {
+    /// The frame's ambient occlusion and specular environment, when the renderer has them.
+    pub(crate) fn lighting_inputs(
+        &self,
+    ) -> (
+        Option<super::FrameOcclusion>,
+        Option<super::FrameEnvironment>,
+    ) {
+        (
+            self.ssao
+                .as_ref()
+                .map(|metadata| metadata.passes.lend_occlusion()),
+            self.lend_environment(),
+        )
+    }
+
     /// Lends the frame's ambient occlusion and specular environment to the game's features,
     /// when the renderer has any. Every route calls it as it begins encoding the frame.
     pub(crate) fn publish_game_inputs(&self) {
         if self.game.features == 0 {
             return;
         }
-        self.game.occlusion.publish(
-            self.ssao
-                .as_ref()
-                .map(|metadata| metadata.passes.lend_occlusion()),
-        );
-        self.game.environment.publish(self.lend_environment());
+        let (occlusion, environment) = self.lighting_inputs();
+        self.game.occlusion.publish(occlusion);
+        self.game.environment.publish(environment);
     }
 
     /// Records the block transfers and readbacks the game's features asked of their resources
@@ -196,8 +261,14 @@ mod frame_start_tests;
 #[cfg(test)]
 mod inputs_tests;
 #[cfg(test)]
+mod page_arrays_pixel_tests;
+#[cfg(test)]
+mod page_arrays_rig;
+#[cfg(test)]
 mod plan_memo_frame_tests;
 #[cfg(test)]
 mod plan_memo_tests;
+#[cfg(test)]
+mod route_targets_tests;
 #[cfg(test)]
 mod tests;

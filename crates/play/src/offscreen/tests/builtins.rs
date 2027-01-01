@@ -222,7 +222,7 @@ fn a_frame_with_no_light_starts_its_globals_with_the_default_ambient() {
         assert_close(&vector(globals, name), &expected);
     }
     // Like the main light, the default is a fallback in the globals and not in the camera's own
-    // values, so a game that sets the names wins.
+    // values, so an explicitly supplied value can take precedence.
     let camera = &adapted.frame.cameras[&CameraId(0)].values;
     for (name, _) in AMBIENT_DEFAULTS {
         assert!(camera.values.get(name).is_none(), "{name}");
@@ -247,8 +247,8 @@ fn a_global_the_world_holds_keeps_its_value_and_the_other_ambient_names_get_defa
 
 #[test]
 fn an_orthographic_view_sets_the_ortho_flag_and_a_perspective_view_clears_it() {
-    // The game's shaders compare unity_OrthoParams.w with 0 only: 0 takes the view vector from
-    // the camera position, anything else from the view matrix.
+    // The flag distinguishes orthographic from perspective views, and a supplied projection
+    // matrix determines the classification independently of the camera's projection setting.
     let at = |settings: Camera| CameraView {
         settings,
         world_matrix: IDENTITY,
@@ -297,8 +297,8 @@ fn a_camera_render_carries_its_target_size_and_projection_kind() {
 
 #[test]
 fn the_projection_params_hold_the_screen_y_sign_and_the_near_plane() {
-    // x is +1: Play draws positive clip y into the high rows, which the game's screen position
-    // samples as the fragment's own texel only with +1. y is the near-plane distance.
+    // The compiled stages negate clip Y before rasterization, so x is -1 for all three views.
+    // The projection matrix supplies the near distance in y, even when it overrides the camera.
     let at = |settings: Camera| CameraView {
         settings,
         world_matrix: IDENTITY,
@@ -345,8 +345,8 @@ fn the_projection_params_hold_the_screen_y_sign_and_the_near_plane() {
 
 #[test]
 fn a_mirrored_renderer_flips_the_bitangent_sign() {
-    // The game's vertex stage multiplies its bitangent by the sign of the fourth component, which
-    // keeps the tangent frame's handedness only when that sign is the sign of the determinant.
+    // A negative determinant reverses orientation; matching its sign in the fourth component
+    // preserves the handedness of a transformed tangent frame.
     let mirrored = Mat4::from_scale(Vec3::new(-1.0, 2.0, 1.0)).to_cols_array();
     let scaled = Mat4::from_scale(Vec3::new(3.0, 2.0, 1.0)).to_cols_array();
     for (local_to_world, sign) in [(IDENTITY, 1.0), (scaled, 1.0), (mirrored, -1.0)] {
@@ -360,9 +360,7 @@ fn a_mirrored_renderer_flips_the_bitangent_sign() {
 
 #[test]
 fn a_camera_supplies_the_inverse_of_its_view() {
-    // A view that stands the camera at (1, 2, 3) without turning it is undone by its inverse, so
-    // the origin maps back to the camera position. The captured RomeTurn42 frame carries exactly
-    // the inverse of its own unity_MatrixV.
+    // A translated view is undone by its inverse, so the origin maps back to the camera position.
     let mut moved = IDENTITY;
     moved[12] = -1.0;
     moved[13] = -2.0;
@@ -419,13 +417,9 @@ fn a_camera_supplies_the_inverse_of_its_view() {
 
 #[test]
 fn a_camera_supplies_the_depth_buffer_params_of_its_projection() {
-    // The engine stores depth reversed, near at 1 and far at 0, and the game's own stages
-    // recover an eye distance as 1 / (depth * z + w), which reads the near plane at the
-    // stored depth 1 and the far plane at 0. `_ZBufferParams` holds that pair:
-    // (f/n - 1, 1, (f/n - 1)/f, 1/f) for the planes of `_ProjectionParams`. The captured
-    // run's own SetGlobal of the name, from the game's post-processing against
-    // SystemInfo.usesReversedZBuffer, which the host declares, is (699, 1, 3.32857,
-    // 0.004762) for a camera of 0.3 and 210: the same numbers.
+    // For these synthetic near and far planes, the depth parameters are
+    // (far / near - 1, 1, (far / near - 1) / far, 1 / far). The assertions below verify the
+    // parameter values and that the mapping recovers the near and far distances at depths 1 and 0.
     let view = CameraView {
         settings: Camera {
             near: 0.3,
@@ -452,8 +446,7 @@ fn a_camera_supplies_the_depth_buffer_params_of_its_projection() {
         &params,
         &[far / near - 1.0, 1.0, (far / near - 1.0) / far, far.recip()],
     );
-    // The same planes the camera's own settings give, before the matrix rounded them, are
-    // the game's captured numbers.
+    // These values are the formula evaluated at the synthetic camera's near and far planes.
     for (found, captured) in params.iter().zip([699.0, 1.0, 699.0 / 210.0, 1.0 / 210.0]) {
         assert!(
             (found - captured).abs() <= 1.0e-4 * captured.abs().max(1.0),

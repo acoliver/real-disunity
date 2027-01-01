@@ -1,6 +1,6 @@
 //! Bounding-volume hierarchy over placement world bounds, for repeated picks.
-use super::{ObjectId, PickHit, Ray, ray_bounds_entry, unit_ray};
-use crate::{RenderScene, SceneObject};
+use super::{ObjectId, PickHit, PickTables, Ray, ray_bounds_entry, unit_ray};
+use crate::SceneObject;
 use glam::DVec3;
 use worldrunner_camera::ScreenRay;
 
@@ -24,7 +24,7 @@ pub struct PickWork {
 ///
 /// The index stores each placement's world AABB, computed by the same function the
 /// per-placement query uses. Build it once per placement set and reuse it; any added, moved
-/// or removed placement needs a new index. Query it only against the scene it was built from.
+/// or removed placement needs a new index. Query it only against the tables it was built from.
 pub struct PickIndex {
     nodes: Vec<Node>,
     entries: Vec<Entry>,
@@ -49,15 +49,15 @@ struct Node {
 }
 
 impl PickIndex {
-    /// Indexes `objects` against `scene`'s mesh tables.
+    /// Indexes `objects` against `tables`.
     pub fn new(
-        scene: &RenderScene,
+        tables: &PickTables,
         objects: impl IntoIterator<Item = (ObjectId, SceneObject)>,
     ) -> Self {
         let mut entries: Vec<Entry> = objects
             .into_iter()
             .map(|(id, object)| {
-                let (minimum, maximum) = scene.world_bounds(object);
+                let (minimum, maximum) = tables.world_bounds(object);
                 Entry {
                     id,
                     object,
@@ -126,8 +126,8 @@ fn build(nodes: &mut Vec<Node>, entries: &mut [Entry], offset: usize) -> usize {
     index
 }
 
-impl RenderScene {
-    /// Same result as [`RenderScene::pick`] over the objects `index` was built from, without
+impl PickTables {
+    /// Same result as [`crate::RenderScene::pick`] over the objects `index` was built from, without
     /// visiting placements the ray cannot reach.
     ///
     /// `include` is consulted only for placements whose world bounds the ray enters, so a
@@ -142,7 +142,7 @@ impl RenderScene {
         self.pick_indexed_measured(ray, index, include).0
     }
 
-    /// [`RenderScene::pick_indexed`] plus the bounds tests it performed.
+    /// [`PickTables::pick_indexed`] plus the bounds tests it performed.
     pub fn pick_indexed_measured(
         &self,
         ray: ScreenRay,

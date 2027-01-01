@@ -8,7 +8,9 @@
 //! stays, so the room is never taken from the work being mapped.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
+use worldrunner_disunity_runtime::is_mesh_version_identity;
 use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::ids::TextureId;
 use worldrunner_render_program::runtime::ProgramRuntime;
@@ -20,7 +22,8 @@ use worldrunner_world_simulation::graphics::{
 
 use super::super::frame::{Reclaimed, Report};
 use super::super::ids;
-use super::texture_refs::{SectionNames, SectionReferences};
+use super::super::settle::wait_and_collect;
+use super::texture_refs::{SectionNames, SectionReferences, add_name};
 use super::{OffscreenAdapter, Stored};
 
 /// The bytes by which the budget refused an allocation, when that is why `error` is.
@@ -48,27 +51,22 @@ pub(crate) enum Settling {
 }
 
 impl Settling {
-    pub(in crate::offscreen) fn poll_type(self) -> wgpu::PollType {
-        match self {
-            Self::Wait => wgpu::PollType::wait_indefinitely(),
-            Self::Poll => wgpu::PollType::Poll,
-        }
-    }
-
     /// Frees the released storage the GPU has finished with, after waiting for it under
     /// [`Wait`](Self::Wait).
     fn collect(self, runtime: &ProgramRuntime) {
-        // A poll that fails leaves the completed count where it was, which frees less.
-        {
-            let _phase = crate::update_timing::Profile::span("reclaim_poll");
-            let _span = worldrunner_scene_viewer::cpu_profile::CpuProfile::span("offscreen_poll");
-            if self == Self::Wait {
-                // Waiting covers only work the lane has handed to the queue.
-                let _ = runtime.authority().wait_submitted();
+        let phase = crate::update_timing::Profile::span("reclaim_poll");
+        let span = worldrunner_scene_viewer::cpu_profile::CpuProfile::span("offscreen_poll");
+        // Tuple fields drop in order, so the inner span closes first.
+        let spans = (span, phase);
+        match self {
+            Self::Wait => wait_and_collect(runtime, spans),
+            Self::Poll => {
+                // A poll that fails leaves the completed count where it was, which frees less.
+                let _ = runtime.device().poll(wgpu::PollType::Poll);
+                drop(spans);
+                runtime.collect();
             }
-            let _ = runtime.device().poll(self.poll_type());
         }
-        runtime.collect();
     }
 }
 
@@ -83,16 +81,16 @@ enum Holding {
 
 /// Stored assets and render targets have separate identity spaces.
 pub(super) struct TextureReferences {
-    pub(super) stored: BTreeSet<u64>,
+    pub(super) stored: Arc<BTreeSet<u64>>,
     pub(super) targets: BTreeSet<TextureId>,
     pub(super) temporaries: BTreeSet<TextureId>,
     pub(super) draw_meshes: Vec<u64>,
 }
 
-fn note_work_assets(work: &OffscreenWork, stored: &mut BTreeSet<u64>) {
+fn note_work_assets(work: &OffscreenWork, stored: &mut Arc<BTreeSet<u64>>) {
     let mut note = |texture: &TextureRef| {
         if let TextureRef::Asset(identity) = texture {
-            stored.insert(*identity);
+            add_name(stored, *identity);
         }
     };
     match work {
@@ -144,7 +142,8 @@ pub(super) fn texture_references(
         format!("{} {inspections}", snapshot.work.len())
     });
     let targets = targets
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|id| work.render_textures().get(*id).is_some())
         .map(ids::render_texture)
         .collect();
@@ -158,8 +157,8 @@ pub(super) fn texture_references(
 
 fn visit_texture_references(
     work: &[OffscreenWork],
-    stored: &mut BTreeSet<u64>,
-    targets: &mut BTreeSet<RenderTextureId>,
+    stored: &mut Arc<BTreeSet<u64>>,
+    targets: &mut Arc<BTreeSet<RenderTextureId>>,
 ) -> (BTreeSet<TextureId>, Vec<u64>, usize) {
     let mut temporaries = BTreeSet::new();
     let mut draw_meshes = Vec::new();
@@ -168,7 +167,7 @@ fn visit_texture_references(
     visit_work(work, |record| {
         inspections += 1;
         record.visit_render_textures(|id| {
-            targets.insert(id);
+            add_name(targets, id);
         });
         note_work_assets(record, stored);
         match record {
@@ -214,6 +213,22 @@ impl OffscreenAdapter {
         }
         self.residency
             .expire_unnamed_meshes(meshes, |identity| self.generated_ids.retire(identity));
+    }
+
+    pub(super) fn release_unnamed_mesh_versions(&mut self, gpu: &mut super::Gpu<'_>) {
+        let versions: Vec<_> = self
+            .residency
+            .meshes
+            .iter()
+            .filter_map(|(identity, held)| {
+                (is_mesh_version_identity(*identity) && held.stored.last_named < self.epoch)
+                    .then_some(*identity)
+            })
+            .collect();
+        for identity in versions {
+            gpu.state.release_mesh(gpu.runtime, ids::mesh(identity));
+            self.forget_mesh(identity);
+        }
     }
 
     /// Notes that the UI read the render texture `id` since the last snapshot, as a frame naming it
@@ -357,9 +372,11 @@ impl OffscreenAdapter {
                 }
                 Holding::Mesh(identity) => {
                     self.forget_mesh(identity);
-                    self.residency
-                        .evicted_meshes
-                        .note(identity, bytes, self.epoch);
+                    if !is_mesh_version_identity(identity) {
+                        self.residency
+                            .evicted_meshes
+                            .note(identity, bytes, self.epoch);
+                    }
                     reclaimed.meshes += 1;
                 }
                 Holding::Target(id) => {

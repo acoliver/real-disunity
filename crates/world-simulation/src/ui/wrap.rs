@@ -113,19 +113,20 @@ impl Breaker<'_> {
         if id == GlyphId(0) {
             return Err(UiError::MissingGlyph(character));
         }
-        self.width += self
-            .previous
-            .map_or(0., |p| self.pairs.x_advance(p.0, id.0))
-            + self.font.h_advance(id);
+        let kern = match self.previous {
+            Some(previous) => self.pairs.x_advance(previous.0, id.0)?,
+            None => 0.,
+        };
+        self.width += kern + self.font.h_advance(id);
         self.previous = Some(id);
         self.current.push((byte, character));
         while self.current.len() > 1 && self.limit.is_some_and(|limit| self.width > limit) {
-            self.break_line();
+            self.break_line()?;
         }
         Ok(())
     }
 
-    fn break_line(&mut self) {
+    fn break_line(&mut self) -> Result<(), UiError> {
         let split = match self.current.iter().rposition(|&(_, c)| c == ' ') {
             Some(space) if space > 0 => space,
             _ => self.current.len() - 1,
@@ -138,14 +139,15 @@ impl Breaker<'_> {
         } else {
             end
         };
-        self.finish(false, end, next);
-        (self.width, self.previous) = measure(self.font, self.pairs, &rest);
+        self.finish(false, end, next)?;
+        (self.width, self.previous) = measure(self.font, self.pairs, &rest)?;
         self.current = rest;
+        Ok(())
     }
 
-    fn finish(&mut self, paragraph_end: bool, end: usize, next_byte: usize) {
+    fn finish(&mut self, paragraph_end: bool, end: usize, next_byte: usize) -> Result<(), UiError> {
         let characters = std::mem::take(&mut self.current);
-        let (width, _) = measure(self.font, self.pairs, &characters);
+        let (width, _) = measure(self.font, self.pairs, &characters)?;
         self.lines.push(Line {
             characters,
             width,
@@ -155,6 +157,7 @@ impl Breaker<'_> {
         });
         self.start = next_byte;
         (self.width, self.previous) = (0., None);
+        Ok(())
     }
 }
 
@@ -162,14 +165,17 @@ fn measure(
     font: &Scaled<'_>,
     pairs: ScaledPairs<'_>,
     characters: &[(usize, char)],
-) -> (f32, Option<GlyphId>) {
-    characters
-        .iter()
-        .fold((0., None), |(width, previous), &(_, c)| {
-            let id = font.glyph_id(c);
-            let kern = previous.map_or(0., |p: GlyphId| pairs.x_advance(p.0, id.0));
-            (width + kern + font.h_advance(id), Some(id))
-        })
+) -> Result<(f32, Option<GlyphId>), UiError> {
+    let mut result: (f32, Option<GlyphId>) = (0., None);
+    for &(_, character) in characters {
+        let id = font.glyph_id(character);
+        if let Some(previous) = result.1 {
+            result.0 += pairs.x_advance(previous.0, id.0)?;
+        }
+        result.0 += font.h_advance(id);
+        result.1 = Some(id);
+    }
+    Ok(result)
 }
 
 pub(super) fn lines(
@@ -194,13 +200,13 @@ pub(super) fn lines(
             return Err(UiError::GlyphLimit);
         }
         if character == '\n' {
-            breaker.finish(true, byte, byte + 1);
+            breaker.finish(true, byte, byte + 1)?;
         } else {
             breaker.push(byte, character)?;
         }
     }
     if !text.is_empty() {
-        breaker.finish(false, text.len(), text.len());
+        breaker.finish(false, text.len(), text.len())?;
     }
     if breaker.lines.iter().any(|line| !line.width.is_finite()) {
         return Err(UiError::InvalidFont);

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use worldrunner_render_gpu::census::Tracked;
 use worldrunner_render_post::PreparedWrite;
 use worldrunner_render_post::contracts::TextureRange;
 
@@ -20,7 +21,7 @@ use crate::set::{ImportTable, PreparedSet};
 #[derive(Clone)]
 pub(crate) struct Snapshot {
     pub(crate) at: BindingAddress,
-    pub(crate) buffer: wgpu::Buffer,
+    pub(crate) buffer: Tracked<wgpu::Buffer>,
     pub(crate) len: u64,
     pub(crate) reservation: Arc<Reservation>,
 }
@@ -166,7 +167,15 @@ impl ProgramRuntime {
             .iter()
             .find(|b| (b.set, b.binding) == (slot.set, slot.binding))
             .ok_or(missing)?;
-        match (&slot.ty, item.resource) {
+        self.bound_resource(slot, item.resource)
+    }
+
+    fn bound_resource<'a>(
+        &'a self,
+        slot: &Slot,
+        resource: Resource,
+    ) -> Result<Resolved<'a>, ProgramError> {
+        match (&slot.ty, resource) {
             (wgpu::BindingType::Buffer { .. }, Resource::Buffer(handle)) => {
                 let entry = self.store.buffer(handle)?;
                 if entry.len < slot.min_size {
@@ -559,7 +568,7 @@ impl ProgramRuntime {
             {
                 let texture = &self.store.texture(handle)?.texture;
                 written.push(PreparedWrite {
-                    texture: texture.clone(),
+                    texture: texture.resource(),
                     mips: 0..1,
                     layers: 0..array_layers(texture),
                 });
@@ -649,7 +658,7 @@ impl ProgramRuntime {
                 (gpu.layout.slot(item.set, item.binding), item.resource)
             {
                 let texture = &self.store.texture(handle)?.texture;
-                uses.push((slot, texture.clone(), whole_range(texture)));
+                uses.push((slot, texture.resource(), whole_range(texture)));
             }
         }
         for import in imports {

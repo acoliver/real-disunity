@@ -6,9 +6,9 @@ use super::fixture::{Rig, SIZE, quad_scene};
 use std::sync::Arc;
 use std::time::Duration;
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
-    ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext,
+    PreparedFeature, ResourceRef,
 };
 use worldrunner_render_program::module::StageDeclarations;
 use worldrunner_render_program::runtime::{
@@ -24,6 +24,16 @@ use worldrunner_render_scene::{
     },
     wgpu,
 };
+
+const FEATURE: GameFeatureId = GameFeatureId::new("window-readback");
+
+const fn game_id(pass: &'static str, index: u32) -> GamePassId {
+    GamePassId {
+        feature: FEATURE,
+        pass,
+        index,
+    }
+}
 
 /// An id-like image: red is the column, green the row, blue 7.
 const IDS: &str = "window.ids";
@@ -52,8 +62,10 @@ fn float_at(x: u32, y: u32) -> f32 {
     x as f32 * 0.5 + y as f32 * 64.0 + 0.0625
 }
 
-const IDS_ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0);
-const FLOAT_ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 1);
+const IDS_ID: GamePassId = game_id("ids", 0);
+const FLOAT_ID: GamePassId = game_id("float", 0);
+const IDS_ENTRY: PassEntry = PassEntry::new(PassSlot::Game(IDS_ID));
+const FLOAT_ENTRY: PassEntry = PassEntry::new(PassSlot::Game(FLOAT_ID));
 
 fn written(name: &'static str) -> ResourceRef {
     ResourceRef {
@@ -111,8 +123,9 @@ impl FrameFeature for PassFeature {
         views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let mut declared = Vec::new();
-        for (entry, target) in [(IDS_ENTRY, IDS), (FLOAT_ENTRY, FLOAT)] {
-            let spec = GamePassSpec::new(GamePlace::BeforeOpaque, entry.occurrence())
+        for (id, target) in [(IDS_ID, IDS), (FLOAT_ID, FLOAT)] {
+            let spec = GamePassSpec::new(id)
+                .at(FrameState::UnderOpaque)
                 .writing([ColorOutput::Target(written(target))]);
             declared.push(self.0.targets.plan_pass(&spec, passes, views)?);
         }
@@ -192,7 +205,7 @@ impl GameFeatureFactory for WindowGame {
         "window readback"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         let copy = wgpu::TextureUsages::COPY_SRC;
         vec![
             TargetDeclaration::new(

@@ -2,6 +2,7 @@
 
 use worldrunner_render_post::contracts::{AllocationKey, BufferUseKind, TypedWork};
 use worldrunner_render_program::layers::TextureInput;
+use worldrunner_render_program::properties::PropertySet;
 use worldrunner_render_program::sampler::{Filter, SamplerState, Wrap};
 use worldrunner_render_program::unity::offscreen::ReplayMetrics;
 use worldrunner_render_program::unity::synthetic::dots::ambient_dots_passes;
@@ -22,8 +23,8 @@ use super::super::super::{
 use super::super::ALBEDO;
 use super::{
     BuildMetrics, GlobalState, MaterialId, OffscreenFrame, OffscreenOperations, PassSelector,
-    PropertyLayer, PropertyValue, Record, Rig, TARGET, alpha, item, list, lists_frame, measured,
-    noop, upload_bytes,
+    PropertyLayer, PropertyValue, Record, Rig, TARGET, alpha, item, list, lists_frame, masked,
+    measured, noop, upload_bytes,
 };
 use std::sync::Arc;
 use worldrunner_render_program::unity::shader::ProgramShader;
@@ -68,19 +69,41 @@ fn check<T>(
     let result = inspect(&operations);
     drop(operations);
     let after = rig.runtime.stats();
-    assert_eq!(metrics.replay.get(), stamp);
+    let actual = metrics.replay.get();
+    assert_eq!(actual, stamp);
+    assert_eq!(
+        actual.stamp_globals_reads
+            + actual.stamp_globals_rest
+            + actual.stamp_globals_no_plan
+            + actual.stamp_globals_repack
+            + actual.stamp_globals_effects,
+        actual.stamp_globals
+    );
+
     assert_eq!(after.lists_built - before.lists_built, built);
     assert_eq!(after.lists_replayed - before.lists_replayed, replayed);
     assert_eq!(metrics.records_reused.get() as u64, replayed);
     result
 }
 
-fn verdict(eligible: usize, stamp_globals: usize) -> ReplayMetrics {
+fn verdict(eligible: usize, stamp_globals: usize, global_diffs: usize) -> ReplayMetrics {
     ReplayMetrics {
         eligible,
         stamp_globals,
+        stamp_globals_reads: stamp_globals,
+        global_diffs,
         ..ReplayMetrics::default()
     }
+}
+
+fn replay_counts(rig: &mut Rig, frame: &OffscreenFrame) -> ReplayMetrics {
+    let metrics = BuildMetrics::default();
+    drop(
+        rig.state
+            .build_measured(&mut rig.runtime, &rig.arena, frame, Some(&metrics))
+            .unwrap(),
+    );
+    metrics.replay.get()
 }
 
 fn fresh(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<Vec<u8>> {
@@ -100,7 +123,7 @@ fn unrelated_record_globals_replay_whole_lists() {
     };
     unread(Arc::make_mut(globals));
     assert_eq!(
-        check(&mut rig, &frame, (0, 3, verdict(3, 0)), upload_bytes),
+        check(&mut rig, &frame, (0, 3, verdict(3, 0, 2)), upload_bytes),
         first
     );
 }
@@ -132,10 +155,11 @@ fn named_tint_frame(rig: &mut Rig, constant: &str) -> OffscreenFrame {
     frame
 }
 
-fn repacked(eligible: usize, repacked: usize) -> ReplayMetrics {
+fn repacked(eligible: usize, repacked: usize, global_diffs: usize) -> ReplayMetrics {
     ReplayMetrics {
         eligible,
         repacked,
+        global_diffs,
         ..ReplayMetrics::default()
     }
 }
@@ -149,15 +173,15 @@ fn tint_transition(constant: &str) {
     // The read starts absent and the material's below-globals default wins. A changed value of a
     // global the list reads keeps the operation and packs its constants again.
     tint(&mut state(&mut frame).values, 0.0);
-    let positive = check(&mut rig, &frame, (0, 2, repacked(2, 1)), upload_bytes);
+    let positive = check(&mut rig, &frame, (0, 2, repacked(2, 1, 1)), upload_bytes);
     assert_ne!(positive, first);
     // The list Arcs stay identical even though a named read changes bitwise.
     tint(&mut state(&mut frame).values, -0.0);
-    let negative = check(&mut rig, &frame, (0, 2, repacked(2, 1)), upload_bytes);
+    let negative = check(&mut rig, &frame, (0, 2, repacked(2, 1, 1)), upload_bytes);
     assert_ne!(negative, positive);
     assert_eq!(negative, fresh(&mut cold, &frame));
     assert_eq!(
-        check(&mut rig, &frame, (0, 2, verdict(2, 0)), upload_bytes),
+        check(&mut rig, &frame, (0, 2, verdict(2, 0, 1)), upload_bytes),
         negative
     );
 }
@@ -212,7 +236,7 @@ fn global_texture_and_sampler_changes_rebuild_only_the_binding_reader() {
     ] {
         albedo(&mut frame, id, sampler);
         let before = rig.runtime.stats();
-        let result = check(&mut rig, &frame, (1, 1, verdict(2, 1)), upload_bytes);
+        let result = check(&mut rig, &frame, (1, 1, verdict(2, 1, 1)), upload_bytes);
         assert_eq!(result, first);
         assert_eq!(
             rig.runtime.stats().bind_groups_built - before.bind_groups_built,
@@ -258,7 +282,7 @@ fn a_rebound_unsampled_global_rebuilds_only_the_texel_size_reader() {
     let mut frame = texel_frame(&mut rig, ALBEDO);
     let first = fresh(&mut rig, &frame);
     global_g(&mut frame, LARGE_G);
-    let changed = check(&mut rig, &frame, (1, 1, verdict(2, 1)), upload_bytes);
+    let changed = check(&mut rig, &frame, (1, 1, verdict(2, 1, 1)), upload_bytes);
     assert_ne!(changed, first);
     let mut cold = noop();
     let cold_frame = texel_frame(&mut cold, LARGE_G);
@@ -301,10 +325,10 @@ fn a_changed_dots_ambient_global_repacks_only_the_list_without_a_draw_override()
     // The builtin that beats a member decides which values the list reads, so a builtin that
     // appears or goes is planned again, and a changed value of one that stays is packed again.
     for (alias, direct, expected) in [
-        (Some(0.5), 0.125, (0, 2, repacked(2, 1))),
-        (None, 0.125, (1, 1, verdict(2, 1))),
-        (None, 0.375, (0, 2, repacked(2, 1))),
-        (Some(0.25), 0.375, (1, 1, verdict(2, 1))),
+        (Some(0.5), 0.125, (0, 2, repacked(2, 1, 1))),
+        (None, 0.125, (1, 1, verdict(2, 1, 1))),
+        (None, 0.375, (0, 2, repacked(2, 1, 1))),
+        (Some(0.25), 0.375, (1, 1, verdict(2, 1, 1))),
     ] {
         ambient_globals(&mut frame, alias, direct);
         let changed = check(&mut rig, &frame, expected, upload_bytes);
@@ -328,7 +352,7 @@ fn an_incomplete_list_checks_all_globals_and_replans_a_newly_supplied_texture() 
     let warm = check(
         &mut rig,
         &frame,
-        (1, 1, verdict(2, 1)),
+        (1, 1, verdict(2, 1, 1)),
         OffscreenOperations::list_draws,
     );
     assert_eq!(warm, first.lists);
@@ -336,7 +360,7 @@ fn an_incomplete_list_checks_all_globals_and_replans_a_newly_supplied_texture() 
     let filled = check(
         &mut rig,
         &frame,
-        (1, 1, verdict(2, 1)),
+        (1, 1, verdict(2, 1, 1)),
         OffscreenOperations::list_draws,
     );
     assert_eq!((filled[1].drawn, filled[1].missing_texture), (1, 0));
@@ -358,7 +382,7 @@ fn an_unmatched_item_keeps_its_lists_globals_check_conservative() {
         check(
             &mut rig,
             &frame,
-            (1, 0, verdict(1, 1)),
+            (1, 0, verdict(1, 1, 1)),
             OffscreenOperations::list_draws
         ),
         first.lists
@@ -370,7 +394,7 @@ fn storage(operations: &OffscreenOperations) -> AllocationKey {
         .operations()
         .iter()
         .filter(|op| matches!(op.work, TypedWork::Draws { .. }))
-        .flat_map(|op| &op.buffers)
+        .flat_map(|op| op.buffers.iter())
         .find(|usage| usage.kind == BufferUseKind::Storage)
         .expect("draw declares the global buffer")
         .view
@@ -396,7 +420,7 @@ fn global_buffer_reads_rebuild_on_rebinding_and_ignore_other_buffer_names() {
         .buffers
         .insert("_Unread".to_owned(), b);
     assert_eq!(
-        check(&mut rig, &frame, (0, 1, verdict(1, 0)), storage),
+        check(&mut rig, &frame, (0, 1, verdict(1, 0, 1)), storage),
         first
     );
     state(&mut frame)
@@ -404,9 +428,20 @@ fn global_buffer_reads_rebuild_on_rebinding_and_ignore_other_buffer_names() {
         .buffers
         .insert("_Properties".to_owned(), b);
     assert_ne!(
-        check(&mut rig, &frame, (1, 0, verdict(1, 1)), storage),
+        check(&mut rig, &frame, (1, 0, verdict(1, 1, 1)), storage),
         first
     );
+}
+
+#[test]
+fn the_globals_reason_precedes_a_target_change_for_a_read_state_name() {
+    let mut rig = noop();
+    let mut frame = lists_frame(&mut rig);
+    frame.records.truncate(2);
+    fresh(&mut rig, &frame);
+    frame.records[0] = Record::Globals(masked(0.0));
+    frame.render_textures[0].size = [12, 8];
+    check(&mut rig, &frame, (1, 0, verdict(1, 1, 1)), |_| {});
 }
 
 #[test]
@@ -417,13 +452,13 @@ fn only_keywords_that_can_change_variant_choice_reject_replay() {
     frame.records = vec![frame.records[1].clone()];
     fresh(&mut rig, &frame);
     state(&mut frame).keywords.push("UNUSED".to_owned());
-    check(&mut rig, &frame, (0, 1, verdict(1, 0)), |_| {});
+    check(&mut rig, &frame, (0, 1, verdict(1, 0, 1)), |_| {});
     state(&mut frame).keywords.push("K_BLUER".to_owned());
     assert_eq!(
         check(
             &mut rig,
             &frame,
-            (1, 0, verdict(1, 1)),
+            (1, 0, verdict(1, 1, 1)),
             OffscreenOperations::programs_built
         ),
         1
@@ -461,6 +496,8 @@ fn a_repack_is_refused_when_a_material_changes_with_the_global() {
     let stamp = ReplayMetrics {
         eligible: 2,
         stamp_globals: 1,
+        stamp_globals_rest: 1,
+        global_diffs: 1,
         ..ReplayMetrics::default()
     };
     check(&mut rig, &frame, (1, 1, stamp), |_| {});
@@ -472,7 +509,7 @@ fn an_unread_value_change_is_a_plain_replay_not_a_repack() {
     let mut frame = named_tint_frame(&mut rig, "PGlobalsRetained");
     fresh(&mut rig, &frame);
     unread(state(&mut frame));
-    check(&mut rig, &frame, (0, 2, verdict(2, 0)), |_| {});
+    check(&mut rig, &frame, (0, 2, verdict(2, 0, 1)), |_| {});
 }
 
 #[test]
@@ -488,6 +525,196 @@ fn a_repack_that_would_share_a_slice_with_an_earlier_block_is_planned_afresh() {
         .set("_Tint", PropertyValue::Vector([0.5, 0.0, 0.0, 1.0]));
     let mut cold = noop();
     named_tint_frame(&mut cold, "Material");
-    let planned = check(&mut rig, &frame, (1, 1, verdict(2, 1)), upload_bytes);
+    let planned = check(
+        &mut rig,
+        &frame,
+        (
+            1,
+            1,
+            ReplayMetrics {
+                eligible: 2,
+                stamp_globals: 1,
+                stamp_globals_effects: 1,
+                global_diffs: 1,
+                ..ReplayMetrics::default()
+            },
+        ),
+        upload_bytes,
+    );
     assert_eq!(planned, fresh(&mut cold, &frame));
+}
+
+const LIGHT_DATA: &str = "unity_LightData";
+
+fn light_frame(rig: &mut Rig) -> OffscreenFrame {
+    let data = instance_data(rig, &[0, 1, 2], 3, 0);
+    let item = dots_item(&data, vec![0, 1, 2]);
+    let synthetic = worldrunner_render_program::unity::synthetic::dots::lit_dots_passes(2);
+    let program = ProgramShader::new(synthetic.shader, synthetic.chunks).unwrap();
+    dots_frame(rig, program, 3, vec![item])
+}
+
+fn draw_light(frame: &mut OffscreenFrame, value: Option<f32>) {
+    let Record::Draws(list) = &mut frame.records[1] else {
+        unreachable!()
+    };
+    let item = &mut Arc::make_mut(list).draws[0];
+    let mut values = PropertyLayer::default();
+    if let Some(z) = value {
+        values
+            .values
+            .set(LIGHT_DATA, PropertyValue::Vector([0.0, 0.0, z, 0.0]));
+    }
+    item.per_draw = Arc::new(values);
+}
+
+fn global_light(frame: &mut OffscreenFrame, value: Option<f32>) {
+    let globals = &mut state(frame).values.values;
+    let mut values = PropertySet::new();
+    for (name, held) in globals.iter().filter(|(name, _)| *name != LIGHT_DATA) {
+        values.set(name, held.clone());
+    }
+    if let Some(z) = value {
+        values.set(LIGHT_DATA, PropertyValue::Vector([0.0, 0.0, z, 0.0]));
+    }
+    *globals = values;
+}
+
+/// The indexes of the uploaded visible entries that carry the main-light bit.
+fn lit_entries(uploads: &[Vec<u8>]) -> Vec<i32> {
+    uploads
+        .iter()
+        .flat_map(|upload| upload.chunks_exact(16))
+        .filter_map(|bytes| {
+            let words: [i32; 4] = std::array::from_fn(|index| {
+                let start = index * 4;
+                i32::from_le_bytes(bytes[start..start + 4].try_into().unwrap())
+            });
+            (words[1..] == [0, 0, 16]).then_some(words[0])
+        })
+        .collect()
+}
+
+#[test]
+fn dots_visibility_carries_only_the_draws_main_light_bit() {
+    for (light, lit) in [(0.0, vec![]), (1.0, vec![0, 1, 2])] {
+        let mut rig = noop();
+        let mut frame = light_frame(&mut rig);
+        draw_light(&mut frame, Some(light));
+        assert_eq!(lit_entries(&fresh(&mut rig, &frame)), lit, "light {light}");
+    }
+}
+
+#[test]
+fn a_per_draw_light_change_replays_visibility_like_a_fresh_build() {
+    let mut rig = noop();
+    let mut frame = light_frame(&mut rig);
+    draw_light(&mut frame, Some(0.0));
+    measured(&mut rig, &frame);
+    draw_light(&mut frame, Some(1.0));
+    let changed = check(&mut rig, &frame, (0, 1, repacked(1, 1, 1)), upload_bytes);
+    let mut fresh_rig = noop();
+    let mut fresh_frame = light_frame(&mut fresh_rig);
+    draw_light(&mut fresh_frame, Some(1.0));
+    assert_eq!(changed, fresh(&mut fresh_rig, &fresh_frame));
+}
+
+#[test]
+fn a_global_light_change_repacks_visibility_like_a_fresh_build() {
+    let mut rig = noop();
+    let mut frame = light_frame(&mut rig);
+    global_light(&mut frame, Some(0.0));
+    fresh(&mut rig, &frame);
+    for value in [Some(1.0), Some(0.0), Some(1.0), None, Some(1.0)] {
+        global_light(&mut frame, value);
+        let changed = check(&mut rig, &frame, (0, 1, repacked(1, 1, 1)), upload_bytes);
+        let mut fresh_rig = noop();
+        let mut fresh_frame = light_frame(&mut fresh_rig);
+        global_light(&mut fresh_frame, value);
+        assert_eq!(changed, fresh(&mut fresh_rig, &fresh_frame), "{value:?}");
+    }
+}
+
+#[test]
+fn a_global_the_draws_light_hides_replays_without_a_repack() {
+    let mut rig = noop();
+    let mut frame = light_frame(&mut rig);
+    draw_light(&mut frame, Some(1.0));
+    let cold = fresh(&mut rig, &frame);
+    global_light(&mut frame, Some(0.0));
+    let hidden = check(&mut rig, &frame, (0, 1, verdict(1, 0, 1)), upload_bytes);
+    assert_eq!(hidden, cold);
+    unread(state(&mut frame));
+    let unrelated = check(&mut rig, &frame, (0, 1, verdict(1, 0, 1)), upload_bytes);
+    assert_eq!(unrelated, cold);
+}
+
+#[test]
+fn exact_lists_adopt_globals_after_a_sibling_repack() {
+    let mut rig = noop();
+    let mut frame = named_tint_frame(&mut rig, "PGlobalsRetained");
+    fresh(&mut rig, &frame);
+    tint(&mut state(&mut frame).values, 0.25);
+    assert_eq!(replay_counts(&mut rig, &frame).global_diffs, 1);
+    tint(&mut state(&mut frame).values, 0.5);
+    assert_eq!(replay_counts(&mut rig, &frame).global_diffs, 1);
+}
+
+#[test]
+fn exact_adoption_keeps_a_later_read_change_equal_to_a_cold_build() {
+    let mut rig = noop();
+    let mut frame = named_tint_frame(&mut rig, "PGlobalsRetained");
+    state(&mut frame).revision = 3;
+    fresh(&mut rig, &frame);
+    unread(state(&mut frame));
+    state(&mut frame).revision = 4;
+    assert_eq!(replay_counts(&mut rig, &frame).global_diffs, 1);
+    assert_eq!(replay_counts(&mut rig, &frame).global_diffs, 0);
+    state(&mut frame).revision = 5;
+    tint(&mut state(&mut frame).values, 0.25);
+    let warm = measured(&mut rig, &frame);
+    let mut cold = noop();
+    let mut cold_frame = named_tint_frame(&mut cold, "PGlobalsRetained");
+    tint(&mut state(&mut cold_frame).values, 0.25);
+    unread(state(&mut cold_frame));
+    assert_eq!(warm.uploads, fresh(&mut cold, &cold_frame));
+}
+
+#[test]
+fn same_nonzero_global_revision_reuses_adopted_stamp() {
+    let mut rig = noop();
+    let mut frame = named_tint_frame(&mut rig, "PGlobalsRetained");
+    state(&mut frame).revision = 3;
+    fresh(&mut rig, &frame);
+    unread(state(&mut frame));
+    state(&mut frame).revision = 4;
+    assert_eq!(replay_counts(&mut rig, &frame).global_diffs, 1);
+    assert_eq!(replay_counts(&mut rig, &frame).global_diffs, 0);
+}
+
+#[test]
+fn failed_build_does_not_adopt_exact_lists_globals() {
+    let mut rig = noop();
+    let mut frame = named_tint_frame(&mut rig, "PGlobalsRetained");
+    state(&mut frame).revision = 3;
+    fresh(&mut rig, &frame);
+    unread(state(&mut frame));
+    state(&mut frame).revision = 4;
+    let mut failed = frame.clone();
+    failed.records.push(Record::GenerateMips {
+        texture: worldrunner_render_program::ids::TextureId(999),
+    });
+    let Err(error) = rig
+        .state
+        .build_measured(&mut rig.runtime, &rig.arena, &failed, None)
+    else {
+        panic!("unknown texture should fail after visiting the retained lists");
+    };
+    assert_eq!(error.record, Some(failed.records.len() - 1));
+    assert!(matches!(
+        error.error,
+        worldrunner_render_program::unity::offscreen::OffscreenError::UnknownTexture(id)
+            if id == worldrunner_render_program::ids::TextureId(999)
+    ));
+    assert_eq!(replay_counts(&mut rig, &frame).global_diffs, 1);
 }

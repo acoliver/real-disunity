@@ -178,7 +178,7 @@ fn a_globals_record_gives_the_draws_after_it_the_values_it_holds() {
     let tint = |value: [f32; 4]| {
         Record::Globals(Arc::new(GlobalState {
             values: layer(&[("_Tint", value)]),
-            keywords: Vec::new(),
+            ..GlobalState::default()
         }))
     };
     frame.records = vec![

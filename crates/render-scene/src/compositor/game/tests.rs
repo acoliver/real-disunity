@@ -7,11 +7,33 @@ use super::{
 use std::sync::Arc;
 use wgpu::{CompareFunction, StencilOperation, TextureFormat};
 use worldrunner_render_post::{
-    AttachmentDeclaration, AttachmentLoad, FrameError, GamePlace, PassDeclaration, PassEntry,
-    PassSlot, PlanningViews, ResourceRef,
+    AttachmentDeclaration, AttachmentLoad, FrameError, FrameState, GameFeatureId, GamePassId,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, ResourceRef,
 };
 use worldrunner_render_program::runtime::TargetSignature;
 use worldrunner_render_program::state::RasterState;
+
+const FEATURE: GameFeatureId = GameFeatureId::new("game_rules");
+const OPAQUE_WRITER: GamePassId = GamePassId {
+    feature: FEATURE,
+    pass: "opaque_writer",
+    index: 0,
+};
+const OPAQUE_OVERLAY: GamePassId = GamePassId {
+    feature: FEATURE,
+    pass: "opaque_overlay",
+    index: 0,
+};
+const TRANSPARENCY_OVERLAY: GamePassId = GamePassId {
+    feature: FEATURE,
+    pass: "transparency_overlay",
+    index: 0,
+};
+const SNAPSHOT_OVERLAY: GamePassId = GamePassId {
+    feature: FEATURE,
+    pass: "snapshot_overlay",
+    index: 0,
+};
 
 const SIZE: [u32; 2] = [8, 8];
 const COLOR: TextureFormat = TextureFormat::Rgba8UnormSrgb;
@@ -82,8 +104,8 @@ fn prepass() -> PassDeclaration {
     )
 }
 
-fn game(place: GamePlace, occurrence: u32) -> PassDeclaration {
-    PassDeclaration::nth(PassSlot::Game(place), occurrence)
+fn game(id: GamePassId) -> PassDeclaration {
+    PassDeclaration::new(PassSlot::Game(id))
 }
 
 fn target(passes: &[PassDeclaration], entry: PassEntry) -> PassTarget {
@@ -158,10 +180,10 @@ fn a_shadow_caster_pass_has_depth_only_attachments() {
 
 #[test]
 fn a_game_pass_tests_less_equal_and_writes_unless_it_attaches_depth_read_only() {
-    let mut writer = game(GamePlace::BeforeOpaque, 0);
+    let mut writer = game(OPAQUE_WRITER);
     writer.color = Some(attachment("g0", COLOR, clear_color(), false));
     writer.depth = Some(depth(AttachmentLoad::ClearDepth(1.0), false));
-    let mut tester = game(GamePlace::AfterOpaque, 0);
+    let mut tester = game(OPAQUE_OVERLAY);
     tester.color = Some(attachment(
         "scene color",
         COLOR,
@@ -169,7 +191,7 @@ fn a_game_pass_tests_less_equal_and_writes_unless_it_attaches_depth_read_only() 
         false,
     ));
     tester.depth = Some(depth(AttachmentLoad::Load, true));
-    let mut colour_only = game(GamePlace::AfterTransparent, 0);
+    let mut colour_only = game(TRANSPARENCY_OVERLAY);
     colour_only.color = Some(attachment(
         "scene color",
         COLOR,
@@ -178,19 +200,13 @@ fn a_game_pass_tests_less_equal_and_writes_unless_it_attaches_depth_read_only() 
     ));
     let passes = [writer, opaque(AttachmentLoad::Load), tester, colour_only];
 
-    let state = target(
-        &passes,
-        PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0),
-    )
-    .render_state(raster());
+    let state =
+        target(&passes, PassEntry::new(PassSlot::Game(OPAQUE_WRITER))).render_state(raster());
     let depth = state.depth.unwrap();
     assert_eq!(depth.test, CompareFunction::LessEqual);
     assert!(depth.write);
 
-    let read_only = target(
-        &passes,
-        PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaque), 0),
-    );
+    let read_only = target(&passes, PassEntry::new(PassSlot::Game(OPAQUE_OVERLAY)));
     assert!(!read_only.writes_depth());
     let depth = read_only.render_state(raster()).depth.unwrap();
     assert_eq!(depth.test, CompareFunction::LessEqual);
@@ -198,7 +214,7 @@ fn a_game_pass_tests_less_equal_and_writes_unless_it_attaches_depth_read_only() 
 
     let none = target(
         &passes,
-        PassEntry::nth(PassSlot::Game(GamePlace::AfterTransparent), 0),
+        PassEntry::new(PassSlot::Game(TRANSPARENCY_OVERLAY)),
     )
     .render_state(raster());
     assert!(none.depth.is_none() && none.stencil.is_none());
@@ -206,7 +222,10 @@ fn a_game_pass_tests_less_equal_and_writes_unless_it_attaches_depth_read_only() 
 
 #[test]
 fn an_entry_the_plan_lacks_is_refused_by_name() {
-    let entry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 3);
+    let entry = PassEntry::new(PassSlot::Game(GamePassId {
+        index: 3,
+        ..OPAQUE_WRITER
+    }));
     assert_eq!(
         PassTarget::in_plan(&[], entry),
         Err(worldrunner_render_post::FrameError::MissingPass(entry))
@@ -236,11 +255,32 @@ fn a_frame_without_a_game_pass_keeps_every_clear() {
 }
 
 #[test]
+fn deferred_lighting_loads_scene_depth_written_by_a_game_pass() {
+    let mut writer = game(OPAQUE_WRITER);
+    writer.depth = Some(depth(AttachmentLoad::ClearDepth(0.5), false));
+    let lighting = pass(
+        PassSlot::DeferredLighting,
+        None,
+        Some(depth(AttachmentLoad::ClearDepth(1.0), false)),
+    );
+    let mut passes = vec![writer, lighting];
+    reconcile_loads(&mut passes);
+    assert_eq!(
+        passes[1].depth.as_ref().unwrap().load,
+        AttachmentLoad::Load,
+        "lighting must preserve a scene depth written by a game pass"
+    );
+}
+
+#[test]
 fn opaque_and_later_game_passes_load_what_an_earlier_game_pass_wrote() {
-    let mut first = game(GamePlace::BeforeOpaque, 0);
+    let mut first = game(OPAQUE_WRITER);
     first.color = Some(attachment("scene color", COLOR, clear_color(), false));
     first.depth = Some(depth(AttachmentLoad::ClearDepth(1.0), false));
-    let mut second = game(GamePlace::BeforeOpaque, 1);
+    let mut second = game(GamePassId {
+        index: 1,
+        ..OPAQUE_WRITER
+    });
     second.color = Some(attachment("scene color", COLOR, clear_color(), false));
     let mut passes = vec![first, second, opaque(AttachmentLoad::ClearDepth(1.0))];
     reconcile_loads(&mut passes);
@@ -254,7 +294,7 @@ fn opaque_and_later_game_passes_load_what_an_earlier_game_pass_wrote() {
 
 #[test]
 fn a_game_pass_loads_a_depth_a_stock_prepass_completed() {
-    let mut writer = game(GamePlace::BeforeOpaque, 0);
+    let mut writer = game(OPAQUE_WRITER);
     writer.depth = Some(depth(AttachmentLoad::ClearDepth(1.0), false));
     let mut passes = vec![prepass(), writer, opaque(AttachmentLoad::Load)];
     reconcile_loads(&mut passes);
@@ -277,7 +317,8 @@ fn a_pass_after_the_opaque_snapshots_reads_exactly_the_stock_snapshots_it_declar
     let mut passes = vec![opaque(AttachmentLoad::ClearDepth(1.0))];
     let mut ordered = Vec::new();
     let mut views = PlanningViews::new(&mut ordered);
-    let spec = GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
+    let spec = GamePassSpec::new(SNAPSHOT_OVERLAY)
+        .at(FrameState::OverSnapshots)
         .writing([ColorOutput::Frame])
         .reading_snapshots(COLOR_AND_DEVICE_DEPTH);
     let planned = targets.plan_pass(&spec, &mut passes, &mut views).unwrap();
@@ -292,10 +333,7 @@ fn a_pass_after_the_opaque_snapshots_reads_exactly_the_stock_snapshots_it_declar
         views.is_empty(),
         "the frame's snapshot planning supplies the views of the stock snapshots"
     );
-    assert_eq!(
-        planned.slot,
-        PassSlot::Game(GamePlace::AfterOpaqueSnapshots)
-    );
+    assert_eq!(planned.slot, PassSlot::Game(SNAPSHOT_OVERLAY));
 }
 
 #[test]
@@ -305,7 +343,8 @@ fn a_pass_that_reads_a_snapshot_its_factory_did_not_declare_is_refused_naming_bo
         ..SnapshotReads::NONE
     });
     let mut passes = vec![opaque(AttachmentLoad::ClearDepth(1.0))];
-    let spec = GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
+    let spec = GamePassSpec::new(SNAPSHOT_OVERLAY)
+        .at(FrameState::OverSnapshots)
         .writing([ColorOutput::Frame])
         .reading_snapshots(COLOR_AND_DEVICE_DEPTH);
     let error = targets
@@ -324,7 +363,8 @@ fn a_pass_that_reads_a_snapshot_its_factory_did_not_declare_is_refused_naming_bo
 fn a_pass_reads_the_post_water_depth_through_both_stock_resources_it_declares() {
     let targets = GameTargets::new(Arc::default()).with_snapshot_reads(SnapshotReads::ALL);
     let mut passes = vec![opaque(AttachmentLoad::ClearDepth(1.0))];
-    let spec = GamePassSpec::new(GamePlace::AfterTransparent, 0)
+    let spec = GamePassSpec::new(TRANSPARENCY_OVERLAY)
+        .at(FrameState::OverTransparency)
         .writing([ColorOutput::Frame])
         .reading_snapshots(SnapshotReads {
             post_water_depth: PostWaterDepth::LinearAndDevice,
@@ -420,7 +460,7 @@ mod resize_keeps_device_depth {
             .with(Arc::new(DepthReader))
             .install(&mut renderer, &context, None)
             .unwrap();
-        renderer.ensure_game_snapshots(device);
+        renderer.ensure_snapshots(device, crate::water::planning::SnapshotRequest::default());
         let owned = SnapshotStatistics {
             slots: 3,
             device_depth_slots: 3,
@@ -461,7 +501,8 @@ fn a_mixed_read_dedupes_layer_expansion_and_reports_the_hazard() {
         layer: 0,
     };
     let mip1 = ResourceRef { mip: 1, ..layer0 };
-    let spec = GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
+    let spec = GamePassSpec::new(SNAPSHOT_OVERLAY)
+        .at(FrameState::OverSnapshots)
         .writing([ColorOutput::Frame])
         .with_depth(DepthAccess::ReadOnlySampled)
         .reading([layer0, layer0])
@@ -487,4 +528,30 @@ fn a_mixed_read_dedupes_layer_expansion_and_reports_the_hazard() {
         targets.plan_pass(&spec, &mut passes, &mut views),
         Err(FrameError::AttachmentHazard(layer0))
     );
+}
+
+#[test]
+fn a_pass_that_samples_a_mip_it_writes_is_refused_while_other_mips_are_unwritten() {
+    let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let chain =
+        super::TargetDeclaration::new("chain", COLOR, super::TargetExtent::Fixed(SIZE)).mips(3);
+    let store = super::TargetStore::build(&device, None, std::slice::from_ref(&chain), SIZE);
+    let targets = GameTargets::new(Arc::new(store));
+    let writer = GamePassSpec::new(SNAPSHOT_OVERLAY)
+        .at(FrameState::OverSnapshots)
+        .writing([ColorOutput::Target(chain.mip(0, 1))]);
+    for spec in [
+        writer.clone().reading_mips([chain.mip(0, 1)]),
+        writer.reading([chain.layer(0)]),
+    ] {
+        let mut passes = vec![opaque(AttachmentLoad::ClearDepth(1.0))];
+        let mut ordered = Vec::new();
+        let mut views = PlanningViews::new(&mut ordered);
+        assert_eq!(
+            targets.plan_pass(&spec, &mut passes, &mut views),
+            Err(FrameError::AttachmentHazard(chain.mip(0, 1)))
+        );
+        assert_eq!(passes.len(), 1, "nothing was planned");
+        assert!(views.is_empty(), "no view was added");
+    }
 }

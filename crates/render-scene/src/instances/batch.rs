@@ -2,6 +2,7 @@
 mod test_hooks;
 use std::collections::BTreeSet;
 use std::ops::Range;
+use worldrunner_render_gpu::census::MemoryRefusal;
 
 use worldrunner_render_plan::SceneObject;
 #[cfg(test)]
@@ -14,12 +15,13 @@ use super::skin_stream::SkinStream;
 use super::slot_bounds::SlotBounds;
 use super::staged_uploads::StagedUploads;
 use super::totals::Totals;
-use crate::geometry::{INSTANCE_BYTES as STRIDE, pack_object};
+use crate::geometry::{INSTANCE_BYTES as STRIDE, INSTANCE_OBJECT_ID_OFFSET, pack_object};
 
 #[derive(Debug, Default)]
 pub(crate) struct InstanceBatch {
     placements: Vec<Option<(SceneObject, bool)>>,
-    object_ids: Vec<usize>,
+    object_ids: Vec<u32>,
+    declared_object_ids: bool,
     free: BTreeSet<usize>,
     /// How many live placements have a fade band of their own, which fades fragments out of
     /// every draw of the batch.
@@ -119,20 +121,74 @@ impl InstanceBatch {
         self.edited();
         self.bounds.get_mut().invalidate(position);
         self.history.add(position);
-        self.pack(position);
+        self.pack(position, None);
         position
     }
 
-    pub(super) fn set_object_id(&mut self, position: usize, id: usize) {
+    pub(super) fn set_object_id(&mut self, position: usize, id: u32) {
         self.object_ids[position] = id;
+        if self.declared_object_ids {
+            self.write_object_id(position);
+        }
+    }
+
+    pub(super) fn set_declared_object_ids(&mut self, declared: bool) {
+        if self.declared_object_ids == declared {
+            return;
+        }
+        self.declared_object_ids = declared;
+        for position in 0..self.placements.len() {
+            if self.placements[position].is_some() {
+                self.repack(position);
+            }
+        }
+    }
+
+    fn repack(&mut self, position: usize) {
+        let mut packed = pack_object(self.get(position).0);
+        if self.declared_object_ids {
+            Self::write_id_bytes(&mut packed, self.object_ids[position]);
+        }
+        let start = position * STRIDE;
+        if self.bytes[start..start + STRIDE] != packed {
+            self.bytes[start..start + STRIDE].copy_from_slice(&packed);
+            self.dirty.insert(position);
+        }
+    }
+
+    fn write_object_id(&mut self, position: usize) {
+        let start = position * STRIDE;
+        let end = start + STRIDE;
+        let id_start = start + INSTANCE_OBJECT_ID_OFFSET;
+        let id_end = id_start + std::mem::size_of::<u32>();
+        if self.bytes[id_start..id_end] != self.object_ids[position].to_le_bytes() {
+            Self::write_id_bytes(&mut self.bytes[start..end], self.object_ids[position]);
+            self.dirty.insert(position);
+        }
+    }
+
+    fn write_id_bytes(bytes: &mut [u8], id: u32) {
+        let start = INSTANCE_OBJECT_ID_OFFSET;
+        bytes[start..start + std::mem::size_of::<u32>()].copy_from_slice(&id.to_le_bytes());
+    }
+
+    pub(crate) fn object_id_raw(&self, position: usize) -> u32 {
+        self.object_ids[position]
     }
 
     pub(crate) fn object_id(&self, position: usize) -> u64 {
-        self.object_ids[position] as u64
+        u64::from(self.object_ids[position])
     }
 
     pub fn get(&self, position: usize) -> (SceneObject, bool) {
         self.placements[position].expect("live instance")
+    }
+
+    pub fn has_foliage(&self) -> bool {
+        self.placements
+            .iter()
+            .flatten()
+            .any(|(object, _)| object.foliage_wind_shape().is_some())
     }
 
     pub fn remove(&mut self, position: usize) {
@@ -154,21 +210,25 @@ impl InstanceBatch {
     }
 
     pub fn set_object(&mut self, position: usize, object: SceneObject) {
-        let live = self.placements[position].as_mut().expect("live instance");
-        let was = live.0.fade().is_some();
-        live.0 = object;
+        let placement = self.placements[position].as_mut().expect("live instance");
+        let previous = placement.0;
+        let was = previous.fade().is_some();
+        placement.0 = object;
         self.banded = self.banded + usize::from(object.fade().is_some()) - usize::from(was);
         self.edited();
         self.bounds.get_mut().invalidate(position);
-        self.pack(position);
+        self.pack(position, Some(previous));
     }
 
-    fn pack(&mut self, position: usize) {
+    fn pack(&mut self, position: usize, previous: Option<SceneObject>) {
         let packed = pack_object(self.get(position).0);
         let bytes = &mut self.bytes[position * STRIDE..(position + 1) * STRIDE];
-        if *bytes != packed[..] {
-            bytes.copy_from_slice(&packed);
+        if previous.is_some_and(|old| pack_object(old) != packed) {
             self.history.edit(position);
+        }
+        bytes.copy_from_slice(&packed);
+        if self.declared_object_ids {
+            self.write_object_id(position);
         }
         self.dirty.insert(position);
     }
@@ -287,7 +347,7 @@ impl InstanceBatch {
             && self.skin.as_ref().is_none_or(SkinStream::fits)
     }
 
-    /// Whether `flush_prepared` would find nothing to write, copy or allocate: no slot is
+    /// Whether a flush would find nothing to write, copy or allocate: no slot is
     /// waiting for upload, the buffers are current and hold every slot, and the history has
     /// nothing pending.
     pub(super) fn is_settled(&self, track_previous: bool) -> bool {
@@ -349,20 +409,28 @@ fn ranges(positions: impl Iterator<Item = usize>) -> Vec<Range<u32>> {
     ranges
 }
 
-pub(crate) fn flush_prepared(
+pub(super) struct Growth {
+    current: Option<Tracked<wgpu::Buffer>>,
+    previous: Option<Tracked<wgpu::Buffer>>,
+    skin: Option<Tracked<wgpu::Buffer>>,
+}
+
+pub(super) fn flush_installed(
     batch: &mut InstanceBatch,
     context: &mut worldrunner_render_post::PrepareContext<'_>,
-    census: &MemoryCensus,
     track_previous: bool,
+    growth: Option<Growth>,
 ) -> (Vec<Range<u32>>, Option<super::history::Candidate>) {
     let owner = context.publications();
     batch.prune_published(&owner);
     let writes = batch.pending_ranges_for(Some(&owner));
+    if let Some(growth) = growth {
+        install_growth(batch, context, growth);
+    }
     if batch.bytes.is_empty() {
         return (writes, None);
     }
     let track_previous = track_previous || batch.previous.is_some();
-    grow(batch, context, census, track_previous);
     let full = !batch.buffer_valid.load();
     if !full && writes.is_empty() && !batch.history.has_pending() {
         return (writes, None);
@@ -443,19 +511,21 @@ fn stage_uploads(
     });
 }
 
-fn grow(
-    batch: &mut InstanceBatch,
-    context: &mut worldrunner_render_post::PrepareContext<'_>,
+pub(super) fn prepare_growth(
+    batch: &InstanceBatch,
+    device: &wgpu::Device,
     census: &MemoryCensus,
     track_previous: bool,
-) {
+) -> Result<Option<Growth>, MemoryRefusal> {
     let size = batch.bytes.len() as u64;
-    if batch.buffers_fit(track_previous) {
-        return;
+    let track_previous = track_previous || batch.previous.is_some();
+    if batch.bytes.is_empty() || batch.buffers_fit(track_previous) {
+        return Ok(None);
     }
-    let device = context.device().clone();
     let fits = |buffer: &Option<Tracked<wgpu::Buffer>>| {
-        buffer.as_deref().is_some_and(|b| b.size() >= size)
+        buffer
+            .as_deref()
+            .is_some_and(|buffer| buffer.size() >= size)
     };
     let current_fits = fits(&batch.buffer);
     let previous_fits = !track_previous || fits(&batch.previous);
@@ -467,37 +537,52 @@ fn grow(
         "instance buffer exceeds device limit"
     );
     let create = |label, capacity| {
-        census
-            .create_buffer(
-                &device,
-                label,
-                ResourceClass::Instance,
-                &wgpu::BufferDescriptor {
-                    label: Some(label),
-                    size: capacity,
-                    usage: wgpu::BufferUsages::VERTEX
-                        | wgpu::BufferUsages::COPY_DST
-                        | wgpu::BufferUsages::COPY_SRC,
-                    mapped_at_creation: false,
-                },
-            )
-            .expect("instance buffer fits the device memory")
+        census.create_buffer(
+            device,
+            label,
+            ResourceClass::Instance,
+            &wgpu::BufferDescriptor {
+                label: Some(label),
+                size: capacity,
+                usage: wgpu::BufferUsages::VERTEX
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            },
+        )
     };
-    if !current_fits {
-        let buffer = create("retained instances", capacity);
+    Ok(Some(Growth {
+        current: (!current_fits)
+            .then(|| create("retained instances", capacity))
+            .transpose()?,
+        previous: (!previous_fits)
+            .then(|| create("retained previous instances", capacity))
+            .transpose()?,
+        skin: batch
+            .skin
+            .as_ref()
+            .filter(|stream| !stream.fits())
+            .map(|_| create("retained skin instances", skin_capacity(capacity)))
+            .transpose()?,
+    }))
+}
+
+fn install_growth(
+    batch: &mut InstanceBatch,
+    context: &mut worldrunner_render_post::PrepareContext<'_>,
+    growth: Growth,
+) {
+    if let Some(buffer) = growth.current {
         if let Some(old) = batch.buffer.as_deref() {
             context.copy_buffer(old, &buffer, old.size());
         }
         batch.buffer = Some(buffer);
     }
-    // A new previous buffer is rewritten in full, so it needs no copy of the old contents.
-    if !previous_fits {
-        batch.previous = Some(create("retained previous instances", capacity));
+    if let Some(buffer) = growth.previous {
+        batch.previous = Some(buffer);
     }
-    // The skin stream holds a fifth of the instance bytes per slot, and is rewritten in full
-    // with the instance buffer, so a replacement needs no copy either.
-    if let Some(stream) = batch.skin.as_mut().filter(|stream| !stream.fits()) {
-        stream.buffer = Some(create("retained skin instances", skin_capacity(capacity)));
+    if let (Some(stream), Some(buffer)) = (batch.skin.as_mut(), growth.skin) {
+        stream.buffer = Some(buffer);
     }
     batch.buffer_valid.store(false);
     batch.staged_content();

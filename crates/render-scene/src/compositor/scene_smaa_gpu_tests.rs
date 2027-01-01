@@ -33,8 +33,13 @@ impl<'a> Rig<'a> {
             renderer,
             scene: Scene::new(device, 1),
             output: texture(device, SIZE, OUTPUT),
-            readback: Readback::new(device, FrameConfig::new([SIZE, SIZE], OUTPUT, 1), 1 << 20)
-                .unwrap(),
+            readback: Readback::new(
+                device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                FrameConfig::new([SIZE, SIZE], OUTPUT, 1),
+                1 << 20,
+            )
+            .unwrap(),
             submitted: 0,
         }
     }

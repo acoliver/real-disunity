@@ -198,7 +198,9 @@ mod support {
             {
                 return Err(Fault::Foreign);
             }
-            let mut arm = active.take().expect("owner checked");
+            let Some(mut arm) = active.take() else {
+                return Err(Fault::Foreign);
+            };
             observation.finished = true;
             let staging = arm.staging;
             finish_with(arm.result.take(), arm.fault, |(layout, emission_token)| {
@@ -217,6 +219,10 @@ mod support {
 
     fn latch_fault(fault: &mut Option<Fault>, next: Fault) {
         fault.get_or_insert(next);
+    }
+
+    fn recorded_fault(fault: &mut Option<Fault>, fallback: Fault) -> Fault {
+        *fault.get_or_insert(fallback)
     }
 
     fn latch_command_refusal(arm: &mut Arm, fault: Fault) {
@@ -292,7 +298,7 @@ mod support {
         ACTIVE.with_borrow_mut(|active| {
             if let Some(arm) = active.as_mut() {
                 arm.fault.get_or_insert(Fault::Foreign);
-                arm.result = Some(Err(arm.fault.expect("fault just recorded")));
+                arm.result = Some(Err(recorded_fault(&mut arm.fault, Fault::Missing)));
             }
             Err(Fault::Foreign)
         })
@@ -309,7 +315,7 @@ mod support {
         ACTIVE.with_borrow_mut(|active| {
             if let Some(previous) = active.as_mut() {
                 latch_command_refusal(previous, Fault::Busy);
-                previous.result = Some(Err(previous.fault.expect("fault just recorded")));
+                previous.result = Some(Err(recorded_fault(&mut previous.fault, Fault::Missing)));
                 return Err(Fault::Busy);
             }
             if transaction.status() != TransactionStatus::Preparing {
@@ -348,85 +354,96 @@ mod support {
                 return Ok(None);
             };
             arm.command_count += 1;
-            if arm.admitted || arm.after_copy || arm.result.is_some() || arm.command_count > 1 {
-                let fault = if command.source != &arm.source || command.staging != &arm.staging {
-                    Fault::Foreign
-                } else {
-                    Fault::Duplicate
-                };
-                latch_fault(&mut arm.fault, fault);
-                arm.candidate = Some(Err(arm.fault.expect("fault just recorded")));
-                arm.result = Some(Err(arm.fault.expect("fault just recorded")));
-                return Err(arm.fault.expect("fault just recorded"));
+            if let Some(error) = command_fault(arm, command) {
+                return reject_admission(arm, error);
             }
-            if command.source != &arm.source
-                || command.staging != &arm.staging
-                || command.source_copy.texture != command.source
-                || command.destination_copy.buffer != command.staging
-            {
-                latch_fault(&mut arm.fault, Fault::Foreign);
-                arm.candidate = Some(Err(arm.fault.expect("fault just recorded")));
-                arm.result = Some(Err(arm.fault.expect("fault just recorded")));
-                return Err(arm.fault.expect("fault just recorded"));
-            }
-            if command.expected_extent != arm.expected_extent
-                || command.transaction.status() != TransactionStatus::Preparing
-                || !command.transaction.same_transaction(&arm.transaction)
-            {
-                latch_fault(&mut arm.fault, Fault::Transaction);
-                arm.candidate = Some(Err(arm.fault.expect("fault just recorded")));
-                arm.result = Some(Err(arm.fault.expect("fault just recorded")));
-                return Err(arm.fault.expect("fault just recorded"));
-            }
-            let source = command.source;
-            let staging = command.staging;
-            let candidate = layout::validate(&Spec {
-                expected_size: arm.expected_extent,
-                source: SourceSpec {
-                    size: source.size(),
-                    dimension: source.dimension(),
-                    format: source.format(),
-                    mip_count: source.mip_level_count(),
-                    sample_count: source.sample_count(),
-                    usage: source.usage(),
-                },
-                copy: CopySpec {
-                    lanes: command.lanes,
-                    columns: command.columns,
-                    stride: command.stride,
-                    aspect: command.source_copy.aspect,
-                    mip_level: command.source_copy.mip_level,
-                    origin: command.source_copy.origin,
-                    layout: command.destination_copy.layout,
-                    extent: command.extent,
-                },
-                staging: StagedSpec {
-                    size: staging.size(),
-                    usage: staging.usage(),
-                    map_len: staging.size(),
-                    request_cap: arm.request_cap,
-                    device_limit: arm.device_limit,
-                },
-            })
-            .map_err(Fault::Descriptor);
-            if let Err(error) = candidate {
-                latch_fault(&mut arm.fault, error);
-                arm.candidate = Some(Err(arm.fault.expect("fault just recorded")));
-                arm.result = Some(Err(arm.fault.expect("fault just recorded")));
-                return Err(arm.fault.expect("fault just recorded"));
-            }
+            let candidate = validate_command_layout(arm, command).map_err(Fault::Descriptor);
+            let candidate = match candidate {
+                Ok(candidate) => candidate,
+                Err(error) => return reject_admission(arm, error),
+            };
             if let Some(error) = admission_refusal(arm.command_refusal, arm.fault) {
                 arm.candidate = Some(Err(error));
                 arm.result = Some(Err(error));
                 return Err(error);
             }
-            arm.candidate = Some(candidate);
+            arm.candidate = Some(Ok(candidate));
             arm.admitted = true;
             Ok(Some(Invocation {
                 owner: arm.owner.clone(),
                 closed: false,
                 _thread_bound: PhantomData,
             }))
+        })
+    }
+
+    fn command_fault(arm: &Arm, command: &Command<'_>) -> Option<Fault> {
+        if arm.admitted || arm.after_copy || arm.result.is_some() || arm.command_count > 1 {
+            return Some(
+                if command.source != &arm.source || command.staging != &arm.staging {
+                    Fault::Foreign
+                } else {
+                    Fault::Duplicate
+                },
+            );
+        }
+        if command.source != &arm.source
+            || command.staging != &arm.staging
+            || command.source_copy.texture != command.source
+            || command.destination_copy.buffer != command.staging
+        {
+            return Some(Fault::Foreign);
+        }
+        if command.expected_extent != arm.expected_extent
+            || command.transaction.status() != TransactionStatus::Preparing
+            || !command.transaction.same_transaction(&arm.transaction)
+        {
+            return Some(Fault::Transaction);
+        }
+        None
+    }
+
+    fn reject_admission(arm: &mut Arm, error: Fault) -> Result<Option<Invocation>, Fault> {
+        latch_fault(&mut arm.fault, error);
+        let error = recorded_fault(&mut arm.fault, error);
+        arm.candidate = Some(Err(error));
+        arm.result = Some(Err(error));
+        Err(error)
+    }
+
+    fn validate_command_layout(
+        arm: &Arm,
+        command: &Command<'_>,
+    ) -> Result<layout::Layout, layout::Error> {
+        let source = command.source;
+        let staging = command.staging;
+        layout::validate(&Spec {
+            expected_size: arm.expected_extent,
+            source: SourceSpec {
+                size: source.size(),
+                dimension: source.dimension(),
+                format: source.format(),
+                mip_count: source.mip_level_count(),
+                sample_count: source.sample_count(),
+                usage: source.usage(),
+            },
+            copy: CopySpec {
+                lanes: command.lanes,
+                columns: command.columns,
+                stride: command.stride,
+                aspect: command.source_copy.aspect,
+                mip_level: command.source_copy.mip_level,
+                origin: command.source_copy.origin,
+                layout: command.destination_copy.layout,
+                extent: command.extent,
+            },
+            staging: StagedSpec {
+                size: staging.size(),
+                usage: staging.usage(),
+                map_len: staging.size(),
+                request_cap: arm.request_cap,
+                device_limit: arm.device_limit,
+            },
         })
     }
 
@@ -443,19 +460,19 @@ mod support {
                 || arm.after_copy
             {
                 latch_fault(&mut arm.fault, Fault::Foreign);
-                arm.result = Some(Err(arm.fault.expect("fault just recorded")));
+                arm.result = Some(Err(recorded_fault(&mut arm.fault, Fault::Missing)));
                 return;
             }
             let Some(token) = token else {
                 latch_fault(&mut arm.fault, Fault::Missing);
-                arm.result = Some(Err(arm.fault.expect("fault just recorded")));
+                arm.result = Some(Err(recorded_fault(&mut arm.fault, Fault::Missing)));
                 return;
             };
             let layout = match arm.candidate.take().unwrap_or(Err(Fault::Missing)) {
                 Ok(layout) => layout,
                 Err(error) => {
                     latch_fault(&mut arm.fault, error);
-                    arm.result = Some(Err(arm.fault.expect("fault just recorded")));
+                    arm.result = Some(Err(recorded_fault(&mut arm.fault, Fault::Missing)));
                     return;
                 }
             };
@@ -468,41 +485,49 @@ mod support {
 
     pub fn stage(transaction: &Publications) {
         ACTIVE.with_borrow_mut(|active| {
-            let Some(arm) = active.as_mut() else {
-                return;
-            };
-            if let Some(Err(error)) = arm.result.as_ref() {
-                arm.fault.get_or_insert(*error);
-                return;
+            if let Some(arm) = active.as_mut() {
+                stage_arm(arm, transaction);
             }
-            if let Some(fault) = arm.fault {
-                arm.result = Some(Err(fault));
-                return;
-            }
-            if arm.result.is_some() || arm.staged {
-                let fault = arm.fault.get_or_insert(Fault::Duplicate);
-                arm.result = Some(Err(*fault));
-                return;
-            }
-            if arm.command_count != 1 || !arm.admitted || !arm.after_copy {
-                latch_fault(
-                    &mut arm.fault,
-                    if arm.command_count == 0 {
-                        Fault::Missing
-                    } else {
-                        Fault::Duplicate
-                    },
-                );
-                return;
-            }
-            if transaction.status() != TransactionStatus::Preparing
-                || !transaction.same_transaction(&arm.transaction)
-            {
-                latch_fault(&mut arm.fault, Fault::Transaction);
-                return;
-            }
-            arm.staged = true;
         });
+    }
+
+    fn stage_arm(arm: &mut Arm, transaction: &Publications) {
+        if stage_existing_fault(arm) {
+            return;
+        }
+        if arm.result.is_some() || arm.staged {
+            let fault = arm.fault.get_or_insert(Fault::Duplicate);
+            arm.result = Some(Err(*fault));
+            return;
+        }
+        if arm.command_count != 1 || !arm.admitted || !arm.after_copy {
+            let fault = if arm.command_count == 0 {
+                Fault::Missing
+            } else {
+                Fault::Duplicate
+            };
+            latch_fault(&mut arm.fault, fault);
+            return;
+        }
+        if transaction.status() != TransactionStatus::Preparing
+            || !transaction.same_transaction(&arm.transaction)
+        {
+            latch_fault(&mut arm.fault, Fault::Transaction);
+            return;
+        }
+        arm.staged = true;
+    }
+
+    fn stage_existing_fault(arm: &mut Arm) -> bool {
+        if let Some(Err(error)) = arm.result.as_ref() {
+            arm.fault.get_or_insert(*error);
+            return true;
+        }
+        if let Some(fault) = arm.fault {
+            arm.result = Some(Err(fault));
+            return true;
+        }
+        false
     }
 
     pub fn stage_failed() {
@@ -535,7 +560,7 @@ mod support {
             };
             if arm.result.is_some() {
                 arm.fault.get_or_insert(Fault::Duplicate);
-                arm.result = Some(Err(arm.fault.expect("fault just recorded")));
+                arm.result = Some(Err(recorded_fault(&mut arm.fault, Fault::Missing)));
                 return;
             }
             if let Some(fault) = arm.fault {

@@ -2,9 +2,9 @@
 use super::{ViewerError, Viewport};
 use worldrunner_render_gpu::submission::Submitted;
 use worldrunner_render_post::{FrameConfig, contracts::AsyncReadback};
-use worldrunner_render_scene::offscreen::RgbaImage;
+use worldrunner_render_scene::{device::GpuContext, offscreen::RgbaImage};
 
-pub(super) const CAPTURE_READBACK_REQUEST_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const CAPTURE_READBACK_REQUEST_BYTES: u64 = 256 * 1024 * 1024;
 
 pub(super) struct FirstDrawable {
     pub(super) generation: u64,
@@ -29,9 +29,10 @@ pub(super) struct Capture {
 impl Capture {
     /// A readback of an output of `shape`, which must allow copies out of it.
     pub(super) fn for_output(
-        device: &wgpu::Device,
+        context: &GpuContext,
         shape: super::execution::OutputShape,
     ) -> Result<Self, ViewerError> {
+        let device = context.device();
         if !shape.usage.contains(wgpu::TextureUsages::COPY_SRC)
             || !matches!(
                 shape.format,
@@ -55,6 +56,7 @@ impl Capture {
         Ok(Self {
             readback: worldrunner_render_post::Readback::new(
                 device,
+                context.submission().census(),
                 config,
                 CAPTURE_READBACK_REQUEST_BYTES,
             )?,
@@ -133,10 +135,11 @@ impl Capture {
         }
     }
     pub(super) fn try_read(&mut self) -> Result<Option<RgbaImage>, ViewerError> {
-        let Some(mut pixels) = self
-            .readback
-            .try_read_async(self.mapping.as_mut().expect("submitted mapping"))?
-        else {
+        let mapping = self
+            .mapping
+            .as_mut()
+            .ok_or_else(|| ViewerError::Driver("submitted readback mapping is missing".into()))?;
+        let Some(mut pixels) = self.readback.try_read_async(mapping)? else {
             return Ok(None);
         };
         self.mapping = None;

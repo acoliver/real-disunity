@@ -38,7 +38,7 @@ pub struct ThreadInfo {
 impl GameScripts {
     /// Every live thread in the order it was created. A thread that finished, failed or was
     /// killed is not listed.
-    pub fn threads(&self) -> Vec<ThreadInfo> {
-        self.scheduler().lock().expect("scheduler").infos()
+    pub fn threads(&self) -> Result<Vec<ThreadInfo>, crate::error::ScriptError> {
+        Ok(crate::error::lock(self.scheduler(), "scheduler")?.infos())
     }
 }

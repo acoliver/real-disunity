@@ -338,7 +338,7 @@ fn direct_captures_prefer_accepted_generations_when_work_is_queued_or_submitted(
 }
 
 /// A delivered 2 by 1 capture: a red pixel and a blue one.
-fn completed() -> RetainedCaptureOutcome {
+pub(super) fn completed() -> RetainedCaptureOutcome {
     RetainedCaptureOutcome::Completed {
         frame: 0,
         observation: Box::new(RetainedCaptureObservation {

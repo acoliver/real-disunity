@@ -7,11 +7,9 @@
 
 mod blend;
 mod casting;
-// The composer has no production caller until the digest composes recorded contexts; the tests
-// use it.
-#[cfg_attr(not(test), expect(dead_code))]
-pub(crate) mod compose;
 pub(crate) mod contexts;
+pub(crate) mod declared_layout;
+pub(crate) mod game_material;
 pub(crate) mod layout;
 pub(crate) mod prepared;
 pub(crate) mod program;
@@ -23,3 +21,13 @@ mod capture_tests;
 pub(crate) mod cost_tests;
 #[cfg(test)]
 mod program_tests;
+
+pub use game_material::{
+    FrameConstantBlock, GameCullMode, GameImportSource, GameMaterialImports,
+    GameMaterialInputUpdate, GameMaterialProgram, GameMaterialPrograms, GameStageSources,
+    GroupData, GroupDraw, GroupId, InstanceGroup, InstanceStreams, RecordField, RecordStream,
+    Winding,
+};
+pub use prepared::{
+    ConstantsFault as GameConstantsFault, GameProgramError as GameMaterialProgramError,
+};

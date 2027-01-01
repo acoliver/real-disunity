@@ -46,6 +46,8 @@ mod kept;
 #[cfg(test)]
 mod light_tests;
 #[cfg(test)]
+mod list_bounds_tests;
+#[cfg(test)]
 mod list_retention_tests;
 #[cfg(test)]
 mod material_tests;
@@ -185,7 +187,7 @@ pub struct ShaderInfo {
 /// meshes and stored textures it uploaded.
 #[derive(Clone, Debug, Default)]
 pub struct Available {
-    pub shaders: BTreeMap<WorldShaderId, ShaderInfo>,
+    pub shaders: BTreeMap<WorldShaderId, Arc<ShaderInfo>>,
     pub(super) shader_revisions: BTreeMap<WorldShaderId, u64>,
     pub meshes: BTreeSet<u64>,
     pub(super) generated_meshes: BTreeMap<ComponentHandle, u64>,
@@ -251,7 +253,8 @@ pub struct Adapted {
     pub frame: OffscreenFrame,
     pub report: Report,
     /// The dispatches and pixel reads of the snapshot, in call order. The frame holds none: a
-    /// host that runs them splits `frame.records` at these places.
+    /// host that runs them splits `frame.records` at these places, as the synchronous flush does.
+    /// The frame path runs none, so a window flushes a pending dispatch before its snapshot.
     pub placements: Vec<Placed>,
     /// The selected authored output, or its exact refusal.
     pub authored_producer: Option<Result<AuthoredProducer, AdaptProducerError>>,
@@ -360,6 +363,9 @@ pub(super) struct Mapper<'a> {
     /// The previous update's mapping of each renderer, by snapshot index, for the renderers the
     /// lists and the cameras map. `renderers` puts it back in the storage.
     pub(super) renderer_cache: Vec<Option<reuse::Cached>>,
+    /// Renderer mapping results requested by the list currently being resolved.
+    pub(super) list_resolution: Vec<Option<bool>>,
+    pub(super) list_resolution_touched: Vec<usize>,
 }
 
 impl<'a> Mapper<'a> {
@@ -379,7 +385,11 @@ impl<'a> Mapper<'a> {
         let mut textures = Textures::with_render(render_textures, textures);
         let (mut frame, placements) = storage.begin(snapshot, available);
         storage.renderer_ids.begin(&snapshot.renderers);
-        let (reflection, rebuilt) = storage.globals.resolve(snapshot, settings, &mut textures);
+        let global_revision = storage.next_revision();
+        let (reflection, rebuilt) =
+            storage
+                .globals
+                .resolve(snapshot, settings, &mut textures, global_revision);
         #[cfg(not(test))]
         let _ = rebuilt;
         frame.globals = Arc::clone(storage.globals.state());
@@ -425,6 +435,8 @@ impl<'a> Mapper<'a> {
             auto_mips: AutoMips::default(),
             light_memo,
             renderer_cache,
+            list_resolution: vec![None; snapshot.renderers.len()],
+            list_resolution_touched: Vec::new(),
         }
     }
 

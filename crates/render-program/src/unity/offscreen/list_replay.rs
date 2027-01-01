@@ -181,6 +181,11 @@ impl ListBook {
                 entry.adopt(repacked);
             }
         }
+        for (current, globals) in build.adopted_globals {
+            if let Some(entry) = next[current].as_mut() {
+                entry.stamp.adopt_globals(globals);
+            }
+        }
         for kept in build.captured {
             let operation = operations[uploads + kept.step].clone();
             let used = constants
@@ -229,6 +234,8 @@ pub(super) struct ListBuild {
     replayed: Vec<(usize, usize)>,
     /// The replayed lists, by their record index, whose constants were packed again.
     repacked: Vec<(usize, Repacked)>,
+    /// Exact lists that can share this build's current globals after publication.
+    adopted_globals: Vec<(usize, Arc<GlobalState>)>,
     /// The constants of the list being planned that a global value can change.
     pub(super) repack: RepackLog,
     replayed_draws: usize,
@@ -269,6 +276,7 @@ impl ListBuild {
             positions: Vec::new(),
             replayed: Vec::new(),
             repacked: Vec::new(),
+            adopted_globals: Vec::new(),
             repack: RepackLog::default(),
             replayed_draws: 0,
             built: 0,
@@ -295,6 +303,7 @@ impl ListBuild {
         counters.lists_replayed(self.replayed.len(), self.replayed_draws);
         if let (Some(measured), Some(mut counts)) = (measured, self.misses) {
             counts.eligible = self.built + self.replayed.len() - counts.disabled;
+            counts.global_diffs = self.interned.diff_computes;
             measured.set(counts);
         }
     }
@@ -331,7 +340,24 @@ impl ListBuild {
                         ListMismatch::Values => &mut counts.stamp_list_values,
                     }
                 }
-                StampMismatch::Globals => &mut counts.stamp_globals,
+                StampMismatch::Globals(cause) => {
+                    counts.stamp_globals += 1;
+                    match cause {
+                        super::list_stamp::GlobalsMismatch::Reads => {
+                            &mut counts.stamp_globals_reads
+                        }
+                        super::list_stamp::GlobalsMismatch::Rest => &mut counts.stamp_globals_rest,
+                        super::list_stamp::GlobalsMismatch::NoPlan => {
+                            &mut counts.stamp_globals_no_plan
+                        }
+                        super::list_stamp::GlobalsMismatch::Repack => {
+                            &mut counts.stamp_globals_repack
+                        }
+                        super::list_stamp::GlobalsMismatch::Effects => {
+                            &mut counts.stamp_globals_effects
+                        }
+                    }
+                }
                 StampMismatch::StateNames => &mut counts.stamp_state_names,
                 StampMismatch::Record => &mut counts.stamp_record,
                 StampMismatch::Draws => &mut counts.stamp_draws,
@@ -424,12 +450,7 @@ pub(super) fn replay(
     };
     // Publication carries the original entry forward. Rebind its clone on every hit,
     // including the build immediately after a move.
-    let mut operation = entry.operation.clone();
-    let TypedWork::Draws { pass, .. } = &mut operation.work else {
-        unreachable!("only draw passes are retained")
-    };
-    operation.id.occurrence = u32::try_from(index).unwrap_or(u32::MAX);
-    pass.id = operation.id;
+    let operation = replayed_operation(&entry.operation, index);
     svc.lists.replayed.push((previous, index));
     if let Some(repacked) = repacked {
         svc.lists.repacked.push((index, repacked));
@@ -441,6 +462,16 @@ pub(super) fn replay(
         draws: entry.draws,
         constants: entry.constants.clone(),
     })))
+}
+
+fn replayed_operation(retained: &TypedOperation, index: usize) -> TypedOperation {
+    let mut operation = retained.clone();
+    let TypedWork::Draws { pass, .. } = &mut operation.work else {
+        unreachable!("only draw passes are retained")
+    };
+    operation.id.occurrence = u32::try_from(index).unwrap_or(u32::MAX);
+    pass.id = operation.id;
+    operation
 }
 
 fn replay_entry<'a>(
@@ -489,9 +520,15 @@ fn replay_entry<'a>(
         // repacked for.
         return Err(match verdict {
             Verdict::Exact => ReplayMiss::Effects(refusal),
-            Verdict::Repack => ReplayMiss::Stamp(StampMismatch::Globals),
+            Verdict::Repack => ReplayMiss::Stamp(StampMismatch::Globals(
+                super::list_stamp::GlobalsMismatch::Effects,
+            )),
             Verdict::RepackValues => ReplayMiss::Stamp(StampMismatch::Draws),
         });
+    }
+    if verdict == Verdict::Exact && entry.stamp.needs_globals(globals.source) {
+        let current = svc.lists.interned.globals(globals.source);
+        svc.lists.adopted_globals.push((index, current));
     }
     Ok((previous, entry, repacked))
 }
@@ -505,23 +542,27 @@ fn repack(
     (record, globals): (&Record, Globals<'_>),
     reach: Reach,
 ) -> Result<Repacked, ReplayMiss> {
-    let refused = || {
-        ReplayMiss::Stamp(match reach {
-            Reach::Globals => StampMismatch::Globals,
-            Reach::Draws => StampMismatch::Draws,
-        })
-    };
+    let refused = || ReplayMiss::Stamp(StampMismatch::Draws);
     let Record::Draws(list) = record else {
         return Err(refused());
     };
-    let segment = entry
-        .repack
-        .as_ref()
-        .and_then(|plan| {
-            let held = (entry.effects.segment(), reach);
-            plan.segment(svc, frame, (list, globals), held)
-        })
-        .ok_or_else(refused)?;
+    let Some(plan) = entry.repack.as_ref() else {
+        return Err(match reach {
+            Reach::Globals => ReplayMiss::Stamp(StampMismatch::Globals(
+                super::list_stamp::GlobalsMismatch::NoPlan,
+            )),
+            Reach::Draws => ReplayMiss::Stamp(StampMismatch::Draws),
+        });
+    };
+    let held = (entry.effects.segment(), reach);
+    let segment = plan
+        .segment(svc, frame, (list, globals), held)
+        .ok_or_else(|| match reach {
+            Reach::Globals => ReplayMiss::Stamp(StampMismatch::Globals(
+                super::list_stamp::GlobalsMismatch::Repack,
+            )),
+            Reach::Draws => refused(),
+        })?;
     let refreshed = match reach {
         Reach::Globals => None,
         Reach::Draws => {
@@ -690,3 +731,11 @@ mod replay_metrics_test {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "list_replay_globals_test.rs"]
+mod replay_metrics_globals_test;
+
+#[cfg(test)]
+#[path = "list_replay_shared_tests.rs"]
+mod replay_shared_lists_tests;

@@ -63,6 +63,7 @@ public static partial class DisunityHost
         {
             foreach (var value in subtree)
             {
+                foreach (var animator in NativeComponents.Of(value).OfType<Animator>()) AnimatorBehaviours.Forget(animator);
                 RemovePendingCommands(value.RawHandle);
                 value.MarkDestroyed();
                 Scripts.HideOwnerFromRoster(value);
@@ -91,6 +92,7 @@ public static partial class DisunityHost
         else if (NativeComponents.ContainsKey(component.Handle)) ThrowIfError(NativeBindings.disunity_component_destroy(WorldHandle, component.Handle));
         else throw new NotSupportedException($"destroying a {component.GetType().Name} that is not attached to a GameObject");
         component.Life = ComponentLife.Pending;
+        if (component is Animator animator) AnimatorBehaviours.Forget(animator);
         PendingComponents.Add(component);
     }
 

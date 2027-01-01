@@ -22,6 +22,49 @@ impl Lcg {
     }
 }
 
+fn draw_stroke(
+    pixels: &mut [[u8; 4]],
+    [width, height]: [usize; 2],
+    points: impl Iterator<Item = (usize, usize)>,
+    colour: [u8; 4],
+) {
+    for (x, y) in points {
+        if x < width && y < height {
+            pixels[y * width + x] = colour;
+        }
+    }
+}
+
+fn draw_mark(
+    pixels: &mut [[u8; 4]],
+    width: usize,
+    height: usize,
+    random: &mut Lcg,
+    colour: [u8; 4],
+) {
+    let x = random.below(width);
+    let y = random.below(height);
+    match random.next() % 4 {
+        0 => {
+            let (w, h) = (1 + random.below(6), 1 + random.below(6));
+            for yy in y..(y + h).min(height) {
+                for xx in x..(x + w).min(width) {
+                    pixels[yy * width + xx] = colour;
+                }
+            }
+        }
+        1 => {
+            let points = (0..=random.below(9)).map(|step| (x + step, y + step / 2));
+            draw_stroke(pixels, [width, height], points, colour);
+        }
+        2 => {
+            let points = (0..=random.below(9)).map(|step| (x + step / 3, y + step));
+            draw_stroke(pixels, [width, height], points, colour);
+        }
+        _ => pixels[y * width + x] = colour,
+    }
+}
+
 /// Opaque pixel art: a small palette with rectangles, shallow and steep
 /// lines and single pixels, touching every border.
 fn pixel_art(width: usize, height: usize, seed: u64) -> Vec<u8> {
@@ -35,35 +78,7 @@ fn pixel_art(width: usize, height: usize, seed: u64) -> Vec<u8> {
     let mut pixels = vec![palette[0]; width * height];
     for _ in 0..(width * height / 24).max(4) {
         let colour = palette[random.below(palette.len())];
-        let x = random.below(width);
-        let y = random.below(height);
-        match random.next() % 4 {
-            0 => {
-                let (w, h) = (1 + random.below(6), 1 + random.below(6));
-                for yy in y..(y + h).min(height) {
-                    for xx in x..(x + w).min(width) {
-                        pixels[yy * width + xx] = colour;
-                    }
-                }
-            }
-            1 => {
-                for step in 0..=random.below(9) {
-                    let (xx, yy) = (x + step, y + step / 2);
-                    if xx < width && yy < height {
-                        pixels[yy * width + xx] = colour;
-                    }
-                }
-            }
-            2 => {
-                for step in 0..=random.below(9) {
-                    let (xx, yy) = (x + step / 3, y + step);
-                    if xx < width && yy < height {
-                        pixels[yy * width + xx] = colour;
-                    }
-                }
-            }
-            _ => pixels[y * width + x] = colour,
-        }
+        draw_mark(&mut pixels, width, height, &mut random, colour);
     }
     pixels.into_iter().flatten().collect()
 }
@@ -82,71 +97,35 @@ fn flip(rgba: &[u8], width: usize) -> Vec<u8> {
         .collect()
 }
 
-fn gpu_scale(
+fn test_texture(
+    device: &wgpu::Device,
+    size: [u32; 2],
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("xbr gpu test"),
+        size: wgpu::Extent3d {
+            width: size[0],
+            height: size[1],
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage,
+        view_formats: &[],
+    })
+}
+
+/// Submits `encoder` with a copy of `destination` and returns the tightly packed rows.
+fn read_texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    service: &XbrUpscale,
-    rgba: &[u8],
-    frame: XbrFrame,
+    mut encoder: wgpu::CommandEncoder,
+    destination: &wgpu::Texture,
 ) -> Vec<u8> {
-    let texture = |size: [u32; 2], usage| {
-        device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("xbr gpu test"),
-            size: wgpu::Extent3d {
-                width: size[0],
-                height: size[1],
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage,
-            view_formats: &[],
-        })
-    };
-    let [w, h] = frame.extent;
-    let source = texture(
-        frame.extent,
-        wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-    );
-    let stored = if frame.bottom_first {
-        flip(rgba, w as usize)
-    } else {
-        rgba.to_vec()
-    };
-    queue.write_texture(
-        source.as_image_copy(),
-        &stored,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(w * 4),
-            rows_per_image: Some(h),
-        },
-        source.size(),
-    );
-    let [ow, oh] = frame.output_extent();
-    let destination = texture(
-        [ow, oh],
-        wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
-    );
-    let uniform = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("xbr gpu test uniform"),
-        size: XBR_UNIFORM_BYTES,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    queue.write_buffer(&uniform, 0, &XbrUpscale::uniform_bytes(&frame));
-    let group = service
-        .bind_group(
-            device,
-            &source.create_view(&wgpu::TextureViewDescriptor::default()),
-            &uniform,
-            &destination.create_view(&wgpu::TextureViewDescriptor::default()),
-        )
-        .unwrap();
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    service.record(&mut encoder, &group, &frame).unwrap();
+    let [ow, oh] = [destination.width(), destination.height()];
     let pitch = (ow * 4).next_multiple_of(256);
     let staging = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("xbr gpu test readback"),
@@ -178,7 +157,61 @@ fn gpu_scale(
         .unwrap();
     let padded = staging.slice(..).get_mapped_range().unwrap().to_vec();
     staging.unmap();
-    let read = crate::unpad_rows(pitch, ow as usize * 4, oh, &padded).unwrap();
+    crate::unpad_rows(pitch, ow as usize * 4, oh, &padded).unwrap()
+}
+
+fn gpu_scale(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    service: &XbrUpscale,
+    rgba: &[u8],
+    frame: XbrFrame,
+) -> Vec<u8> {
+    let [w, h] = frame.extent;
+    let source = test_texture(
+        device,
+        frame.extent,
+        wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+    );
+    let stored = if frame.bottom_first {
+        flip(rgba, w as usize)
+    } else {
+        rgba.to_vec()
+    };
+    queue.write_texture(
+        source.as_image_copy(),
+        &stored,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(w * 4),
+            rows_per_image: Some(h),
+        },
+        source.size(),
+    );
+    let [ow, oh] = frame.output_extent();
+    let destination = test_texture(
+        device,
+        [ow, oh],
+        wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+    );
+    let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("xbr gpu test uniform"),
+        size: XBR_UNIFORM_BYTES,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&uniform, 0, &XbrUpscale::uniform_bytes(&frame));
+    let group = service
+        .bind_group(
+            device,
+            &source.create_view(&wgpu::TextureViewDescriptor::default()),
+            &uniform,
+            &destination.create_view(&wgpu::TextureViewDescriptor::default()),
+        )
+        .unwrap();
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    service.record(&mut encoder, &group, &frame).unwrap();
+    let read = read_texture(device, queue, encoder, &destination);
     if frame.bottom_first {
         flip(&read, ow as usize)
     } else {

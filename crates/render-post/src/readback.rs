@@ -37,11 +37,22 @@ pub enum ReadbackError {
     Range(#[from] wgpu::MapRangeError),
 }
 
+struct LaneCapture<'a> {
+    source: &'a wgpu::Texture,
+    lanes: u32,
+    columns: u32,
+    stride: [u32; 2],
+    layer: u32,
+    width: u32,
+    #[cfg(feature = "test-support")]
+    transaction: &'a worldrunner_render_gpu::submission::Publications,
+}
+
 /// Retained padded staging storage. Returns native texture bytes, with no color conversion.
 /// A mutable read prevents overlapping maps. Hosts retain submission/window ownership.
 #[derive(Debug)]
 pub struct Readback {
-    buffer: wgpu::Buffer,
+    buffer: worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
     size: [u32; 2],
     format: wgpu::TextureFormat,
     pitch: u32,
@@ -55,6 +66,7 @@ pub struct Readback {
 impl Readback {
     pub fn new(
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         config: FrameConfig,
         max_bytes: u64,
     ) -> Result<Self, ReadbackError> {
@@ -84,7 +96,7 @@ impl Readback {
         let length = pitch
             .checked_mul(u64::from(config.size[1]))
             .ok_or(ReadbackError::Limit)?;
-        let buffer = staging_buffer(device, length, max_bytes)?;
+        let buffer = staging_buffer(device, census, length, max_bytes)?;
         Ok(Self {
             buffer,
             size: config.size,
@@ -181,62 +193,17 @@ impl Readback {
             paired_terminal::rejected_busy();
             return Err(ReadbackError::Busy);
         }
-        let observed_source = wgpu::TexelCopyTextureInfo {
-            origin: wgpu::Origin3d {
-                x: 0,
-                y: 0,
-                z: layer,
-            },
-            ..source.as_image_copy()
+        let capture = LaneCapture {
+            source,
+            lanes,
+            columns,
+            stride,
+            layer,
+            width,
+            #[cfg(feature = "test-support")]
+            transaction: &current,
         };
-        let observed_layout = wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(self.pitch),
-            rows_per_image: Some(self.size[1]),
-        };
-        let observed_extent = extent([width, self.size[1]]);
-        for lane in 0..lanes {
-            let source_copy = wgpu::TexelCopyTextureInfo {
-                origin: wgpu::Origin3d {
-                    x: lane % columns * stride[0],
-                    y: lane / columns * stride[1],
-                    z: layer,
-                },
-                ..observed_source
-            };
-            let buffer_copy = wgpu::TexelCopyBufferInfo {
-                buffer: &self.buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: u64::from(lane) * u64::try_from(self.row).expect("validated row")
-                        / u64::from(lanes),
-                    ..observed_layout
-                },
-            };
-            #[cfg(feature = "test-support")]
-            let command = paired_terminal::Command {
-                source,
-                staging: &self.buffer,
-                lanes,
-                columns,
-                stride,
-                source_copy,
-                destination_copy: buffer_copy,
-                extent: observed_extent,
-                expected_extent: self.size,
-                transaction: &current,
-            };
-            #[cfg(feature = "test-support")]
-            let Ok(invocation) = paired_terminal::admit(&command) else {
-                return Err(PostError::ReadbackSource.into());
-            };
-            #[cfg(feature = "test-support")]
-            let emission = paired_terminal::begin_emission(&current, encoder);
-            encoder.copy_texture_to_buffer(source_copy, buffer_copy, observed_extent);
-            #[cfg(feature = "test-support")]
-            let emission_token = paired_terminal::commit_emission(emission, &current, encoder);
-            #[cfg(feature = "test-support")]
-            paired_terminal::complete_emission(invocation, emission_token);
-        }
+        self.emit_lane_copies(encoder, &capture)?;
         let pending = self.pending.clone();
         if let Err(error) = current.stage_write(self.write_key(), move || {
             pending.store(true, std::sync::atomic::Ordering::Release);
@@ -250,12 +217,73 @@ impl Readback {
             self.pending
                 .store(false, std::sync::atomic::Ordering::Release);
         }
-        self.encoded_transaction = Some(current);
-        paired_terminal::commit(
-            self.encoded_transaction
-                .as_ref()
-                .expect("transaction assigned above"),
-        );
+        let transaction = self.encoded_transaction.insert(current);
+        paired_terminal::commit(transaction);
+        Ok(())
+    }
+
+    fn emit_lane_copies(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        capture: &LaneCapture<'_>,
+    ) -> Result<(), ReadbackError> {
+        let observed_source = wgpu::TexelCopyTextureInfo {
+            origin: wgpu::Origin3d {
+                x: 0,
+                y: 0,
+                z: capture.layer,
+            },
+            ..capture.source.as_image_copy()
+        };
+        let observed_layout = wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(self.pitch),
+            rows_per_image: Some(self.size[1]),
+        };
+        let observed_extent = extent([capture.width, self.size[1]]);
+        let row = u64::try_from(self.row).map_err(|_| ReadbackError::Limit)?;
+        for lane in 0..capture.lanes {
+            let source_copy = wgpu::TexelCopyTextureInfo {
+                origin: wgpu::Origin3d {
+                    x: lane % capture.columns * capture.stride[0],
+                    y: lane / capture.columns * capture.stride[1],
+                    z: capture.layer,
+                },
+                ..observed_source
+            };
+            let buffer_copy = wgpu::TexelCopyBufferInfo {
+                buffer: &self.buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: u64::from(lane) * row / u64::from(capture.lanes),
+                    ..observed_layout
+                },
+            };
+            #[cfg(feature = "test-support")]
+            let command = paired_terminal::Command {
+                source: capture.source,
+                staging: &self.buffer,
+                lanes: capture.lanes,
+                columns: capture.columns,
+                stride: capture.stride,
+                source_copy,
+                destination_copy: buffer_copy,
+                extent: observed_extent,
+                expected_extent: self.size,
+                transaction: capture.transaction,
+            };
+            #[cfg(feature = "test-support")]
+            let Ok(invocation) = paired_terminal::admit(&command) else {
+                return Err(PostError::ReadbackSource.into());
+            };
+            #[cfg(feature = "test-support")]
+            let emission = paired_terminal::begin_emission(capture.transaction, encoder);
+            encoder.copy_texture_to_buffer(source_copy, buffer_copy, observed_extent);
+            #[cfg(feature = "test-support")]
+            let emission_token =
+                paired_terminal::commit_emission(emission, capture.transaction, encoder);
+            #[cfg(feature = "test-support")]
+            paired_terminal::complete_emission(invocation, emission_token);
+        }
         Ok(())
     }
 
@@ -309,7 +337,7 @@ impl Readback {
         if !self.pending.load(std::sync::atomic::Ordering::Acquire) {
             return Err(ReadbackError::Callback);
         }
-        crate::contracts::AsyncReadback::begin(&self.buffer)
+        crate::contracts::AsyncReadback::begin(&self.buffer, Some(self.buffer.clone()))
     }
 
     /// Consumes a completed asynchronous map and releases the retained slot.
@@ -369,7 +397,10 @@ impl Readback {
             device_limit,
             transaction,
         )?;
-        *self.terminal_owner.lock().unwrap() = Some(observation.owner_token());
+        *self
+            .terminal_owner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(observation.owner_token());
         Ok(observation)
     }
 
@@ -379,7 +410,10 @@ impl Readback {
         &self,
         observation: paired_terminal::Observation,
     ) -> Result<paired_terminal::TerminalObservationResult, paired_terminal::Fault> {
-        let owner = self.terminal_owner.lock().unwrap();
+        let owner = self
+            .terminal_owner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(owner) = owner.as_ref() else {
             return Err(paired_terminal::Fault::Foreign);
         };
@@ -390,13 +424,28 @@ impl Readback {
 /// Opaque byte readback for caller-authored diagnostic buffers; no inferred ABI.
 #[derive(Debug)]
 pub struct BufferReadback {
-    buffer: wgpu::Buffer,
+    buffer: worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
 }
 
 impl BufferReadback {
     pub fn new(device: &wgpu::Device, size: u64, max_bytes: u64) -> Result<Self, ReadbackError> {
+        Self::with_census(
+            device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            size,
+            max_bytes,
+        )
+    }
+
+    /// Builds a readback whose staging counts under `census`.
+    pub fn with_census(
+        device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
+        size: u64,
+        max_bytes: u64,
+    ) -> Result<Self, ReadbackError> {
         Ok(Self {
-            buffer: staging_buffer(device, size, max_bytes)?,
+            buffer: staging_buffer(device, census, size, max_bytes)?,
         })
     }
 
@@ -426,21 +475,29 @@ impl BufferReadback {
 
 fn staging_buffer(
     device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     size: u64,
     max_bytes: u64,
-) -> Result<wgpu::Buffer, ReadbackError> {
+) -> Result<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>, ReadbackError> {
     if size == 0
         || !size.is_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT)
         || size > max_bytes.min(device.limits().max_buffer_size)
     {
         return Err(ReadbackError::Limit);
     }
-    Ok(device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("post diagnostic readback"),
-        size,
-        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    }))
+    census
+        .create_buffer(
+            device,
+            "post diagnostic readback",
+            worldrunner_render_gpu::census::ResourceClass::Staging,
+            &wgpu::BufferDescriptor {
+                label: Some("post diagnostic readback"),
+                size,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        )
+        .map_err(|refusal| ReadbackError::Config(PostError::Memory(refusal)))
 }
 
 fn read_buffer(

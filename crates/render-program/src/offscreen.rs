@@ -3,7 +3,7 @@
 //! A producer builds a [`PendingOffscreen`] packet. The consumer admits it on its own recording
 //! and gets an [`AdmittedOffscreen`] to encode in that frame.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 #[cfg(feature = "unity")]
 pub(crate) trait PendingProducer: Send + Sync {
@@ -24,6 +24,7 @@ use crate::budget::Reservation;
 use crate::error::ProgramError;
 use crate::resources::Pins;
 
+pub(crate) mod mesh_hold;
 #[cfg(feature = "unity")]
 mod terminal;
 #[cfg(feature = "unity")]
@@ -49,6 +50,7 @@ pub struct PendingOffscreen {
     pub(crate) lease: FrameLease,
     pub(crate) registry: ResourceRegistry,
     pub(crate) operations: OperationList,
+    pub(crate) mesh_writes: Vec<(AllocationKey, mesh_hold::Hold)>,
     pub(crate) reads: Vec<ResourceUse>,
     pub(crate) exports: Vec<Export>,
     pub(crate) shares: Vec<Arc<Reservation>>,
@@ -128,8 +130,9 @@ impl PendingOffscreen {
     ) -> Result<AdmittedOffscreen, AdmissionError> {
         #[cfg(feature = "unity")]
         let operation_storage = self.operations.storage();
-        let compiled = self.registry.compile_operations_with_reads(
+        let compiled = self.registry.compile_operations_with_reads_and_census(
             &self.device,
+            self.authority.census(),
             std::mem::take(&mut *self.operations),
             self.reads,
         )?;
@@ -155,6 +158,7 @@ impl PendingOffscreen {
             pins: Pins::new(&self.authority, self.shares),
             #[cfg(feature = "unity")]
             operation_storage,
+            mesh_writes: Mutex::new(Some(self.mesh_writes)),
             #[cfg(feature = "test-support")]
             paired_identity: self.paired_identity,
             #[cfg(feature = "test-support")]
@@ -187,6 +191,7 @@ pub struct AdmittedOffscreen {
     pins: Pins,
     #[cfg(feature = "unity")]
     operation_storage: Option<OperationStorage>,
+    mesh_writes: Mutex<Option<Vec<(AllocationKey, mesh_hold::Hold)>>>,
 
     #[cfg(feature = "test-support")]
     paired_identity: Option<paired_identity::IdentityToken>,
@@ -295,6 +300,41 @@ impl AdmittedOffscreen {
         self.pins.retain(encoder)
     }
 
+    /// Publishes this packet's mesh writes only if the recording frame is submitted.
+    pub fn stage_mesh_writes(
+        &self,
+        encoder: &wgpu::CommandEncoder,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        let mut writes = self
+            .mesh_writes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if writes.as_ref().is_some_and(Vec::is_empty) {
+            return Ok(());
+        }
+        let mut publications = Publications::for_encoder(encoder)
+            .map_err(worldrunner_render_post::FrameError::from)?;
+        let Some(mesh_writes) = writes.take() else {
+            return Err(worldrunner_render_post::FrameError::FeaturePreparation {
+                feature: "offscreen mesh upload",
+                reason: "mesh writes were already staged from this packet".into(),
+            });
+        };
+        drop(writes);
+        for (key, hold) in mesh_writes {
+            publications
+                .stage_write(
+                    worldrunner_render_gpu::submission::capture::WriteKey::Resource {
+                        id: key.id(),
+                        generation: key.generation(),
+                    },
+                    move || hold.submit(),
+                )
+                .map_err(ContractError::CaptureWrite)?;
+        }
+        Ok(())
+    }
+
     /// Records this admitted packet through the shared authored-entry compiler and loop.
     pub fn encode_authored(
         &self,
@@ -302,6 +342,7 @@ impl AdmittedOffscreen {
     ) -> Result<(), worldrunner_render_post::FrameError> {
         let entries: Vec<_> = self.entries().collect();
         let segment = ProgramSegment::new(&entries, self.imports())?;
+        self.stage_mesh_writes(encoder)?;
         encode_program_segment(&self.device, encoder, segment)
     }
 

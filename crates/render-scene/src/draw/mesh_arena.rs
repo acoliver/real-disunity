@@ -11,22 +11,29 @@
 //!   counts whole vertices of one stride. A level's card complement repacks the level before it
 //!   and is stored in the pool of that level's format. Every index is a `u32`, so one index
 //!   pool serves every level and a chunk has one index format.
-//! * **Chunks.** An upload packs each level's complement, then its vertices, then its indices,
-//!   level by level, so a chunk holds consecutive levels, and splits to a new chunk when the next
-//!   level would pass the arena's chunk size, which is [`MAX_CHUNK_BYTES`] or the device's buffer
-//!   limit when that is smaller. The last chunk of a pool is exactly as large as what it holds,
-//!   so a scene's chunks add up to the bytes its levels packed to, which the budget admission
+//! * **Chunks.** An upload packs the streams it stores in level order: each level's complement,
+//!   then its vertices, then its indices. A level that shares a stream reads the earlier copy and
+//!   adds nothing. A pool starts a new chunk when the next stream would pass the arena's chunk
+//!   size, which is [`MAX_CHUNK_BYTES`] or the device's buffer limit when that is smaller. The
+//!   last chunk of a pool is exactly as large as what it holds,
+//!   so a scene's chunks add up to the bytes of its stored streams, which the budget admission
 //!   already counts. A level larger than a chunk gets a chunk of its own.
+//! * **Shared streams.** Declared levels of one upload whose vertices have one format and equal
+//!   bytes read one span, and so do declared levels with equal indices, because a game may give
+//!   the same geometry several meshes. [`owners`] decides which streams are stored, for the
+//!   chunks, the admission and the byte counters alike. Engine levels keep a span each.
 //! * **Lifetime and holes.** A chunk is reference counted by the spans that read it and is
 //!   counted under [`ResourceClass::Mesh`] until the last of them drops. A replaced mesh uploads
-//!   into new chunks and drops its old spans. The bytes it leaves in a chunk other meshes still
+//!   into new chunks, and its old spans are held until the work submitted before the replacement
+//!   has completed and the scene collects them. The bytes it leaves in a chunk other meshes still
 //!   share stay allocated and are never written again, so a recorded but unsubmitted pass cannot
-//!   see them change. The chunk is released when its last level is replaced. The holes of a
+//!   see them change. The chunk is released when the last level it holds is collected. The holes of a
 //!   scene are bounded by the bytes of its first upload and appends, since a replacement chunk
-//!   is released by the next replacement of its mesh.
+//!   is released once the next replacement of its mesh is collected.
 //! * **Appends.** Each append and replacement packs its own chunks, so a single mesh uploaded
 //!   alone fills a chunk of its own, as it filled buffers of its own before.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, IndexFormat};
@@ -34,8 +41,9 @@ use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 use worldrunner_render_gpu::configuration::AllocationScope;
 
 use super::DrawError;
-use super::prepared::PreparedMesh;
+use super::prepared::{DeclaredLevel, PreparedMesh};
 use crate::object::layout::GeometryLayout;
+use crate::object::prepared::declared::DeclaredSelector;
 
 /// The format of every index in every chunk.
 pub(super) const INDEX_FORMAT: IndexFormat = IndexFormat::Uint32;
@@ -79,6 +87,9 @@ impl Span {
 pub(super) struct MeshLod {
     /// The vertex format of `vertices`.
     pub layout: GeometryLayout,
+    /// The scene's declared format of `vertices`, for a level the game packed; no engine
+    /// program draws such a level.
+    pub declared: Option<DeclaredDraw>,
     /// The level before this one repacked as the complement of an authored card mask, in the
     /// vertex format of that level.
     pub transition: Option<Span>,
@@ -96,9 +107,11 @@ pub(super) struct GpuMesh {
 }
 
 /// A group of chunks whose contents `base_vertex` and `first_index` address alike.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Pool {
     Vertices(GeometryLayout),
+    /// Vertices a game packed in a declared format, one pool per format.
+    Declared(DeclaredLevel),
     Indices,
 }
 
@@ -113,13 +126,14 @@ impl Pool {
     fn unit(self) -> u64 {
         match self {
             Self::Vertices(layout) => layout.vertex_stride(),
+            Self::Declared(format) => u64::from(format.stride),
             Self::Indices => INDEX_BYTES,
         }
     }
 
     fn usage(self) -> BufferUsages {
         match self {
-            Self::Vertices(_) => BufferUsages::VERTEX,
+            Self::Vertices(_) | Self::Declared(_) => BufferUsages::VERTEX,
             Self::Indices => BufferUsages::INDEX,
         }
     }
@@ -128,6 +142,7 @@ impl Pool {
         match self {
             Self::Vertices(GeometryLayout::Static) => "mesh arena vertices",
             Self::Vertices(GeometryLayout::Skinned) => "mesh arena skinned vertices",
+            Self::Declared(_) => "mesh arena declared vertices",
             Self::Indices => "mesh arena indices",
         }
     }
@@ -137,6 +152,10 @@ impl Pool {
 struct Request<'a> {
     pool: Pool,
     bytes: &'a [u8],
+    /// What an allocation set calls the stream.
+    name: &'static str,
+    /// Whether an equal stream of the same upload may be read instead.
+    shareable: bool,
 }
 
 /// Where a pool puts each request, by chunk and byte offset, and how large each chunk is.
@@ -189,40 +208,53 @@ impl MeshArena {
         device: &Device,
         census: &MemoryCensus,
         meshes: &[PreparedMesh],
+        unpack: impl Fn(usize, usize) -> Option<u32>,
     ) -> Result<Vec<GpuMesh>, DrawError> {
         let requests = requests(meshes);
         let mut spans = self.pool_spans(device, census, &requests)?.into_iter();
         let mut next = || spans.next().expect("a span for every request");
-        Ok(meshes
+        meshes
             .iter()
-            .map(|mesh| GpuMesh {
-                lods: mesh
+            .enumerate()
+            .map(|(index, mesh)| {
+                let lods = mesh
                     .lods
                     .iter()
-                    .map(|lod| MeshLod {
-                        layout: lod.layout,
-                        transition: lod.transition.as_ref().map(|_| next()),
-                        vertices: next(),
-                        indices: next(),
-                        index_count: lod.index_count,
-                        card_whole: lod.card_whole,
+                    .enumerate()
+                    .map(|(level, lod)| {
+                        let declared = lod
+                            .declared
+                            .map(|format| declared_draw(index, format.id, unpack(index, level)))
+                            .transpose()?;
+                        Ok(MeshLod {
+                            layout: lod.layout,
+                            declared,
+                            transition: lod.transition.as_ref().map(|_| next()),
+                            vertices: next(),
+                            indices: next(),
+                            index_count: lod.index_count,
+                            card_whole: lod.card_whole,
+                        })
                     })
-                    .collect(),
+                    .collect::<Result<_, DrawError>>()?;
+                Ok(GpuMesh { lods })
             })
-            .collect())
+            .collect()
     }
 
-    /// Packs each pool's requests into chunks and returns one span for each request, in order.
+    /// Packs each pool's stored requests into chunks and returns one span for each request, in
+    /// order. Requests that share a stream get the same span.
     fn pool_spans(
         self,
         device: &Device,
         census: &MemoryCensus,
         requests: &[Request<'_>],
     ) -> Result<Vec<Span>, DrawError> {
+        let owners = owners(requests);
         let mut spans: Vec<Option<Span>> = vec![None; requests.len()];
-        for pool in Pool::ALL {
+        for pool in pools(requests) {
             let members: Vec<usize> = (0..requests.len())
-                .filter(|&index| requests[index].pool == pool)
+                .filter(|&index| owners[index] == index && requests[index].pool == pool)
                 .collect();
             let unit = pool.unit();
             for &member in &members {
@@ -256,11 +288,48 @@ impl MeshArena {
                 });
             }
         }
-        Ok(spans
+        Ok(owners
             .into_iter()
-            .map(|span| span.expect("every request belongs to a pool"))
+            .map(|owner| spans[owner].clone().expect("every owner belongs to a pool"))
             .collect())
     }
+}
+
+/// How a level the game packed is drawn: its declared format, the program choice and faces it is
+/// drawn with, and the offset of its unpack slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DeclaredDraw {
+    pub format: u16,
+    pub selector: DeclaredSelector,
+    pub unpack_offset: u32,
+}
+
+fn declared_draw(
+    mesh: usize,
+    format: u16,
+    unpack_offset: Option<u32>,
+) -> Result<DeclaredDraw, DrawError> {
+    let unpack_offset = unpack_offset.ok_or(DrawError::NeedsRebuild {
+        item: "mesh",
+        index: mesh,
+        reason: "its declared levels need an unpack slot the upload did not make",
+    })?;
+    Ok(DeclaredDraw {
+        format,
+        selector: DeclaredSelector::default(),
+        unpack_offset,
+    })
+}
+
+/// The engine pools, then each declared format's pool in the order its first level arrives.
+fn pools(requests: &[Request<'_>]) -> Vec<Pool> {
+    let mut pools = Pool::ALL.to_vec();
+    for request in requests {
+        if matches!(request.pool, Pool::Declared(_)) && !pools.contains(&request.pool) {
+            pools.push(request.pool);
+        }
+    }
+    pools
 }
 
 /// The bytes of every level in the order the levels' buffers were made: for each level its
@@ -275,19 +344,96 @@ fn requests(meshes: &[PreparedMesh]) -> Vec<Request<'_>> {
                 requests.push(Request {
                     pool: Pool::Vertices(preceding),
                     bytes,
+                    name: "scene mesh card complement",
+                    shareable: false,
                 });
             }
             requests.push(Request {
-                pool: Pool::Vertices(lod.layout),
+                pool: lod
+                    .declared
+                    .map_or(Pool::Vertices(lod.layout), Pool::Declared),
                 bytes: &lod.vertices,
+                name: "scene mesh vertices",
+                shareable: lod.declared.is_some(),
             });
             requests.push(Request {
                 pool: Pool::Indices,
                 bytes: &lod.indices,
+                name: "scene mesh indices",
+                shareable: lod.declared.is_some(),
             });
         }
     }
     requests
+}
+
+/// For each request, the request whose stored bytes it reads: the first shareable one of its
+/// pool with equal bytes, or itself. The map compares whole contents, so a hash collision never
+/// joins two streams.
+fn owners(requests: &[Request<'_>]) -> Vec<usize> {
+    let mut first = HashMap::new();
+    requests
+        .iter()
+        .enumerate()
+        .map(|(index, request)| {
+            if request.shareable {
+                *first.entry((request.pool, request.bytes)).or_insert(index)
+            } else {
+                index
+            }
+        })
+        .collect()
+}
+
+/// The name and bytes of each stream an upload of `meshes` stores.
+pub(super) fn stored_streams(meshes: &[PreparedMesh]) -> Vec<(&'static str, u64)> {
+    let requests = requests(meshes);
+    owners(&requests)
+        .into_iter()
+        .zip(&requests)
+        .enumerate()
+        .filter(|(index, (owner, _))| index == owner)
+        .map(|(_, (_, request))| (request.name, request.bytes.len() as u64))
+        .collect()
+}
+
+/// The streams each mesh of one upload reads, for the byte counters.
+#[derive(Debug)]
+pub(super) struct MeshStreams {
+    /// The bytes of each stream a mesh reads. Meshes that share a stream hold the same `Arc`.
+    pub meshes: Vec<Vec<Arc<u64>>>,
+    /// Bytes the upload stores, with each shared stream counted once.
+    pub stored: u64,
+}
+
+/// The streams an upload of `meshes` makes them read.
+pub(super) fn mesh_streams(meshes: &[PreparedMesh]) -> MeshStreams {
+    let requests = requests(meshes);
+    let mut stored = 0;
+    let mut streams: Vec<Arc<u64>> = Vec::with_capacity(requests.len());
+    for (index, owner) in owners(&requests).into_iter().enumerate() {
+        let stream = if owner == index {
+            let bytes = requests[index].bytes.len() as u64;
+            stored += bytes;
+            Arc::new(bytes)
+        } else {
+            Arc::clone(&streams[owner])
+        };
+        streams.push(stream);
+    }
+    let mut streams = streams.into_iter();
+    let meshes = meshes
+        .iter()
+        .map(|mesh| {
+            let count = mesh
+                .lods
+                .iter()
+                .map(|lod| 2 + usize::from(lod.transition.is_some()))
+                .sum();
+            streams.by_ref().take(count).collect()
+        })
+        .collect();
+    MeshStreams { meshes, stored }
 }
 
 /// Makes one chunk of `bytes` bytes and writes each item at its offset.
@@ -339,7 +485,7 @@ fn create_filled<'a>(
                 mapped_at_creation: bytes > 0,
             },
         )
-        .map_err(|refusal| refusal.to_string())?;
+        .map_err(|refusal| refusal.describe())?;
     if bytes > 0 {
         {
             let mut view = buffer

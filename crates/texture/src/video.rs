@@ -16,7 +16,6 @@ pub use player_core::{PictureFrame, VideoCore};
 pub use vp8::Vp8Decoder;
 
 const COLOR_FIXED_SCALE: i32 = 1 << 16;
-const COLOR_LUT_SIZE: usize = (COLOR_FIXED_SCALE as usize) + 1;
 
 #[derive(Debug, Error)]
 pub enum VideoError {
@@ -38,6 +37,8 @@ pub enum VideoError {
     Decoder(#[source] DecoderError),
     #[error("video decoder asked at index {asked} named {next} as the next one")]
     NonIncreasingIndex { asked: u64, next: u64 },
+    #[error("video player shows only YUV 4:2:0 pictures")]
+    UnsupportedPixels,
 }
 
 #[derive(Debug)]
@@ -53,7 +54,7 @@ pub struct VideoFrame {
 
 /// Converts decoded YUV frames to display-ready RGBA8 pixels.
 pub struct VideoRgba8Converter {
-    table: Box<[u8; COLOR_LUT_SIZE]>,
+    table: Box<[u8]>,
     luma: [i32; 256],
     u_green: [i32; 256],
     u_blue: [i32; 256],
@@ -66,21 +67,22 @@ impl VideoRgba8Converter {
     #[must_use]
     pub fn new(exponent: f32) -> Self {
         let scale = f64::from(COLOR_FIXED_SCALE);
-        let table = Box::new(std::array::from_fn(|index| {
-            let linear = f64::from(u32::try_from(index).expect("lookup index fits u32")) / scale;
-            rounded_byte(linear.powf(f64::from(exponent)) * 255.0)
-        }));
-        let luma = std::array::from_fn(|sample| {
-            fixed_point(f64::from(u16::try_from(sample).expect("sample fits u16")) / 255.0 * scale)
-        });
-        let chroma = |sample: usize, coefficient: f64| {
-            let normalized = f64::from(u16::try_from(sample).expect("sample fits u16")) / 255.0;
+        let table = (0..=COLOR_FIXED_SCALE)
+            .map(|index| {
+                let linear = f64::from(index) / scale;
+                rounded_byte(linear.powf(f64::from(exponent)) * 255.0)
+            })
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+        let luma = sample_table(|sample| fixed_point(f64::from(sample) / 255.0 * scale));
+        let chroma = |sample: u8, coefficient: f64| {
+            let normalized = f64::from(sample) / 255.0;
             fixed_point((normalized - 0.5) * coefficient * scale)
         };
-        let u_green = std::array::from_fn(|sample| chroma(sample, -0.344));
-        let u_blue = std::array::from_fn(|sample| chroma(sample, 1.772));
-        let v_red = std::array::from_fn(|sample| chroma(sample, 1.402));
-        let v_green = std::array::from_fn(|sample| chroma(sample, -0.714));
+        let u_green = sample_table(|sample| chroma(sample, -0.344));
+        let u_blue = sample_table(|sample| chroma(sample, 1.772));
+        let v_red = sample_table(|sample| chroma(sample, 1.402));
+        let v_green = sample_table(|sample| chroma(sample, -0.714));
         Self {
             table,
             luma,
@@ -111,26 +113,73 @@ impl VideoRgba8Converter {
     }
 }
 
+fn sample_table(mut value: impl FnMut(u8) -> i32) -> [i32; 256] {
+    let mut table = [0; 256];
+    for (entry, sample) in table.iter_mut().zip(0_u8..=u8::MAX) {
+        *entry = value(sample);
+    }
+    table
+}
+
 fn table_index(value: i32) -> usize {
-    usize::try_from(value.clamp(0, COLOR_FIXED_SCALE)).expect("clamped lookup index fits usize")
+    usize::try_from(value.clamp(0, COLOR_FIXED_SCALE)).unwrap_or(0)
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn rounded_byte(value: f64) -> u8 {
-    value.round() as u8
+    if value.is_nan() || value < 0.5 {
+        return 0;
+    }
+    if value >= 254.5 {
+        return u8::MAX;
+    }
+    let mut lower = 1_u8;
+    let mut upper = u8::MAX;
+    while lower < upper {
+        let middle = lower + (upper - lower).div_ceil(2);
+        if value >= f64::from(middle) - 0.5 {
+            lower = middle;
+        } else {
+            upper = middle - 1;
+        }
+    }
+    lower
 }
 
-#[allow(clippy::cast_possible_truncation)]
 fn fixed_point(value: f64) -> i32 {
-    value.round() as i32
+    if value.is_nan() {
+        return 0;
+    }
+    if value <= f64::from(i32::MIN) {
+        return i32::MIN;
+    }
+    if value >= f64::from(i32::MAX) {
+        return i32::MAX;
+    }
+    let mut lower = i64::from(i32::MIN);
+    let mut upper = i64::from(i32::MAX);
+    while lower < upper {
+        let middle = lower + (upper - lower + 1) / 2;
+        let boundary = f64::from(i32::try_from(middle).unwrap_or(i32::MAX)) - 0.5;
+        let rounds_at_least_middle = if middle <= 0 {
+            value > boundary
+        } else {
+            value >= boundary
+        };
+        if rounds_at_least_middle {
+            lower = middle;
+        } else {
+            upper = middle - 1;
+        }
+    }
+    i32::try_from(lower).unwrap_or(i32::MIN)
 }
 
 impl VideoFrame {
     /// Writes full-range BT.601 pixels as RGBA8 using the caller's converter.
     /// The caller picks the exponent; a value of 1 writes the decoded RGB as is.
     pub fn write_rgba8(&self, converter: &VideoRgba8Converter, out: &mut [u8]) {
-        let width = usize::try_from(self.width).expect("frame width fits usize");
-        let height = usize::try_from(self.height).expect("frame height fits usize");
+        let width = self.width as usize;
+        let height = self.height as usize;
         assert_eq!(
             out.len(),
             width * height * 4,
@@ -163,8 +212,8 @@ impl VideoFrame {
         first_pair: usize,
         pair_count: usize,
     ) {
-        let width = usize::try_from(self.width).expect("frame width fits usize");
-        let height = usize::try_from(self.height).expect("frame height fits usize");
+        let width = self.width as usize;
+        let height = self.height as usize;
         let chroma_width = width.div_ceil(2);
         for pair_offset in 0..pair_count {
             let pair = first_pair + pair_offset;
@@ -309,7 +358,11 @@ impl VideoPlayer {
         let revision = self.core.revision();
         let event = self.core.update(position);
         if self.core.revision() != revision {
-            self.current = self.core.current_frame().map(|frame| self.yuv_frame(frame));
+            self.current = self
+                .core
+                .current_frame()
+                .map(|frame| self.yuv_frame(frame))
+                .transpose()?;
         }
         if matches!(event, Ok(Some(VideoEvent::Ended))) {
             self.playing = false;
@@ -325,11 +378,11 @@ impl VideoPlayer {
                 .map_or(Duration::ZERO, |start| now.saturating_sub(start))
         })
     }
-    fn yuv_frame(&self, frame: &PictureFrame) -> VideoFrame {
+    fn yuv_frame(&self, frame: &PictureFrame) -> Result<VideoFrame, VideoError> {
         let FramePixels::Yuv420([y, u, v]) = &frame.pixels else {
-            unreachable!("the VP8 decoder produces only YUV 4:2:0");
+            return Err(VideoError::UnsupportedPixels);
         };
-        VideoFrame {
+        Ok(VideoFrame {
             index: frame.index,
             pts: frame.pts,
             y: Arc::clone(y),
@@ -337,6 +390,10 @@ impl VideoPlayer {
             v: Arc::clone(v),
             width: self.metadata.width,
             height: self.metadata.height,
-        }
+        })
     }
 }
+
+#[cfg(test)]
+#[path = "video_quality_tests.rs"]
+mod quality_tests;

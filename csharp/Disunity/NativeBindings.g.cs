@@ -119,13 +119,102 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_gameobject_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_gameobject_read(ulong world, ulong @object, DisunityObjectState* output);
+        /// <summary>
+        ///  Registers a clip, writing its handle. `name` is a null-terminated byte string, `wrap`
+        ///  is 0 for clamp, 1 for loop or 2 for ping-pong, and `curves` reads `curve_count`
+        ///  transform curves. `unsupported` reads `unsupported_count` descriptions of curves the
+        ///  clip holds that the world cannot play; each description is a null-terminated UTF-8
+        ///  string naming its path, component type and property.
+        ///
+        ///  # Safety
+        ///  `name`, each path and each unsupported description are readable through a terminating
+        ///  zero. The transform, component, key and unsupported arrays must be readable for their
+        ///  stated lengths until the call returns. A non-null `output` must be writable for one `u64`.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_animation_clip_register", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_animation_clip_register(ulong world, ulong name, float length, float frame_rate, uint wrap, DisunityTransformCurve* curves, uint curve_count, DisunityUnsupportedCurve* unsupported, uint unsupported_count, ulong* output);
+        /// <summary>
+        ///  Registers a controller, writing its handle. `name` is a null-terminated byte string,
+        ///  `states` reads `state_count` states, and `default_state` is one of their indices.
+        ///
+        ///  # Safety
+        ///  `name` is readable through a terminating zero. `states` is readable for `state_count`
+        ///  records until the call returns. A non-null `output` must be writable for one `u64`.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_animation_controller_register", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_animation_controller_register(ulong world, ulong name, DisunityControllerState* states, uint state_count, uint default_state, ulong* output);
+        /// <summary>
+        ///  Sets the controller an animator plays; `controller` is a registered controller
+        ///  handle or 0 for none.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_animator_controller_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_animator_controller_write(ulong world, ulong handle, ulong controller);
+        /// <summary>
+        ///  Plays a state of the animator's controller by its short or full-path hash at a
+        ///  normalized time.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_animator_play", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_animator_play(ulong world, ulong handle, int state_hash, float normalized_time);
+        /// <summary>
+        ///  Plays a state of the animator's controller by its short or full-path hash at a
+        ///  time in seconds.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_animator_play_fixed", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_animator_play_fixed(ulong world, ulong handle, int state_hash, float fixed_time);
+        /// <summary>
+        ///  Whether the animator's controller has a state with this short or full-path hash.
+        ///
+        ///  # Safety
+        ///  A non-null `output` must be writable for one `u32`.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_animator_has_state", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_animator_has_state(ulong world, ulong handle, int state_hash, uint* output);
+        /// <summary>
+        ///  Sets an animator's speed, which multiplies every state's speed.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_animator_speed_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_animator_speed_write(ulong world, ulong handle, float speed);
+        /// <summary>
+        ///  Reads an animator's speed.
+        ///
+        ///  # Safety
+        ///  A non-null `output` must be writable for one `f32`.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_animator_speed_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_animator_speed_read(ulong world, ulong handle, float* output);
+        /// <summary>
+        ///  Pauses an animator without changing its speed or state time.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_animator_pause", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_animator_pause(ulong world, ulong handle);
+        /// <summary>
+        ///  Resumes an animator at its current state time.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_animator_resume", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_animator_resume(ulong world, ulong handle);
+        /// <summary>
+        ///  Reads an animator's current state. `present` is 0 when it plays no controller.
+        ///
+        ///  # Safety
+        ///  `output` is writable for one state record.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_animator_state_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_animator_state_read(ulong world, ulong handle, DisunityAnimatorState* output);
+        /// <summary>
+        ///  Reads how many diagnostics the animator's last evaluation recorded.
+        ///
+        ///  # Safety
+        ///  `output` is writable for one count.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_animator_diagnostics_count", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_animator_diagnostics_count(ulong world, ulong handle, uint* output);
         [DllImport(__DllName, EntryPoint = "disunity_asset_create", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_asset_create(ulong world, ulong identity);
         /// <summary>
-        ///  Makes `identity` receive message 14 once a frame, after `Update` coroutines, where
-        ///  Unity runs work posted to the main thread's synchronization context, and message 15 once
-        ///  a frame after the scripts' `LateUpdate`, where the canvas events are raised. `enabled` 0
-        ///  stops both.
+        ///  Makes `identity` receive message 13 once a frame after animator evaluation and before
+        ///  scripts' `LateUpdate`, message 14 after `Update` coroutines, where Unity runs work posted to
+        ///  the main thread's synchronization context, and message 15 once a frame after the scripts'
+        ///  `LateUpdate`, where the canvas events are raised. `enabled` 0 stops all three.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_world_delayed_tasks", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_world_delayed_tasks(ulong world, ulong identity, uint enabled);
@@ -315,7 +404,8 @@ namespace Disunity.Native
         /// <summary>
         ///  Writes one material identity (0 for none); `pop` and `index` are as for the read.
         ///  `world_material` is the world material of the slot (0 for none), which the presentation draws
-        ///  a graphic with. Only main slot 0 holds one: a non-zero value for any other slot is rejected.
+        ///  a graphic or pop with. Only slot 0 of each list holds one: a non-zero value for any other
+        ///  slot is rejected.
         ///  A world material that is destroyed later is no material when the frame is prepared.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_canvas_renderer_material_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -390,12 +480,13 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_mesh_filter_drawn_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_mesh_filter_drawn_read(ulong world, ulong handle, ulong* output);
         /// <summary>
-        ///  Names the mesh a skinned renderer draws and the root bone that places it. `drawn_mesh` is 0 for
+        ///  Names the mesh a skinned or particle renderer draws and a skinned one's root bone. `drawn_mesh` is 0 for
         ///  none or a player mesh identity. `root_bone` is the object id of the root bone, a live object of
         ///  this world, with `root_bind_pose` the root bone's bind pose as 16 finite column-major floats.
         ///  A renderer whose skeleton is not in the world passes 0 and a null pose and is left out of
         ///  frames. A bone without a pose, or a pose without a bone, is refused. The renderer must be a
-        ///  skinned one. A rejected call changes nothing.
+        ///  skinned one or a particle one; a particle renderer names the mesh of its particles and takes no
+        ///  root bone. A rejected call changes nothing.
         ///
         ///  # Safety
         ///  `root_bind_pose` is null or readable for 16 floats.
@@ -652,94 +743,5 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_cleanup_flush", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_cleanup_flush(ulong world, DisunityAdvance* output);
-        /// <summary>
-        ///  Copies the last diagnostic into independently owned storage.
-        ///  # Safety
-        ///  `output` is writable for one buffer descriptor.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_error_take", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_error_take(ulong world, DisunityBuffer* output);
-        /// <summary>
-        ///  No partial copies. A capacity probe returns BUDGET and the required byte count.
-        ///  # Safety
-        ///  `output` is writable for capacity bytes, `written` for one u32.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_buffer_copy", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_buffer_copy(ulong handle, byte* output, uint capacity, uint* written);
-        [DllImport(__DllName, EntryPoint = "disunity_buffer_free", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_buffer_free(ulong handle);
-        /// <summary>
-        ///  Allocates the complete native subtree without invoking scripts.
-        ///  # Safety
-        ///  All output pointers are writable for one value.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_clone_create", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_clone_create(ulong world, ulong template, ulong parent, ulong* root, uint* count);
-        /// <summary>
-        ///  Copies all clone bindings, with no partial writes.
-        ///  # Safety
-        ///  Rows are writable for capacity entries, written for one value.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_clone_copy", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_clone_copy(ulong world, ulong root, DisunityCloneRow* rows, uint capacity, uint* written);
-        [DllImport(__DllName, EntryPoint = "disunity_clone_bind", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_clone_bind(ulong world, ulong root, ulong target, ulong identity);
-        /// <summary>
-        ///  # Safety
-        ///  Output is writable for one callback record.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_clone_activate", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_clone_activate(ulong world, ulong root, DisunityAdvance* output);
-        /// <summary>
-        ///  Discards an unpublished subtree after managed binding failure.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_clone_abort", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_clone_abort(ulong world, ulong root);
-        /// <summary>
-        ///  Opens a construction and writes its handle into `output`.
-        ///  # Safety
-        ///  `output` is writable for one value.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_construction_begin", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_construction_begin(ulong world, ulong* output);
-        /// <summary>
-        ///  Creates an object that stays unpublished until the construction is activated.
-        ///  # Safety
-        ///  `output` is writable for one value.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_construction_object_create", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_construction_object_create(ulong world, ulong construction, ulong* output);
-        /// <summary>
-        ///  Publishes the construction and starts its lifecycle work. Drain `output` as for any advance.
-        ///  # Safety
-        ///  `output` is writable for one callback record.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_construction_activate", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_construction_activate(ulong world, ulong construction, DisunityAdvance* output);
-        /// <summary>
-        ///  Removes everything the construction created, including its component and script identities.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_construction_abort", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_construction_abort(ulong world, ulong construction);
-        /// <summary>
-        ///  Spaces 0 and 1 reparent, keeping local or world pose. Space 2 publishes a host-side
-        ///  sibling reorder under the current parent, without reparenting or scheduling callbacks.
-        ///  # Safety
-        ///  Output is writable for one callback record.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_transform_parent", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_transform_parent(ulong world, ulong @object, ulong parent, uint space, DisunityAdvance* output);
-        /// <summary>
-        ///  # Safety
-        ///  Output is writable for one encoded object identity, zero for no parent.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_transform_get_parent", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_transform_get_parent(ulong world, ulong @object, ulong* output);
-        /// <summary>
-        ///  # Safety
-        ///  Output is writable for one callback record.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_gameobject_set_active", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_gameobject_set_active(ulong world, ulong @object, uint active, DisunityAdvance* output);
     }
 }

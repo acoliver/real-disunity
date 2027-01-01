@@ -2,7 +2,7 @@
 //! still imports resources, checks their current state and builds new tracker views.
 
 use rustc_hash::FxHashMap;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::ids::{CameraId, MaterialId, MeshId, RendererId, ShaderId, TextureId};
@@ -10,6 +10,7 @@ use crate::resources::{BufferHandle, TextureHandle};
 use crate::unity::shader::PassSelector;
 use crate::unity::state::RenderState;
 
+use super::error::OffscreenError;
 use super::frame::{Attachment, OffscreenFrame, Record};
 use super::keywords::KeywordSetId;
 use super::list_steps::AttachmentViews;
@@ -144,7 +145,7 @@ impl RecordKey {
 
 #[derive(Default)]
 pub(super) struct RetainedPlanning {
-    records: Vec<RetainedRecord>,
+    records: BTreeMap<usize, RetainedRecord>,
     record: usize,
 }
 
@@ -201,11 +202,8 @@ impl DrawOccurrences {
 
 impl RetainedPlanning {
     pub(super) fn begin_record(&mut self, index: usize, key: RecordKey) {
-        if self.records.len() <= index {
-            self.records.resize_with(index + 1, RetainedRecord::default);
-        }
         self.record = index;
-        let record = &mut self.records[index];
+        let record = self.records.entry(index).or_default();
         if record.key.as_ref() != Some(&key) {
             for sources in record.passes.values_mut() {
                 for draws in sources.values_mut() {
@@ -221,32 +219,44 @@ impl RetainedPlanning {
         }
     }
 
-    pub(super) fn attachment_views(&mut self) -> &mut Option<Arc<AttachmentViews>> {
-        &mut self.records[self.record].views
+    fn current_record(&mut self) -> Result<&mut RetainedRecord, OffscreenError> {
+        self.records
+            .get_mut(&self.record)
+            .ok_or_else(|| OffscreenError::Refused("retained record is not active".into()))
     }
 
-    pub(super) fn draw_slot(&mut self, spec: &DrawSpec<'_>) -> &mut RetainedDraw {
-        let passes = &mut self.records[self.record].passes;
+    pub(super) fn attachment_views(
+        &mut self,
+    ) -> Result<&mut Option<Arc<AttachmentViews>>, OffscreenError> {
+        Ok(&mut self.current_record()?.views)
+    }
+
+    pub(super) fn draw_slot(
+        &mut self,
+        spec: &DrawSpec<'_>,
+    ) -> Result<&mut RetainedDraw, OffscreenError> {
+        let passes = &mut self.current_record()?.passes;
+        // Tag selectors own strings. Clone only when this record first uses the selector.
         if !passes.contains_key(spec.selector) {
             passes.insert(spec.selector.clone(), FxHashMap::default());
         }
-        passes
+        let sources = passes
             .get_mut(spec.selector)
-            .expect("current selector")
-            .entry(spec.source)
-            .or_default()
-            .next()
+            .ok_or_else(|| OffscreenError::Refused("retained selector is not active".into()))?;
+        Ok(sources.entry(spec.source).or_default().next())
     }
 
-    pub(super) fn finish_record(&mut self) {
-        self.records[self.record].passes.retain(|_, sources| {
+    pub(super) fn finish_record(&mut self) -> Result<(), OffscreenError> {
+        let record = self.current_record()?;
+        record.passes.retain(|_, sources| {
             sources.retain(|_, slots| slots.finish());
             !sources.is_empty()
         });
+        Ok(())
     }
 
     pub(super) fn finish_frame(&mut self, records: usize) {
-        self.records.truncate(records);
+        self.records.retain(|index, _| *index < records);
     }
 }
 

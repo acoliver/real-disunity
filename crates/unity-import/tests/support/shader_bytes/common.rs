@@ -53,13 +53,17 @@ pub(super) fn shader_with_tags(
     sub_shaders: &[&[&str]],
     platforms: &[u32],
     properties: &[(&str, i32)],
+    keyword_names: &[&str],
 ) -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
     w.string("").unwrap();
     w.i32(i32::try_from(properties.len()).unwrap());
-    for &(property, kind) in properties {
+    // Test properties encode flags above the low-byte type to keep existing fixture calls concise.
+    for &(property, encoded) in properties {
+        let kind = encoded & 0xff;
+        let flags = u32::try_from(encoded >> 8).unwrap();
         w.string(property).unwrap().string("").unwrap().i32(0);
-        w.i32(kind).u32(0).floats(&[0.0; 4]);
+        w.i32(kind).u32(flags).floats(&[0.0; 4]);
         w.string("").unwrap().i32(0);
     }
     w.i32(i32::try_from(sub_shaders.len()).unwrap());
@@ -74,7 +78,11 @@ pub(super) fn shader_with_tags(
         }
         w.i32(100);
     }
-    w.i32(0).byte_array(&[]).unwrap();
+    w.i32(i32::try_from(keyword_names.len()).unwrap());
+    for &keyword in keyword_names {
+        w.string(keyword).unwrap();
+    }
+    w.byte_array(&[]).unwrap();
     w.string(name)
         .unwrap()
         .string("")

@@ -8,9 +8,7 @@ impl World {
                 !self.lifetime.components.contains(&c.handle)
                     && !self.is_unpublished(c.object)
                     && matches!(c.desc, ComponentDesc::AudioListener { enabled: true })
-                    && self
-                        .active_in_hierarchy(c.object)
-                        .expect("live component owner")
+                    && self.active_in_hierarchy(c.object).unwrap_or(false)
             })
             .count()
     }

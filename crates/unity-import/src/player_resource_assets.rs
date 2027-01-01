@@ -10,6 +10,7 @@ use crate::{
     player_compute::PlanKernel,
     player_materials::PlanMaterial,
     player_meshes::PlanMesh,
+    player_primitives::PrimitiveShape,
     player_render_textures::PlanRenderTexture,
     player_sprites::{self, AssetRef, TextureData},
 };
@@ -113,11 +114,15 @@ pub enum ResourceAsset {
         render_queue: i32,
         pass_count: usize,
         pass_names: Vec<String>,
+        keyword_names: Vec<String>,
         subshader_count: usize,
         tags: Vec<(String, String)>,
         fallback: String,
         file: String,
         path_id: i64,
+        /// Color properties declared with the HDR flag; omitted when the shader declares none.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        hdr_colors: Vec<String>,
     },
     /// A shader the planner could not decode, with the reason loading it reports.
     UnplannedShader { error: String },
@@ -145,6 +150,8 @@ pub enum ResourceAsset {
         #[serde(flatten)]
         mesh: PlanMesh,
     },
+    /// A built-in mesh described by its shape; it has no imported resource bytes.
+    PrimitiveMesh { shape: PrimitiveShape },
     /// A texture a camera or script draws into (see [`PlanRenderTexture`]).
     RenderTexture {
         #[serde(flatten)]

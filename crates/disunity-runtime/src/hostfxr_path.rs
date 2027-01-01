@@ -34,8 +34,8 @@ pub(crate) fn load_hostfxr() -> Result<Hostfxr, HostError> {
         }
         buffer.resize(length, 0);
         let mut capacity = buffer.len();
-        // SAFETY: the resized buffer holds `capacity` writable native characters.
         let retry =
+            // SAFETY: the resized buffer holds `capacity` writable native characters.
             unsafe { get_hostfxr_path(buffer.as_mut_ptr(), &mut capacity, std::ptr::null()) };
         if retry != 0 {
             return Err(HostError::Hostfxr(format!(

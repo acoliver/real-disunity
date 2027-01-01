@@ -44,13 +44,18 @@ impl EncoderLabel {
     fn geometry(entry: PassEntry) -> Self {
         use std::io::Write;
         // The longest role name with a u32 index, `#`, a u32 occurrence and delimiters is
-        // 55 bytes, which fits in 64.
+        // 55 bytes, which fits in 64. A longer one would be spelled on the heap.
         let mut bytes = [0; 64];
         let mut remaining = bytes.as_mut_slice();
-        write!(remaining, "Geometry({entry})").expect("bounded geometry label");
+        let written = write!(remaining, "Geometry({entry})");
         let unused = remaining.len();
-        let length = bytes.len() - unused;
-        Self::Geometry { bytes, length }
+        match written {
+            Ok(()) => Self::Geometry {
+                bytes,
+                length: bytes.len() - unused,
+            },
+            Err(_) => Self::Authored(Cow::Owned(format!("Geometry({entry})"))),
+        }
     }
 }
 
@@ -59,9 +64,11 @@ impl AsRef<str> for EncoderLabel {
         match self {
             Self::Static(name) => name,
             Self::Authored(name) => name.as_ref(),
-            Self::Geometry { bytes, length } => {
-                std::str::from_utf8(&bytes[..*length]).expect("ASCII geometry label")
-            }
+            // Formatting wrote whole strings, so the first chunk is the whole label.
+            Self::Geometry { bytes, length } => bytes[..*length]
+                .utf8_chunks()
+                .next()
+                .map_or("", |label| label.valid()),
         }
     }
 }

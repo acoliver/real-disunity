@@ -19,8 +19,6 @@ public struct ShadowSplitData : IEquatable<ShadowSplitData>
     private CullingPlanes _planes;
     private int _planeCount;
 
-    internal ushort SplitVisibilityMask { get; set; }
-
     public Vector4 cullingSphere { get; set; }
     public float shadowCascadeBlendCullingFactor { get; set; }
     public Matrix4x4 cullingMatrix { get; set; }
@@ -42,7 +40,7 @@ public struct ShadowSplitData : IEquatable<ShadowSplitData>
 
     public readonly bool Equals(ShadowSplitData other)
     {
-        if (_planeCount != other._planeCount || SplitVisibilityMask != other.SplitVisibilityMask
+        if (_planeCount != other._planeCount
             || !cullingSphere.Equals(other.cullingSphere) || !cullingMatrix.Equals(other.cullingMatrix)) return false;
         if (!shadowCascadeBlendCullingFactor.Equals(other.shadowCascadeBlendCullingFactor) || !cullingNearPlane.Equals(other.cullingNearPlane)) return false;
         for (var index = 0; index < _planeCount; index++)
@@ -51,7 +49,7 @@ public struct ShadowSplitData : IEquatable<ShadowSplitData>
     }
 
     public override readonly bool Equals(object? obj) => obj is ShadowSplitData other && Equals(other);
-    public override readonly int GetHashCode() => HashCode.Combine(_planeCount, SplitVisibilityMask, cullingSphere, shadowCascadeBlendCullingFactor, cullingMatrix, cullingNearPlane);
+    public override readonly int GetHashCode() => HashCode.Combine(_planeCount, cullingSphere, shadowCascadeBlendCullingFactor, cullingMatrix, cullingNearPlane);
     public static bool operator ==(ShadowSplitData left, ShadowSplitData right) => left.Equals(right);
     public static bool operator !=(ShadowSplitData left, ShadowSplitData right) => !left.Equals(right);
 }

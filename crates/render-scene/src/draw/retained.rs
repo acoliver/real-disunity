@@ -85,6 +85,7 @@ impl SceneGpu {
         ];
         keys.extend(geometry_keys);
         keys.extend(self.local_lights.write_keys());
+        keys.extend(self.objects.group_write_keys());
         keys.extend(self.pass_counters.write_keys());
         keys.push(crate::compositor::publication::key(&self.effect_statistics));
         keys.push(crate::compositor::publication::key(
@@ -125,7 +126,7 @@ impl SceneGpu {
             pages.write().frame_slot = slot;
         }
         self.frame_buffer = buffer.clone();
-        self.frame_group = group.clone();
+        self.frame_group = group.group.clone();
     }
 
     fn validate_relief_placement(&self, object: SceneObject) -> Result<(), InstanceError> {
@@ -144,6 +145,25 @@ impl SceneGpu {
         Ok(())
     }
 
+    fn validate_records_placement(&self, object: SceneObject) -> Result<(), InstanceError> {
+        let mesh = object.mesh().raw() as usize;
+        let Some(programs) = &self.declared_programs else {
+            return Ok(());
+        };
+        for (&(format, _choice), program) in programs.iter() {
+            if program.streams.groups_only()
+                && self.meshes.get(mesh).is_some_and(|mesh| {
+                    mesh.lods
+                        .iter()
+                        .any(|lod| lod.declared.is_some_and(|draw| draw.format == format))
+                })
+            {
+                return Err(InstanceError::RecordsPlacement { mesh, format });
+            }
+        }
+        Ok(())
+    }
+
     /// Adds a placement referencing this scene's existing mesh/material tables.
     /// Queue writes are deferred until [`Self::flush_instances`].
     pub fn add_instance(
@@ -152,6 +172,7 @@ impl SceneGpu {
         visible: bool,
     ) -> Result<InstanceHandle, InstanceError> {
         self.validate_relief_placement(object)?;
+        self.validate_records_placement(object)?;
         let handle = self.instances.add(object, visible)?;
         self.adjust_blend_placement(object, true);
         let added = self.caster_bounds(handle);
@@ -242,12 +263,16 @@ impl SceneGpu {
         &mut self,
         device: &wgpu::Device,
         authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
-    ) -> Result<Vec<InstanceWrite>, worldrunner_render_gpu::submission::SubmitError> {
+    ) -> Result<Vec<InstanceWrite>, super::DrawError> {
+        use worldrunner_render_gpu::submission::SubmitError;
         let mut writes = Vec::new();
         let prepared = authority
             .prepare(device, |encoder, _| {
-                writes = self.flush_instances_encoded(device, encoder)?;
-                Ok::<_, worldrunner_render_gpu::submission::SubmitError>(())
+                let mut context = worldrunner_render_post::PrepareContext::new(device, encoder)
+                    .map_err(SubmitError::from)?;
+                writes = self.prepare_instances(&mut context)?;
+                context.finish();
+                Ok::<_, super::DrawError>(())
             })
             .map_err(worldrunner_render_gpu::submission::PrepareError::into_error)?;
         prepared.submit()?;
@@ -258,15 +283,19 @@ impl SceneGpu {
 impl SceneGpu {
     /// Encodes growth copies followed by changed ranges before this frame's draws.
     /// Requires the active transaction encoder; cancellation discards publication.
+    /// When the census refuses a batch, the uploads of the batches before it stay encoded and
+    /// the refused batch keeps its buffers and its pending edits.
     pub fn flush_instances_encoded(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-    ) -> Result<Vec<InstanceWrite>, worldrunner_render_gpu::submission::TransactionError> {
+    ) -> Result<Vec<InstanceWrite>, worldrunner_render_post::FrameError> {
         let mut context = worldrunner_render_post::PrepareContext::new(device, encoder)?;
         let writes = self.prepare_instances(&mut context);
+        // The batches flushed before a refusal have staged their publication already, so their
+        // copies must be encoded even when this returns the refusal.
         context.finish();
-        Ok(writes)
+        Ok(writes?)
     }
 
     /// Discards per-instance motion, for the first frame after a camera cut.
@@ -283,15 +312,36 @@ impl SceneGpu {
         self.instances.track_previous = track;
     }
 
-    /// Commits sparse edits using the restricted upload context.
-    /// Call only after all fallible frame preparation succeeds, then finish the context.
+    /// Stages sparse edits in batch order. On refusal, earlier batches may already have
+    /// staged uploads. [`Self::flush_instances_encoded`] records them before returning the error.
+    ///
+    /// # Errors
+    /// [`MemoryRefusal`](worldrunner_render_gpu::census::MemoryRefusal) when a batch must grow and
+    /// the census refuses its buffers. That batch keeps its buffers and its pending edits.
     pub fn prepare_instances(
         &mut self,
         context: &mut worldrunner_render_post::PrepareContext<'_>,
-    ) -> Vec<InstanceWrite> {
+    ) -> Result<Vec<InstanceWrite>, worldrunner_render_gpu::census::MemoryRefusal> {
         let mut candidates = self.instance_history.write();
         candidates.clear();
         self.instances.flush_all(context, &mut candidates)
+    }
+
+    pub(crate) fn prepare_borrowed_instances(
+        &mut self,
+        context: &mut worldrunner_render_post::PrepareContext<'_>,
+    ) -> Result<(), worldrunner_render_gpu::census::MemoryRefusal> {
+        self.instances.prepare_borrowed(context)
+    }
+
+    /// Commit both growth and fitting edits before compaction reads the instance buffers.
+    pub(crate) fn commit_borrowed_instances(
+        &mut self,
+        context: &mut worldrunner_render_post::PrepareContext<'_>,
+    ) {
+        let mut candidates = self.instance_history.write();
+        candidates.clear();
+        self.instances.commit_borrowed(context, &mut candidates);
     }
 }
 
@@ -351,6 +401,8 @@ impl SceneGpu {
         self.record_light_upload(slot);
         self.local_lights
             .stage(context, slot, self.decals.light_buffer());
+        self.objects
+            .stage_declared_inputs(context, self.has_frame_source());
         context.upload_buffer(&self.frame_buffer, 0, &frame.to_bytes());
         context.upload_buffer(
             self.decals.previous_buffer(),

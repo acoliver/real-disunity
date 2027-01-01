@@ -145,10 +145,8 @@ impl TerrainDocument {
             ((east_meters + half_width) / spacing).clamp(0.0, f64::from(self.width_samples - 1));
         let north_sample =
             ((north_meters + half_depth) / spacing).clamp(0.0, f64::from(self.depth_samples - 1));
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let east_low = east_sample.floor() as usize;
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let north_low = north_sample.floor() as usize;
+        let east_low = usize::try_from(floor_index(east_sample)).ok()?;
+        let north_low = usize::try_from(floor_index(north_sample)).ok()?;
         let east_high = (east_low + 1).min(width - 1);
         let north_high = (north_low + 1).min(depth - 1);
         let east_factor = east_sample.fract();
@@ -161,6 +159,36 @@ impl TerrainDocument {
         let far = height(east_low, north_high)
             + (height(east_high, north_high) - height(east_low, north_high)) * east_factor;
         Some(near + (far - near) * north_factor)
+    }
+}
+
+/// The whole part of a sample position, which the caller has clamped to `0..=u32::MAX`.
+///
+/// Adding 2^52 puts the whole part in the low mantissa bits, so no lossy cast is needed.
+fn floor_index(sample: f64) -> u32 {
+    const TWO_POW_52: f64 = 4_503_599_627_370_496.0;
+    let bytes = (sample.floor() + TWO_POW_52).to_bits().to_le_bytes();
+    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+}
+
+#[cfg(test)]
+mod floor_index_tests {
+    use super::floor_index;
+
+    #[test]
+    fn sample_positions_round_down_to_their_index() {
+        for (sample, index) in [
+            (0.0, 0),
+            (0.999_999_999, 0),
+            (1.0, 1),
+            (1.5, 1),
+            (4_095.999, 4_095),
+            (4_096.0, 4_096),
+            (4_294_967_294.5, 4_294_967_294),
+            (4_294_967_295.0, u32::MAX),
+        ] {
+            assert_eq!(floor_index(sample), index, "sample {sample}");
+        }
     }
 }
 

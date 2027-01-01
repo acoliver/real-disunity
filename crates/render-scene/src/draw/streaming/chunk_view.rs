@@ -28,7 +28,7 @@ pub struct TerrainChunkNeighbor {
 /// [`crate::geometry::vertex_attributes`], with positions in scene metres. Indices are `u32`
 /// triangle lists including the skirts. The buffers are the renderer's own: read them in the
 /// frame that lent them and do not write them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TerrainChunkBuffers {
     pub vertices: wgpu::Buffer,
     pub indices: wgpu::Buffer,
@@ -123,8 +123,8 @@ impl Streaming {
                 chunk: *chunk,
                 neighbors: std::array::from_fn(|i| topology.edge(*chunk, i / 2, i % 2)),
                 buffers: TerrainChunkBuffers {
-                    vertices: lod.vertices.clone(),
-                    indices: lod.indices.clone(),
+                    vertices: (*lod.vertices).clone(),
+                    indices: (*lod.indices).clone(),
                     index_count: lod.index_count,
                 },
             })

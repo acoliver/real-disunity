@@ -20,6 +20,19 @@ pub struct PresentationFrame {
     pub render_shadows: Option<bool>,
 }
 
+/// Counts of causes observed by successful whole partition refreshes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UiRefreshCauses {
+    pub hierarchy: u64,
+    pub activity: u64,
+    pub enabled: u64,
+    pub rect: u64,
+    pub transform: u64,
+    pub render: u64,
+    pub frame_inputs: u64,
+    pub discovery: u64,
+}
+
 /// Work performed while refreshing canvas partitions in a profiled extraction.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UiRefreshCounts {
@@ -29,6 +42,9 @@ pub struct UiRefreshCounts {
     pub whole_refreshes: u64,
     /// Whole refreshes caused by failed patches.
     pub fallbacks: u64,
+    /// Each cause is counted once per refreshed partition. Multiple causes can be counted for one
+    /// refresh, so their sum can exceed `whole_refreshes`.
+    pub causes: UiRefreshCauses,
 }
 
 impl std::ops::AddAssign for UiRefreshCounts {
@@ -36,6 +52,14 @@ impl std::ops::AddAssign for UiRefreshCounts {
         self.leaf_patches += other.leaf_patches;
         self.whole_refreshes += other.whole_refreshes;
         self.fallbacks += other.fallbacks;
+        self.causes.hierarchy += other.causes.hierarchy;
+        self.causes.activity += other.causes.activity;
+        self.causes.enabled += other.causes.enabled;
+        self.causes.rect += other.causes.rect;
+        self.causes.transform += other.causes.transform;
+        self.causes.render += other.causes.render;
+        self.causes.frame_inputs += other.causes.frame_inputs;
+        self.causes.discovery += other.causes.discovery;
     }
 }
 

@@ -76,7 +76,8 @@ impl Fixture {
         for leaf in [self.leaves[0], self.leaves[1], self.leaves[0]] {
             let patch = self.orders.patchable_root(&self.world, leaf, 0);
             assert_eq!(patch, Some(self.root));
-            self.orders.mark_render(self.root, ROWS, leaf, patch);
+            self.orders
+                .mark_render(self.root, ROWS, leaf, patch, Cause::Render);
         }
     }
 }

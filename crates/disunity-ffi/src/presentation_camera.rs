@@ -89,6 +89,14 @@ fn record_ui(world: u64, timings: &FrameTimings) {
         ("screen_ui_whole_refreshes", counts.whole_refreshes),
         ("screen_ui_leaf_patches", counts.leaf_patches),
         ("screen_ui_fallbacks", counts.fallbacks),
+        ("screen_ui_cause_hierarchy", counts.causes.hierarchy),
+        ("screen_ui_cause_activity", counts.causes.activity),
+        ("screen_ui_cause_enabled", counts.causes.enabled),
+        ("screen_ui_cause_rect", counts.causes.rect),
+        ("screen_ui_cause_transform", counts.causes.transform),
+        ("screen_ui_cause_render", counts.causes.render),
+        ("screen_ui_cause_frame_inputs", counts.causes.frame_inputs),
+        ("screen_ui_cause_discovery", counts.causes.discovery),
     ] {
         record_profile(world, "count", name, u128::from(count));
     }

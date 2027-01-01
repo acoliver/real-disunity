@@ -1,5 +1,5 @@
 //! Row patching for Render changes that leave the partition's shared inputs intact.
-use super::{CanvasOrders, Partition, UiRefreshCounts};
+use super::{CanvasOrders, Cause, Partition, UiRefreshCounts};
 use crate::presentation::Camera;
 use crate::ui::FontBook;
 use crate::ui::contribution::{ExtractionRows, partition_rows};
@@ -33,11 +33,12 @@ impl CanvasOrders {
         flags: u8,
         object: ObjectHandle,
         patch_root: Option<ObjectHandle>,
+        cause: Cause,
     ) {
         if patch_root == Some(root) {
             self.dirty_objects.entry(root).or_default().insert(object);
         } else {
-            self.mark(root, flags);
+            self.mark_cause(root, flags, cause);
         }
     }
 
@@ -54,8 +55,12 @@ impl CanvasOrders {
         for root in self.dirty.keys().copied().collect::<Vec<_>>() {
             self.dirty_objects.remove(&root);
             self.refresh(world, fonts, viewport, camera, root)?;
+            let causes = self.dirty_causes.remove(&root).unwrap_or_default();
             if let Some(counts) = counts.as_deref_mut() {
                 counts.whole_refreshes += 1;
+                if self.partitions.contains_key(&root) {
+                    causes.add_counts(&mut counts.causes);
+                }
             }
         }
         while let Some(root) = self.dirty_objects.keys().next().copied() {

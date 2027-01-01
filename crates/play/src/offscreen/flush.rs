@@ -237,6 +237,8 @@ pub struct OffscreenHost {
     /// The most draws a build plans before the flush submits them and plans the next (see
     /// [`set_draw_budget`](Self::set_draw_budget)).
     draw_budget: usize,
+    /// Whether synchronous dispatches collect their diagnostic probe.
+    dispatch_probe: bool,
     /// The thread the last frame was built on.
     #[cfg(test)]
     pub(crate) built_on: Option<std::thread::ThreadId>,
@@ -263,6 +265,21 @@ impl OffscreenHost {
     #[must_use]
     pub fn viewer_bytes(&self) -> u64 {
         self.runtime.viewer_bytes()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn dispatch_probe(&self) -> bool {
+        self.dispatch_probe
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_probe_scratch(
+        &self,
+        texture: worldrunner_render_program::ids::TextureId,
+    ) -> bool {
+        self.state
+            .texture_handle(ids::probe_scratch(texture))
+            .is_some()
     }
 
     /// The most bytes of GPU storage the runtime has held at once.
@@ -328,6 +345,7 @@ impl OffscreenHost {
             screen_flushed: None,
             game_buffers: GpuBuffers::default(),
             draw_budget: DRAW_BUDGET,
+            dispatch_probe: false,
             #[cfg(test)]
             built_on: None,
         }
@@ -342,6 +360,11 @@ impl OffscreenHost {
     /// built, submitted and dropped in parts, in record order.
     pub fn set_draw_budget(&mut self, draws: usize) {
         self.draw_budget = draws;
+    }
+
+    /// Sets whether synchronous dispatches collect diagnostic probe results.
+    pub fn set_dispatch_probe(&mut self, enabled: bool) {
+        self.dispatch_probe = enabled;
     }
 
     /// Sets the size of the screen a `CameraTarget` with no camera texture draws into, or takes

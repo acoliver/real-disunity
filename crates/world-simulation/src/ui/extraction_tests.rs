@@ -26,7 +26,6 @@ pub(super) enum Work {
     Rows,
     Arena,
     Projection,
-    RowComponent,
 }
 
 thread_local! {
@@ -42,7 +41,7 @@ fn counts() -> BTreeMap<(Work, Option<ObjectHandle>), usize> {
 }
 
 #[path = "extraction_rect_tests.rs"]
-mod rect_tests;
+pub(super) mod rect_tests;
 
 fn full(
     world: &World,
@@ -744,7 +743,7 @@ fn camera_canvas_draw(
     selected
 }
 
-#[path = "extraction_patch_tests.rs"]
-mod patch_tests;
 #[path = "extraction_camera_tests.rs"]
 mod camera_tests;
+#[path = "extraction_patch_tests.rs"]
+mod patch_tests;

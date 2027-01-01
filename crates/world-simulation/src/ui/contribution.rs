@@ -379,10 +379,7 @@ pub(super) fn partition_rows(
     let mut rows = ExtractionRows::default();
     for component in components {
         #[cfg(test)]
-        crate::ui::extraction_tests::count(
-            crate::ui::extraction_tests::Work::RowComponent,
-            layout.rect(component.object).map(|rect| rect.canvas),
-        );
+        crate::ui::extraction_tests::rect_tests::count_row_component();
         rows.texts.extend(
             context
                 .text(component)

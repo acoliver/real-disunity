@@ -354,7 +354,7 @@ fn prepare_with_counts(f: &mut Fixture) -> (Arc<PreparedUi>, [u64; 3]) {
     (actual, [c.leaf_patches, c.whole_refreshes, c.fallbacks])
 }
 
-fn text_row(
+pub(super) fn text_row(
     prepared: &PreparedUi,
     object: ObjectHandle,
 ) -> &super::super::contribution::UiTextContribution {
@@ -549,7 +549,7 @@ fn patched_rows_match_the_full_walk_after_leaf_edits() {
     let _ = first;
 }
 
-fn text_leaf(
+pub(super) fn text_leaf(
     f: &mut Fixture,
     parent: Option<ObjectHandle>,
     text: &str,
@@ -627,7 +627,7 @@ fn cached_and_full_extraction_keep_pop_materials_in_sync_after_edits() {
 }
 
 /// `N` materials of one game shader, so their draws keep a material.
-fn game_materials<const N: usize>(f: &mut Fixture) -> [MaterialId; N] {
+pub(super) fn game_materials<const N: usize>(f: &mut Fixture) -> [MaterialId; N] {
     let shader = f
         .world
         .create_shader(WorldShader {
@@ -641,7 +641,7 @@ fn game_materials<const N: usize>(f: &mut Fixture) -> [MaterialId; N] {
     [(); N].map(|()| f.world.create_material(shader).unwrap())
 }
 
-fn masked(push: MaterialId, pop: Option<MaterialId>) -> CanvasRenderer {
+pub(super) fn masked(push: MaterialId, pop: Option<MaterialId>) -> CanvasRenderer {
     CanvasRenderer {
         material_count: 1,
         world_material: Some(push),
@@ -651,7 +651,7 @@ fn masked(push: MaterialId, pop: Option<MaterialId>) -> CanvasRenderer {
     }
 }
 
-fn drawn_leaf(
+pub(super) fn drawn_leaf(
     f: &mut Fixture,
     parent: ObjectHandle,
     renderer: CanvasRenderer,
@@ -664,7 +664,7 @@ fn drawn_leaf(
     (node, handle)
 }
 
-fn new_root(f: &mut Fixture) -> ObjectHandle {
+pub(super) fn new_root(f: &mut Fixture) -> ObjectHandle {
     let (root, _) = object(&mut f.world, None);
     canvas(&mut f.world, root);
     root

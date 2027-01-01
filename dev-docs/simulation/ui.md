@@ -763,7 +763,8 @@ frame budget returns `UiError::AnnotationLimit`; overlay construction independen
 rejects oversized presentations with `DynamicError::DeviceLimit`. These bounds
 also apply when contributions are combined outside `append`.
 
-`UiGeometry::quads` retains unpaired triangles, including their positions and UVs,
+`UiGeometry::quads` pairs the triangles on its first call and keeps the result with the
+immutable mesh. It retains unpaired triangles, including their positions and UVs,
 in `GeometryQuads::triangles`. Graphic extraction transforms them alongside quads;
 `UiDraw::triangle_uv` marks a three-index draw using its first three corners. The
 shared dynamic upload uses three vertices and three indices for these draws, with

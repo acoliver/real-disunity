@@ -95,8 +95,9 @@ impl Partition {
             && self.rows.graphic_error.is_none()
     }
 
-    /// Rebuilds the rows and the clip of each object. Returns false, with the partition left for
-    /// a full refresh, when a row of the objects fails or an object cannot be patched.
+    /// Rebuilds the rows and the clips of the objects in one pass over the partition's layout.
+    /// Returns false, with the partition left for a full refresh, when a row of the objects
+    /// fails or an object cannot be patched.
     pub(super) fn refresh_objects(
         &mut self,
         world: &World,
@@ -104,59 +105,54 @@ impl Partition {
         camera: Option<&Camera>,
         objects: &BTreeSet<ObjectHandle>,
     ) -> bool {
+        if !objects
+            .iter()
+            .all(|&object| self.can_patch(object) && !world.is_unpublished(object))
+        {
+            return false;
+        }
         let (Some(Ok(layout)), Some(clips)) = (&self.layout, &mut self.clips) else {
             return false;
         };
+        let stored = |handle: &ComponentHandle| world.component_store().get(handle.0);
         for &object in objects {
-            if !self.preorder.contains_key(&object)
-                || world.is_unpublished(object)
-                || self.rows.graphic_error.is_some()
-            {
-                return false;
-            }
             let handles = world.owned_components(&[object]);
-            let components: Vec<&ComponentSnapshot> = handles
-                .iter()
-                .filter_map(|handle| world.component_store().get(handle.0))
-                .collect();
-            clips.refresh_object(object, components.iter().copied());
-            #[cfg(test)]
-            crate::ui::extraction_tests::count(
-                crate::ui::extraction_tests::Work::Rows,
-                self.path.last().copied(),
-            );
-            let fresh = partition_rows(
-                world,
-                fonts,
-                layout,
-                &self.groups,
-                clips,
-                &components,
-                camera,
-            );
-            if fresh.graphic_error.is_some() {
-                return false;
-            }
-            replace_rows(&mut self.rows, &handles, fresh);
+            clips.refresh_object(object, handles.iter().filter_map(stored));
         }
+        let nodes: Vec<_> = objects.iter().copied().collect();
+        let handles = world.owned_components(&nodes);
+        let components: Vec<&ComponentSnapshot> = handles.iter().filter_map(stored).collect();
+        #[cfg(test)]
+        crate::ui::extraction_tests::count(
+            crate::ui::extraction_tests::Work::Rows,
+            self.path.last().copied(),
+        );
+        // Each call indexes every rectangle of the partition, so the objects share one call.
+        let fresh = partition_rows(
+            world,
+            fonts,
+            layout,
+            &self.groups,
+            clips,
+            &components,
+            camera,
+        );
+        if fresh.graphic_error.is_some() {
+            return false;
+        }
+        replace_rows(&mut self.rows, &handles, fresh);
         true
     }
 }
 
-/// Replaces the rows of the components in `handles`, keeping the handle order the rows of a
-/// whole partition have.
+/// Replaces the rows of the components in the sorted `handles`, keeping the handle order the
+/// rows of a whole partition have. The sorts are stable, so a mask stays before its pop.
 fn replace_rows(rows: &mut ExtractionRows, handles: &[ComponentHandle], fresh: ExtractionRows) {
-    rows.texts.retain(|(handle, _)| !handles.contains(handle));
-    rows.graphics
-        .retain(|(handle, _)| !handles.contains(handle));
-    for entry in fresh.texts {
-        let at = rows.texts.partition_point(|(handle, _)| *handle < entry.0);
-        rows.texts.insert(at, entry);
-    }
-    for entry in fresh.graphics {
-        let at = rows
-            .graphics
-            .partition_point(|(handle, _)| *handle <= entry.0);
-        rows.graphics.insert(at, entry);
-    }
+    let kept = |handle: &ComponentHandle| handles.binary_search(handle).is_err();
+    rows.texts.retain(|(handle, _)| kept(handle));
+    rows.graphics.retain(|(handle, _)| kept(handle));
+    rows.texts.extend(fresh.texts);
+    rows.graphics.extend(fresh.graphics);
+    rows.texts.sort_by_key(|(handle, _)| *handle);
+    rows.graphics.sort_by_key(|(handle, _)| *handle);
 }

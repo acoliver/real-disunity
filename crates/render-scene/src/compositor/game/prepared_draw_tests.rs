@@ -28,6 +28,29 @@ const PREPARED_DRAW: GamePassId = GamePassId {
     index: 0,
 };
 
+#[test]
+fn shadow_texture_is_not_lent_when_the_frame_handle_is_not_prepared() {
+    let resources = noop_resources();
+    resources.install_shadow_handle(super::super::shadows::FrameShadowHandle::default());
+    let device = wgpu::Device::noop(&wgpu::DeviceDescriptor::default()).0;
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("unpublished shadow"),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth32Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+
+    assert!(!resources.lends_current_shadow(&texture));
+}
+
 fn stencil_target(read_only: Option<bool>) -> PassTarget {
     let mut pass = PassDeclaration::new(PassSlot::Game(PREPARED_DRAW));
     pass.depth = read_only.map(|read_only| AttachmentDeclaration {

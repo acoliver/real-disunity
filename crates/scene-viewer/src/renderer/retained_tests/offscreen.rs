@@ -193,17 +193,19 @@ pub(crate) fn is_cleared(bytes: &[u8]) -> bool {
 fn rendered_game_screen_frame_reports_input_and_record_encode_times() {
     use worldrunner_render_post::contracts::encode_times::{self, EncodeTimes};
 
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let mut host = RetainedHost::new(crate::tests::scene(false), crate::tests::options()).unwrap();
     let mut renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
     let device = renderer.context.device().clone();
     let authority = renderer.context.submission().clone();
-    let (operations, _screen, _runtime) = screen_operations(&device, &authority);
+    let (operations, texture, _runtime) = screen_operations(&device, &authority);
     encode_times::take();
     let profile = crate::cpu_profile::CpuProfile::begin().unwrap();
+    host.show_game_screen(Some(crate::GameScreen::new(texture, false).unwrap()));
     host.offer_program_entries(operations);
     render_frame(&mut host, &mut renderer);
-    profile.finish();
     let times = encode_times::take();
+    profile.finish();
     assert!(times.inputs > 0);
     assert!(times.record > 0);
     assert_eq!(encode_times::take(), EncodeTimes::default());

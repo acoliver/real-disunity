@@ -451,8 +451,17 @@ mod replayed_lists {
             SceneDepth::Independent,
         )
         .unwrap();
+        let operations = rig.chain(8, DRAWS);
+        let packet = rig
+            .registry
+            .compile_operations(&rig.device, operations)
+            .unwrap();
         let plan = FramePlan {
-            entries: FrameEntries::Declared(&[]),
+            entries: FrameEntries::ProgramThenFeatures {
+                packet: &packet,
+                registry: &rig.registry,
+                passes: &[],
+            },
             views: &[],
             requested: &[],
         };
@@ -470,6 +479,9 @@ mod replayed_lists {
         assert!(times.prepare > 0);
         assert!(times.record > 0);
         assert!(times.finish > 0);
+        assert!(times.pass_begin > 0);
+        assert!(times.pass_draws > 0);
+        assert!(times.pass_end > 0);
         assert!(times.pass_begin + times.pass_draws + times.pass_end <= times.record);
         assert_eq!(encode_times::take(), EncodeTimes::default());
     }

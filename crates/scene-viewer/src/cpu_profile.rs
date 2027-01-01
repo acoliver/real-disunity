@@ -796,7 +796,10 @@ mod tests {
                 "operations_validated=0 operations_reused=0 draws_validated=0 ",
                 "draws_fresh_checked=0 draws_packet_reused=0 draws_recorded=0 ",
                 "bundles_built=0 bundles_executed=0 passes_begun=0 ",
-                "draw_ops_fresh=0 draw_ops_unremembered=0 draw_ops_changed=0"
+                "draw_ops_fresh=0 draw_ops_unremembered=0 draw_ops_changed=0 ",
+                "encode_inputs_ns=0 encode_admit_ns=0 encode_prepare_ns=0 ",
+                "encode_record_ns=0 encode_finish_ns=0 encode_pass_begin_ns=0 ",
+                "encode_pass_draws_ns=0 encode_pass_end_ns=0"
             ))
         );
     }

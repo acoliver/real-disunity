@@ -47,12 +47,21 @@ pub fn measure(_step: Step) -> Guard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
+
+    fn timed_step(step: Step) {
+        let guard = measure(step);
+        let start = Instant::now();
+        while start.elapsed().is_zero() {
+            std::hint::spin_loop();
+        }
+        drop(guard);
+    }
 
     #[test]
     fn enabled_step_records_and_take_resets() {
         set_enabled(true);
-        let guard = measure(Step::Inputs);
-        drop(guard);
+        timed_step(Step::Inputs);
         let first = take();
         assert!(first.inputs > 0);
         assert_eq!(take(), EncodeTimes::default());

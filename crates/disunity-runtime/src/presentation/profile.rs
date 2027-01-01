@@ -4,12 +4,12 @@ use std::fmt;
 use crate::ffi::presentation_profile::{PrepareProfile as NativeProfile, read_prepare_profile};
 use crate::{DisunityHost, HostError};
 
-const DECISIONS: [&str; 4] = ["full", "same", "changed", "ui"];
+const DECISIONS: [&str; 5] = ["full", "same", "changed", "ui", "screen"];
 
 /// How the last prepare against a base went: the decision, the world feed rows since the base by
 /// kind, and the seconds each part of the extraction took. It prints as the `key=value` fields
 /// Play adds to an update's work counters.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PrepareProfile(NativeProfile);
 
 impl PrepareProfile {
@@ -40,7 +40,8 @@ impl fmt::Display for PrepareProfile {
              feed_light={} feed_camera={} feed_ui={} extract_world={:.6} \
              extract_ui_orders={:.6} extract_ui_sync={:.6} extract_ui_refresh={:.6} \
              extract_ui_assemble={:.6} extract_meshes={:.6} extract_lights={:.6} \
-             compose_ui={:.6} ui_leaf_patches={} ui_whole_refreshes={} ui_fallbacks={}",
+             compose_ui={:.6} ui_leaf_patches={} ui_whole_refreshes={} ui_fallbacks={} \
+             ui_canvases={} ui_draws={} ui_changed={}",
             DECISIONS[record.decision as usize],
             record.feed_objects,
             record.feed_transforms,
@@ -59,8 +60,26 @@ impl fmt::Display for PrepareProfile {
             counts.leaf_patches,
             counts.whole_refreshes,
             counts.fallbacks,
+            self.0.ui_canvases,
+            self.0.ui_draws,
+            format_ui_changed(&self.0.ui_changed),
         )
     }
+}
+
+fn format_ui_changed(rows: &[crate::ffi::presentation_profile::UiCanvasRefresh]) -> String {
+    if rows.is_empty() {
+        return "none".into();
+    }
+    rows.iter()
+        .map(|row| {
+            format!(
+                "{}/{}/{}/{}/{}/{}",
+                row.handle, row.kind, row.flags, row.changed_objects, row.draws, row.nodes
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 impl DisunityHost {
@@ -105,6 +124,7 @@ mod tests {
                 fallbacks: 1,
                 ..Default::default()
             },
+            ..Default::default()
         })
         .unwrap()
         .unwrap();
@@ -114,7 +134,8 @@ mod tests {
              feed_camera=0 feed_ui=2 extract_world=0.000000 extract_ui_orders=0.001500 \
              extract_ui_sync=0.000100 extract_ui_refresh=0.001000 extract_ui_assemble=0.000300 \
              extract_meshes=0.000000 extract_lights=0.000000 compose_ui=0.000250 \
-             ui_leaf_patches=7 ui_whole_refreshes=3 ui_fallbacks=1"
+             ui_leaf_patches=7 ui_whole_refreshes=3 ui_fallbacks=1 ui_canvases=0 ui_draws=0 \
+             ui_changed=none"
         );
     }
 
@@ -143,6 +164,61 @@ mod tests {
     fn an_unprofiled_prepare_has_no_profile() {
         let none = PrepareProfile::decode(NativeProfile::default());
         assert_eq!(none.unwrap(), None);
+    }
+
+    #[test]
+    fn a_screen_refresh_decision_prints_screen() {
+        let decoded = PrepareProfile::decode(NativeProfile {
+            record: native::DisunityPrepareProfile {
+                decision: 4,
+                ..record()
+            },
+            ..Default::default()
+        });
+        assert!(
+            decoded
+                .unwrap()
+                .unwrap()
+                .to_string()
+                .starts_with("prepare_decision=screen ")
+        );
+    }
+
+    #[test]
+    fn canvas_rows_print_the_raw_handle_and_refresh_details() {
+        let profile = PrepareProfile::decode(NativeProfile {
+            record: record(),
+            ui_canvases: 1,
+            ui_draws: 2,
+            ui_changed: vec![crate::ffi::presentation_profile::UiCanvasRefresh {
+                handle: 17,
+                kind: "whole",
+                flags: 1,
+                changed_objects: 0,
+                draws: 2,
+                nodes: 3,
+            }],
+            ..Default::default()
+        })
+        .unwrap()
+        .unwrap();
+        assert!(profile.to_string().contains("ui_changed=17/whole/1/0/2/3"));
+    }
+
+    #[test]
+    fn decision_five_is_still_refused() {
+        assert!(
+            PrepareProfile::decode(NativeProfile {
+                record: native::DisunityPrepareProfile {
+                    decision: 5,
+                    ..record()
+                },
+                ..Default::default()
+            })
+            .unwrap_err()
+            .to_string()
+            .contains('5')
+        );
     }
 
     #[test]

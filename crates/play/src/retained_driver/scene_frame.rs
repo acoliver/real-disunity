@@ -175,9 +175,17 @@ impl PlayerRetainedDriver {
         let counters = self.scene_tables(viewer, &candidate.objects, false, &ui)?;
         self.update_ui(viewer, &mut ui)?;
         self.lights_camera(viewer, camera, candidate.objects.len())?;
+        let profile = self
+            .update_phase_timers
+            .then(|| self.host.presentation_prepare_profile())
+            .transpose()?
+            .flatten();
         CpuProfile::detail("work_counters", || {
+            let native = profile
+                .map(|profile| format!(" {profile}"))
+                .unwrap_or_default();
             format!(
-                "scene_objects_prepared={} scene_object_edits={} presentation=screen mesh_rows_reused=true",
+                "scene_objects_prepared={} scene_object_edits={} presentation=screen mesh_rows_reused=true{native}",
                 counters.prepared, counters.edits
             )
         });

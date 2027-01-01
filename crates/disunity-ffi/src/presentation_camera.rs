@@ -10,6 +10,7 @@ use crate::{
     callbacks::mutate,
     graphics_snapshot::{measure_phase, profile_active},
     presentation::DisunityPresentation,
+    presentation_profile::{self as profiling, PrepareProfile, timed_ns},
     profile::record_profile,
 };
 use worldrunner_world_simulation::presentation::{
@@ -36,13 +37,17 @@ pub unsafe extern "C" fn disunity_presentation_screen(
         return DisunityResult::invalid_argument();
     }
     mutate(world, |s| {
-        let mut timings = profile_active().then(FrameTimings::default);
+        s.prepare_profile = None;
+        let profiled = profile_active();
+        let mut profile = profiled.then(|| PrepareProfile::counting(&[]));
+        let mut timings = profiled.then(FrameTimings::default);
         let ui = measure_phase("screen_extract_ui", || {
             extract_ui_frame_timed(&mut s.native, &s.fonts, [width, height], timings.as_mut())
         })
         .map_err(crate::errors::AbiError::from)?;
-        if let Some(timings) = timings {
+        if let (Some(profile), Some(timings)) = (profile.as_mut(), timings) {
             record_ui(world, &timings);
+            profile.add_extraction(timings, &s.objects);
         }
         let mut plan = measure_phase("screen_clone_plan", || s.world_plan.clone())
             .ok_or("no prepared frame to reuse")?;
@@ -56,8 +61,13 @@ pub unsafe extern "C" fn disunity_presentation_screen(
             [width, height],
         )
         .map_err(crate::errors::AbiError::from)?;
+        let compose = profile
+            .as_mut()
+            .map(|profile| &mut profile.record.compose_ns);
         measure_phase("screen_compose_ui", || {
-            crate::presentation::compose_ui(&mut plan, &ui, glyph_floor)
+            timed_ns(compose, || {
+                crate::presentation::compose_ui(&mut plan, &ui, glyph_floor)
+            })
         })?;
         let lights = extract_lights(&s.native).map_err(crate::errors::AbiError::from)?;
         let render_shadows =
@@ -69,6 +79,7 @@ pub unsafe extern "C" fn disunity_presentation_screen(
         });
         s.lights = lights;
         s.render_shadows = render_shadows;
+        s.prepare_profile = profile.map(|profile| profile.decided(profiling::SCREEN));
         // SAFETY: `output` is writable for one presentation header, as checked above.
         unsafe { *output = header };
         Ok(())

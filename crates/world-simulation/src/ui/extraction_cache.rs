@@ -131,7 +131,7 @@ pub(crate) struct RefreshTimes {
 }
 
 /// The time one prepare spends in each phase, for the profile record.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PrepareTimes {
     pub(crate) sync: Duration,
     pub(crate) refresh: Duration,
@@ -139,6 +139,19 @@ pub(crate) struct PrepareTimes {
     pub(crate) parts: RefreshTimes,
     pub(crate) counts: UiRefreshCounts,
     pub(crate) assemble: Duration,
+    pub(crate) canvas_count: usize,
+    pub(crate) draw_count: usize,
+    pub(crate) changed: Vec<CanvasRefresh>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CanvasRefresh {
+    pub root: ObjectHandle,
+    pub kind: &'static str,
+    pub flags: u8,
+    pub changed_objects: usize,
+    pub draws: usize,
+    pub nodes: usize,
 }
 
 /// An unprofiled prepare reads no clock.
@@ -169,6 +182,9 @@ impl CanvasOrders {
             && self.dirty_objects.is_empty()
             && let Some(snapshot) = &self.snapshot
         {
+            if let Some(times) = times.as_deref_mut() {
+                self.count_canvases(times);
+            }
             return Ok(snapshot.clone());
         }
         self.snapshot = None;
@@ -178,20 +194,35 @@ impl CanvasOrders {
             viewport,
             camera,
         };
-        let (refresh, counts, parts) = match times.as_deref_mut() {
+        let (refresh, counts, parts, changed) = match times.as_deref_mut() {
             Some(t) => (
                 Some(&mut t.refresh),
                 Some(&mut t.counts),
                 Some(&mut t.parts),
+                Some(&mut t.changed),
             ),
-            None => (None, None, None),
+            None => (None, None, None, None),
         };
-        timed(refresh, || self.refresh_dirty(&frame, counts, parts))?;
+        timed(refresh, || {
+            self.refresh_dirty(&frame, counts, parts, changed)
+        })?;
+        if let Some(times) = times.as_deref_mut() {
+            self.count_canvases(times);
+        }
         let snapshot = Arc::new(timed(times.map(|t| &mut t.assemble), || {
             output::assemble(&self.partitions, viewport, fonts.limits())
         })?);
         self.snapshot = Some(snapshot.clone());
         Ok(snapshot)
+    }
+
+    fn count_canvases(&self, times: &mut PrepareTimes) {
+        times.canvas_count = self.partitions.len();
+        times.draw_count = self
+            .partitions
+            .values()
+            .map(|partition| partition.rows.graphics.len())
+            .sum();
     }
 
     fn sync_changes(&mut self, world: &World) {

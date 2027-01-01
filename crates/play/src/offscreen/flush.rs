@@ -12,8 +12,9 @@
 //! * [`OffscreenHost::flush`] runs a snapshot's work to completion before it returns. It follows
 //!   the records in call order, offscreen records and dispatches alike. Each run of records is
 //!   built, recorded and submitted, then the dispatch that follows it is recorded and submitted
-//!   with it. A last submission copies the compute buffers a dispatch bound back, and the call
-//!   waits for that submission alone. The buffers whose bytes changed come out as
+//!   with it. The last dispatch's submission also copies back the compute buffers the dispatches
+//!   bound, or a submission of its own does when that one cannot take the copies, and the call
+//!   waits for it. The buffers whose bytes changed come out as
 //!   [`BufferWrite`]s for the world to take with [`BufferSink`]. The compute buffers the
 //!   materials of the work bind are uploaded before the first run is built, and a dispatch that
 //!   binds one of them shares its upload.
@@ -118,11 +119,13 @@ impl FlushOutcome {
 }
 
 /// What one submission of a flush left to resolve: the probe's second read, the copy a pixel read
-/// wanted (or why it could not be made) and the submission they wait for.
+/// wanted (or why it could not be made), the copies of the bound buffers and the submission they
+/// wait for.
 #[derive(Default)]
 struct Submitted {
     before: Option<BeforeDispatch>,
     read: Option<Result<Copied, String>>,
+    buffers: Option<submission::BufferReads>,
     submission: Option<wgpu::SubmissionIndex>,
 }
 
@@ -139,6 +142,7 @@ impl Submitted {
             before,
             read,
             submission,
+            ..
         } = self;
         match (read, &submission) {
             (Some(Ok(copy)), Some(submission)) => match copy.resolve(submission) {

@@ -187,7 +187,7 @@ impl RenderScene {
     /// Replaces the ordered projection list. An empty list removes every decal.
     pub fn with_decals(&self, decals: Vec<SceneDecal>) -> Result<Self, SceneValidationError> {
         let scene = Self {
-            decals: decals.into_boxed_slice(),
+            decals: decals.into(),
             ..self.clone()
         };
         scene.validate()?;
@@ -197,7 +197,7 @@ impl RenderScene {
         &self.decals
     }
     pub(super) fn validate_decals(&self) -> Result<(), SceneValidationError> {
-        for decal in &self.decals {
+        for decal in self.decals.iter() {
             decal.validate()?;
             super::require_handle(
                 "decal",

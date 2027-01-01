@@ -209,7 +209,7 @@ pub struct SceneParts {
 /// material table, and every child part carries its own validation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RenderScene {
-    decals: Box<[SceneDecal]>,
+    decals: std::sync::Arc<[SceneDecal]>,
     local_lights: SceneLocalLights,
     resources: SceneResources,
     geometry: SceneGeometry,
@@ -226,7 +226,7 @@ impl RenderScene {
     /// reference violates its invariant.
     pub fn new(parts: SceneParts) -> Result<Self, SceneValidationError> {
         let scene = Self {
-            decals: Box::new([]),
+            decals: std::sync::Arc::default(),
             local_lights: SceneLocalLights::empty(),
             resources: parts.resources,
             geometry: parts.geometry,
@@ -255,7 +255,7 @@ impl RenderScene {
             resources: self.resources.clone(),
             geometry: SceneGeometry {
                 meshes: self.geometry.meshes.clone(),
-                objects: objects.into_boxed_slice(),
+                objects: objects.into(),
                 skeletons: self.geometry.skeletons.clone(),
                 skin_poses: self.geometry.skin_poses.clone(),
                 declared_formats: self.geometry.declared_formats.clone(),

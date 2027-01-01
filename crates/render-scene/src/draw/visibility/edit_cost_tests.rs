@@ -84,7 +84,7 @@ fn move_one(instances: &mut Instances, to: i64) -> usize {
 }
 
 #[test]
-fn one_moved_placement_derives_the_rows_of_its_batch_alone() {
+fn a_moved_placement_derives_the_flags_of_its_slot_alone() {
     let source = world(3_000, 20, 5);
     let mut instances = Instances::new(&source);
     let meshes = meshes_of(&source);
@@ -103,11 +103,7 @@ fn one_moved_placement_derives_the_rows_of_its_batch_alone() {
         super::test_hooks::tasks(),
         1,
     );
-    assert_eq!(
-        row_work()[0] - before[0],
-        slots,
-        "the first frame derives every row"
-    );
+    assert_eq!(row_work()[0], before[0], "rows borrow batch-owned flags");
 
     let before = row_work();
     select(
@@ -119,12 +115,12 @@ fn one_moved_placement_derives_the_rows_of_its_batch_alone() {
     );
     assert_eq!(row_work()[0], before[0], "a moving camera derives no row");
 
+    let before = row_work();
     let batch_slots = move_one(&mut instances, 1_000);
     assert!(
         batch_slots < slots / 10,
         "the world spreads over many batches"
     );
-    let before = row_work();
     let kept = select(
         (&instances, meshes.as_slice()),
         &rows,
@@ -134,8 +130,8 @@ fn one_moved_placement_derives_the_rows_of_its_batch_alone() {
     );
     assert_eq!(
         row_work()[0] - before[0],
-        batch_slots,
-        "only the edited batch's flags are derived again"
+        1,
+        "one moved placement derives the flags of one slot"
     );
     let fresh = select(
         (&instances, meshes.as_slice()),
@@ -149,5 +145,47 @@ fn one_moved_placement_derives_the_rows_of_its_batch_alone() {
         ranges(&fresh),
         "kept rows select as fresh ones do"
     );
+    assert_eq!(kept.stats, fresh.stats);
+}
+
+#[test]
+fn a_changed_placement_in_a_large_batch_derives_one_slot() {
+    // One mesh with three materials: about 2,000 placements in each batch.
+    let source = world(6_000, 1, 5);
+    let mut instances = Instances::new(&source);
+    let meshes = meshes_of(&source);
+    let rows = parking_lot::RwLock::default();
+    select(
+        (&instances, meshes.as_slice()),
+        &rows,
+        0,
+        super::test_hooks::tasks(),
+        1,
+    );
+    let handle = instances.handles().next().unwrap();
+    let (key, _) = instances.location(handle).unwrap();
+    let (object, _) = instances.get(handle).unwrap();
+    let before = row_work();
+    instances
+        .set_object(handle, object.with_shadow_only(!object.shadow_only()))
+        .unwrap();
+    assert!(instances.batches[&key].slots().len() > 1_000);
+
+    let kept = select(
+        (&instances, meshes.as_slice()),
+        &rows,
+        1,
+        super::test_hooks::tasks(),
+        1,
+    );
+    assert_eq!(row_work()[0] - before[0], 1);
+    let fresh = select(
+        (&instances, meshes.as_slice()),
+        &parking_lot::RwLock::default(),
+        1,
+        super::test_hooks::tasks(),
+        1,
+    );
+    assert_eq!(ranges(&kept), ranges(&fresh));
     assert_eq!(kept.stats, fresh.stats);
 }

@@ -325,7 +325,7 @@ fn edit(instances: &mut Instances, rng: &mut Rng, added: &mut Vec<InstanceHandle
         let mut transform: SceneTransform = *object.transform();
         transform.position_millimeters[0] += rng.millimeters(-80_000, 160_000);
         transform.position_millimeters[2] += rng.millimeters(-5_000, 10_000);
-        match rng.below(6) {
+        match rng.below(8) {
             0 => instances.set_transform(handle, transform).unwrap(),
             1 => instances.set_visible(handle, rng.chance(50)).unwrap(),
             2 => instances.remove(handle).unwrap(),
@@ -341,6 +341,12 @@ fn edit(instances: &mut Instances, rng: &mut Rng, added: &mut Vec<InstanceHandle
                 let object = object.with_lod_distance_scale_millionths(scale).unwrap();
                 instances.set_object(handle, object).unwrap();
             }
+            5 => instances
+                .set_object(handle, object.with_shadow_only(rng.chance(50)))
+                .unwrap(),
+            6 => instances
+                .set_object(handle, object.with_casts_shadow(rng.chance(50)))
+                .unwrap(),
             _ => added.push(
                 instances
                     .add(

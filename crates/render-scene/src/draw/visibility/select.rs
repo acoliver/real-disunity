@@ -19,6 +19,7 @@ use super::{
     Bounds, Frustum, MeshSelection, Passed, Selection, distance_squared, relief_ray_stretch,
 };
 use crate::draw::slice_hull::LightMap;
+use crate::instances::batch::{CAMERA, CASTER};
 use crate::instances::fade::Fade;
 use crate::instances::slot_bounds::{Computed, Level, LevelKey, Node, SlotBounds};
 use crate::instances::{BatchKey, Instances, LayoutStamp};
@@ -64,20 +65,6 @@ struct IndexedBatch<'a> {
     small: bool,
 }
 
-/// A slot's flag when a camera view may draw it: it is visible and not shadow-only.
-const CAMERA: u8 = 1;
-/// A slot's flag when a view of casters may draw it: it is visible and casts a shadow.
-const CASTER: u8 = 2;
-
-/// The flags of a placement. A view tests one byte of a dense list per slot instead of reading
-/// each placement, which is far larger and lies in memory of its own.
-fn flags(placement: Option<&(SceneObject, bool)>) -> u8 {
-    placement.map_or(0, |(object, visible)| {
-        (u8::from(*visible && !object.shadow_only()) * CAMERA)
-            | (u8::from(*visible && object.casts_shadow()) * CASTER)
-    })
-}
-
 /// What a view reads of each batch besides its placements and bounds, in the order of the
 /// batches. None of it depends on the eye or the view, so a batch's row holds from one frame to
 /// the next until one of its placements or a table changes, and a frame then reads it from one
@@ -94,8 +81,6 @@ struct Row {
     key: BatchKey,
     /// The edit count of the batch the row was derived from.
     edits: u64,
-    /// The flags of the batch's slots.
-    flags: Vec<u8>,
     live: usize,
     largest_relief: f32,
     fade_reach: FadeReach,
@@ -112,7 +97,7 @@ impl PlacementRows {
         stamp: LayoutStamp,
         instances: &Instances,
         meshes: &[MeshSelection],
-        batches: impl ExactSizeIterator<Item = (&'b SlotBounds, &'b [Option<(SceneObject, bool)>])>,
+        batches: impl ExactSizeIterator<Item = (&'b SlotBounds, u8)>,
     ) {
         if self.at == Some(stamp) && self.rows.len() == batches.len() {
             debug_assert!(
@@ -129,7 +114,7 @@ impl PlacementRows {
         }
         // A mesh's slots fade placements the same whichever material the placement draws with.
         let mut slot_reaches: Vec<Option<FadeReach>> = vec![None; meshes.len()];
-        for (index, ((&key, batch), (bounds, placements))) in
+        for (index, ((&key, batch), (bounds, view_flags))) in
             instances.batches.iter().zip(batches).enumerate()
         {
             let edits = batch.edits();
@@ -140,21 +125,14 @@ impl PlacementRows {
             {
                 continue;
             }
-            #[cfg(test)]
-            ROW_WORK.with(|work| work.set([work.get()[0] + placements.len(), work.get()[1]]));
             let slot_reach = *slot_reaches[key.1]
                 .get_or_insert_with(|| meshes[key.1].slot_fade_reach(&instances.fades));
             let live = bounds.tree().len();
-            let flags: Vec<u8> = placements.iter().map(Option::as_ref).map(flags).collect();
             let row = Row {
                 key,
                 edits,
-                view_flags: flags
-                    .iter()
-                    .copied()
-                    .fold(0, |union, slot_flags| union | slot_flags),
-                flags,
                 live,
+                view_flags,
                 largest_relief: largest_relief(bounds.reliefs()),
                 fade_reach: slot_reach.with(instances.fades[key.2]),
                 small: live <= SMALL_LEAF,
@@ -170,11 +148,7 @@ impl PlacementRows {
 }
 
 #[cfg(test)]
-thread_local! {
-    /// Slots whose flags `PlacementRows::refresh` has derived on this thread, and chunks
-    /// `select_chunk` has selected on it.
-    pub(super) static ROW_WORK: std::cell::Cell<[usize; 2]> = const { std::cell::Cell::new([0; 2]) };
-}
+pub(super) use crate::instances::batch::ROW_WORK;
 
 #[cfg(test)]
 static SPATIAL_TESTS: [std::sync::atomic::AtomicUsize; 2] = [
@@ -208,23 +182,32 @@ pub(in crate::draw) fn with_placements<R>(
     let borrowed: Vec<_> = instances
         .batches
         .values()
-        .map(|batch| (batch.bounds.read(), batch.slots()))
+        .map(|batch| {
+            (
+                batch.bounds.read(),
+                batch.slots(),
+                batch.draw_flags.as_slice(),
+                batch.view_flags,
+            )
+        })
         .collect();
     let mut rows = rows.write();
     rows.refresh(
         instances.layout_stamp(meshes.len()),
         instances,
         meshes,
-        borrowed.iter().map(|(bounds, slots)| (&**bounds, *slots)),
+        borrowed
+            .iter()
+            .map(|(bounds, _, _, view_flags)| (&**bounds, *view_flags)),
     );
     let placements = Placements {
         batches: borrowed
             .iter()
             .zip(&rows.rows)
-            .map(|((bounds, placements), row)| IndexedBatch {
+            .map(|((bounds, placements, flags, _), row)| IndexedBatch {
                 key: row.key,
                 placements,
-                flags: &row.flags,
+                flags,
                 view_flags: row.view_flags,
                 bounds,
                 largest_relief: row.largest_relief,

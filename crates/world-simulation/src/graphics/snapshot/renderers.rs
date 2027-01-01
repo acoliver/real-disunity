@@ -3,11 +3,12 @@ use std::collections::BTreeSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::render_sets::RenderSet;
+use super::renderer_links::{Below, RendererLinks};
 use super::resources::renderer_materials;
 use super::{GraphicsSnapshot, HeldViews, RendererBuilder, RendererView, RendererViews, rebuilt};
 use crate::graphics::{MaterialId, TakePhase};
 use crate::presentation_revisions::{ACTIVITY, ENABLED, HIERARCHY, PresentationChange};
-use crate::{ComponentDesc, ComponentHandle, ObjectHandle, PresentationKind, World, WorldError};
+use crate::{ComponentHandle, PresentationKind, World, WorldError};
 
 #[derive(Clone, PartialEq, Eq)]
 struct RendererRevisions {
@@ -49,122 +50,16 @@ impl RendererRevisions {
 #[derive(Default)]
 struct Dirty {
     /// Renderers whose placement or description may differ.
-    stale: FxHashSet<ComponentHandle>,
+    stale: Below,
     /// The part of `stale` whose own description may differ, so its links may have moved.
-    restyled: FxHashSet<ComponentHandle>,
-}
-
-#[derive(Clone, Default)]
-struct RendererDependencies {
-    by_object: FxHashMap<ObjectHandle, Vec<ComponentHandle>>,
-    /// All captured canvas leaves, including ones without a representable view.
-    canvas: FxHashSet<ComponentHandle>,
-}
-
-impl RendererDependencies {
-    fn read(world: &World, handles: impl Iterator<Item = ComponentHandle>) -> Self {
-        let mut dependencies = Self::default();
-        for handle in handles {
-            let Ok(component) = world.component(handle) else {
-                continue;
-            };
-            #[cfg(feature = "ui")]
-            if matches!(component.desc, ComponentDesc::CanvasRenderer(_)) {
-                dependencies.canvas.insert(handle);
-            }
-            dependencies.add(world, handle, component.object);
-            if let ComponentDesc::MeshRenderer(renderer) = &component.desc
-                && let Some(root) = renderer.skin.root
-            {
-                dependencies.add(world, handle, root.bone);
-            }
-        }
-        dependencies
-    }
-
-    fn add(&mut self, world: &World, handle: ComponentHandle, object: ObjectHandle) {
-        let mut node = Some(object);
-        while let Some(object) = node {
-            let handles = self.by_object.entry(object).or_default();
-            if handles.last() == Some(&handle) {
-                break;
-            }
-            handles.push(handle);
-            node = world.parent(object).ok().flatten();
-        }
-    }
-
-    /// Links `handle` to the chain of its skin root, which an edit may have changed. A link to
-    /// the previous root stays: it only makes a later move of that bone re-read the renderer.
-    /// The renderer's own chain cannot have changed without a hierarchy revision.
-    fn relink(&mut self, world: &World, handle: ComponentHandle) {
-        let Ok(component) = world.component(handle) else {
-            return;
-        };
-        let ComponentDesc::MeshRenderer(renderer) = &component.desc else {
-            return;
-        };
-        let Some(root) = renderer.skin.root else {
-            return;
-        };
-        let mut node = Some(root.bone);
-        while let Some(object) = node {
-            let handles = self.by_object.entry(object).or_default();
-            if handles.contains(&handle) {
-                break;
-            }
-            handles.push(handle);
-            node = world.parent(object).ok().flatten();
-        }
-    }
-
-    /// The renderers a placement, rect or render change may have altered.
-    fn dirty(&self, changes: &[PresentationChange], revisions_changed: bool) -> Dirty {
-        let mut dirty = Dirty::default();
-        let mut invalidate_canvas = revisions_changed;
-        for change in changes {
-            invalidate_canvas |= change.deleted || change.kind != PresentationKind::Transform;
-            let restyle = match change.kind {
-                PresentationKind::Transform | PresentationKind::Rect => false,
-                PresentationKind::Render => true,
-                _ => continue,
-            };
-            let Some(handles) = self.by_object.get(&change.object) else {
-                continue;
-            };
-            dirty.stale.extend(handles);
-            if restyle {
-                dirty.restyled.extend(handles);
-            }
-        }
-        // Every captured leaf is linked to its object and all its ancestors. Only an
-        // independent transform can leave the whole canvas untouched after an edit.
-        if !self.canvas.is_empty() && (invalidate_canvas || !self.canvas.is_disjoint(&dirty.stale))
-        {
-            dirty.stale.extend(&self.canvas);
-        }
-        dirty
-    }
-
-    /// Whether a hierarchy, activity or enabled change names an object a view reads: a captured
-    /// renderer's object, an ancestor of one, or a skin root's chain.
-    fn layout_changed(&self, changes: &[PresentationChange]) -> bool {
-        changes.iter().any(|change| {
-            matches!(
-                change.kind,
-                PresentationKind::Hierarchy
-                    | PresentationKind::Activity
-                    | PresentationKind::Enabled
-            ) && self.by_object.contains_key(&change.object)
-        })
-    }
+    restyled: Below,
 }
 
 #[derive(Clone)]
 pub(super) struct RetainedRenderers {
     handles: Option<Vec<RenderSet>>,
     revisions: RendererRevisions,
-    dependencies: RendererDependencies,
+    dependencies: RendererLinks,
     indices: FxHashMap<ComponentHandle, Option<u32>>,
     views: RendererViews,
     materials: BTreeSet<MaterialId>,
@@ -200,6 +95,8 @@ impl RetainedRenderers {
         if refusal.is_none()
             && let Some(held) = cache
         {
+            #[cfg(test)]
+            held.assert_links(world);
             return Ok(held);
         }
         world
@@ -217,7 +114,20 @@ impl RetainedRenderers {
             .phase_end(TakePhase::RendererRebuild, started);
         let installed = cache.insert(read?);
         rebuilt(world, section);
+        #[cfg(test)]
+        installed.assert_links(world);
         Ok(installed)
+    }
+
+    /// The edited links must be the ones a full read gives. Leaves the visit count as it was.
+    #[cfg(test)]
+    fn assert_links(&self, world: &World) {
+        if self.handles.is_some() {
+            let visits = renderer_link_visits();
+            let fresh = RendererLinks::read(world, self.indices.keys().copied());
+            assert!(self.dependencies == fresh, "the renderer links went stale");
+            LINK_VISITS.with(|count| count.set(visits));
+        }
     }
 
     /// Whether a new table can be merged from this one: every view this table holds was read
@@ -231,7 +141,8 @@ impl RetainedRenderers {
 
     /// The table for `handles`, re-reading only the renderers a change can have altered and
     /// reusing every other held view. It equals a full read: a view depends only on what the
-    /// ledger names (see [`Self::refusal`]), and the canvas leaves are re-read whole.
+    /// ledger names (see [`Self::refusal`]), and the canvas leaves are re-read whole. The links
+    /// are edited the same way, because a changed parent is a hierarchy change in the ledger.
     fn merge(
         mut self,
         world: &mut World,
@@ -248,7 +159,23 @@ impl RetainedRenderers {
         }
         let stale = self.merge_stale(world, changes);
         let builder = self.read_over(world, handles, Some(&stale))?;
-        Ok(Self::from_builder(world, handles, builder, false))
+        let held = std::mem::replace(&mut self.indices, builder.indices);
+        self.dependencies.reparent(world, changes);
+        for &handle in held.keys() {
+            if !self.indices.contains_key(&handle) {
+                self.dependencies.remove_renderer(handle);
+            }
+        }
+        for &handle in self.indices.keys() {
+            if stale.contains(&handle) || !held.contains_key(&handle) {
+                self.dependencies.set_anchors(world, handle);
+            }
+        }
+        self.materials = renderer_materials(&builder.listing.views).collect();
+        self.views = builder.listing;
+        self.handles = Some(handles.to_vec());
+        self.revisions = RendererRevisions::read(world);
+        Ok(self)
     }
 
     /// Keep the view table only if the new sets visit every old handle in first-seen order.
@@ -280,16 +207,25 @@ impl RetainedRenderers {
     /// Lists `handles`, reading the `stale` ones again, or all of them for `None`. A view equal to
     /// the held one keeps its revision.
     fn read_over(
-        self,
+        &mut self,
         world: &mut World,
         handles: &[RenderSet],
         stale: Option<&FxHashSet<ComponentHandle>>,
     ) -> Result<RendererBuilder, WorldError> {
         let held = HeldViews {
             indices: &self.indices,
-            views: self.views.views.into_iter().map(Some).collect(),
-            revisions: self.views.revisions.into_iter().map(Some).collect(),
-            content_revisions: self.views.content_revisions.into_iter().map(Some).collect(),
+            views: std::mem::take(&mut self.views.views)
+                .into_iter()
+                .map(Some)
+                .collect(),
+            revisions: std::mem::take(&mut self.views.revisions)
+                .into_iter()
+                .map(Some)
+                .collect(),
+            content_revisions: std::mem::take(&mut self.views.content_revisions)
+                .into_iter()
+                .map(Some)
+                .collect(),
             stale,
         };
         RendererBuilder::merge(world, handles, Some(held))
@@ -303,7 +239,8 @@ impl RetainedRenderers {
     fn dirty(&self, world: &World, changes: &[PresentationChange]) -> Dirty {
         let revisions_changed = !self.dependencies.canvas.is_empty()
             && self.revisions != RendererRevisions::read(world);
-        self.dependencies.dirty(changes, revisions_changed)
+        let (stale, restyled) = self.dependencies.dirty(changes, revisions_changed);
+        Dirty { stale, restyled }
     }
 
     /// The same entries as a refresh, plus renderers under objects named by layout edits.
@@ -319,12 +256,11 @@ impl RetainedRenderers {
                 PresentationKind::Hierarchy
                     | PresentationKind::Activity
                     | PresentationKind::Enabled
-            ) && let Some(handles) = self.dependencies.by_object.get(&change.object)
-            {
-                stale.extend(handles);
+            ) {
+                self.dependencies.add_below(change.object, &mut stale);
             }
         }
-        stale
+        stale.renderers
     }
 
     fn read(
@@ -334,7 +270,7 @@ impl RetainedRenderers {
         interpolating: bool,
     ) -> Result<Self, WorldError> {
         let builder = match held {
-            Some(held) => held.read_over(world, handles, None)?,
+            Some(mut held) => held.read_over(world, handles, None)?,
             None => RendererBuilder::read(world, handles)?,
         };
         Ok(Self::from_builder(world, handles, builder, interpolating))
@@ -348,9 +284,9 @@ impl RetainedRenderers {
     ) -> Self {
         let materials = renderer_materials(&builder.listing.views).collect();
         let dependencies = if interpolating {
-            RendererDependencies::default()
+            RendererLinks::default()
         } else {
-            RendererDependencies::read(world, builder.indices.keys().copied())
+            RendererLinks::read(world, builder.indices.keys().copied())
         };
         Self {
             handles: (!interpolating).then(|| handles.to_vec()),
@@ -363,7 +299,7 @@ impl RetainedRenderers {
     }
 
     /// Whether the table can serve this take by re-reading entries. The captured sets must be the
-    /// same lists. Canvas dependencies are checked by [`RendererDependencies::dirty`].
+    /// same lists. Canvas dependencies are checked by [`RendererLinks::dirty`].
     ///
     /// Otherwise a view reads its renderer's description, its object's layer, its placement and
     /// its materials. A change to the description or layer records a render change on the
@@ -404,7 +340,7 @@ impl RetainedRenderers {
         let dirty = self.dirty(world, changes);
         let mut reader = RendererBuilder::new(0);
         let mut materials_changed = false;
-        for &handle in &dirty.stale {
+        for &handle in &dirty.stale.renderers {
             let (index, view) = match (self.indices[&handle], reader.read_view(world, handle)?) {
                 (Some(index), Some(view)) => (index, view),
                 // A leaf the canvas still cannot represent keeps its place.
@@ -438,8 +374,8 @@ impl RetainedRenderers {
         if materials_changed {
             self.materials = renderer_materials(&self.views.views).collect();
         }
-        for handle in dirty.restyled {
-            self.dependencies.relink(world, handle);
+        for handle in dirty.restyled.renderers {
+            self.dependencies.set_anchors(world, handle);
         }
         // The revisions this table was checked against are now what it reflects. The resource
         // revisions stay: a view read may have created a material, which the next take notices.
@@ -447,7 +383,7 @@ impl RetainedRenderers {
         self.revisions.layout = now.layout;
         self.revisions.drawable = now.drawable;
         self.revisions.unattributed = now.unattributed;
-        if !dirty.stale.is_empty() {
+        if !dirty.stale.renderers.is_empty() {
             rebuilt(world, "renderer entries");
         }
         Ok(true)
@@ -491,4 +427,30 @@ pub(super) fn reset_renderer_view_reads() {
 #[cfg(test)]
 pub(super) fn renderer_view_reads() -> usize {
     VIEW_READS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static LINK_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn reset_renderer_link_visits() {
+    LINK_VISITS.with(|visits| visits.set(0));
+}
+
+#[cfg(test)]
+pub(super) fn renderer_link_visits() -> usize {
+    LINK_VISITS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static BELOW_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The linked objects walked for the renderers below a change since the last call.
+#[cfg(test)]
+pub(super) fn take_renderer_below_walks() -> usize {
+    BELOW_WALKS.with(std::cell::Cell::take)
 }

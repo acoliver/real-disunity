@@ -6,10 +6,10 @@ use super::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneGeometry {
     pub(super) meshes: std::sync::Arc<Vec<SceneMesh>>,
-    pub(super) objects: Box<[SceneObject]>,
-    pub(super) skeletons: Box<[SceneSkeleton]>,
-    pub(super) skin_poses: Box<[SceneSkinPose]>,
-    pub(super) declared_formats: Box<[super::DeclaredVertexFormat]>,
+    pub(super) objects: std::sync::Arc<[SceneObject]>,
+    pub(super) skeletons: std::sync::Arc<[SceneSkeleton]>,
+    pub(super) skin_poses: std::sync::Arc<Vec<SceneSkinPose>>,
+    pub(super) declared_formats: std::sync::Arc<[super::DeclaredVertexFormat]>,
 }
 
 impl SceneGeometry {
@@ -35,10 +35,10 @@ impl SceneGeometry {
     ) -> Result<Self, SceneValidationError> {
         let geometry = Self {
             meshes: meshes.into(),
-            objects: objects.into_boxed_slice(),
-            skeletons: skeletons.into_boxed_slice(),
-            skin_poses: skin_poses.into_boxed_slice(),
-            declared_formats: Box::default(),
+            objects: objects.into(),
+            skeletons: skeletons.into(),
+            skin_poses: std::sync::Arc::new(skin_poses),
+            declared_formats: std::sync::Arc::default(),
         };
         geometry.validate_internal(false)?;
         Ok(geometry)
@@ -52,7 +52,7 @@ impl SceneGeometry {
         for format in &formats {
             format.validate()?;
         }
-        self.declared_formats = formats.into_boxed_slice();
+        self.declared_formats = formats.into();
         self.validate()?;
         Ok(self)
     }
@@ -98,14 +98,14 @@ impl SceneGeometry {
         pose: SceneSkinPose,
     ) -> Result<(), SceneValidationError> {
         let limit = self.skin_poses.len() as u64;
-        let slot = self.skin_poses.get_mut(handle.raw() as usize).ok_or(
-            SceneValidationError::HandleOutOfRange {
+        let slot = std::sync::Arc::make_mut(&mut self.skin_poses)
+            .get_mut(handle.raw() as usize)
+            .ok_or(SceneValidationError::HandleOutOfRange {
                 part: "skin pose update",
                 resource: "skin pose",
                 handle: handle.raw(),
                 limit,
-            },
-        )?;
+            })?;
         pose.validate()?;
         if pose.joint_count() != slot.joint_count() {
             return Err(SceneValidationError::SkinResourceCount {
@@ -139,10 +139,10 @@ impl SceneGeometry {
                 self.validate_declared_mesh(mesh)?;
             }
         }
-        for skeleton in &self.skeletons {
+        for skeleton in self.skeletons.iter() {
             skeleton.validate()?;
         }
-        for pose in &self.skin_poses {
+        for pose in self.skin_poses.iter() {
             pose.validate()?;
         }
         for mesh in self.meshes.iter() {
@@ -228,7 +228,7 @@ impl SceneGeometry {
     pub(in crate::scene) fn validate_objects(&self) -> Result<(), SceneValidationError> {
         let mesh_limit = table_len(self.meshes.len(), "mesh table")?;
         let pose_limit = table_len(self.skin_poses.len(), "skin pose table")?;
-        for object in &self.objects {
+        for object in self.objects.iter() {
             object.transform().validate()?;
             require_skin_handle("scene object", "mesh", object.mesh().raw(), mesh_limit)?;
             let mesh = &self.meshes[object.mesh().raw() as usize];

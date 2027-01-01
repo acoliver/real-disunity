@@ -1,6 +1,5 @@
-//! Old World's `_3DNoiseTexture` is a 3D slot of a shader program. Nothing sets it and the shader
-//! does not declare it, so the frame's grey volume stands in and the report counts the draw by
-//! the property.
+//! A shader program can reflect a 3D slot that nothing sets and the shader does not declare. The
+//! frame's grey volume stands in and the report counts the draw by the property.
 
 use std::collections::BTreeMap;
 

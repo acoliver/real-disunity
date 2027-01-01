@@ -144,7 +144,7 @@ impl TextureTable {
         self.release_waiting(runtime);
         for spec in specs {
             if let Some(storage) = self.replacement_storage(runtime, spec) {
-                let info = create_render_texture(runtime, spec, storage)?;
+                let info = create_render_texture(runtime, spec, storage, &mut self.retired)?;
                 self.replace(runtime, spec.id, info);
             } else if let Some(info) = self.textures.get_mut(&spec.id) {
                 info.spec = Some(spec.clone());
@@ -341,6 +341,7 @@ fn create_render_texture(
     runtime: &mut ProgramRuntime,
     spec: &RenderTextureSpec,
     storage: bool,
+    retired: &mut Vec<TextureHandle>,
 ) -> Result<TextureInfo, OffscreenError> {
     let dimension = spec.dimension;
     let view = dimension
@@ -372,7 +373,8 @@ fn create_render_texture(
         storage,
         view,
     };
-    let (color, depth) = allocate_render_surfaces(runtime, shape, color_format, depth_format)?;
+    let (color, depth) =
+        allocate_render_surfaces(runtime, shape, color_format, depth_format, retired)?;
     // `format` came from one of the two formats, so at least one surface was allocated.
     let Some(primary) = color.or(depth) else {
         return Err(OffscreenError::UnsupportedFormat {
@@ -403,6 +405,7 @@ fn allocate_render_surfaces(
     shape: TextureShape,
     color_format: Option<wgpu::TextureFormat>,
     depth_format: Option<wgpu::TextureFormat>,
+    retired: &mut Vec<TextureHandle>,
 ) -> Result<(Option<TextureHandle>, Option<TextureHandle>), OffscreenError> {
     let color = color_format
         .map(|format| {
@@ -438,8 +441,10 @@ fn allocate_render_surfaces(
         Ok(depth) => depth,
         Err(error) => {
             // The color storage is not used by anything yet, so it is released at once.
-            if let Some(color) = color {
-                let _ = runtime.release_texture(color);
+            if let Some(color) = color
+                && matches!(runtime.release_texture(color), Err(ProgramError::Busy(_)))
+            {
+                retired.push(color);
             }
             return Err(error.into());
         }
@@ -561,3 +566,7 @@ fn nonzero_texels(bytes: &[u8], format: wgpu::TextureFormat) -> (usize, usize) {
         .count();
     (total, nonzero)
 }
+
+#[cfg(test)]
+#[path = "texture_release_tests.rs"]
+mod texture_release_tests;

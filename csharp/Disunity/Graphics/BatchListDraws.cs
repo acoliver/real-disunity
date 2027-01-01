@@ -7,8 +7,8 @@ namespace UnityEngine.Rendering;
 /// <item>A list made by <c>CreateRendererList</c> accepts a draw whose material's render queue is inside the list's queue range
 /// (bounds included), whose draw range shares a bit with the list's rendering layer mask, and whose draw range does not cast
 /// shadows only. The host then tests the draw range's layer against the list and camera masks.</item>
-/// <item>A list made by <c>CreateShadowRendererList</c> accepts a draw whose draw range casts shadows (any mode but off). The
-/// light's rendering layer mask is not known here. The host tests the draw range's layer against the camera mask.</item>
+/// <item>A list made by <c>CreateShadowRendererList</c> accepts a draw whose draw range casts shadows (any mode but off) and,
+/// when enabled, shares a bit with the light's rendering layer mask. The host tests the draw range's layer against the camera mask.</item>
 /// </list>
 /// Every list of a camera asks the same draws, so a draw is recorded once for each list that accepts it. The draw's pass tags are
 /// the list's: the pass names of the drawing settings, or <c>ShadowCaster</c> for a shadow list.
@@ -34,8 +34,10 @@ internal sealed class BatchListDraws
 
     /// <summary>The draws of a shadow list. Its culling callback ran for this list alone and is not told which split it is for, so
     /// a draw's split visibility mask is not tested here.</summary>
-    internal static BatchListDraws ForShadows(BatchCull cull) =>
-        new(cull.Draws, ShadowCasterTags, draw => draw.Filter.shadowCastingMode != ShadowCastingMode.Off);
+    internal static BatchListDraws ForShadows(BatchCull cull, uint? lightRenderingLayers) =>
+        new(cull.Draws, ShadowCasterTags, draw => draw.Filter.shadowCastingMode != ShadowCastingMode.Off
+            && (!lightRenderingLayers.HasValue
+                || (draw.Filter.renderingLayerMask & lightRenderingLayers.Value) != 0));
 
     private static bool InQueues(BatchDraw draw, RenderQueueRange queues)
     {

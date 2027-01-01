@@ -5,6 +5,8 @@ use crate::{ComponentDesc, LocalTransform, ObjectDesc, ParentSpace, WorldSetting
 use glam::Vec2;
 use std::sync::Arc;
 
+mod rect_guards;
+
 struct Fixture {
     world: World,
     fonts: FontBook,

@@ -28,6 +28,11 @@ pub(super) fn finish_admitted_frame(
             host.present_pick(view.resolved_view());
         }
         let statistics = renderer.scene_statistics();
+        if host.shadow_caster_report_requested {
+            let report = renderer.shadow_caster_report();
+            renderer.shadow_caster_report = Some(report);
+            host.shadow_caster_report_requested = false;
+        }
         let frame = renderer.streaming.captures.next_frame();
         let capture = retained_capture.as_ref().map(|(id, _)| *id);
         let returns = renderer.presentation.scheduler.game_submitted(
@@ -406,6 +411,21 @@ impl Renderer {
         }
         pending.mapping_started = true;
         true
+    }
+
+    pub(crate) fn shadow_caster_report(
+        &mut self,
+    ) -> worldrunner_render_scene::draw::ShadowCasterReport {
+        match &mut self.resident {
+            Resident::Plain(_) => worldrunner_render_scene::draw::ShadowCasterReport::default(),
+            Resident::Shadowed(scene) => scene.shadow_caster_report(),
+        }
+    }
+
+    pub(crate) fn take_shadow_caster_report(
+        &mut self,
+    ) -> Option<worldrunner_render_scene::draw::ShadowCasterReport> {
+        self.shadow_caster_report.take()
     }
 
     /// The frame's statistics without consuming anything.

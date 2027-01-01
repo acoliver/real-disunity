@@ -679,8 +679,7 @@ pub struct OffscreenFrame {
     pub probe: CameraProbe,
     /// The textures a texture slot reads when no layer sets it and the shader does not declare
     /// it: this engine binds a grey default texture of the slot's dimension there, so a draw
-    /// the Old World player makes with such a slot is drawn and counted instead of left out. The
-    /// host uploads each as it does any source texture. A draw that reads one is counted by
+    /// with such a slot is drawn and counted instead of left out. The host uploads each as it does any source texture. A draw that reads one is counted by
     /// property and reason in [`OffscreenOperations::stand_in_draws`](super::OffscreenOperations::stand_in_draws).
     /// Only a single-sampled float slot of a dimension that has a default here reads it. A
     /// property the shader declares, and a depth, multisampled or array slot, are missing as
@@ -704,7 +703,7 @@ pub struct UndeclaredTextures {
     /// For a slot that samples a cube texture, such as the `_BlitCubeTexture` the URP blit
     /// program reflects beside its 2D source. Upload it as a [`SourceDimension::Cube`] source.
     pub cube: Option<TextureId>,
-    /// For a slot that samples a 3D texture, such as an Old World `_3DNoiseTexture`. Upload it as
+    /// For a slot that samples a 3D texture, such as a noise volume. Upload it as
     /// a [`SourceDimension::D3`] source of one slice.
     pub d3: Option<TextureId>,
 }

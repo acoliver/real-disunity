@@ -221,6 +221,19 @@ fn two_submesh_caster() -> RenderScene {
     fixture::caster_scene(vec![fixture::object([0, 0, 1_000], 1, 1)], mesh, None, true)
 }
 
+/// The scene has one cascade, whose caster draws both slots of its far level and the complement
+/// of the near level.
+fn assert_report_lod_rows(report: &crate::draw::ShadowCasterReport) {
+    let [drawn, absent @ ..] = &report.cascades;
+    let caster: Vec<_> = drawn
+        .iter()
+        .filter(|row| row.mesh.raw() == 1)
+        .map(|row| (row.level, row.calls, row.instances, row.triangles))
+        .collect();
+    assert_eq!(caster, [(0, 1, 1, 2), (1, 2, 2, 2)]);
+    assert!(absent.iter().all(Vec::is_empty), "{absent:?}");
+}
+
 #[test]
 fn gpu_cascade_cull_counts_every_record_of_a_multi_submesh_group() {
     let _session = crate::test_support::SceneTestSession::acquire();
@@ -234,6 +247,7 @@ fn gpu_cascade_cull_counts_every_record_of_a_multi_submesh_group() {
     let dispatches: Vec<_> = (1..=4)
         .map(|index| culled.scene_mut().cascade_cull_dispatches_for_test(index))
         .collect();
+    assert_report_lod_rows(&culled.shadow_caster_report());
     assert!(
         dispatches.iter().sum::<usize>() > 0,
         "refreshed cascades cull"

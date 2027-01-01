@@ -1,4 +1,33 @@
 #[test]
+fn census_capacity_uses_the_adapter_size_rule_and_keeps_zero_capacity() {
+    use worldrunner_render_gpu::adapter_memory::{AdapterMemory, AdapterMemorySource};
+
+    let identity = AdapterIdentity {
+        name: "small GPU".into(),
+        class: AdapterClass::Discrete,
+        backend: wgpu::Backend::Vulkan,
+        memory: Some(AdapterMemory {
+            device_local: worldrunner_render_gpu::census::HEADROOM_BYTES - 1,
+            host_visible_device_local: None,
+            host_mappable: None,
+            source: AdapterMemorySource::Declared,
+        }),
+    };
+    assert_eq!(memory_census_capacity(&identity), Some(0));
+    let census = worldrunner_render_gpu::census::MemoryCensus::new();
+    configure_memory_census(&identity, &census);
+    assert_eq!(census.capacity(), Some(0));
+
+    let zero = AdapterIdentity {
+        memory: Some(AdapterMemory::declared(0)),
+        ..identity
+    };
+    configure_memory_census(&zero, &census);
+    assert_eq!(memory_census_capacity(&zero), Some(8_053_063_680));
+    assert_eq!(census.capacity(), memory_census_capacity(&zero));
+}
+
+#[test]
 fn scene_device_requests_adapter_array_capacity_and_preserves_other_limits() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
@@ -94,6 +123,7 @@ fn hdr_rejects_extent_invalid_bloom_before_buffer_allocation() {
     }))
     .unwrap();
     let context = GpuContext {
+        adapter_identity: adapter.get_info().into(),
         adapter,
         device,
         submission: worldrunner_render_gpu::submission::SubmissionAuthority::new(queue),
@@ -342,7 +372,10 @@ fn a_shared_device_refuses_a_callers_missing_feature_by_name() {
     }
 }
 
-use super::{DeviceRequest, GpuContext, REQUIRED_FEATURES};
+use super::{
+    AdapterClass, AdapterIdentity, DeviceRequest, GpuContext, REQUIRED_FEATURES,
+    configure_memory_census, memory_census_capacity,
+};
 use wgpu::{Features, TextureFormat, TextureUsages};
 
 const SUPPORTED_FORMATS: [TextureFormat; 6] = [

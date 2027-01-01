@@ -129,7 +129,7 @@ impl FrameFeature for PageFeature {
         };
         let plan = shared
             .pages
-            .begin(&current, request, &self.targets)
+            .begin(&current, |_settled| request, &self.targets)
             .map_err(feature_error)?;
         shared.plan = Some(plan.clone());
         for &(key, layer, _) in plan.pages() {

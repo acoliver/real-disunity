@@ -59,6 +59,10 @@ const DECODE_BYTE_BUDGET: u64 = 4 * 1024 * 1024;
 /// at 4 MiB a single 33.5 MiB texture array still runs alone (the
 /// nothing-held exception), while a second large decode waits for it.
 const TRANSIENT_BYTE_BUDGET: u64 = 4 * 1024 * 1024;
+/// Heap bytes available to large script decodes before one must be consumed.
+const LARGE_SCRIPT_BYTE_BUDGET: u64 = 512 * 1024 * 1024;
+/// Conservative serialized-to-decoded heap multiplier used before script decode.
+const LARGE_SCRIPT_HEAP_FACTOR: u64 = 28;
 /// Worker threads decoding ahead of the admitter.
 const DECODERS: usize = 8;
 /// Encoder threads writing sidecars off the admitter.
@@ -180,6 +184,8 @@ pub(crate) struct Pipeline {
     /// from pushing it past `TRANSIENT_BYTE_BUDGET`.
     transient: Vec<u64>,
     transient_total: u64,
+    /// Estimated or actual heap held by admitted large scripts until consumption.
+    large_script_total: u64,
     /// Arrival and consumption accounting for the measurement report.
     stats: DecodeStats,
 }
@@ -192,6 +198,23 @@ pub(crate) struct Pipeline {
 struct InFlightCharge {
     estimate: u64,
     decoded: Option<u64>,
+    /// Separate budget charge; large scripts do not consume the shared decode budget.
+    large_script_charge: Option<u64>,
+}
+
+/// Whether an object belongs to the separately budgeted large-script class.
+fn is_large_script(class: ClassId, size: u64) -> bool {
+    class == ClassId::MONO_BEHAVIOUR && size > TRANSIENT_BYTE_BUDGET
+}
+
+/// Estimated decoded heap reserved before a large script starts decoding.
+fn large_script_estimate(size: u64) -> u64 {
+    size.saturating_mul(LARGE_SCRIPT_HEAP_FACTOR)
+}
+
+/// Allow overlap when estimates fit; an oversized first item cannot deadlock.
+fn large_script_admitted(total: u64, estimate: u64, budget: u64) -> bool {
+    total == 0 || total.saturating_add(estimate) <= budget
 }
 
 impl InFlightCharge {
@@ -348,6 +371,7 @@ impl Pipeline {
             in_flight_count: 0,
             transient: Vec::new(),
             transient_total: 0,
+            large_script_total: 0,
             stats: DecodeStats::default(),
         })
     }
@@ -404,9 +428,18 @@ impl Pipeline {
             let serialized_size = registry.files.object_size(&key.0, key.1);
             let estimate = estimate_decoded_bytes(class, serialized_size);
             let charge = transient_charge(class, serialized_size);
-            if !budget_allows(self.in_flight_total, estimate, DECODE_BYTE_BUDGET)
-                || !transient_allows(self.transient_total, charge, TRANSIENT_BYTE_BUDGET)
-            {
+            let large = is_large_script(class, serialized_size);
+            let allowed = if large {
+                large_script_admitted(
+                    self.large_script_total,
+                    large_script_estimate(serialized_size),
+                    LARGE_SCRIPT_BYTE_BUDGET,
+                )
+            } else {
+                budget_allows(self.in_flight_total, estimate, DECODE_BYTE_BUDGET)
+                    && transient_allows(self.transient_total, charge, TRANSIENT_BYTE_BUDGET)
+            };
+            if !allowed {
                 // A budget is full. Leave `next_submit` on this entry so
                 // the walk consumes one result first, then this prefetch
                 // resumes and submits it. A single decode larger than the
@@ -416,12 +449,19 @@ impl Pipeline {
             }
             self.next_submit += 1;
             self.prefetched[seq] = true;
-            self.submit_in_flight(seq, estimate);
+            self.submit_in_flight(
+                seq,
+                if large { 0 } else { estimate },
+                class,
+                serialized_size,
+            );
             if self.transient.len() <= seq {
                 self.transient.resize(seq + 1, 0);
             }
-            self.transient[seq] = charge;
-            self.transient_total = self.transient_total.saturating_add(charge);
+            self.transient[seq] = if large { 0 } else { charge };
+            if !large {
+                self.transient_total = self.transient_total.saturating_add(charge);
+            }
             let _ = self.decode_tx.send(msg);
         }
     }
@@ -467,7 +507,10 @@ impl Pipeline {
                     self.note_arrival(&d);
                     self.pending.push_back(d);
                 }
-                Err(_) => return None,
+                Err(_) => {
+                    self.release_unfinished();
+                    return None;
+                }
             }
         }
     }
@@ -495,16 +538,34 @@ impl Pipeline {
         }
     }
 
+    /// Clear charges left behind when decoder senders stop before results arrive.
+    fn release_unfinished(&mut self) {
+        self.in_flight_total = 0;
+        self.in_flight_count = 0;
+        self.large_script_total = 0;
+        self.transient_total = 0;
+        self.in_flight.fill(InFlightCharge::default());
+        self.transient.fill(0);
+    }
+
     /// Correct `seq`'s charge from its estimate to the actual decoded
     /// size, adjusting the total by the difference.
     fn correct_in_flight(&mut self, seq: usize, actual: u64) {
         if let Some(charge) = self.in_flight.get_mut(seq) {
             let previous = charge.charged();
             charge.decoded = Some(actual);
-            self.in_flight_total = self
-                .in_flight_total
-                .saturating_sub(previous)
-                .saturating_add(actual);
+            if let Some(held) = charge.large_script_charge {
+                self.large_script_total = self
+                    .large_script_total
+                    .saturating_sub(held)
+                    .saturating_add(actual);
+                charge.large_script_charge = Some(actual);
+            } else {
+                self.in_flight_total = self
+                    .in_flight_total
+                    .saturating_sub(previous)
+                    .saturating_add(actual);
+            }
         }
     }
 
@@ -532,13 +593,24 @@ impl Pipeline {
     /// submit, before the decode runs, whatever its estimate. A decode
     /// submitted with a zero estimate still counts as in flight until
     /// consumed.
-    fn submit_in_flight(&mut self, seq: usize, estimate: u64) {
+    fn submit_in_flight(
+        &mut self,
+        seq: usize,
+        estimate: u64,
+        class: ClassId,
+        serialized_size: u64,
+    ) {
         if self.in_flight.len() <= seq {
             self.in_flight.resize(seq + 1, InFlightCharge::default());
         }
         self.in_flight[seq].estimate = estimate;
         self.in_flight_total = self.in_flight_total.saturating_add(estimate);
         self.in_flight_count += 1;
+        if is_large_script(class, serialized_size) {
+            let charge = large_script_estimate(serialized_size);
+            self.in_flight[seq].large_script_charge = Some(charge);
+            self.large_script_total = self.large_script_total.saturating_add(charge);
+        }
     }
 
     /// Charge the byte budget back when the admitter consumes `decoded`:
@@ -550,9 +622,15 @@ impl Pipeline {
             return;
         };
         let actual = charge.decoded.unwrap_or_else(|| decoded.decoded_bytes());
-        self.in_flight_total = self.in_flight_total.saturating_sub(actual);
+        let large_charge = charge.large_script_charge;
+        if large_charge.is_none() {
+            self.in_flight_total = self.in_flight_total.saturating_sub(actual);
+        }
         *charge = InFlightCharge::default();
         self.in_flight_count = self.in_flight_count.saturating_sub(1);
+        if let Some(held) = large_charge {
+            self.large_script_total = self.large_script_total.saturating_sub(held);
+        }
         self.stats.note_consumed(arrival_class(decoded), actual);
     }
 

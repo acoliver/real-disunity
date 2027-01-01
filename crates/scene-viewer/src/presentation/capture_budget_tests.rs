@@ -1,5 +1,38 @@
 #[test]
-fn startup_admission_separates_full_presentation_budget_from_gpu_capacity() {
+fn tiny_targets_keep_the_large_host_capture_pool_out_of_gpu_census_capacity() {
+    const POOL: u64 = 1536 << 20;
+    const GPU: u64 = 768 + 3 * 256 * 16;
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let context = startup_context(false);
+    let census = context.submission().census();
+    let baseline = census.snapshot();
+    let extents = tiny_extents([16, 16]);
+    let mut policy = startup_policy(true);
+    policy.capture_pool = crate::CapturePoolPolicy::Fixed(POOL);
+    let start = || {
+        Presentation::new(
+            &context,
+            COLOR,
+            [extents.render, extents.surface],
+            crate::tests::CLAMP,
+            None,
+            &policy,
+        )
+    };
+    census.set_capacity(GPU - 1);
+    assert_startup_failure(start(), StartupOutcome::Memory(GPU, GPU - 1));
+    assert_eq!(census.snapshot(), baseline);
+    census.set_capacity(GPU);
+    let presentation = start().unwrap();
+    assert_eq!(presentation.capture_pool_bytes(), POOL);
+    // Full descriptor inventory includes the pool and host copies. Only targets are live.
+    assert_startup_success(&context, Ok(presentation), extents, POOL + GPU + 7_168, 768);
+    assert_eq!(census.snapshot(), baseline);
+    assert_eq!(census.free(), Some(GPU));
+}
+
+#[test]
+fn startup_admission_separates_full_inventory_from_gpu_capacity() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     for timing in [false, true] {
         let context = startup_context(timing);
@@ -23,15 +56,14 @@ fn assert_startup_modes(context: &worldrunner_render_scene::device::GpuContext, 
     let live: u64 = if timing { 344_888 } else { 768 };
     for recipes in [false, true] {
         let full = gpu + 7_168 + if recipes { 256 * 1024 * 1024 } else { 0 };
-        let policy = startup_policy(recipes, full);
+        let policy = startup_policy(recipes);
         let extents = tiny_extents([16, 16]);
-        for (capacity, cap, expected) in [
-            (gpu - 1, full, StartupOutcome::Memory(gpu, gpu - 1)),
-            (gpu, full, StartupOutcome::Success),
-            (full - 1, full, StartupOutcome::Success),
-            (full, full, StartupOutcome::Success),
-            (u64::MAX, full - 1, StartupOutcome::Budget(full, full - 1)),
-            (gpu - 1, full - 1, StartupOutcome::Budget(full, full - 1)),
+        for (capacity, expected) in [
+            (gpu - 1, StartupOutcome::Memory(gpu, gpu - 1)),
+            (gpu, StartupOutcome::Success),
+            (full - 1, StartupOutcome::Success),
+            (full, StartupOutcome::Success),
+            (u64::MAX, StartupOutcome::Success),
         ] {
             assert_startup_attempt(
                 context,
@@ -41,7 +73,6 @@ fn assert_startup_modes(context: &worldrunner_render_scene::device::GpuContext, 
                     full,
                     live,
                     capacity,
-                    cap,
                     expected,
                 },
             );
@@ -49,9 +80,8 @@ fn assert_startup_modes(context: &worldrunner_render_scene::device::GpuContext, 
     }
 }
 
-fn startup_policy(recipes: bool, cap: u64) -> PresentationPolicy {
+fn startup_policy(recipes: bool) -> PresentationPolicy {
     PresentationPolicy {
-        presentation_cap_bytes: Some(cap),
         recipes,
         game: crate::GameRendering::default(),
         receiver_gradients:
@@ -63,7 +93,6 @@ fn startup_policy(recipes: bool, cap: u64) -> PresentationPolicy {
 enum StartupOutcome {
     Success,
     Memory(u64, u64),
-    Budget(u64, u64),
 }
 
 struct StartupCase {
@@ -71,7 +100,6 @@ struct StartupCase {
     full: u64,
     live: u64,
     capacity: u64,
-    cap: u64,
     expected: StartupOutcome,
 }
 
@@ -85,26 +113,23 @@ fn assert_startup_attempt(
         full,
         live,
         capacity,
-        cap,
         expected,
     } = case;
     let census = context.submission().census();
     let baseline = census.snapshot();
     assert_eq!(baseline.total(), 0);
     census.set_capacity(capacity);
-    let mut attempt = policy.clone();
-    attempt.presentation_cap_bytes = Some(cap);
     let result = Presentation::new(
         context,
         COLOR,
         [extents.render, extents.surface],
         crate::tests::CLAMP,
         None,
-        &attempt,
+        policy,
     );
     match expected {
         StartupOutcome::Success => assert_startup_success(context, result, extents, full, live),
-        other => assert_startup_failure(result, other),
+        refusal @ StartupOutcome::Memory(..) => assert_startup_failure(result, refusal),
     }
     assert_eq!(census.snapshot(), baseline);
     assert_eq!(census.free(), Some(capacity));
@@ -141,10 +166,6 @@ fn assert_startup_failure(
     };
     match (result, expected) {
         (
-            Err(crate::ViewerError::Configuration(ConfigurationError::Budget { required, budget })),
-            StartupOutcome::Budget(expected_required, expected_budget),
-        ) => assert_eq!((required, budget), (expected_required, expected_budget)),
-        (
             Err(crate::ViewerError::Configuration(ConfigurationError::Memory(refusal))),
             StartupOutcome::Memory(bytes, free),
         ) => assert_eq!(
@@ -157,7 +178,8 @@ fn assert_startup_failure(
                 cause: None,
             }
         ),
-        _ => panic!("unexpected startup result"),
+        (Err(error), _) => panic!("unexpected startup refusal: {error:?}"),
+        (Ok(_), _) => panic!("startup succeeded instead of being refused"),
     }
 }
 
@@ -183,7 +205,6 @@ fn hdr_without_recipes_has_only_ordinary_capture_inventory() {
         },
         None,
         &PresentationPolicy {
-            presentation_cap_bytes: None,
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
@@ -271,8 +292,6 @@ fn native_only_resize_refreshes_inventory_without_reallocating_render_targets() 
         crate::tests::CLAMP,
         None,
         &PresentationPolicy {
-            // 8192x8192 native capture inventory exceeds 1 GiB before render targets.
-            presentation_cap_bytes: Some(2 * 1024 * 1024 * 1024),
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
@@ -344,7 +363,8 @@ fn additional_bytes(
 }
 
 #[test]
-fn timing_and_recipe_resize_obeys_exact_budget_with_rollback() {
+fn timing_and_recipe_resize_obeys_exact_census_capacity_with_rollback() {
+    use worldrunner_render_gpu::census::{MemoryRefusal, ResourceClass};
     use worldrunner_render_gpu::configuration::ConfigurationError;
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let context = worldrunner_render_scene::device::GpuContext::shared_for_test_with_features(
@@ -355,35 +375,37 @@ fn timing_and_recipe_resize_obeys_exact_budget_with_rollback() {
     census.set_capacity(u64::MAX);
     let first = tiny_extents([16, 16]);
     let next = tiny_extents([24, 16]);
-    // One pool and timer ring, both sets of attachments and both capture inventories.
-    let peak = 256 * 1024 * 1024 + 344_120 + 2 * 768 + 19_456 + 20_992;
-    let mut short = timing_recipe_presentation(&context, first, Some(peak - 1));
+    let mut presentation = timing_recipe_presentation(&context, first);
     let before = census.snapshot();
-    let error = short
+    let fresh = 768 + 3 * 256 * 16;
+    let peak = u64::try_from(before.total()).unwrap() + fresh;
+    census.set_capacity(peak - 1);
+    let error = presentation
         .resize(&context, next.render, next.surface)
         .unwrap_err();
-    let ViewerError::Configuration(reason) = error else {
-        panic!("{error:?}")
-    };
-    assert_eq!(
-        reason,
-        ConfigurationError::Budget {
-            required: peak,
-            budget: peak - 1
-        }
-    );
-    assert_eq!(short.capture_size, first.surface);
-    assert_eq!(short.scheduler.generation(), 0);
+    assert!(matches!(
+        error,
+        ViewerError::Configuration(ConfigurationError::Memory(refusal))
+            if refusal == (MemoryRefusal {
+                owner: "renderer generation".into(),
+                class: ResourceClass::RenderTarget,
+                bytes: fresh,
+                free: fresh - 1,
+                cause: None,
+            })
+    ));
+    assert_eq!(presentation.capture_size, first.surface);
+    assert_eq!(presentation.scheduler.generation(), 0);
     assert_eq!(census.snapshot(), before);
-    drop(short);
-    assert_eq!(census.snapshot().total(), 0);
 
-    let mut exact = timing_recipe_presentation(&context, first, Some(peak));
-    exact.resize(&context, next.render, next.surface).unwrap();
-    assert_eq!(exact.capture_size, next.surface);
-    assert_eq!(exact.scheduler.generation(), 1);
+    census.set_capacity(peak);
+    presentation
+        .resize(&context, next.render, next.surface)
+        .unwrap();
+    assert_eq!(presentation.capture_size, next.surface);
+    assert_eq!(presentation.scheduler.generation(), 1);
     assert_eq!(census.snapshot(), before);
-    drop(exact);
+    drop(presentation);
     assert_eq!(census.snapshot().total(), 0);
 }
 
@@ -400,7 +422,7 @@ fn timing_and_recipe_resize_obeys_exact_device_capacity_with_rollback() {
     let next = tiny_extents([24, 16]);
     let census = context.submission().census();
     census.set_capacity(u64::MAX);
-    let mut presentation = timing_recipe_presentation(&context, first, None);
+    let mut presentation = timing_recipe_presentation(&context, first);
     let before = census.snapshot();
     assert_eq!(before.total(), 344_888);
     // Replacement attachments and three staging slots of 16 padded rows each.
@@ -441,7 +463,6 @@ fn timing_and_recipe_resize_obeys_exact_device_capacity_with_rollback() {
 fn timing_recipe_presentation(
     context: &worldrunner_render_scene::device::GpuContext,
     extents: Extents,
-    cap: Option<u64>,
 ) -> Presentation {
     Presentation::new(
         context,
@@ -450,7 +471,6 @@ fn timing_recipe_presentation(
         crate::tests::CLAMP,
         None,
         &PresentationPolicy {
-            presentation_cap_bytes: cap,
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,

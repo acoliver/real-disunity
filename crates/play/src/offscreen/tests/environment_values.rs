@@ -3,7 +3,7 @@
 //! layer that already holds them keeps.
 //!
 //! A probe is stored as the coefficients of the polynomial the shader evaluates (see
-//! `environment_probe` for what the game's shaders and probe say), so the packing is checked
+//! `environment_probe` for the evaluation and the stored order), so the packing is checked
 //! against that polynomial: the surface facing `n` reads `s0 + s1 * y + s2 * z + s3 * x +
 //! s4 * x * y + s5 * y * z + s6 * (3 * z * z - 1) + s7 * x * z + s8 * (x * x - y * y)` of the
 //! nine coefficients of its channel. The shader's own three terms (a linear one in `unity_SHA*`, a

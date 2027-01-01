@@ -59,3 +59,45 @@ fn a_skin_pose_batch_is_atomic_and_names_a_refused_edit() {
         [first, before[1].clone()]
     );
 }
+
+#[test]
+fn skin_pose_and_camera_updates_share_objects_and_skip_per_update_copies() {
+    let mut host = posed_host();
+    host.apply(RetainedUpdate::Decal(crate::DecalUpdate::Add {
+        id: 7,
+        decal: crate::retained::decals::test_decal(),
+    }))
+    .unwrap();
+    host.apply(RetainedUpdate::Objects(vec![SceneObjectEdit::SetVisible {
+        id: ObjectId(0),
+        visible: false,
+    }]))
+    .unwrap();
+    host.stage_render();
+
+    let objects_ptr = host.scene().geometry().objects().as_ptr();
+    let decals_ptr = host.scene().decals().as_ptr();
+    let first = walked(&host.scene().geometry().skin_poses()[0], 11);
+
+    host.apply(RetainedUpdate::SkinPoses(vec![(
+        SkinPoseHandle::from_raw(0),
+        first,
+    )]))
+    .unwrap();
+    assert_eq!(host.scene().geometry().objects().as_ptr(), objects_ptr);
+    assert_eq!(host.scene().decals().as_ptr(), decals_ptr);
+
+    let pose_prep = host.staged_preparations.back().unwrap();
+    assert!(pose_prep.decal_ids.is_empty());
+    assert!(pose_prep.visibility.is_empty());
+
+    host.apply(RetainedUpdate::Camera {
+        pose: host.options.pose,
+        lens: host.options.camera,
+        convention: host.options.camera_convention,
+    })
+    .unwrap();
+    let cam_prep = host.staged_preparations.back().unwrap();
+    assert!(cam_prep.decal_ids.is_empty());
+    assert!(cam_prep.visibility.is_empty());
+}

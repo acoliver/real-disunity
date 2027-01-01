@@ -3,6 +3,10 @@
 use super::*;
 
 impl Instances {
+    pub(crate) fn pose_visits(&self) -> usize {
+        self.pose_visits
+    }
+
     /// Makes the next view check every batch's cached bounds, as every view once did.
     pub(crate) fn recheck_bounds(&self) {
         self.bounds_current.store(None);

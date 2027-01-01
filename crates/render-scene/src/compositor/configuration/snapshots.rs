@@ -33,8 +33,10 @@ pub(super) fn allocations(settings: &RendererConfiguration, set: &mut Allocation
         if !settings.water.is_empty() {
             water_allocations(settings, set);
         }
-        for water in &settings.water {
-            crate::water::allocations(water, set);
+        if !settings.game_passes.stock_replacement().water {
+            for water in &settings.water {
+                crate::water::allocations(water, set);
+            }
         }
     }
     if request.depths.before_alpha {

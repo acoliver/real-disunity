@@ -4,28 +4,33 @@ use super::Decoded;
 use crate::player_scripts::OwnedScriptData;
 use worldrunner_unity_serialized::ClassId;
 
-/// The owned bytes a decoded script holds: its name and the string
-/// payloads of its fields, recursively. Scalar field values are fixed
-/// size; only the strings grow with the data.
+/// Heap bytes held by a decoded script tree, including allocated slots and owned string storage.
 pub(super) fn script_decoded_bytes(data: &OwnedScriptData) -> u64 {
     use worldrunner_unity_serialized::script_data::Value;
+    const ARC_HEADER: u64 = 2 * std::mem::size_of::<usize>() as u64;
+    fn fields_bytes(
+        fields: &[(std::sync::Arc<str>, Value<std::sync::Arc<str>>)],
+        capacity: usize,
+    ) -> u64 {
+        capacity as u64
+            * std::mem::size_of::<(std::sync::Arc<str>, Value<std::sync::Arc<str>>)>() as u64
+            + fields
+                .iter()
+                .map(|(name, value)| name.len() as u64 + ARC_HEADER + value_bytes(value))
+                .sum::<u64>()
+    }
     fn value_bytes(value: &Value<std::sync::Arc<str>>) -> u64 {
         match value {
-            Value::String(text) => text.len() as u64,
-            Value::Array(items) => items.iter().map(value_bytes).sum(),
-            Value::Struct(fields) => fields
-                .iter()
-                .map(|(name, value)| name.len() as u64 + value_bytes(value))
-                .sum(),
+            Value::String(text) => text.capacity() as u64,
+            Value::Array(items) => {
+                items.capacity() as u64 * std::mem::size_of::<Value<std::sync::Arc<str>>>() as u64
+                    + items.iter().map(value_bytes).sum::<u64>()
+            }
+            Value::Struct(fields) => fields_bytes(fields, fields.capacity()),
             _ => 0,
         }
     }
-    data.name.len() as u64
-        + data
-            .fields
-            .iter()
-            .map(|(name, value)| name.len() as u64 + value_bytes(value))
-            .sum::<u64>()
+    data.name.capacity() as u64 + fields_bytes(&data.fields, data.fields.capacity())
 }
 
 /// The class of a result, for the peak-by-class measurement: a texture

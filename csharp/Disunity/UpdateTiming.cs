@@ -43,6 +43,7 @@ internal static class UpdateTiming
         var stop = Stopwatch.GetTimestamp();
         var allocated = GC.GetTotalAllocatedBytes(false) - _allocated;
         var pause = GC.GetTotalPauseDuration().Ticks - _gcPause;
+        AddNativeTextureHoldings();
         Enabled = false;
         WriteBins(stop);
         foreach (var pair in Totals.OrderBy(pair => pair.Key, StringComparer.Ordinal))
@@ -60,6 +61,14 @@ internal static class UpdateTiming
     internal static Scope Dispatch(Type? type, uint message) => Enabled ? new Scope(DispatchName(type, message)) : default;
 
     internal static Scope Api(string family) => Enabled ? new Scope(ApiName(family)) : default;
+
+    private static void AddNativeTextureHoldings()
+    {
+        foreach (var holding in UnityEngine.NativeTextureHoldings.Snapshot())
+        {
+            Totals[holding.Key] = new Total { Calls = holding.Value.Count, Value = holding.Value.Bytes };
+        }
+    }
 
     // A profiled update opens thousands of scopes; their names are built once per family or (type, message) so
     // naming a scope allocates nothing inside the time it measures.

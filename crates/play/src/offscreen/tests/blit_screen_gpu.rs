@@ -1,5 +1,5 @@
 //! A material blit whose stage samples its source at the screen position it derives from its clip
-//! position, as Old World's ambient occlusion does: it takes the quad as its clip position, maps
+//! position, as a screen-space effect can: it takes the quad as its clip position, maps
 //! that to a texture coordinate as `(x + w, y * _ProjectionParams.x + w) / 2`, ignores the quad's
 //! texture coordinates, and like every compiled player stage negates its clip Y on the way out.
 //! A blit that copies through such a stage keeps its source's rows only when `_ProjectionParams.x`

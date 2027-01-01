@@ -37,6 +37,7 @@ public partial class Animator
                         {
                             AnimatorWorld.SetController(this, registered);
                             _writtenControllerHandle = registered;
+                            AnimatorBehaviours.Set(this, AnimatorBehaviours.Copy(value));
                         }
                     }
                     catch (Disunity.Hosting.DisunityException error)
@@ -64,6 +65,7 @@ public partial class Animator
             }
             _controller = value;
             ResetParameters(parameters);
+            AnimatorBehaviours.Set(this, AnimatorBehaviours.Copy(value));
         }
     }
 

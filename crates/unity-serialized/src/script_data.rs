@@ -230,7 +230,7 @@ fn read_script_with_names<'l, Name: NameFrom<'l>>(
         r: ObjectReader::at(object, start, big_endian),
         layouts,
         nesting: 0,
-        names: Name::shared_table(layouts),
+        names: Name::empty_table(),
     };
     let mut fields = reader.fields(root, 0)?;
     if layouts.has_references(root) {
@@ -247,13 +247,24 @@ fn read_script_with_names<'l, Name: NameFrom<'l>>(
 }
 
 /// How a field name is materialized for a decode: borrowed from the layout,
-/// or one shared owned copy per layout field, built once per decode. The
-/// shared copy is a single allocation per distinct name, however many
-/// instances the layout is read for.
+/// or one shared owned copy per layout field, built lazily when a type is
+/// first encountered. The shared copy is a single allocation per distinct
+/// name, however many instances the layout is read for; layouts the decode
+/// never encounters allocate no names at all.
 pub(crate) trait NameFrom<'l> {
-    /// One shared name per layout field, indexed by type and field position.
-    /// Borrowed decodes build no table and return an empty one.
-    fn shared_table(layouts: &'l ScriptLayouts) -> Vec<Vec<Self>>
+    /// The empty name table a decode starts with: no type materialized yet.
+    fn empty_table() -> Vec<Vec<Self>>
+    where
+        Self: Sized;
+    /// Whether `ty` has its shared names materialized in `table`. Borrowed
+    /// decodes never materialize, so this is always `false` for them.
+    fn is_materialized(table: &[Vec<Self>], ty: usize) -> bool
+    where
+        Self: Sized;
+    /// Materialize one shared name per field of layout type `ty`, at the
+    /// position indexed by the type's index in the layouts. The caller must
+    /// only call this when the type is not yet materialized.
+    fn materialize(table: &mut Vec<Vec<Self>>, layouts: &'l ScriptLayouts, ty: usize)
     where
         Self: Sized;
     /// The name at `field` of layout type `ty` from the shared table.
@@ -272,9 +283,13 @@ pub(crate) trait NameFrom<'l> {
 }
 
 impl<'l> NameFrom<'l> for &'l str {
-    fn shared_table(_layouts: &'l ScriptLayouts) -> Vec<Vec<Self>> {
+    fn empty_table() -> Vec<Vec<Self>> {
         Vec::new()
     }
+    fn is_materialized(_table: &[Vec<Self>], _ty: usize) -> bool {
+        false
+    }
+    fn materialize(_table: &mut Vec<Vec<Self>>, _layouts: &'l ScriptLayouts, _ty: usize) {}
     fn shared(_table: &[Vec<Self>], _ty: usize, _field: usize) -> Self {
         unreachable!("borrowed names come from the layout field itself")
     }
@@ -290,17 +305,21 @@ impl<'l> NameFrom<'l> for &'l str {
 }
 
 impl<'l> NameFrom<'l> for Arc<str> {
-    fn shared_table(layouts: &'l ScriptLayouts) -> Vec<Vec<Self>> {
-        layouts
-            .types
+    fn empty_table() -> Vec<Vec<Self>> {
+        Vec::new()
+    }
+    fn is_materialized(table: &[Vec<Self>], ty: usize) -> bool {
+        table.len() > ty && !table[ty].is_empty()
+    }
+    fn materialize(table: &mut Vec<Vec<Self>>, layouts: &'l ScriptLayouts, ty: usize) {
+        while table.len() <= ty {
+            table.push(Vec::new());
+        }
+        table[ty] = layouts.types[ty]
+            .fields
             .iter()
-            .map(|ty| {
-                ty.fields
-                    .iter()
-                    .map(|field| Arc::<str>::from(field.name.as_str()))
-                    .collect()
-            })
-            .collect()
+            .map(|field| Arc::<str>::from(field.name.as_str()))
+            .collect();
     }
     fn shared(table: &[Vec<Self>], ty: usize, field: usize) -> Self {
         Arc::clone(&table[ty][field])
@@ -321,6 +340,8 @@ struct ScriptReader<'a, 'l, Name> {
     layouts: &'l ScriptLayouts,
     /// Composite values entered and not yet finished.
     nesting: usize,
+    /// Shared names by layout type, materialized on first encounter for
+    /// owned decodes; empty and never materialized for borrowed ones.
     names: Vec<Vec<Name>>,
 }
 
@@ -333,6 +354,9 @@ impl<'l, Name: NameFrom<'l> + Sized> ScriptReader<'_, 'l, Name> {
                 field_type: format!("{} nested more than {MAX_NESTING} values deep", layout.key),
             });
         }
+        if !Name::is_materialized(&self.names, ty) {
+            Name::materialize(&mut self.names, self.layouts, ty);
+        }
         let mut values = Vec::with_capacity(layout.fields.len());
         for (index, field) in layout.fields.iter().enumerate() {
             if let Some(value) = self.field(&field.ty, depth)? {
@@ -344,15 +368,16 @@ impl<'l, Name: NameFrom<'l> + Sized> ScriptReader<'_, 'l, Name> {
     }
 
     /// The name for a layout field: the shared copy for owned decodes, the
-    /// layout's own string for borrowed ones. Borrowed decodes build no
-    /// table, so an empty table marks them.
+    /// layout's own string for borrowed ones. `fields` materializes the
+    /// type before any of its field names are taken.
     fn name(&self, ty: usize, index: usize, field: &'l ScriptField) -> Name {
-        if self.names.is_empty() {
-            // The borrowed impl returns a reference into the layout, which
-            // outlives the reader; the owned impl never reaches this branch.
-            return Name::from_layout(field);
+        if Name::is_materialized(&self.names, ty) {
+            Name::shared(&self.names, ty, index)
+        } else {
+            // Borrowed decodes never materialize, so this branch is theirs;
+            // the owned impl always materializes in `fields` first.
+            Name::from_layout(field)
         }
-        Name::shared(&self.names, ty, index)
     }
 
     /// A direct field of a class or struct; `None` when Unity's nesting limit leaves it out.
@@ -556,5 +581,78 @@ mod tests {
             copied_names, 0,
             "each instance must reuse its layout's field name"
         );
+    }
+
+    #[test]
+    fn owned_name_table_materializes_only_encountered_types() {
+        let layouts = ScriptLayouts::new(vec![
+            ScriptType {
+                key: "Example:Script".to_owned(),
+                value_type: false,
+                fields: vec![ScriptField {
+                    name: "samples".to_owned(),
+                    ty: FieldType::Array(Box::new(FieldType::Composite(1))),
+                }],
+            },
+            ScriptType {
+                key: "Example:Sample".to_owned(),
+                value_type: true,
+                fields: vec![ScriptField {
+                    name: "reading".to_owned(),
+                    ty: FieldType::Primitive(Primitive::U32),
+                }],
+            },
+            ScriptType {
+                key: "Example:Unused".to_owned(),
+                value_type: true,
+                fields: vec![
+                    ScriptField {
+                        name: "unused_a".to_owned(),
+                        ty: FieldType::Primitive(Primitive::U32),
+                    },
+                    ScriptField {
+                        name: "unused_b".to_owned(),
+                        ty: FieldType::Primitive(Primitive::U32),
+                    },
+                ],
+            },
+        ]);
+        let bytes: Vec<_> = std::iter::once(2_u32)
+            .chain(std::iter::repeat_n(25, 2))
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        let mut reader = ScriptReader {
+            r: ObjectReader::new(&bytes, false),
+            layouts: &layouts,
+            nesting: 0,
+            names: Arc::<str>::empty_table(),
+        };
+        let fields: ScriptFields<Arc<str>> = reader.fields(0, 0).unwrap();
+        // Only the root and the encountered Sample are materialized; the
+        // unused layout gets no shared names at all.
+        assert_eq!(
+            reader.names.len(),
+            2,
+            "only encountered types may be materialized"
+        );
+        assert!(reader.names.get(2).is_none());
+        assert_eq!(reader.names[1].len(), 1);
+        let Value::Array(samples) = &fields[0].1 else {
+            panic!("expected a list of samples");
+        };
+        assert_eq!(samples.len(), 2);
+        let first: &Vec<(Arc<str>, Value)> = match &samples[0] {
+            Value::Struct(fields) => fields,
+            _ => panic!("expected a composite sample"),
+        };
+        let second: &Vec<(Arc<str>, Value)> = match &samples[1] {
+            Value::Struct(fields) => fields,
+            _ => panic!("expected a composite sample"),
+        };
+        assert_eq!(first[0].0.as_ref(), "reading");
+        assert_eq!(first[0].1, Value::UInt(25));
+        assert_eq!(second[0].1, Value::UInt(25));
+        assert!(Arc::ptr_eq(&first[0].0, &second[0].0));
+        assert!(Arc::ptr_eq(&first[0].0, &reader.names[1][0]));
     }
 }

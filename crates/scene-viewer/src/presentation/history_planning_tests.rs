@@ -37,7 +37,6 @@ fn presentation(context: &GpuContext, options: &crate::ViewerOptions) -> Present
         options.frame_profile,
         None,
         &PresentationPolicy {
-            presentation_cap_bytes: None,
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,

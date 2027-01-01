@@ -608,3 +608,109 @@ fn emission_color_is_refused_on_layered_terrain_palette_materials() {
         })
     ));
 }
+
+#[test]
+fn skin_pose_and_scene_edits_share_unchanged_tables() {
+    let base = scene_with(vec![object(0, 0)], None).unwrap();
+    let skeleton = SceneSkeleton::new(vec![None], vec![SceneAffineMatrix::IDENTITY]).unwrap();
+    let pose = SceneSkinPose::rest_pose(1).unwrap();
+    let format = DeclaredVertexFormat {
+        name: "position".into(),
+        skinned: false,
+        stride: 12,
+        attributes: vec![DeclaredAttribute {
+            location: 0,
+            offset: 0,
+            format: AttributeFormat::Float32x3,
+        }],
+    };
+    let geometry = SceneGeometry::new_with_skinning_resources(
+        base.geometry().meshes().to_vec(),
+        vec![object(0, 0), object(0, 0)],
+        vec![skeleton],
+        vec![pose.clone(), pose],
+    )
+    .unwrap()
+    .with_declared_formats(vec![format])
+    .unwrap();
+    let decal = SceneDecal {
+        priority: 0,
+        transform: SceneTransform::IDENTITY,
+        dimensions_millimeters: [1000; 3],
+        material: MaterialHandle::from_raw(0),
+        axis: SceneDecalAxis::Z,
+        edge_fade_micro: 0,
+        angle_cutoff_micro: 0,
+        angle_fade_micro: 0,
+        receivers: SceneDecalReceivers::ALL,
+        mapping: SceneDecalMapping::default(),
+        write_mask: SceneDecalWriteMask::default(),
+        alpha_test_cutoff_micro: None,
+        color_modifier: SceneDecalColorModifier::default(),
+    };
+    let scene = base
+        .with_resources(base.resources().clone(), geometry, base.effects().cloned())
+        .unwrap()
+        .with_decals(vec![decal])
+        .unwrap();
+
+    let next_pose = scene.geometry().skin_poses()[0]
+        .advanced(vec![SceneAffineMatrix {
+            translation_millimeters: [9, 0, 0],
+            ..SceneAffineMatrix::IDENTITY
+        }])
+        .unwrap();
+    let posed = scene
+        .with_skin_poses(&[(SkinPoseHandle::from_raw(0), next_pose.clone())])
+        .unwrap();
+    assert_eq!(posed.geometry().skin_poses()[0], next_pose);
+    assert_eq!(
+        scene.geometry().skin_poses()[0],
+        SceneSkinPose::rest_pose(1).unwrap()
+    );
+    assert_eq!(
+        posed.geometry().objects().as_ptr(),
+        scene.geometry().objects().as_ptr()
+    );
+    assert_eq!(
+        posed.geometry().skeletons().as_ptr(),
+        scene.geometry().skeletons().as_ptr()
+    );
+    assert_eq!(
+        posed.geometry().declared_formats().as_ptr(),
+        scene.geometry().declared_formats().as_ptr()
+    );
+    assert_eq!(
+        posed.geometry().meshes().as_ptr(),
+        scene.geometry().meshes().as_ptr()
+    );
+    assert_eq!(posed.decals().as_ptr(), scene.decals().as_ptr());
+
+    let re_objected = scene
+        .with_objects_and_effects(vec![object(0, 0)], scene.effects().cloned())
+        .unwrap();
+    assert_eq!(
+        re_objected.geometry().skeletons().as_ptr(),
+        scene.geometry().skeletons().as_ptr()
+    );
+    assert_eq!(
+        re_objected.geometry().skin_poses().as_ptr(),
+        scene.geometry().skin_poses().as_ptr()
+    );
+    assert_eq!(
+        re_objected.geometry().declared_formats().as_ptr(),
+        scene.geometry().declared_formats().as_ptr()
+    );
+    assert_eq!(re_objected.decals().as_ptr(), scene.decals().as_ptr());
+
+    let with_terrain = scene
+        .with_terrain(Some(std::sync::Arc::new(terrain(vec![
+            MaterialHandle::from_raw(0),
+        ]))))
+        .unwrap();
+    assert_eq!(
+        with_terrain.geometry().objects().as_ptr(),
+        scene.geometry().objects().as_ptr()
+    );
+    assert_eq!(with_terrain.decals().as_ptr(), scene.decals().as_ptr());
+}

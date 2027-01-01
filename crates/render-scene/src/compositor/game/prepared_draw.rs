@@ -125,10 +125,11 @@ impl GameDraw {
         }
     }
 
-    /// Maps external texture bindings to frame or target layers they sample. Every frame or
-    /// target texture must be mapped; independent resident textures may remain unmapped. Each
-    /// entry stands for every mip the pass declares for that layer. Repeating a semantic maps
-    /// each layer of an array texture.
+    /// Maps external texture bindings to frame or target layers they sample. Frame or target
+    /// textures must be mapped, except two the current frame lends: the stock shadow texture, and a
+    /// snapshot the pass declares reading. Independent resident textures may also remain unmapped.
+    /// Each entry stands for every mip the pass declares for that layer. Repeating a semantic maps
+    /// each array layer.
     ///
     /// # Errors
     /// [`FrameError::FeaturePreparation`] when a semantic is missing, is not a texture binding,
@@ -490,10 +491,13 @@ fn check_unmapped_texture(
     texture: &worldrunner_render_program::runtime::ImportedTexture,
     reads: &[worldrunner_render_post::SampledRead],
 ) -> Result<(), FrameError> {
-    let belongs = reads.iter().any(|read| read.texture() == &texture.texture)
+    let declared = reads.iter().any(|read| read.texture() == &texture.texture);
+    let lent = check.resources.lends_current_shadow(&texture.texture)
+        || (declared && check.resources.lends_current_snapshot(&texture.texture));
+    let belongs = declared
         || check.resources.owns_target_texture(&texture.texture)
         || context_uses_texture(check.context, texture);
-    if belongs {
+    if belongs && !lent {
         Err(refusal(
             check.name,
             check.entry,

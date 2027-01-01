@@ -202,6 +202,7 @@ fn batch_scene(count: u16, tags: &[&str]) -> (GraphicsSnapshot, Available, super
     let mut ready = ready(&current, &[TEXTURE]);
     ready.buffers.insert(buffer, runtime_buffer);
     for info in ready.shaders.values_mut() {
+        let info = Arc::make_mut(info);
         info.light_modes = if tags.is_empty() {
             Vec::new()
         } else {

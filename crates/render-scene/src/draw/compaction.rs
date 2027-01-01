@@ -141,6 +141,7 @@ impl Buffers {
             && (!needs.skin || big_enough(&self.skin, u64::from(needs.records) * SKIN_STRIDE))
     }
 
+    /// `None` when the buffers exceed the device limit or `census` refuses one of them.
     fn allocate(device: &wgpu::Device, census: &MemoryCensus, needs: Needs) -> Option<Self> {
         let capacity = (u64::from(needs.records) * STRIDE).checked_next_power_of_two()?;
         let limits = device.limits();
@@ -152,37 +153,40 @@ impl Buffers {
             "view instance buffer of {capacity} bytes exceeds the device's storage binding limit"
         );
         let create = |label, size| {
-            Arc::new(
-                census
-                    .create_buffer(
-                        device,
-                        label,
-                        ResourceClass::Instance,
-                        &wgpu::BufferDescriptor {
-                            label: Some(label),
-                            size,
-                            usage: wgpu::BufferUsages::VERTEX
-                                | wgpu::BufferUsages::STORAGE
-                                | wgpu::BufferUsages::COPY_DST
-                                | wgpu::BufferUsages::COPY_SRC,
-                            mapped_at_creation: false,
-                        },
-                    )
-                    .expect("view instance buffer fits the device memory"),
-            )
+            census
+                .create_buffer(
+                    device,
+                    label,
+                    ResourceClass::Instance,
+                    &wgpu::BufferDescriptor {
+                        label: Some(label),
+                        size,
+                        usage: wgpu::BufferUsages::VERTEX
+                            | wgpu::BufferUsages::STORAGE
+                            | wgpu::BufferUsages::COPY_DST
+                            | wgpu::BufferUsages::COPY_SRC,
+                        mapped_at_creation: false,
+                    },
+                )
+                .ok()
+                .map(Arc::new)
+        };
+        let skin_bytes = (capacity / STRIDE * SKIN_STRIDE).max(wgpu::COPY_BUFFER_ALIGNMENT);
+        let current = create("view instances", capacity)?;
+        let previous = if needs.previous {
+            Some(create("view previous instances", capacity)?)
+        } else {
+            None
+        };
+        let skin = if needs.skin {
+            Some(create("view skin instances", skin_bytes)?)
+        } else {
+            None
         };
         Some(Self {
-            current: create("view instances", capacity),
-            previous: needs
-                .previous
-                .then(|| create("view previous instances", capacity)),
-            skin: needs.skin.then(|| {
-                let slots = capacity / STRIDE;
-                create(
-                    "view skin instances",
-                    (slots * SKIN_STRIDE).max(wgpu::COPY_BUFFER_ALIGNMENT),
-                )
-            }),
+            current,
+            previous,
+            skin,
         })
     }
 }
@@ -337,9 +341,8 @@ impl SceneGpu {
         let buffers = if needs.records == 0 {
             latest.buffers.clone()
         } else if let Some(buffers) =
-            Self::gather_buffers(context.device(), &self.instances.census, &latest, needs)
+            self.stage_gather(context, compaction, &mut work, &latest, needs, key.content)
         {
-            self.stage_gather(context, compaction, &mut work, &buffers, needs, key.content);
             #[cfg(test)]
             compaction
                 .observed
@@ -382,7 +385,7 @@ impl SceneGpu {
             return;
         }
         #[cfg(test)]
-        if !cull::enabled() {
+        if !self.cascade_culling.load() {
             return;
         }
         let compaction = &self.views[selection_reuse::view_index(Some(cascade))].compaction;
@@ -730,26 +733,41 @@ impl SceneGpu {
         }
     }
 
-    /// Brings the mirror up to date for the plan's batches, then stages the view's dispatch.
+    /// Brings the mirror up to date for the plan's batches, then stages the view's dispatch and
+    /// returns the buffers it writes. The view buffers, the mirror and the run list are all
+    /// obtained before anything is staged, so `None`, when one of them does not fit, leaves the
+    /// transaction as it was and the view draws by range.
     fn stage_gather(
         &self,
         context: &mut PrepareContext<'_>,
         compaction: &Compaction,
         work: &mut Workspace,
-        buffers: &Buffers,
+        latest: &Resident,
         needs: Needs,
         generation: u64,
-    ) {
+    ) -> Option<Buffers> {
+        let census = &self.instances.census;
+        let buffers = Self::gather_buffers(context.device(), census, latest, needs)?;
         let halves = mirror::Halves {
             previous: needs.previous,
             skin: needs.skin,
         };
-        let mirror =
-            self.gather
-                .mirror
-                .prepare(context, &self.instances, work.keys(), halves, generation);
-        let mut bases = mirror.layout.bases(work.keys().len());
-        let runs = work.runs(|key| bases.base(key));
+        let laid = self.gather.mirror.lay_out(
+            context,
+            &self.instances,
+            work.keys(),
+            halves,
+            generation,
+        )?;
+        let runs = {
+            let mut bases = laid.state.layout.bases(work.keys().len());
+            work.runs(|key| bases.base(key))
+        };
+        let list = compaction
+            .scratch
+            .write()
+            .runs_holding(context.device(), census, runs.len())?;
+        let mirror = self.gather.mirror.refresh(context, &self.instances, laid);
         let bindings = gather::Bindings {
             mirror: mirror.buffers.as_ref().expect("allocated gather mirror"),
             current: &buffers.current,
@@ -760,13 +778,9 @@ impl SceneGpu {
                 .filter(|_| needs.previous),
             skin: buffers.skin.as_deref().map(|b| &**b).filter(|_| needs.skin),
         };
-        self.gather.dispatch(
-            context,
-            &compaction.scratch,
-            &self.instances.census,
-            runs,
-            &bindings,
-        );
+        self.gather
+            .dispatch(context, &compaction.scratch, &list, runs, &bindings);
+        Some(buffers)
     }
 
     /// Records a view's selection: one draw per (batch, LOD) group from the view buffer when
@@ -806,7 +820,7 @@ impl SceneGpu {
             .and_then(|indirect| indirect.culling.as_ref())
             .map(|culling| &*culling.output);
         #[cfg(test)]
-        let culled = culled.filter(|_| cull::enabled());
+        let culled = culled.filter(|_| self.cascade_culling.load());
         sink.instances(
             culled.unwrap_or(&buffers.current),
             buffers.previous.as_deref().map(|buffer| &**buffer),

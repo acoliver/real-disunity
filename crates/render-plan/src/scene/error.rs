@@ -21,7 +21,7 @@ pub enum SceneValidationError {
     PackedSkinJointCountZero,
     #[error("packed skin declaration uses {declared} joints but its skeleton has {skeleton}")]
     PackedSkinJointCountOutOfRange { declared: usize, skeleton: usize },
-    #[error("declared vertex format stride must be positive")]
+    #[error("declared vertex format stride must be a positive multiple of four")]
     DeclaredVertexStride,
     #[error("declared vertex attribute {index} extends past its format stride")]
     DeclaredAttributeOutsideStride { index: usize },

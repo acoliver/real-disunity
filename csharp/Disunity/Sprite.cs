@@ -31,6 +31,14 @@ public sealed class Sprite : Object
 
     internal Sprite Copy() => new(Description, _texture) { name = name };
 
+    internal DisunitySprite DescriptionForRenderer()
+    {
+        if (_texture is not { } texture || !texture) return Description;
+        var description = Description;
+        description.texture = texture.RendererIdentity;
+        return description;
+    }
+
     private Rect NativeRect => new(Description.x, Description.y, Description.w, Description.h);
     private SpriteDetails? Details => DisunityHost.DetailsOf(Description.identity);
 

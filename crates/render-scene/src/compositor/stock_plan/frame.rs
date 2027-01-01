@@ -540,13 +540,20 @@ fn finish_derived<'s>(
         ],
         &contributors.passes,
     );
-    forward_order::with_pre_alpha_reflections(
+    let mut declarations: Vec<&FeatureDeclaration> = authored.features.iter().collect();
+    declarations.extend(contributors.screen_declaration.iter());
+    declarations.extend(contributors.reflection_declaration.iter());
+    declarations.extend(snapshot_declaration.iter());
+    declarations.extend(&contributors.retained);
+    forward_order::forward_order(
         &mut contributors.passes,
+        &declarations,
+        &contributors.views,
         contributors
             .reflection_declaration
             .as_ref()
             .filter(|_| contributors.pre_alpha),
-    );
+    )?;
     reconcile_loads(&mut contributors.passes);
     Ok(derived_from_contributors(
         contributors,

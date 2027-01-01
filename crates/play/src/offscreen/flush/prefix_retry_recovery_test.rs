@@ -6,7 +6,7 @@ use worldrunner_render_program::ids::TextureId;
 use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
 use worldrunner_world_simulation::graphics::{OffscreenWork, PropertyValue};
 
-use super::super::{parts, segment_recovery, with_globals};
+use super::super::{parts, segment_recovery};
 use crate::offscreen::tests::flush::{HEIGHT, camera_and_renderer, host, record_render};
 use crate::offscreen::tests::gpu::target;
 use crate::offscreen::tests::support::{snapshot, world};
@@ -66,7 +66,8 @@ fn build_part(
         .iter()
         .map(worldrunner_render_program::unity::offscreen::CameraDraws::left_out)
         .collect();
-    host.submit(Some(operations), None, None, None).unwrap();
+    host.submit(Some(operations), None, None, None, false)
+        .unwrap();
     Observation {
         delta: (counters(host).0 - before.0, counters(host).1 - before.1),
         draws,
@@ -168,9 +169,11 @@ fn first_part_retry_followup_reuses_both_draws_on_original_slots() {
             .all(|record| matches!(record, Record::CameraRender { .. }))
     );
     assert!(matches!(records[5], Record::CameraRender { .. }));
-    let ranges = parts::split(&adapted.frame, &records, 0..records.len(), 2);
-    assert_eq!(ranges, vec![0..3, 3..6]);
-    let (second, second_offset) = with_globals(&records[..3], &records[3..6], 3);
+    let parts = parts::split(&adapted.frame, &records, 0..records.len(), 2);
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0].range, 0..3);
+    assert_eq!(parts[1].range, 3..6);
+    let (second, second_offset) = parts[1].segment(&records);
     assert_eq!(second_offset, 2);
     let (_, source) = segment_recovery::camera_record(&adapted.frame);
     let bad = mismatched_copy(&mut adapted.frame, source, TextureId(91));
@@ -236,10 +239,10 @@ fn authored_globals_with_a_different_length_leave_the_adjacent_split_slot_warm()
     let globals = records[0].clone();
     let a = records[1].clone();
     let b = records[2].clone();
-    let ranges = parts::split(&adapted.frame, &records, 2..4, 2);
-    assert_eq!(ranges.len(), 1);
-    assert_eq!(ranges[0], 2..4);
-    let (second, second_offset) = with_globals(&records[..2], &records[2..4], 2);
+    let parts = parts::split(&adapted.frame, &records, 2..4, 2);
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].range, 2..4);
+    let (second, second_offset) = parts[0].segment(&records);
     assert_eq!(second_offset, 1);
 
     let first = build_part(&mut host, &mut adapted.frame, records[..2].to_vec(), 0);
@@ -274,10 +277,10 @@ fn refused_copy_after_authored_globals_preserves_the_following_slot() {
     let b = records[2].clone();
     let (_, source) = segment_recovery::camera_record(&adapted.frame);
     let bad = mismatched_copy(&mut adapted.frame, source, TextureId(91));
-    let ranges = parts::split(&adapted.frame, &records, 2..4, 2);
-    assert_eq!(ranges.len(), 1);
-    assert_eq!(ranges[0], 2..4);
-    let (second, second_offset) = with_globals(&records[..2], &records[2..4], 2);
+    let parts = parts::split(&adapted.frame, &records, 2..4, 2);
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].range, 2..4);
+    let (second, second_offset) = parts[0].segment(&records);
     let seeded = build_part(&mut host, &mut adapted.frame, second, second_offset);
     assert_eq!(
         seeded.delta,
@@ -309,9 +312,11 @@ fn compacted_second_part_retry_leaves_first_part_draw_retained() {
     let (_, source) = segment_recovery::camera_record(&adapted.frame);
     let bad = mismatched_copy(&mut adapted.frame, source, TextureId(91));
     let run = vec![globals.clone(), a.clone(), b.clone(), bad];
-    let ranges = parts::split(&adapted.frame, &run, 0..run.len(), 1);
-    assert_eq!(ranges, vec![0..2, 2..4]);
-    let (second, second_offset) = with_globals(&run[..2], &run[2..4], 2);
+    let parts = parts::split(&adapted.frame, &run, 0..run.len(), 1);
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0].range, 0..2);
+    assert_eq!(parts[1].range, 2..4);
+    let (second, second_offset) = parts[1].segment(&run);
     assert_eq!(second_offset, 1);
     assert_eq!(second.len(), 3);
 
@@ -354,9 +359,11 @@ fn compacted_retry_with_noncontiguous_ordinals_leaves_first_part_draw_retained()
     // The second part is [bad, B]: dropping `bad` leaves ordinals [0, 2] over the prefixed
     // segment [G, bad, B], so the surviving draw maps through a noncontiguous ordinal.
     let run = vec![globals.clone(), a.clone(), bad, b.clone()];
-    let ranges = parts::split(&adapted.frame, &run, 0..run.len(), 0);
-    assert_eq!(ranges, vec![0..2, 2..4]);
-    let (second, second_offset) = with_globals(&run[..2], &run[2..4], 2);
+    let parts = parts::split(&adapted.frame, &run, 0..run.len(), 0);
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0].range, 0..2);
+    assert_eq!(parts[1].range, 2..4);
+    let (second, second_offset) = parts[1].segment(&run);
     assert_eq!(second_offset, 1);
     assert_eq!(second.len(), 3);
 

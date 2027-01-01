@@ -16,6 +16,17 @@ internal static class PlayerMeshes
 {
     private const int UvChannelCount = 8;
 
+    /// <summary>The shared mesh of a built-in shape, <c>{"type": "PrimitiveMesh", "shape"}</c>: the one
+    /// <see cref="GameObject.CreatePrimitive"/> gives its objects.</summary>
+    public static Mesh Primitive(JsonElement plan) => PrimitiveMeshes.Of(plan.Str("shape") switch
+    {
+        "Quad" => PrimitiveType.Quad,
+        "Cube" => PrimitiveType.Cube,
+        "Sphere" => PrimitiveType.Sphere,
+        "Plane" => PrimitiveType.Plane,
+        var other => throw new SceneLoadException($"built-in mesh '{other}' is not supported in a player plan"),
+    });
+
     /// <summary>Builds the mesh whose data file lies under <paramref name="directory"/>.</summary>
     public static Mesh Build(JsonElement plan, string directory)
     {

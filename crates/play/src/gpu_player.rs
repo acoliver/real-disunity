@@ -54,7 +54,6 @@ use crate::counts_line::names_line;
 use crate::counts_line::top_counts_line;
 use crate::global_listing::GlobalListing;
 use crate::gpu_device::DeviceSource;
-use crate::gpu_device::PlayerStartupInputs;
 use crate::gpu_device::headless_gpu_instance;
 use crate::gpu_device::player_device;
 use crate::offscreen::ComputeAdapter;
@@ -646,14 +645,13 @@ impl PlayerGpu {
     /// Fails with the reason when the machine has no adapter, the device cannot be had or the
     /// program runtime cannot reserve its arena.
     pub fn headless(data: &Path, launch: &GpuLaunch) -> Result<Self, String> {
-        let inputs = PlayerStartupInputs::capture();
         let settings = launch.settings();
         let setup = VulkanSetup::acquire();
         let instance = headless_gpu_instance(&setup);
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
                 .map_err(|error| format!("no adapter: {error}"))?;
-        Self::headless_on_adapter(&adapter, data, &inputs, settings, setup)
+        Self::headless_on_adapter(&adapter, data, settings, setup)
     }
 
     /// The headless player on a device made from `adapter`. `setup` is the instance and adapter's
@@ -661,24 +659,28 @@ impl PlayerGpu {
     fn headless_on_adapter(
         adapter: &wgpu::Adapter,
         data: &Path,
-        inputs: &PlayerStartupInputs,
         settings: Settings,
         setup: VulkanSetup,
     ) -> Result<Self, String> {
-        let wanted = player_device(adapter, inputs);
+        let wanted = player_device(adapter, adapter.get_info().into())?;
         let (device, queue, negotiated) =
             pollster::block_on(request_device(adapter, &wanted.requirements))
                 .map_err(|error| format!("no device: {error}"))?;
         drop(setup);
         let info = adapter.get_info();
+        let authority = SubmissionAuthority::new(queue);
+        worldrunner_render_scene::device::configure_memory_census(
+            &wanted.identity,
+            authority.census(),
+        );
         let player = Self::build(
             device,
-            SubmissionAuthority::new(queue),
-            AllocationBudget(wanted.choice.bytes),
+            authority,
+            AllocationBudget(wanted.capacity),
             data,
             BuildReportSource {
                 origin: &format!("adapter {} ({:?})", info.name, info.backend),
-                source: wanted.choice.source,
+                source: "the device memory census",
             },
             settings,
         )?;
@@ -709,34 +711,34 @@ impl PlayerGpu {
         data: &Path,
         launch: &GpuLaunch,
     ) -> Result<Self, String> {
-        let inputs = PlayerStartupInputs::capture();
         let settings = launch.settings();
-        let adapter = source.adapter()?;
-        Self::shared_on_adapter(source, &adapter, data, &inputs, settings)
+        let (adapter, identity) = source.adapter()?;
+        Self::shared_on_adapter(source, &adapter, identity, data, settings)
     }
 
     fn shared_on_adapter(
         source: &mut dyn DeviceSource,
         adapter: &wgpu::Adapter,
+        identity: worldrunner_scene_viewer::AdapterIdentity,
         data: &Path,
-        inputs: &PlayerStartupInputs,
         settings: Settings,
     ) -> Result<Self, String> {
-        let wanted = player_device(adapter, inputs);
+        let wanted = player_device(adapter, identity)?;
         let (device, authority) = source.device(&wanted.requirements)?;
         let info = adapter.get_info();
         eprintln!("{}", selected_adapter_line(&info));
+        let capacity = authority.census().capacity().unwrap_or(wanted.capacity);
         let player = Self::build(
             device,
             authority,
-            AllocationBudget(wanted.choice.bytes),
+            AllocationBudget(capacity),
             data,
             BuildReportSource {
                 origin: &format!(
                     "adapter {} ({:?}), shared with the viewer",
                     info.name, info.backend
                 ),
-                source: wanted.choice.source,
+                source: "the device memory census",
             },
             settings,
         )?;

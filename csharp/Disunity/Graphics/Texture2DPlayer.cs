@@ -22,8 +22,8 @@ public sealed partial class Texture2D
     /// texture takes its identity and on <see cref="Apply(bool, bool)"/>. A texture of no size has nothing to draw.</summary>
     internal override void StoreForRenderer()
     {
-        using var timing = UpdateTiming.Measure("texture_publication");
         if (_width == 0 || _height == 0) return;
+        using var timing = UpdateTiming.Measure("texture_publication");
         EnsureMips();
         UpdateTiming.UploadedBytes(_data.Length);
         StoreRecord(new DisunityTextureInfo

@@ -45,6 +45,8 @@ mod lent_engine;
 mod lent_prefix;
 #[path = "game_passes/lent_skinned.rs"]
 mod lent_skinned;
+#[path = "game_passes/lent_snapshots.rs"]
+mod lent_snapshots;
 #[path = "game_passes/lent_terrain.rs"]
 mod lent_terrain;
 #[path = "game_passes/lent_terrain_budget.rs"]
@@ -71,6 +73,8 @@ mod post_water_depth;
 mod post_water_game;
 #[path = "game_passes/prefix.rs"]
 mod prefix;
+#[path = "game_passes/prefix_idle.rs"]
+mod prefix_idle;
 #[path = "game_passes/prefix_loads.rs"]
 mod prefix_loads;
 #[path = "game_passes/prefix_state.rs"]

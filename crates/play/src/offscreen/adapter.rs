@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 use worldrunner_render_program::ids::TextureId;
@@ -45,6 +46,8 @@ mod reclaim;
 mod reclaim_targets_test;
 #[cfg(test)]
 mod residency_tests;
+#[cfg(test)]
+mod shader_sharing_tests;
 mod terminal;
 mod texture_refs;
 mod textures;
@@ -96,7 +99,7 @@ pub struct OffscreenAdapter {
 
 struct RegisteredShader {
     source: WorldShader,
-    info: ShaderInfo,
+    info: Arc<ShaderInfo>,
     revision: u64,
 }
 
@@ -311,7 +314,7 @@ impl OffscreenAdapter {
         gpu: &mut Gpu<'_>,
         notes: &mut Report,
         settling: Settling,
-    ) -> (Available, BTreeSet<u64>) {
+    ) -> (Available, Arc<BTreeSet<u64>>) {
         let snapshot = work.snapshot;
         let mut available = Available::default();
         let texture_references = reclaim::texture_references(&mut self.texture_sections, work);
@@ -332,11 +335,12 @@ impl OffscreenAdapter {
             .ids
             .extend(work.ui.into_iter().flat_map(UiFrame::meshes));
         let mut wanted = texture_references.stored;
-        wanted.extend(
-            prior_textures
-                .into_iter()
-                .filter_map(ids::stored_texture_of),
-        );
+        for identity in prior_textures
+            .into_iter()
+            .filter_map(ids::stored_texture_of)
+        {
+            texture_refs::add_name(&mut wanted, identity);
+        }
         // What the snapshot names is stamped before anything is uploaded, so that making room for
         // one upload never gives back another the snapshot is about to use.
         self.stamp(&meshes.ids, &wanted);
@@ -408,7 +412,7 @@ impl OffscreenAdapter {
             if let Some(held) = self.shaders.get(id)
                 && held.source == *shader
             {
-                available.shaders.insert(*id, held.info.clone());
+                available.shaders.insert(*id, Arc::clone(&held.info));
                 available.shader_revisions.insert(*id, held.revision);
                 continue;
             }
@@ -428,7 +432,7 @@ impl OffscreenAdapter {
                             .entry(format!("shader pass tag {PASS_TAG}={mode}"))
                             .or_default() += 1;
                     }
-                    let info = ShaderInfo {
+                    let info = Arc::new(ShaderInfo {
                         passes: loaded.passes,
                         has_untagged: light_modes.len() < passes,
                         light_modes,
@@ -437,13 +441,13 @@ impl OffscreenAdapter {
                         fill: loaded
                             .fill
                             .in_colour_space(self.settings.linear_colour_space),
-                    };
+                    });
                     state.add_shader(ids::shader(*id), loaded.program);
                     self.shaders.insert(
                         *id,
                         RegisteredShader {
                             source: shader.clone(),
-                            info: info.clone(),
+                            info: Arc::clone(&info),
                             revision: self.epoch,
                         },
                     );
@@ -462,14 +466,16 @@ impl OffscreenAdapter {
         runtime: &mut ProgramRuntime,
         notes: &mut Report,
     ) {
-        for texture in self.wanted_defaults.clone() {
-            if self.defaults.contains(&texture) {
+        let wanted_defaults = &self.wanted_defaults;
+        let defaults = &mut self.defaults;
+        let look = self.settings.stand_in_look;
+        for texture in wanted_defaults {
+            if defaults.contains(texture) {
                 continue;
             }
-            let look = self.settings.stand_in_look;
             match state.set_texture(runtime, &texture.texture(look)) {
                 Ok(()) => {
-                    self.defaults.insert(texture);
+                    defaults.insert(*texture);
                 }
                 Err(error) => notes.fail("defaulttexture", None, &error),
             }

@@ -52,7 +52,8 @@ impl Fixture {
             .authority
             .prepare(self.context.device(), |encoder, _| {
                 self.gpu
-                    .flush_instances_encoded(self.context.device(), encoder)?;
+                    .flush_instances_encoded(self.context.device(), encoder)
+                    .unwrap();
                 record_raw(encoder, &self.gpu, &self.pipelines, &self.targets)?;
                 Ok::<_, TransactionError>(())
             })
@@ -67,7 +68,8 @@ impl Fixture {
         self.authority
             .prepare(self.context.device(), |encoder, _| {
                 self.gpu
-                    .flush_instances_encoded(self.context.device(), encoder)?;
+                    .flush_instances_encoded(self.context.device(), encoder)
+                    .unwrap();
                 Ok::<_, TransactionError>(())
             })
             .unwrap()
@@ -280,7 +282,8 @@ fn repeated_encoded_flush_restores_submitted_transform_before_raw_colour() {
         .prepare(context.device(), |encoder, _| {
             for x in [250, 0] {
                 gpu.set_instance_transform(*handle, moved(x)).unwrap();
-                gpu.flush_instances_encoded(context.device(), encoder)?;
+                gpu.flush_instances_encoded(context.device(), encoder)
+                    .unwrap();
                 if x == 250 {
                     intermediate_content = gpu.instances.content_generation();
                 }
@@ -340,7 +343,8 @@ fn repeated_encoded_flush_restores_submitted_skin_descriptor() {
                     .next()
                     .unwrap()
                     .set_skin(0, descriptor);
-                gpu.flush_instances_encoded(context.device(), encoder)?;
+                gpu.flush_instances_encoded(context.device(), encoder)
+                    .unwrap();
             }
             Ok::<_, TransactionError>(())
         })
@@ -374,7 +378,8 @@ fn cancelling_repeated_flushes_keeps_the_unsubmitted_current_upload_pending() {
     authority
         .prepare(context.device(), |encoder, _| {
             for _ in 0..2 {
-                gpu.flush_instances_encoded(context.device(), encoder)?;
+                gpu.flush_instances_encoded(context.device(), encoder)
+                    .unwrap();
             }
             record_raw(encoder, gpu, pipelines, targets)
         })
@@ -609,7 +614,8 @@ fn an_edit_after_a_passing_raw_draw_in_the_same_transaction_is_refused() {
     authority
         .prepare(context.device(), |encoder, _| {
             gpu.set_instance_transform(*handle, moved(250)).unwrap();
-            gpu.flush_instances_encoded(context.device(), encoder)?;
+            gpu.flush_instances_encoded(context.device(), encoder)
+                .unwrap();
             record_raw(encoder, gpu, pipelines, targets)?;
             gpu.set_instance_transform(*handle, moved(500)).unwrap();
             refusal = Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(

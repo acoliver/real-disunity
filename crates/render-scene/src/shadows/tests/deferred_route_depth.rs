@@ -13,8 +13,9 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering},
 };
 use worldrunner_render_post::{
-    BuildContext, DrawContext, DrawRecord, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PlanningViews, PrepareContext, PreparedFeature, ResourceRef,
+    BuildContext, DrawContext, DrawRecord, FeatureDeclaration, FrameError, FrameFeature,
+    FrameState, GameFeatureId, GamePassId, PassDeclaration, PlanningViews, PrepareContext,
+    PreparedFeature, ResourceRef,
 };
 
 const DEPTH: &str = "route depth";
@@ -154,13 +155,17 @@ impl FrameFeature for DepthFeature {
                 effects: Vec::new(),
             });
         }
-        let place = if self.prefix {
-            GamePlace::AfterDepthPrepass
-        } else {
-            GamePlace::BeforeOpaque
+        let id = |pass| GamePassId {
+            feature: GameFeatureId::new("deferred-route-depth"),
+            pass,
+            index: 0,
         };
-        let spec =
-            GamePassSpec::new(place, 0).writing([ColorOutput::Target(ResourceRef::new("albedo"))]);
+        let spec = if self.prefix {
+            GamePassSpec::new(id("prefix-target-write"))
+        } else {
+            GamePassSpec::new(id("route-target-write")).at(FrameState::UnderOpaque)
+        }
+        .writing([ColorOutput::Target(ResourceRef::new("albedo"))]);
         let access = if self.depth_read_only {
             DepthAccess::ReadOnly
         } else {

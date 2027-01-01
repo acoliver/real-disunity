@@ -11,12 +11,12 @@ impl RetainedHost {
     pub(super) fn edit_objects(
         &mut self,
         edits: &[SceneObjectEdit],
-    ) -> Result<(), (usize, ViewerError)> {
+    ) -> Result<(), (usize, Box<ViewerError>)> {
         // Whether each id touched by the batch exists after the edits checked so far.
         let mut present = BTreeMap::new();
         for (index, edit) in edits.iter().enumerate() {
             self.check_edit(&mut present, *edit)
-                .map_err(|error| (index, error))?;
+                .map_err(|error| (index, Box::new(error)))?;
         }
         for edit in edits {
             match *edit {

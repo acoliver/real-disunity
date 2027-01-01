@@ -3,8 +3,9 @@ use super::{Driver, host};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use worldrunner_render_post::{
-    BuildContext, DrawContext, DrawRecord, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PlanningViews, PrepareContext, PreparedFeature, ResourceRef,
+    BuildContext, DrawContext, DrawRecord, FeatureDeclaration, FrameError, FrameFeature,
+    FrameState, GameFeatureId, GamePassId, PassDeclaration, PlanningViews, PrepareContext,
+    PreparedFeature, ResourceRef,
 };
 use worldrunner_render_scene::compositor::{
     ColorOutput, GameBuild, GameFeatureFactory, GamePassSpec, GamePasses, GameTargets,
@@ -48,9 +49,14 @@ impl FrameFeature for Reader {
         passes: &mut Vec<PassDeclaration>,
         views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
-        let spec = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
-            .writing([ColorOutput::Target(ResourceRef::new(LIT))])
-            .reading([ResourceRef::new(ROUTE)]);
+        let spec = GamePassSpec::new(GamePassId {
+            feature: GameFeatureId::new("declared-route"),
+            pass: "route-consumer",
+            index: 0,
+        })
+        .at(FrameState::UnderOpaque)
+        .writing([ColorOutput::Target(ResourceRef::new(LIT))])
+        .reading([ResourceRef::new(ROUTE)]);
         Ok(FeatureDeclaration {
             passes: vec![self.0.plan_pass(&spec, passes, views)?],
             effects: Vec::new(),

@@ -318,7 +318,6 @@ impl Sky {
                     sun_direction: frame.sun_direction,
                     camera_altitude: frame.camera_position.z.max(0.1),
                 },
-                worldrunner_render_gpu::configuration::AllocationBudget(16 * 1024 * 1024),
             )?;
         }
         Ok(())

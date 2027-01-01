@@ -9,13 +9,16 @@ use worldrunner_render_gpu::submission::capture::{
 };
 
 use crate::contracts::ContractError;
+use crate::game_pass_test_support::declaration;
 use crate::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, BorrowedFeature, CopyOutput,
-    DrawContext, FeatureDeclaration, FeaturePass, FrameConfig, FrameError, FramePlan, GamePlace,
+    DrawContext, FeatureDeclaration, FeaturePass, FrameConfig, FrameError, FramePlan,
     PassDeclaration, PassEntry, PassSlot, PostChain, PrepareContext, PreparedAccess,
     PreparedCommands, PreparedCompute, PreparedFeature, PreparedRefusal, PreparedWrite,
     ResourceRef, Resources, StorageWrite,
 };
+
+use crate::game_pass_test_support::game_slot;
 
 const SIZE: [u32; 2] = [8, 8];
 const FLOAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
@@ -23,9 +26,9 @@ const SEED: ResourceRef = ResourceRef::new("seed");
 const OUT: ResourceRef = ResourceRef::new("out");
 /// A texture a pass may render into and sample, and no kernel write.
 const PLAIN: ResourceRef = ResourceRef::new("plain");
-const WRITER: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0);
-const COMPUTE: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaque), 0);
-const READER: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterTransparent), 0);
+const WRITER: PassEntry = PassEntry::new(game_slot("under-opaque", 0));
+const COMPUTE: PassEntry = PassEntry::new(game_slot("over-opaque", 0));
+const READER: PassEntry = PassEntry::new(game_slot("over-transparency", 0));
 
 /// Mip `mip` of the three-mip chain kernels write.
 const fn chain(mip: u32) -> ResourceRef {
@@ -107,6 +110,14 @@ fn color(resource: ResourceRef) -> AttachmentDeclaration {
 
 fn render(entry: PassEntry, target: ResourceRef) -> PassDeclaration {
     let mut pass = PassDeclaration::nth(entry.slot(), entry.occurrence());
+    if let PassSlot::Game(id) = entry.slot() {
+        let state = match id.pass {
+            "under-opaque" => crate::FrameState::UnderOpaque,
+            "over-opaque" => crate::FrameState::OverOpaque,
+            _ => crate::FrameState::OverTransparency,
+        };
+        pass.game = declaration(id.pass, id.index, state).game;
+    }
     pass.color = Some(color(target));
     pass
 }
@@ -116,7 +127,9 @@ fn compute(writes: &[ResourceRef]) -> PassDeclaration {
         .iter()
         .map(|resource| StorageWrite::new(*resource, FLOAT, extent(resource.mip)))
         .collect();
-    PassDeclaration::compute_pass(COMPUTE.slot(), COMPUTE.occurrence(), writes)
+    let mut pass = PassDeclaration::compute_pass(COMPUTE.slot(), COMPUTE.occurrence(), writes);
+    pass.game = declaration("over-opaque", 0, crate::FrameState::OverOpaque).game;
+    pass
 }
 
 fn feature(entry: PassEntry, reads: &[ResourceRef], colour: bool) -> FeatureDeclaration {
@@ -254,7 +267,7 @@ fn a_render_pass_cannot_attach_what_a_compute_pass_writes_without_loading_it() {
     let rig = Rig::new();
     let (mut passes, features) = frame();
     passes.push(render(
-        PassEntry::nth(PassSlot::Game(GamePlace::AfterTransparent), 1),
+        PassEntry::new(game_slot("over-transparency", 1)),
         chain(0),
     ));
     assert_eq!(
@@ -462,7 +475,7 @@ fn work_staged_for_a_render_pass_or_an_entry_the_plan_lacks_is_refused_by_name()
         })
     );
     assert!(log.is_empty(), "nothing recorded: {log:?}");
-    let missing = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaque), 7);
+    let missing = PassEntry::new(game_slot("over-opaque", 7));
     item.entry = missing;
     assert_eq!(run(vec![item]).0, Err(FrameError::MissingPass(missing)));
 }

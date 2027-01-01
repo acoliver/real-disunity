@@ -1,11 +1,10 @@
 //! The projection, screen and orthographic parameters of a view, against values worked out from
 //! the camera settings or the projection the script set.
 //!
-//! The Old World player's frames hold `_ProjectionParams` as (1, near, far, 1 / far), which the
-//! engine gives as (-1, near, far, 1 / far) for its own row order (`builtins.rs`),
-//! `_ScreenParams` as (width, height, 1 + 1 / width, 1 + 1 / height) and `unity_OrthoParams` as
-//! (half width, half height, 0, kind) with the half height of 5 and the half width of 5 times the
-//! 16 by 9 aspect on its perspective camera (board 237, post 6904).
+//! `_ProjectionParams` is (-1, near, far, 1 / far) for the engine's row order (`builtins.rs`),
+//! `_ScreenParams` is (width, height, 1 + 1 / width, 1 + 1 / height) and `unity_OrthoParams` is
+//! (half width, half height, 0, kind). A perspective camera keeps its orthographic half height, and
+//! its half width is that height times the aspect.
 
 use glam::{Mat4, Quat, Vec3};
 use worldrunner_render_program::ids::CameraId;

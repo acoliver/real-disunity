@@ -4,8 +4,9 @@
 use super::fixture::{FORMAT, Rig, SIZE, quad_scene};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PlanningViews, PrepareContext, PreparedFeature, ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PlanningViews, PrepareContext, PreparedFeature,
+    ResourceRef,
 };
 use worldrunner_render_scene::{
     compositor::{
@@ -14,6 +15,16 @@ use worldrunner_render_scene::{
     },
     wgpu,
 };
+
+const FEATURE: GameFeatureId = GameFeatureId::new("stores");
+
+const fn game_id(pass: &'static str, index: u32) -> GamePassId {
+    GamePassId {
+        feature: FEATURE,
+        pass,
+        index,
+    }
+}
 
 const PAD: &str = "pad";
 /// A stock attachment's name, which a game may also choose for a target of its own.
@@ -69,13 +80,15 @@ impl FrameFeature for PadsFeature {
         let plan = self.plan.lock().unwrap();
         let mut declared = Vec::new();
         for (occurrence, store) in (0..).zip(&plan.stores) {
-            let spec = GamePassSpec::new(GamePlace::BeforeOpaque, occurrence)
+            let spec = GamePassSpec::new(game_id("stores-scene-input", occurrence))
+                .at(FrameState::UnderOpaque)
                 .writing([ColorOutput::Target(ResourceRef::new(PAD))]);
             declared.push(self.targets.plan_pass(&spec, passes, views)?);
             passes.last_mut().unwrap().color.as_mut().unwrap().store = *store;
         }
         if let Some(name) = plan.read {
-            let spec = GamePassSpec::new(GamePlace::AfterOpaque, 0)
+            let spec = GamePassSpec::new(game_id("stores-opaque-overlay", 0))
+                .at(FrameState::OverOpaque)
                 .writing([ColorOutput::Frame])
                 .reading([ResourceRef::new(name)]);
             declared.push(self.targets.plan_pass(&spec, passes, views)?);

@@ -23,8 +23,8 @@
 //!
 //! A drawing list names the `LightMode` values of the passes it draws, in order of preference. A
 //! pass with no `LightMode` counts as `SRPDefaultUnlit` for a list (a camera counts it as
-//! `Always`), so the Old World shaders whose passes carry no tag are drawn by the lists that name
-//! `SRPDefaultUnlit` and left out of the rest.
+//! `Always`), so untagged passes are drawn by the lists that name `SRPDefaultUnlit` and left out
+//! of the rest.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -70,9 +70,8 @@ use order::{SORT_BY_LAYER, sort, sort_origin};
 mod retained;
 use retained::RetainedInputs;
 
-/// The `LightMode` value of the passes that draw a shadow caster into a shadow map. The names of
-/// the passes of the Old World player's shaders come from the decoded pass tags, which the report
-/// lists as `shader pass tag` in its census; this is the one of them that the shadow lists name.
+/// The `LightMode` value of the passes that draw a shadow caster into a shadow map. Shadow lists
+/// select passes by this tag. The report's census lists every decoded tag as `shader pass tag`.
 pub const SHADOW_CASTER: &str = "ShadowCaster";
 
 const LAYER_MASK: &str = "layer mask";

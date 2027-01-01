@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
     AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FeaturePass, FrameError,
-    FrameFeature, GamePlace, PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext,
-    PreparedFeature, ResourceRef,
+    FrameFeature, GameFeatureId, GameOrder, GamePassId, PassDeclaration, PassEntry, PassSlot,
+    PlanningViews, PrepareContext, PreparedFeature, ResourceRef,
 };
 
 const EXTENT: [u32; 2] = [16, 16];
@@ -86,7 +86,11 @@ impl PreparedFeature for Lent {
     }
 }
 
-const PLACED: PassSlot = PassSlot::Game(GamePlace::AfterDepthPrepass);
+const PLACED: PassSlot = PassSlot::Game(GamePassId {
+    feature: GameFeatureId::new("input probe"),
+    pass: "prefix probe",
+    index: 0,
+});
 
 struct Placer;
 
@@ -103,7 +107,15 @@ impl FrameFeature for Placer {
         passes: &mut Vec<PassDeclaration>,
         _: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
-        passes.push(PassDeclaration::new(PLACED));
+        let mut pass = PassDeclaration::new(PLACED);
+        pass.game = Some(GameOrder {
+            prefix: true,
+            over_stock_gbuffer: false,
+            state: None,
+            over: Vec::new(),
+            reads: Vec::new(),
+        });
+        passes.push(pass);
         Ok(FeatureDeclaration {
             passes: vec![FeaturePass::new(PLACED)],
             effects: Vec::new(),

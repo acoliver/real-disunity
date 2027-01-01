@@ -14,6 +14,7 @@ mod prefix;
 mod prefix_capture;
 mod prefix_stock;
 mod refusals;
+mod seven_passes;
 
 #[test]
 fn frame_depth_route_does_not_declare_a_private_depth_target() {

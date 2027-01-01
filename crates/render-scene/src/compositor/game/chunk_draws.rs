@@ -119,7 +119,10 @@ impl GameChunkDraws {
         })
     }
 
-    /// Maps sampled frame or target textures to the resources the pass declares.
+    /// Maps sampled frame or target textures to the resources the pass declares. The current
+    /// frame's lent stock shadow texture, and a lent snapshot the pass declares reading, may remain
+    /// unmapped. Other frame and target textures must be mapped, and writable attachment aliases
+    /// are refused.
     ///
     /// # Errors
     /// Refuses a missing semantic, a non-texture binding, or a repeated read layer.

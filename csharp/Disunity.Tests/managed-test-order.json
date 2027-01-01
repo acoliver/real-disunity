@@ -1,5 +1,5 @@
 {
-  "prelude": ["AbiRevisionTests.Run"],
+  "prelude": ["AbiRevisionTests.Run", "NativeLibraryPathTests.Run"],
   "fullRun": [
     {"entry":"AbiRevisionTests.RunAgainstNative","arguments":""},
     {"entry":"MathTests.Run","arguments":""},
@@ -29,6 +29,7 @@
     {"entry":"RectDimensionQueueTests.Run","arguments":""},
     {"entry":"RectFlushWorkTests.Run","arguments":""},
     {"entry":"RectMatrixReadTests.Run","arguments":""},
+    {"entry":"BeforeParentMessageTests.Run","arguments":""},
     {"entry":"HierarchyMessageTests.Run","arguments":""},
     {"entry":"SteadyRectDimensionTests.SparseLayout","arguments":""},
     {"entry":"RectLayoutPositionTests.Run","arguments":""},
@@ -42,6 +43,13 @@
     {"entry":"SpriteAtlasTests.Run","arguments":""},
     {"entry":"PlayerSpriteTests.Run","arguments":""},
     {"entry":"PlayerTextureStoreTests.Run","arguments":""},
+    {"entry":"PlayerTextureWorldTests.Controls","arguments":""},
+    {"entry":"PlayerTextureWorldTests.Kept","arguments":""},
+    {"entry":"PlayerTextureWorldTests.Layered","arguments":""},
+    {"entry":"PlayerTextureWorldTests.KeptMaterial","arguments":""},
+    {"entry":"PlayerTextureWorldTests.KeptSampler","arguments":""},
+    {"entry":"PlayerTextureWorldTests.KeptSprite","arguments":""},
+    {"entry":"PlayerTextureWorldTests.KeptTile","arguments":""},
     {"entry":"Texture2DArrayWorldTests.Run","arguments":""},
     {"entry":"CubemapWorldTests.Run","arguments":""},
     {"entry":"Texture3DWorldTests.Run","arguments":""},
@@ -292,8 +300,8 @@
     {"entry":"TextInputTests.Run","arguments":""},
     {"entry":"KeyEventQueueTests.Run","arguments":""},
     {"entry":"DestroyDisableOrderTests.Run","arguments":""},
-    {"entry":"UiTeardownRegistryTests.Run","arguments":""},
     {"entry":"CameraCanvasWorldTests.Run","arguments":""},
+    {"entry":"UiTeardownRegistryTests.Run","arguments":""},
     {"entry":"PlayerSeedTests.Run","arguments":""},
     {"entry":"BatchCullRunTests.Run","arguments":""},
     {"entry":"MenuLabelDrawTests.Run","arguments":""},
@@ -304,7 +312,8 @@
     {"entry":"PlayerSceneAnimatorTests.Run","arguments":""},
     {"entry":"AnimatorRegistrationTests.Run","arguments":""},
     {"entry":"ParticleSimulationTests.Run","arguments":""},
-    {"entry":"ParticleDrawingTests.Run","arguments":""}
+    {"entry":"ParticleDrawingTests.Run","arguments":""},
+    {"entry":"PlayerPrimitiveMeshTests.Run","arguments":""}
   ],
   "cliForms": [
     {"arguments":["<library>"],"selects":"all fullRun tests in listed order","name":null},

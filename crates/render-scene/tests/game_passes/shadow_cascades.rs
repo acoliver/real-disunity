@@ -3,8 +3,9 @@
 use super::fixture::{Rig, SIZE, quad_scene};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PlanningViews, PrepareContext, PreparedFeature, ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PlanningViews, PrepareContext, PreparedFeature,
+    ResourceRef,
 };
 use worldrunner_render_scene::{
     compositor::{
@@ -15,6 +16,16 @@ use worldrunner_render_scene::{
 };
 
 type Seen = Arc<Mutex<Vec<Result<usize, FrameInputError>>>>;
+
+const FEATURE: GameFeatureId = GameFeatureId::new("shadow-cascades");
+
+const fn game_id(pass: &'static str, index: u32) -> GamePassId {
+    GamePassId {
+        feature: FEATURE,
+        pass,
+        index,
+    }
+}
 
 /// A game that reads the lent shadows in every frame, and with `read_stock` also plans a pass
 /// that declares a read of the stock cascade layers.
@@ -60,7 +71,8 @@ impl FrameFeature for ReaderFeature {
     ) -> Result<FeatureDeclaration, FrameError> {
         let mut declared = Vec::new();
         if self.read_stock {
-            let spec = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
+            let spec = GamePassSpec::new(game_id("shadow-cascades-scene-input", 0))
+                .at(FrameState::UnderOpaque)
                 .writing([ColorOutput::Frame])
                 .reading([ResourceRef::new("shadow depth")]);
             declared.push(self.targets.plan_pass(&spec, passes, views)?);

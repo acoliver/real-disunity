@@ -2,6 +2,7 @@
 //! records they become. The worlds are synthetic; each test predicts the draws.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use glam::{Mat4, Quat, Vec3};
 use worldrunner_render_program::unity::offscreen::frame::{DrawList, ListDraw, Record};
@@ -224,6 +225,7 @@ pub(crate) fn with_modes(
     for (id, info) in &mut available.shaders {
         let name = &snapshot.shaders[id].name;
         let (_, modes, untagged) = MODES.iter().find(|(held, ..)| held == name).unwrap();
+        let info = Arc::make_mut(info);
         info.light_modes = modes.iter().map(|mode| (*mode).to_owned()).collect();
         info.has_untagged = *untagged;
     }

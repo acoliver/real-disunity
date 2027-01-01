@@ -252,18 +252,20 @@ fn only_submitted_screen_clears_publish_their_authority_serial() {
     let mut host = host();
     let operations = screen_clear(&mut host, [8, 4]);
     assert_eq!(host.screen_flush_writer(), None);
-    host.submit(Some(operations), None, None, None).unwrap();
+    host.submit(Some(operations), None, None, None, false)
+        .unwrap();
     let first = host.screen_flush_writer().expect("submitted clear");
     assert_eq!(first.0, host.runtime.authority().submitted_serial());
     let (texture, written) = host.screen_texture().unwrap();
     assert!(written);
 
     drop(screen_clear(&mut host, [8, 4]));
-    host.submit(None, None, None, None).unwrap();
+    host.submit(None, None, None, None, false).unwrap();
     assert_eq!(host.screen_flush_writer(), Some(first));
 
     let operations = screen_clear(&mut host, [8, 4]);
-    host.submit(Some(operations), None, None, None).unwrap();
+    host.submit(Some(operations), None, None, None, false)
+        .unwrap();
     let (serial, overwrite) = host.screen_flush_writer().expect("submitted overwrite");
     assert_eq!(serial, host.runtime.authority().submitted_serial());
     assert!(serial > first.0);
@@ -285,7 +287,7 @@ fn only_submitted_screen_clears_publish_their_authority_serial() {
 fn a_refused_second_segment_keeps_the_first_screen_writer() {
     let mut host = host();
     let first = screen_clear(&mut host, [8, 4]);
-    host.submit(Some(first), None, None, None).unwrap();
+    host.submit(Some(first), None, None, None, false).unwrap();
     let published = host.screen_flush_writer().expect("submitted first segment");
     let (texture, written) = host.screen_texture().unwrap();
     assert!(written);
@@ -297,7 +299,7 @@ fn a_refused_second_segment_keeps_the_first_screen_writer() {
     // Exclude new recordings while the first submission may still be in flight.
     let replacement = authority.try_replacement().unwrap();
     assert!(matches!(
-        host.submit(Some(second), None, None, None),
+        host.submit(Some(second), None, None, None, false),
         Err(super::FlushError::Program(ProgramError::Busy(_)))
     ));
     drop(replacement);

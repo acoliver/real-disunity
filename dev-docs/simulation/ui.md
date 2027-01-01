@@ -21,6 +21,8 @@ Camera canvases size their rectangles from the viewport and canvas scale. Manage
 canvases read the camera's current orthographic half-height whenever layout is resolved, so changing
 the camera lens updates their world scale while preserving their pixel corners. A native canvas
 with an explicit orthographic half-height keeps that value when its camera changes.
+Each layout computes the camera projection once per root canvas and shares it with every rectangle
+under that root.
 
 ## Native pointer routing and controls
 

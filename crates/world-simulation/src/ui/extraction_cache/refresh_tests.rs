@@ -2,6 +2,7 @@ use super::*;
 use crate::ui::geometry::{UiExtraUv, UiGeometry, UiVertex};
 use crate::ui::{Canvas, CanvasGroup, CanvasMode, CanvasRenderer, RectTransform, UiLimits};
 use crate::{ComponentDesc, LocalTransform, ObjectDesc, ParentSpace, WorldSettings};
+use glam::Vec2;
 use std::sync::Arc;
 
 struct Fixture {
@@ -682,6 +683,17 @@ fn refresh_phase_timing() {
                         }),
                     )
                     .unwrap();
+                // Centred rectangles ignore a parent's resize, so the moving parent needs stretched ones below it.
+                let below = if shape == "nested_parent" {
+                    RectTransform {
+                        anchor_min: Vec2::ZERO,
+                        anchor_max: Vec2::ONE,
+                        size_delta: Vec2::ZERO,
+                        ..Default::default()
+                    }
+                } else {
+                    RectTransform::default()
+                };
                 let mut parent = root;
                 let mut chain = vec![root];
                 for _ in 0..9 {
@@ -690,7 +702,7 @@ fn refresh_phase_timing() {
                         .set_parent(node, Some(parent), ParentSpace::KeepLocal)
                         .unwrap();
                     world
-                        .add_component(node, ComponentDesc::RectTransform(RectTransform::default()))
+                        .add_component(node, ComponentDesc::RectTransform(below))
                         .unwrap();
                     parent = node;
                     chain.push(node);
@@ -702,10 +714,7 @@ fn refresh_phase_timing() {
                             .set_parent(leaf, Some(parent), ParentSpace::KeepLocal)
                             .unwrap();
                         world
-                            .add_component(
-                                leaf,
-                                ComponentDesc::RectTransform(RectTransform::default()),
-                            )
+                            .add_component(leaf, ComponentDesc::RectTransform(below))
                             .unwrap();
                         world
                             .add_component(leaf, ComponentDesc::CanvasRenderer(drawn_renderer()))

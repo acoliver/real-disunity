@@ -1,4 +1,7 @@
 #[cfg(test)]
+#[path = "batch_slot_flags_tests.rs"]
+mod batch_slot_flags_tests;
+#[cfg(test)]
 mod test_hooks;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -20,6 +23,10 @@ use crate::geometry::{INSTANCE_BYTES as STRIDE, INSTANCE_OBJECT_ID_OFFSET, pack_
 #[derive(Debug, Default)]
 pub(crate) struct InstanceBatch {
     placements: Vec<Option<(SceneObject, bool)>>,
+    /// Draw eligibility for each allocated slot.
+    pub(crate) draw_flags: Vec<u8>,
+    /// Union of the allocated slots' draw eligibility.
+    pub(crate) view_flags: u8,
     object_ids: Vec<u32>,
     declared_object_ids: bool,
     free: BTreeSet<usize>,
@@ -112,6 +119,7 @@ impl InstanceBatch {
             let position = self.placements.len();
             u32::try_from(position + 1).expect("instance batch exceeds draw range");
             self.placements.push(None);
+            self.draw_flags.push(0);
             self.object_ids.push(0);
             self.bytes.resize((position + 1) * STRIDE, 0);
             position
@@ -611,3 +619,9 @@ mod totals_tests;
 #[cfg(test)]
 #[path = "velocity_reset_cpu_tests.rs"]
 mod velocity_reset_cpu_tests;
+
+#[cfg(test)]
+thread_local! {
+    /// Slots whose draw flags this thread has derived, and chunks of slots it has selected.
+    pub(crate) static ROW_WORK: std::cell::Cell<[usize; 2]> = const { std::cell::Cell::new([0; 2]) };
+}

@@ -170,11 +170,7 @@ impl PlacementRows {
 }
 
 #[cfg(test)]
-thread_local! {
-    /// Slots whose flags `PlacementRows::refresh` has derived on this thread, and chunks
-    /// `select_chunk` has selected on it.
-    pub(super) static ROW_WORK: std::cell::Cell<[usize; 2]> = const { std::cell::Cell::new([0; 2]) };
-}
+pub(super) use crate::instances::batch::ROW_WORK;
 
 #[cfg(test)]
 static SPATIAL_TESTS: [std::sync::atomic::AtomicUsize; 2] = [

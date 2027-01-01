@@ -14,6 +14,7 @@ fn scene() -> RenderScene {
     scene_with_screen_effects(true)
 }
 
+/// Without screen effects, occlusion keeps zero strength: its prepass still supplies the normals.
 fn scene_with_screen_effects(enabled: bool) -> RenderScene {
     let base = basis_scene();
     let initial = base.effects().unwrap();
@@ -27,7 +28,7 @@ fn scene_with_screen_effects(enabled: bool) -> RenderScene {
         grading: *initial.grading(),
         post: vec![],
         anti_alias: *initial.anti_alias(),
-        ssao: enabled.then_some(SceneSsao {
+        ssao: Some(SceneSsao {
             receiver: worldrunner_render_plan::SceneSsaoReceiver::Nearest,
             depth_footprint: SceneSsaoDepthFootprint::default(),
             kernel: SceneSsaoKernel::Hemisphere,
@@ -35,7 +36,7 @@ fn scene_with_screen_effects(enabled: bool) -> RenderScene {
             sample_count: 4,
             bias_millimeters: 1,
             radius_millimeters: 100,
-            intensity_micro: 1_000_000,
+            intensity_micro: if enabled { 1_000_000 } else { 0 },
             horizon_angle_millidegrees: 90_000,
         }),
     })

@@ -226,7 +226,7 @@ fn moves_under_camera_and_world_canvases_match_the_full_walk() {
     }
 }
 
-/// Guard: pixel_perfect moves text without changing any rectangle, so a comparison of rectangles
+/// Guard: `pixel_perfect` moves text without changing any rectangle, so a comparison of rectangles
 /// alone would keep stale text rows. The fractional move makes the snap visible.
 #[test]
 fn pixel_perfect_changes_match_the_full_walk() {

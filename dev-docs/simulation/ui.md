@@ -566,8 +566,8 @@ the existing overlay graphics path. A real-window reading check remains pending.
 The canvas cache keeps each canvas's layout and its text and graphic rows between frames. When only
 rectangles or transforms changed, it lays the canvas out again in full and rebuilds the rows of the
 objects whose `RectLayout` changed, plus any object with a waiting renderer or text edit. A changed
-canvas rectangle, viewport, font book or culling mask, a hierarchy, group or canvas change, and an
-earlier layout or graphic error rebuild every row. A profiled screen refresh reports the two parts as
+canvas rectangle, viewport, font book or culling mask, a removed rectangle or camera, a hierarchy,
+group or canvas change, and an earlier layout or graphic error rebuild every row. A profiled screen refresh reports the two parts as
 `screen_ui_layout` and `screen_ui_rows`, both inside `screen_ui_refresh`.
 
 Retained 3D hosts accept overlay text and screen-space graphics through

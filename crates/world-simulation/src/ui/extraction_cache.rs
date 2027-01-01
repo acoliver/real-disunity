@@ -336,6 +336,8 @@ fn change_flags(world: &World, change: &crate::presentation_revisions::Presentat
         PresentationKind::Hierarchy => TOPOLOGY,
         PresentationKind::Activity | PresentationKind::Enabled => CONTEXT,
         PresentationKind::Rect if world.ui_has_canvas(change.object) => TOPOLOGY,
+        // Text without a rectangle depends on whether its canvas's camera still exists.
+        PresentationKind::Rect if change.deleted => LAYOUT | EVERY_ROW,
         PresentationKind::Rect | PresentationKind::Transform => LAYOUT,
         PresentationKind::Render if change.deleted => CONTEXT,
         PresentationKind::Render => GROUPS | ROWS | CLIPS,

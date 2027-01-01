@@ -1,6 +1,6 @@
 use super::*;
-use crate::ui::{Canvas, CanvasMode, CanvasRenderer, RectTransform, UiLimits};
-use crate::{ComponentDesc, ObjectDesc, ParentSpace, WorldSettings};
+use crate::ui::{Canvas, CanvasGroup, CanvasMode, CanvasRenderer, RectTransform, UiLimits};
+use crate::{ComponentDesc, LocalTransform, ObjectDesc, ParentSpace, WorldSettings};
 
 struct Fixture {
     world: World,
@@ -61,6 +61,16 @@ impl Fixture {
         [c.leaf_patches, c.whole_refreshes, c.fallbacks]
     }
 
+    fn causes(&mut self) -> UiRefreshCauses {
+        let mut times = PrepareTimes::default();
+        self.prepare(Some(&mut times));
+        times.counts.causes
+    }
+
+    fn prepare_initially(&mut self) {
+        self.prepare(None);
+    }
+
     fn queue_leaves(&mut self) {
         self.prepare(None);
         for leaf in [self.leaves[0], self.leaves[1], self.leaves[0]] {
@@ -76,6 +86,221 @@ fn cold_refresh_counts_one_partition_and_clean_reuse_counts_nothing() {
     let mut f = Fixture::new();
     assert_eq!(f.counts(), [0, 1, 0]);
     assert_eq!(f.counts(), [0; 3]);
+}
+
+#[test]
+fn full_resync_is_counted_as_discovery() {
+    let mut f = Fixture::new();
+    f.prepare_initially();
+    f.orders.cursor = PresentationCursor(u64::MAX);
+    assert_eq!(
+        f.causes(),
+        UiRefreshCauses {
+            discovery: 1,
+            ..Default::default()
+        }
+    );
+}
+
+#[test]
+fn hierarchy_change_counts_hierarchy() {
+    let mut f = Fixture::new();
+    f.prepare_initially();
+    let branch = f.world.create_object(ObjectDesc::default()).unwrap();
+    f.world
+        .set_parent(branch, Some(f.root), ParentSpace::KeepLocal)
+        .unwrap();
+    f.prepare_initially();
+    f.world
+        .set_parent(f.leaves[0], Some(branch), ParentSpace::KeepLocal)
+        .unwrap();
+    assert_eq!(
+        f.causes(),
+        UiRefreshCauses {
+            hierarchy: 1,
+            ..Default::default()
+        }
+    );
+}
+
+#[test]
+fn activity_change_counts_activity() {
+    let mut f = Fixture::new();
+    f.prepare_initially();
+    f.world.set_active(f.leaves[0], false).unwrap();
+    assert_eq!(
+        f.causes(),
+        UiRefreshCauses {
+            activity: 1,
+            ..Default::default()
+        }
+    );
+}
+
+#[test]
+fn enabled_change_counts_enabled_and_render() {
+    let mut f = Fixture::new();
+    let group = f
+        .world
+        .add_component(
+            f.leaves[0],
+            ComponentDesc::CanvasGroup(CanvasGroup::default()),
+        )
+        .unwrap();
+    f.prepare_initially();
+    let ComponentDesc::CanvasGroup(mut value) = f.world.component(group).unwrap().desc.clone()
+    else {
+        unreachable!()
+    };
+    value.enabled = false;
+    f.world
+        .set_component(group, ComponentDesc::CanvasGroup(value))
+        .unwrap();
+    assert_eq!(
+        f.causes(),
+        UiRefreshCauses {
+            enabled: 1,
+            render: 1,
+            ..Default::default()
+        }
+    );
+}
+
+#[test]
+fn rect_change_counts_rect() {
+    let mut f = Fixture::new();
+    f.prepare_initially();
+    let handle = f
+        .world
+        .owned_components(&[f.leaves[0]])
+        .into_iter()
+        .find(|handle| {
+            f.world
+                .component(*handle)
+                .is_ok_and(|component| matches!(component.desc, ComponentDesc::RectTransform(_)))
+        })
+        .unwrap();
+    let ComponentDesc::RectTransform(mut value) = f.world.component(handle).unwrap().desc.clone()
+    else {
+        unreachable!()
+    };
+    value.size_delta.x += 1.0;
+    f.world
+        .set_component(handle, ComponentDesc::RectTransform(value))
+        .unwrap();
+    assert_eq!(
+        f.causes(),
+        UiRefreshCauses {
+            rect: 1,
+            ..Default::default()
+        }
+    );
+}
+
+#[test]
+fn local_transform_change_counts_transform() {
+    let mut f = Fixture::new();
+    f.prepare_initially();
+    f.world
+        .set_local_transform(
+            f.leaves[0],
+            LocalTransform {
+                translation: glam::Vec3::X,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        f.causes(),
+        UiRefreshCauses {
+            transform: 1,
+            ..Default::default()
+        }
+    );
+}
+
+#[test]
+fn unpatchable_render_change_counts_render() {
+    let mut f = Fixture::new();
+    let group = f
+        .world
+        .add_component(
+            f.leaves[0],
+            ComponentDesc::CanvasGroup(CanvasGroup::default()),
+        )
+        .unwrap();
+    f.prepare_initially();
+    let ComponentDesc::CanvasGroup(mut value) = f.world.component(group).unwrap().desc.clone()
+    else {
+        unreachable!()
+    };
+    value.alpha = 0.5;
+    f.world
+        .set_component(group, ComponentDesc::CanvasGroup(value))
+        .unwrap();
+    assert_eq!(
+        f.causes(),
+        UiRefreshCauses {
+            render: 1,
+            ..Default::default()
+        }
+    );
+}
+
+#[test]
+fn viewport_change_counts_frame_inputs() {
+    let mut f = Fixture::new();
+    f.prepare_initially();
+    let mut times = PrepareTimes::default();
+    f.orders
+        .prepare(&f.world, Some(&mut times), &f.fonts, [800, 480], None)
+        .unwrap();
+    assert_eq!(
+        times.counts.causes,
+        UiRefreshCauses {
+            frame_inputs: 1,
+            ..Default::default()
+        }
+    );
+}
+
+#[test]
+fn two_changes_count_each_cause_once_for_one_partition() {
+    let mut f = Fixture::new();
+    f.prepare_initially();
+    f.world.set_active(f.leaves[0], false).unwrap();
+    f.world
+        .set_local_transform(
+            f.leaves[1],
+            LocalTransform {
+                translation: glam::Vec3::X,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut times = PrepareTimes::default();
+    f.prepare(Some(&mut times));
+    assert_eq!(times.counts.whole_refreshes, 1);
+    assert_eq!(times.counts.causes.activity, 1);
+    assert_eq!(times.counts.causes.transform, 1);
+}
+
+#[test]
+fn patched_leaf_and_clean_prepare_have_no_causes() {
+    let mut f = Fixture::new();
+    f.prepare_initially();
+    f.queue_leaves();
+    assert_eq!(f.causes(), UiRefreshCauses::default());
+    assert_eq!(f.causes(), UiRefreshCauses::default());
+}
+
+#[test]
+fn unprofiled_refresh_clears_causes_before_profiled_clean_prepare() {
+    let mut f = Fixture::new();
+    f.prepare_initially();
+    f.world.set_active(f.leaves[0], false).unwrap();
+    f.prepare(None);
+    assert_eq!(f.causes(), UiRefreshCauses::default());
 }
 
 #[test]

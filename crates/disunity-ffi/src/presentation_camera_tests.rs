@@ -129,6 +129,14 @@ fn a_profiled_screen_refresh_splits_the_ui_time_and_counts_its_work() {
         stages,
         [
             "screen_ui_assemble",
+            "screen_ui_cause_activity",
+            "screen_ui_cause_discovery",
+            "screen_ui_cause_enabled",
+            "screen_ui_cause_frame_inputs",
+            "screen_ui_cause_hierarchy",
+            "screen_ui_cause_rect",
+            "screen_ui_cause_render",
+            "screen_ui_cause_transform",
             "screen_ui_fallbacks",
             "screen_ui_leaf_patches",
             "screen_ui_refresh",
@@ -138,6 +146,7 @@ fn a_profiled_screen_refresh_splits_the_ui_time_and_counts_its_work() {
     );
     assert_eq!(resized["screen_ui_whole_refreshes"], 1);
     assert_eq!(resized["screen_ui_leaf_patches"], 0);
+    assert_eq!(resized["screen_ui_cause_frame_inputs"], 1);
     assert!(resized["screen_ui_refresh"] > 0);
 
     // Nothing changed since, so the kept UI is returned without refreshing or assembling.
@@ -145,6 +154,18 @@ fn a_profiled_screen_refresh_splits_the_ui_time_and_counts_its_work() {
     assert_eq!(unchanged["screen_ui_whole_refreshes"], 0);
     assert_eq!(unchanged["screen_ui_refresh"], 0);
     assert_eq!(unchanged["screen_ui_assemble"], 0);
+    for cause in [
+        "activity",
+        "discovery",
+        "enabled",
+        "frame_inputs",
+        "hierarchy",
+        "rect",
+        "render",
+        "transform",
+    ] {
+        assert_eq!(unchanged[&format!("screen_ui_cause_{cause}")], 0);
+    }
 
     crate::store::destroy_world(&mut crate::store::lock_store(), world).unwrap();
 }

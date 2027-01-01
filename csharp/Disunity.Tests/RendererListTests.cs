@@ -39,6 +39,8 @@ internal static class RendererListTests
             Console.WriteLine("PASS: QueryRendererListStatus reports invalid for the null list and populated for a list; PrepareRendererListsAsync does nothing");
             UiOverlayListsRecordOverlayWork();
             Console.WriteLine("PASS: an overlay list with UIToolkit_UGUI records a UI overlay item between the surrounding global writes, and LowLevel records nothing");
+            SkyboxListsUseCameraAndMatrices();
+            Console.WriteLine("PASS: skybox renderer lists retain their camera and matrices and draw in command order");
             ListsEndWithTheirFrame();
             Console.WriteLine("PASS: a list cannot be drawn after the frame that made it, and a stale list is refused when the draw is sent");
             ParamsValidityFollowsTheCullingResult();
@@ -401,6 +403,29 @@ internal static class RendererListTests
             "SetGlobal _UiDrawPosition=float (3)", "Viewport rect=(1 2 3 4)",
         }), $"an All list records one overlay item between the global writes and LowLevel records nothing: {string.Join("; ", taken)}");
         Expect.Throws<ArgumentNullException>(() => context.CreateUIOverlayRendererList(null!), "a null camera");
+    }
+
+    private static void SkyboxListsUseCameraAndMatrices()
+    {
+        var context = default(ScriptableRenderContext);
+        var camera = NewCamera();
+        var first = context.CreateSkyboxRendererList(camera);
+        var same = context.CreateSkyboxRendererList(camera, Matrix4x4.identity, Matrix4x4.identity);
+        var changedView = context.CreateSkyboxRendererList(camera, Matrix4x4.identity, Matrix4x4.zero);
+        Expect.That(first.isValid && same.isValid, "a skybox list is valid without a material");
+        Expect.Equal(RendererListStatus.kRendererListEmpty, context.QueryRendererListStatus(first), "no material is empty");
+        Expect.That(first == same && first.GetHashCode() == same.GetHashCode(), "same camera and matrices compare equally");
+        Expect.That(first != changedView, "matrices distinguish skybox lists");
+        Expect.Throws<ArgumentNullException>(() => context.CreateSkyboxRendererList(null!), "a null camera");
+        using var buffer = new CommandBuffer();
+        buffer.SetGlobalFloat("_SkyPosition", 1);
+        buffer.DrawRendererList(first);
+        buffer.SetGlobalFloat("_SkyPosition", 2);
+        context.ExecuteCommandBuffer(buffer);
+        context.Submit();
+        Expect.That(GraphicsProbe.Take().SequenceEqual(new[] {
+            "SetGlobal _SkyPosition=float (1)", "SetGlobal _SkyPosition=float (2)",
+        }), "an empty sky draw records nothing and preserves command order");
     }
 
     private static void ListsEndWithTheirFrame()

@@ -25,6 +25,10 @@ pub struct EncodeStats {
     pub bundles_executed: usize,
     /// Render passes begun for typed work.
     pub passes_begun: usize,
+    /// Render passes that could have continued the pass recorded just before them.
+    pub passes_joinable: usize,
+    /// Render passes that could have continued the last pass but for the work recorded between.
+    pub passes_split_by_work: usize,
     /// Draw operations checked in full because their recording was never admitted before: the
     /// operation was authored this update.
     pub draw_ops_fresh: usize,
@@ -46,6 +50,8 @@ pub(super) enum Count {
     BundlesBuilt,
     BundlesExecuted,
     PassesBegun,
+    PassesJoinable,
+    PassesSplitByWork,
     DrawsFresh,
     DrawsUnremembered,
     DrawsChanged,
@@ -62,6 +68,8 @@ thread_local! {
         bundles_built: 0,
         bundles_executed: 0,
         passes_begun: 0,
+        passes_joinable: 0,
+        passes_split_by_work: 0,
         draw_ops_fresh: 0,
         draw_ops_unremembered: 0,
         draw_ops_changed: 0,
@@ -81,6 +89,8 @@ pub(super) fn add(count: Count, amount: usize) {
         Count::BundlesBuilt => &mut stats.bundles_built,
         Count::BundlesExecuted => &mut stats.bundles_executed,
         Count::PassesBegun => &mut stats.passes_begun,
+        Count::PassesJoinable => &mut stats.passes_joinable,
+        Count::PassesSplitByWork => &mut stats.passes_split_by_work,
         Count::DrawsFresh => &mut stats.draw_ops_fresh,
         Count::DrawsUnremembered => &mut stats.draw_ops_unremembered,
         Count::DrawsChanged => &mut stats.draw_ops_changed,
@@ -108,6 +118,8 @@ pub fn seed(stats: EncodeStats) {
     current.bundles_built += stats.bundles_built;
     current.bundles_executed += stats.bundles_executed;
     current.passes_begun += stats.passes_begun;
+    current.passes_joinable += stats.passes_joinable;
+    current.passes_split_by_work += stats.passes_split_by_work;
     current.draw_ops_fresh += stats.draw_ops_fresh;
     current.draw_ops_unremembered += stats.draw_ops_unremembered;
     current.draw_ops_changed += stats.draw_ops_changed;

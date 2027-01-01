@@ -9,6 +9,7 @@ use std::{
 };
 
 use worldrunner_render_gpu::flight::{CompletionTicket, FrameAdmission as Flight};
+use worldrunner_render_post::contracts::encode_times;
 
 thread_local! {
     static ACTIVE: RefCell<Option<Records>> = const { RefCell::new(None) };
@@ -66,7 +67,7 @@ pub struct CpuProfile(PhantomData<Rc<()>>);
 impl CpuProfile {
     /// Start collecting at most 4096 rows. Nested profiling is rejected.
     pub fn begin() -> Option<Self> {
-        ACTIVE.with_borrow_mut(|active| {
+        let profile = ACTIVE.with_borrow_mut(|active| {
             if active.is_some() {
                 return None;
             }
@@ -81,7 +82,9 @@ impl CpuProfile {
                 ahead: Vec::new(),
             });
             Some(Self(PhantomData))
-        })
+        })?;
+        encode_times::set_enabled(true);
+        Some(profile)
     }
 
     /// Opens a recorder for one update, with a fresh row budget.
@@ -299,12 +302,17 @@ impl CpuProfile {
     pub fn encode_counters() {
         Self::detail("encode_counters", || {
             let stats = worldrunner_render_post::contracts::take_encode_stats();
+            let times = encode_times::take();
             format!(
                 concat!(
                     "operations_validated={} operations_reused={} draws_validated={} ",
                     "draws_fresh_checked={} draws_packet_reused={} draws_recorded={} ",
                     "bundles_built={} bundles_executed={} passes_begun={} ",
-                    "draw_ops_fresh={} draw_ops_unremembered={} draw_ops_changed={}"
+                    "passes_joinable={} passes_split_by_work={} ",
+                    "draw_ops_fresh={} draw_ops_unremembered={} draw_ops_changed={} ",
+                    "encode_inputs_ns={} encode_admit_ns={} encode_prepare_ns={} ",
+                    "encode_record_ns={} encode_finish_ns={} encode_pass_begin_ns={} ",
+                    "encode_pass_draws_ns={} encode_pass_end_ns={}"
                 ),
                 stats.operations_validated,
                 stats.operations_reused,
@@ -315,19 +323,31 @@ impl CpuProfile {
                 stats.bundles_built,
                 stats.bundles_executed,
                 stats.passes_begun,
+                stats.passes_joinable,
+                stats.passes_split_by_work,
                 stats.draw_ops_fresh,
                 stats.draw_ops_unremembered,
                 stats.draw_ops_changed,
+                times.inputs,
+                times.admit,
+                times.prepare,
+                times.record,
+                times.finish,
+                times.pass_begin,
+                times.pass_draws,
+                times.pass_end,
             )
         });
     }
 
     /// Stop collection and return retained rows and the count omitted at the bound.
     pub fn finish(self) -> (Vec<CpuSpan>, u64) {
-        ACTIVE.with_borrow_mut(|active| {
+        let result = ACTIVE.with_borrow_mut(|active| {
             let records = active.take().expect("owned CPU recorder");
             (records.rows, records.dropped)
-        })
+        });
+        encode_times::set_enabled(false);
+        result
     }
 }
 
@@ -400,7 +420,7 @@ impl WorkerSpans {
     /// Record this thread's spans into the collector. A thread that already records its own
     /// profile cannot also host a worker.
     pub fn install(&self) -> Option<WorkerRecorder> {
-        ACTIVE.with_borrow_mut(|active| {
+        let recorder = ACTIVE.with_borrow_mut(|active| {
             if active.is_some() {
                 return None;
             }
@@ -416,7 +436,9 @@ impl WorkerSpans {
                 ahead: Vec::new(),
             });
             Some(WorkerRecorder(PhantomData))
-        })
+        })?;
+        encode_times::set_enabled(true);
+        Some(recorder)
     }
 
     /// Hand over the spans recorded so far, leaving the collector empty.
@@ -433,12 +455,14 @@ impl WorkerSpans {
 impl Drop for WorkerRecorder {
     fn drop(&mut self) {
         drop(ACTIVE.with_borrow_mut(Option::take));
+        encode_times::set_enabled(false);
     }
 }
 
 impl Drop for CpuProfile {
     fn drop(&mut self) {
         drop(ACTIVE.with_borrow_mut(Option::take));
+        encode_times::set_enabled(false);
     }
 }
 
@@ -537,6 +561,10 @@ impl Drop for Span {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "cpu_profile_timing_tests.rs"]
+mod timing_tests;
 
 #[cfg(test)]
 mod tests {
@@ -764,6 +792,8 @@ mod tests {
             bundles_built: 7,
             bundles_executed: 8,
             passes_begun: 9,
+            passes_joinable: 13,
+            passes_split_by_work: 14,
             draw_ops_fresh: 10,
             draw_ops_unremembered: 11,
             draw_ops_changed: 12,
@@ -783,7 +813,11 @@ mod tests {
                 "operations_validated=1 operations_reused=2 draws_validated=3 ",
                 "draws_fresh_checked=4 draws_packet_reused=5 draws_recorded=6 ",
                 "bundles_built=7 bundles_executed=8 passes_begun=9 ",
-                "draw_ops_fresh=10 draw_ops_unremembered=11 draw_ops_changed=12"
+                "passes_joinable=13 passes_split_by_work=14 ",
+                "draw_ops_fresh=10 draw_ops_unremembered=11 draw_ops_changed=12 ",
+                "encode_inputs_ns=0 encode_admit_ns=0 encode_prepare_ns=0 ",
+                "encode_record_ns=0 encode_finish_ns=0 encode_pass_begin_ns=0 ",
+                "encode_pass_draws_ns=0 encode_pass_end_ns=0"
             ))
         );
         assert_eq!(
@@ -792,7 +826,11 @@ mod tests {
                 "operations_validated=0 operations_reused=0 draws_validated=0 ",
                 "draws_fresh_checked=0 draws_packet_reused=0 draws_recorded=0 ",
                 "bundles_built=0 bundles_executed=0 passes_begun=0 ",
-                "draw_ops_fresh=0 draw_ops_unremembered=0 draw_ops_changed=0"
+                "passes_joinable=0 passes_split_by_work=0 ",
+                "draw_ops_fresh=0 draw_ops_unremembered=0 draw_ops_changed=0 ",
+                "encode_inputs_ns=0 encode_admit_ns=0 encode_prepare_ns=0 ",
+                "encode_record_ns=0 encode_finish_ns=0 encode_pass_begin_ns=0 ",
+                "encode_pass_draws_ns=0 encode_pass_end_ns=0"
             ))
         );
     }

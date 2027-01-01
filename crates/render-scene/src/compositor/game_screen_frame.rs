@@ -19,6 +19,7 @@ use crate::draw::SceneGpu;
 use std::sync::Arc;
 #[cfg(feature = "test-support")]
 use worldrunner_render_gpu::submission::SubmissionAuthority;
+use worldrunner_render_post::contracts::encode_times::{self, Step};
 use worldrunner_render_post::{
     AttachmentView, BorrowedFeature, BuildContext, FeatureDeclaration, FrameError, FrameFeature,
     FramePlan, PassDeclaration, PassEntry, PassSlot, PreparedFeature, ResourceRef,
@@ -132,6 +133,7 @@ pub(super) fn encode_game_screen(
     #[cfg(feature = "test-support")]
     let attempt = sampling.read().begin_attempt();
     let programs = scene.take_programs();
+    let inputs_time = encode_times::measure(Step::Inputs);
     let offscreen = take_offscreen(scene, encoder)?;
     if programs.is_some() {
         return Err(FrameError::UnsupportedEffect(
@@ -139,10 +141,8 @@ pub(super) fn encode_game_screen(
         ));
     }
     renderer.prepare_scene_inputs(device, scene)?;
-    let mut screen_view = AttachmentView::new(pass.resource, screen)?;
-    if retained {
-        screen_view = screen_view.with_retained_contents();
-    }
+    drop(inputs_time);
+    let screen_view = retained_screen_view(pass.resource, screen, retained)?;
     #[cfg(feature = "test-support")]
     sampling
         .write()
@@ -172,4 +172,17 @@ pub(super) fn encode_game_screen(
         }
     }
     result
+}
+
+fn retained_screen_view(
+    resource: ResourceRef,
+    screen: &wgpu::Texture,
+    retained: bool,
+) -> Result<AttachmentView, FrameError> {
+    let view = AttachmentView::new(resource, screen)?;
+    Ok(if retained {
+        view.with_retained_contents()
+    } else {
+        view
+    })
 }

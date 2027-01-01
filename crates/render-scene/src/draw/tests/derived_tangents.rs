@@ -202,7 +202,7 @@ fn assert_derived_matches_stored(
 #[test]
 fn derived_frames_match_stored_frames_for_x_tilt_and_uv_orientations() {
     let rgba = [191, 128, 231, 255];
-    let x = 191.0 / 255.0 * 2.0 - 1.0;
+    let x: f32 = 191.0 / 255.0 * 2.0 - 1.0;
     let z = (1.0 - x * x).sqrt();
     for (mirrored_u, mirrored_v) in [(false, false), (true, false), (false, true), (true, true)] {
         assert_derived_matches_stored(
@@ -217,7 +217,7 @@ fn derived_frames_match_stored_frames_for_x_tilt_and_uv_orientations() {
 #[test]
 fn derived_frames_match_stored_frames_for_y_tilt_and_uv_orientations() {
     let rgba = [128, 191, 231, 255];
-    let y = 191.0 / 255.0 * 2.0 - 1.0;
+    let y: f32 = 191.0 / 255.0 * 2.0 - 1.0;
     let z = (1.0 - y * y).sqrt();
     for (mirrored_u, mirrored_v) in [(false, false), (true, false), (false, true), (true, true)] {
         assert_derived_matches_stored(

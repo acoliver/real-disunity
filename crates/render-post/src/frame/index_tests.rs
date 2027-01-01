@@ -3,8 +3,9 @@
 //! and the reads each pass samples in the order its features declare them.
 use super::*;
 
+use crate::game_pass_test_support::{declaration, game_slot};
+
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-const SLOT: PassSlot = PassSlot::Game(GamePlace::BeforePost);
 
 fn page(layer: u32) -> ResourceRef {
     ResourceRef {
@@ -32,14 +33,14 @@ fn clearing(resource: ResourceRef) -> AttachmentDeclaration {
 fn chain(count: u32) -> (Vec<PassDeclaration>, Vec<FeatureDeclaration>) {
     let passes: Vec<_> = (0..count)
         .map(|index| {
-            let mut pass = PassDeclaration::nth(SLOT, index);
+            let mut pass = declaration("final-output", index, FrameState::Final);
             pass.color = Some(clearing(page(index)));
             pass
         })
         .collect();
     let feature_passes: Vec<_> = (0..count)
         .map(|index| {
-            let mut feature = FeaturePass::nth(SLOT, index);
+            let mut feature = FeaturePass::new(game_slot("final-output", index));
             feature.color_format = Some(FORMAT);
             if index > 0 {
                 feature.reads = vec![page(index - 1)];
@@ -82,11 +83,11 @@ fn a_frame_one_unproduced_read_away_from_a_valid_frame_is_refused_by_that_read()
 
 #[test]
 fn the_first_pass_that_repeats_an_entry_is_the_one_named() {
-    let entry = |occurrence| PassEntry::nth(SLOT, occurrence);
+    let entry = |index| PassEntry::new(game_slot("final-output", index));
     let listed = |occurrences: &[u32]| {
         occurrences
             .iter()
-            .map(|&occurrence| PassDeclaration::nth(SLOT, occurrence))
+            .map(|&index| declaration("final-output", index, FrameState::Final))
             .collect::<Vec<_>>()
     };
     assert_eq!(
@@ -102,31 +103,40 @@ fn the_first_pass_that_repeats_an_entry_is_the_one_named() {
 
 #[test]
 fn the_first_feature_pass_in_declaration_order_that_names_an_absent_entry_is_the_one_named() {
-    let passes = [PassDeclaration::nth(SLOT, 0)];
+    let passes = [declaration("final-output", 0, FrameState::Final)];
     let drawing = |occurrences: &[u32]| FeatureDeclaration {
         passes: occurrences
             .iter()
-            .map(|&occurrence| FeaturePass::nth(SLOT, occurrence))
+            .map(|&index| FeaturePass::new(game_slot("final-output", index)))
             .collect(),
         effects: vec!["effect"],
     };
     let features = [drawing(&[0, 7]), drawing(&[3, 0])];
     assert_eq!(
         validate_frame(&passes, &features, &[]),
-        Err(FrameError::MissingPass(PassEntry::nth(SLOT, 7)))
+        Err(FrameError::MissingPass(PassEntry::new(game_slot(
+            "final-output",
+            7
+        ))))
     );
 }
 
 #[test]
 fn the_checks_run_in_the_order_repeats_effects_and_absent_entries() {
-    let repeated = [PassDeclaration::nth(SLOT, 0), PassDeclaration::nth(SLOT, 0)];
+    let repeated = [
+        declaration("final-output", 0, FrameState::Final),
+        declaration("final-output", 0, FrameState::Final),
+    ];
     let absent = [FeatureDeclaration {
-        passes: vec![FeaturePass::nth(SLOT, 5)],
+        passes: vec![FeaturePass::new(game_slot("final-output", 5))],
         effects: Vec::new(),
     }];
     assert_eq!(
         validate_frame(&repeated, &absent, &["unprovided"]),
-        Err(FrameError::DuplicatePass(PassEntry::nth(SLOT, 0)))
+        Err(FrameError::DuplicatePass(PassEntry::new(game_slot(
+            "final-output",
+            0
+        ))))
     );
     assert_eq!(
         validate_frame(&repeated[..1], &absent, &["unprovided"]),
@@ -134,7 +144,10 @@ fn the_checks_run_in_the_order_repeats_effects_and_absent_entries() {
     );
     assert_eq!(
         validate_frame(&repeated[..1], &absent, &[]),
-        Err(FrameError::MissingPass(PassEntry::nth(SLOT, 5)))
+        Err(FrameError::MissingPass(PassEntry::new(game_slot(
+            "final-output",
+            5
+        ))))
     );
 }
 
@@ -159,8 +172,8 @@ fn a_pass_samples_what_its_features_declare_in_declaration_order() {
         .map(|layer| AttachmentView::new(page(layer), &texture).unwrap())
         .collect();
     let (passes, _) = chain(3);
-    let reading = |occurrence, layers: &[u32]| {
-        let mut feature = FeaturePass::nth(SLOT, occurrence);
+    let reading = |index, layers: &[u32]| {
+        let mut feature = FeaturePass::new(game_slot("final-output", index));
         feature.color_format = Some(FORMAT);
         feature.reads = layers.iter().map(|&layer| page(layer)).collect();
         feature

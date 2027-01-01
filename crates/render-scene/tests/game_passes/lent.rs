@@ -8,9 +8,8 @@ use worldrunner_render_plan::{
     MeshHandle, RenderScene, SceneAppend, SceneReplacements, SceneSpecularConvention, TextureHandle,
 };
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
-    ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration,
+    PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature, ResourceRef,
 };
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -33,7 +32,11 @@ use worldrunner_render_scene::{
 };
 
 const OUT: &str = "lent.out";
-const ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0);
+const ENTRY: PassEntry = PassEntry::new(PassSlot::Game(worldrunner_render_post::GamePassId {
+    feature: worldrunner_render_post::GameFeatureId::new("lent"),
+    pass: "draw",
+    index: 0,
+}));
 pub(super) const WATER_NORMAL: u32 = 1;
 
 /// The stock quad's vertices through the stock layout (locations 0, 1 and 2), mapped to clip
@@ -305,8 +308,13 @@ impl FrameFeature for Game {
         if self.0.scenario == Scenario::Water {
             return Ok(self.declare());
         }
-        let spec = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
-            .writing([ColorOutput::Target(ResourceRef::new(OUT))]);
+        let spec = GamePassSpec::new(worldrunner_render_post::GamePassId {
+            feature: worldrunner_render_post::GameFeatureId::new("lent"),
+            pass: "draw",
+            index: 0,
+        })
+        .at(worldrunner_render_post::FrameState::UnderOpaque)
+        .writing([ColorOutput::Target(ResourceRef::new(OUT))]);
         Ok(FeatureDeclaration {
             passes: vec![self.0.targets.plan_pass(&spec, passes, views)?],
             effects: Vec::new(),

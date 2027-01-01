@@ -4,7 +4,16 @@
 use super::test_rig::{KEPT, Rig};
 use super::{ColorOutput, GamePassSpec, GameTargets, TargetDeclaration, TargetExtent};
 use worldrunner_render_gpu::submission::capture::CaptureWrites;
-use worldrunner_render_post::{FrameError, GamePlace, PassDeclaration, PassSlot, PlanningViews};
+use worldrunner_render_post::{
+    FrameError, FrameState, GameFeatureId, GamePassId, PassDeclaration, PassSlot, PlanningViews,
+};
+
+const FEATURE: GameFeatureId = GameFeatureId::new("frame start");
+const WRITER: GamePassId = GamePassId {
+    feature: FEATURE,
+    pass: "retained target",
+    index: 0,
+};
 
 /// The pass of a game that writes layer 0, as a feature plans it into the frame's list.
 fn writer(targets: &GameTargets) -> PassDeclaration {
@@ -14,7 +23,8 @@ fn writer(targets: &GameTargets) -> PassDeclaration {
         TargetExtent::Fixed([4, 4]),
     );
     let mut passes = vec![PassDeclaration::new(PassSlot::Opaque)];
-    let spec = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
+    let spec = GamePassSpec::new(WRITER)
+        .at(FrameState::UnderOpaque)
         .writing([ColorOutput::Target(target.layer(0))]);
     targets
         .plan_pass(&spec, &mut passes, &mut PlanningViews::new(&mut Vec::new()))

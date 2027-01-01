@@ -8,7 +8,8 @@ use super::snapshot_game::{read_texels, texel};
 use super::snapshots::{COVERED, UNCOVERED, plane_depth};
 use std::sync::Arc;
 use worldrunner_render_post::{
-    FrameConfig, FrameError, FrameFeature, GamePlace, PassEntry, PassSlot,
+    FrameConfig, FrameError, FrameFeature, FrameState, GameFeatureId, GamePassId, PassEntry,
+    PassSlot,
 };
 use worldrunner_render_program::{binding::EngineSemantic, runtime::Import};
 use worldrunner_render_scene::compositor::{
@@ -17,7 +18,6 @@ use worldrunner_render_scene::compositor::{
 };
 use worldrunner_render_scene::{test_support::SceneTestSession, wgpu};
 
-const PLACE: GamePlace = GamePlace::AfterOpaqueSnapshots;
 const DEVICE_DEPTH: SnapshotReads = SnapshotReads {
     device_depth: true,
     ..SnapshotReads::NONE
@@ -32,6 +32,14 @@ const COPY: &str = "
 @fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
     return vec4<f32>(textureLoad(source, vec2<i32>(p.xy), 0).r, 0.0, 0.0, 1.0);
 }";
+
+const fn probe_pass(index: u32) -> GamePassId {
+    GamePassId {
+        feature: GameFeatureId::new("lent-snapshots"),
+        pass: "probe",
+        index,
+    }
+}
 
 /// Draws the device depth snapshot into one probe per entry of `declares`, whose value says
 /// whether that pass declares reading the snapshot.
@@ -61,7 +69,8 @@ impl GameFeatureFactory for DepthReader {
         let mut specs = Vec::new();
         let mut draws = Vec::new();
         for ((index, name), declares) in (0..).zip(PROBES).zip(&self.declares) {
-            let spec = GamePassSpec::new(PLACE, index)
+            let spec = GamePassSpec::new(probe_pass(index))
+                .at(FrameState::OverSnapshots)
                 .writing([ColorOutput::Target(probe(name).layer(0))]);
             specs.push(if *declares {
                 spec.reading_snapshots(DEVICE_DEPTH)
@@ -69,7 +78,7 @@ impl GameFeatureFactory for DepthReader {
                 spec
             });
             let draw = fullscreen_draw(build, float_binding(), COPY, Vec::new())?;
-            draws.push((PassEntry::nth(PassSlot::Game(PLACE), index), draw));
+            draws.push((PassEntry::new(PassSlot::Game(probe_pass(index))), draw));
         }
         let snapshots = build.snapshots.clone();
         Ok(build.fixed_game_pass_source(specs, move |context| {
@@ -122,7 +131,7 @@ fn a_prepared_draw_samples_a_declared_snapshot_without_mapping_it() {
 #[test]
 fn a_snapshot_is_refused_in_a_pass_that_does_not_declare_it() {
     let _session = SceneTestSession::acquire();
-    let undeclared = PassEntry::nth(PassSlot::Game(PLACE), 1);
+    let undeclared = PassEntry::new(PassSlot::Game(probe_pass(1)));
     assert_refusal(
         rig(&[true, false]).render(),
         &format!(

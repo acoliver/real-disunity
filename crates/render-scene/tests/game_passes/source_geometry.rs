@@ -3,7 +3,8 @@ use super::common::FixedPassSourceExt;
 use super::fixture::{self, Rig};
 use std::sync::Arc;
 use worldrunner_render_post::{
-    FrameConfig, FrameError, FrameFeature, GamePlace, PassEntry, PassSlot, PrepareContext,
+    FrameConfig, FrameError, FrameFeature, FrameState, GameFeatureId, GamePassId, PassEntry,
+    PassSlot, PrepareContext,
 };
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -21,11 +22,24 @@ use worldrunner_render_scene::compositor::{
 use worldrunner_render_scene::test_support::SceneTestSession;
 use worldrunner_render_scene::wgpu;
 
+const PASS_FEATURE: GameFeatureId = GameFeatureId::new("source-geometry");
+
+const fn game_id(pass: &'static str, index: u32) -> GamePassId {
+    GamePassId {
+        feature: PASS_FEATURE,
+        pass,
+        index,
+    }
+}
+
 const FEATURE: &str = "source geometry";
 const IMAGE: &str = "source.geometry.mips";
 const SEMANTIC: &str = "source.geometry.texture";
 const COLOUR: &str = "source.geometry.colour";
-const ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforePost), 0);
+const ENTRY: PassEntry = PassEntry::new(PassSlot::Game(game_id(
+    "source-geometry-final-composite",
+    0,
+)));
 const VERTEX: &str = "@vertex fn vs(@location(0) p: vec2<f32>) -> @builtin(position) vec4<f32> { return vec4<f32>(p, 0.0, 1.0); }";
 
 fn stage(
@@ -114,7 +128,9 @@ impl GameFeatureFactory for GeometryFactory {
 
     fn build(&self, build: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
         let mut draw = geometry_draw(build, self.strip)?;
-        let spec = GamePassSpec::new(GamePlace::BeforePost, 0).writing([ColorOutput::Frame]);
+        let spec = GamePassSpec::new(game_id("source-geometry-final-composite", 0))
+            .at(FrameState::Final)
+            .writing([ColorOutput::Frame]);
         Ok(
             build.fixed_game_pass_source(vec![spec], move |context: &mut PrepareContext<'_>| {
                 let target = PassTarget::of(context, ENTRY)?;
@@ -399,13 +415,16 @@ fn texture_draw(build: &GameBuild<'_>, fragment: &str, mip: u32) -> Result<GameD
 
 fn mip_specs() -> Vec<GamePassSpec> {
     vec![
-        GamePassSpec::new(GamePlace::BeforePost, 0)
+        GamePassSpec::new(game_id("source-geometry-final-composite", 0))
+            .at(FrameState::Final)
             .writing([ColorOutput::Target(texture_declaration().mip(0, 0))]),
         // Planning a declared same-mip read/write is rejected before draw preparation.
-        GamePassSpec::new(GamePlace::BeforePost, 1)
+        GamePassSpec::new(game_id("source-geometry-final-composite", 1))
+            .at(FrameState::Final)
             .writing([ColorOutput::Target(texture_declaration().mip(0, 1))])
             .reading_mips([texture_declaration().mip(0, 0)]),
-        GamePassSpec::new(GamePlace::BeforePost, 2)
+        GamePassSpec::new(game_id("source-geometry-final-composite", 2))
+            .at(FrameState::Final)
             .writing([ColorOutput::Frame])
             .reading_mips([texture_declaration().mip(0, 1)]),
     ]
@@ -421,7 +440,10 @@ fn prepare_mip_draws(
 ) -> Result<Vec<ReadyDraw>, FrameError> {
     let mut ready = Vec::new();
     for (draw, occurrence) in [(fill, 0), (middle, 1), (show, 2)] {
-        let entry = PassEntry::nth(PassSlot::Game(GamePlace::BeforePost), occurrence);
+        let entry = PassEntry::new(PassSlot::Game(game_id(
+            "source-geometry-final-composite",
+            occurrence,
+        )));
         let target = PassTarget::of(context, entry)?;
         let imports = if occurrence == 0 {
             Vec::new()
@@ -470,7 +492,10 @@ fn a_draw_that_reads_the_mip_it_writes_is_refused() {
                 reason,
                 format!(
                     "pass {}: external texture binding {SEMANTIC} aliases a writable attachment",
-                    PassEntry::nth(PassSlot::Game(GamePlace::BeforePost), 1)
+                    PassEntry::new(PassSlot::Game(game_id(
+                        "source-geometry-final-composite",
+                        1,
+                    )))
                 )
             );
         }

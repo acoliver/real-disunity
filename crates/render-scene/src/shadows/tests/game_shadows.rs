@@ -14,8 +14,9 @@ use crate::offscreen::OffscreenTarget;
 use crate::shadows::sdsm::{AdoptionPolicy, SdsmSettings};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext,
+    PreparedFeature,
 };
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -164,8 +165,13 @@ impl FrameFeature for ProbeFeature {
                 TargetExtent::Fixed([4, 4]),
             )
             .layer(0);
-            let spec =
-                GamePassSpec::new(GamePlace::BeforeOpaque, 0).writing([ColorOutput::Target(layer)]);
+            let spec = GamePassSpec::new(GamePassId {
+                feature: GameFeatureId::new("game-shadows"),
+                pass: "cascade-sampling",
+                index: 0,
+            })
+            .at(FrameState::UnderOpaque)
+            .writing([ColorOutput::Target(layer)]);
             declared.push(self.targets.plan_pass(&spec, passes, views)?);
         }
         Ok(FeatureDeclaration {
@@ -502,6 +508,12 @@ fn expected_sampled_depths(context: &GpuContext, renderer: &ShadowedScene) -> Ve
         .collect()
 }
 
+const LENT_PASS: GamePassId = GamePassId {
+    feature: GameFeatureId::new("lent-shadow-sampler"),
+    pass: "sample",
+    index: 0,
+};
+
 struct LentShadowSampler;
 
 impl GameFeatureFactory for LentShadowSampler {
@@ -579,7 +591,8 @@ impl GamePassSource for LentShadowSource {
         );
         Ok(GameFramePlan {
             passes: vec![GamePlannedPass::Draw {
-                spec: GamePassSpec::new(GamePlace::BeforeOpaque, 0)
+                spec: GamePassSpec::new(LENT_PASS)
+                    .at(FrameState::UnderOpaque)
                     .writing([ColorOutput::Target(target.layer(0))]),
                 allow_empty: false,
             }],
@@ -594,7 +607,7 @@ impl GamePassSource for LentShadowSource {
             lent.texture.clone(),
             lent.depth.clone(),
         );
-        let entry = PassEntry::new(PassSlot::Game(GamePlace::BeforeOpaque));
+        let entry = PassEntry::new(PassSlot::Game(LENT_PASS));
         let state = PassTarget::of(context, entry)?.render_state(
             worldrunner_render_program::state::RasterState {
                 cull: None,

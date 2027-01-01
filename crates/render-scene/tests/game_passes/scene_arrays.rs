@@ -6,9 +6,9 @@ use super::fixture::{Rig, SIZE, quad_scene_with};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_plan::{SceneTexture, TexelFormat, TextureColorSpace, TextureHandle};
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
-    ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, FrameState,
+    GameFeatureId, GamePassId, PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext,
+    PreparedFeature, ResourceRef,
 };
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -28,6 +28,16 @@ use worldrunner_render_scene::{
     },
     wgpu,
 };
+
+const FEATURE: GameFeatureId = GameFeatureId::new("scene-arrays");
+
+const fn game_id(pass: &'static str, index: u32) -> GamePassId {
+    GamePassId {
+        feature: FEATURE,
+        pass,
+        index,
+    }
+}
 
 const OUT: &str = "arrays.out";
 const ARRAY: &str = "arrays.scene";
@@ -99,7 +109,7 @@ impl GameFeatureFactory for ArrayGame {
         })?;
         let nearest = resources.declare_sampler(&wgpu::SamplerDescriptor::default());
         Ok(Box::new(Game(Arc::new(Parts {
-            entry: PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0),
+            entry: PassEntry::new(PassSlot::Game(game_id("scene-arrays-scene-input", 0))),
             targets: context.targets.clone(),
             scene: context.scene_textures.clone(),
             program: program(&resources),
@@ -163,7 +173,8 @@ impl FrameFeature for Game {
         passes: &mut Vec<PassDeclaration>,
         views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
-        let spec = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
+        let spec = GamePassSpec::new(game_id("scene-arrays-scene-input", 0))
+            .at(FrameState::UnderOpaque)
             .writing([ColorOutput::Target(ResourceRef::new(OUT))]);
         Ok(FeatureDeclaration {
             passes: vec![self.0.targets.plan_pass(&spec, passes, views)?],

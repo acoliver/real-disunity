@@ -1,4 +1,4 @@
-//! A game pass placed at `GamePlace::AfterOpaqueSnapshots` samples the frame's opaque
+//! A game pass placed at `FrameState::OverSnapshots` samples the frame's opaque
 //! snapshots: the lit opaque colour, the device depth and the linear depth. The frames are real:
 //! a configured renderer over the synthetic quad scene on lavapipe.
 use super::fixture::{Rig, SIZE, quad_scene};

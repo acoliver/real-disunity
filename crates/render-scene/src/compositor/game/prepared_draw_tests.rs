@@ -9,9 +9,9 @@ use std::sync::Arc;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_post::FrameError;
 use worldrunner_render_post::{
-    AttachmentDeclaration, AttachmentLoad, PassDeclaration, ResourceRef,
+    AttachmentDeclaration, AttachmentLoad, GameFeatureId, GamePassId, PassDeclaration, ResourceRef,
 };
-use worldrunner_render_post::{GamePlace, PassEntry, PassSlot};
+use worldrunner_render_post::{PassEntry, PassSlot};
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
 };
@@ -20,6 +20,13 @@ use worldrunner_render_program::module::{
 };
 use worldrunner_render_program::runtime::ExternalSet;
 use worldrunner_render_program::state::{DepthState, RasterState, StencilState};
+
+const FEATURE: GameFeatureId = GameFeatureId::new("prepared_draw");
+const PREPARED_DRAW: GamePassId = GamePassId {
+    feature: FEATURE,
+    pass: "prepared-draw",
+    index: 0,
+};
 
 #[test]
 fn shadow_texture_is_not_lent_when_the_frame_handle_is_not_prepared() {
@@ -45,7 +52,7 @@ fn shadow_texture_is_not_lent_when_the_frame_handle_is_not_prepared() {
 }
 
 fn stencil_target(read_only: Option<bool>) -> PassTarget {
-    let mut pass = PassDeclaration::new(PassSlot::Game(GamePlace::BeforeOpaque));
+    let mut pass = PassDeclaration::new(PassSlot::Game(PREPARED_DRAW));
     pass.depth = read_only.map(|read_only| AttachmentDeclaration {
         resource: ResourceRef::new("depth"),
         format: wgpu::TextureFormat::Depth32FloatStencil8,
@@ -55,11 +62,7 @@ fn stencil_target(read_only: Option<bool>) -> PassTarget {
         store: wgpu::StoreOp::Store,
         read_only,
     });
-    PassTarget::in_plan(
-        &[pass],
-        PassEntry::new(PassSlot::Game(GamePlace::BeforeOpaque)),
-    )
-    .unwrap()
+    PassTarget::in_plan(&[pass], PassEntry::new(PassSlot::Game(PREPARED_DRAW))).unwrap()
 }
 
 fn stencil_writer(

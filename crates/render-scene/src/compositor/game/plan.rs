@@ -3,10 +3,11 @@ use super::plan_memo;
 use super::snapshots::SnapshotReads;
 use super::targets::GameTargets;
 use crate::compositor::pass_plan::OpaqueRouting;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use worldrunner_render_post::{
-    AttachmentDeclaration, AttachmentLoad, AttachmentView, FeaturePass, FrameError, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, PlanningViews, ResourceRef,
+    AttachmentDeclaration, AttachmentLoad, AttachmentView, FeaturePass, FrameError, FrameState,
+    GameFeatureId, GameOrder, GamePassId, PassDeclaration, PassEntry, PassSlot, PlanningViews,
+    ResourceRef,
 };
 
 /// One colour output of a game pass.
@@ -21,17 +22,17 @@ pub enum ColorOutput {
     Target(ResourceRef),
     /// The frame's colour. The first pass to write it clears it to the frame's clear colour; Opaque
     /// then loads what the game's passes left, so the stock objects draw over it. A pass after
-    /// Opaque loads it, and at [`GamePlace::BeforePost`] it holds everything the frame lit, which
-    /// the pass draws over with the blend state of its draws. Not available at
-    /// [`GamePlace::AfterDepthPrepass`], which runs before anything draws the colour.
+    /// Opaque loads it, and at [`FrameState::Final`] it holds everything the frame lit, which
+    /// the pass draws over with the blend state of its draws. A depth-prefix pass cannot write
+    /// this output.
     Frame,
     /// A colour product of the frame's depth/normal prepass, named by its resource, such as
     /// [`FrameProduct::normals`](crate::frame::metadata::FrameProduct::normals) (view-space
     /// normal in `rgb`, coverage in `a`), the reflection material when reflections are installed,
     /// or a shadow receiver output. The pass loads what the prepass wrote and stores what it
     /// adds, with the prepass's own attachment (format, extent, samples), so the stock passes
-    /// that read the product see it. Only at [`GamePlace::AfterDepthPrepass`]; a product the
-    /// frame's prepass does not write is refused by its name.
+    /// that read the product see it. This output is available only to depth-prefix passes. The
+    /// planner refuses a product the frame's prepass does not write.
     Prepass(ResourceRef),
 }
 
@@ -39,9 +40,8 @@ pub enum ColorOutput {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DepthAccess {
     /// Tests and writes the frame's depth. The first pass to write it clears it; Opaque then
-    /// loads it, so stock objects are depth-tested against what the game drew. At
-    /// [`GamePlace::AfterDepthPrepass`] the depth is the prepass's, which the pass loads, and
-    /// what it writes completes the depth prefix with the prepass's.
+    /// loads it, so stock objects are depth-tested against what the game drew. A depth-prefix
+    /// pass loads the prepass depth and completes the prefix with its writes.
     ReadWrite,
     /// Tests against depth that an earlier pass completed, writing none.
     ReadOnly,
@@ -55,13 +55,17 @@ pub enum DepthAccess {
     ReadOnlySampled,
 }
 
-/// A game pass: where it sits, what it writes and which declared targets it samples.
+/// A game pass: what it writes and which declared targets it samples.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GamePassSpec {
-    pub place: GamePlace,
-    /// Tells apart the game's passes in one place; they run in this order. Stable IDs let the
-    /// target store reuse recent plans across frames, even when other passes are omitted.
-    pub occurrence: u32,
+    /// Stable identity for this pass, including its feature, pass name and index.
+    pub id: GamePassId,
+    /// The frame state after which this pass runs; depth-prefix passes have no state.
+    pub state: Option<FrameState>,
+    /// Features whose passes this pass follows.
+    pub over: Vec<GameFeatureId>,
+    /// Whether this depth-prefix pass follows the stock G-buffer pass.
+    pub over_stock_gbuffer: bool,
     /// The colour attachments in location order. The first is the pass's colour, the rest its
     /// additional colours.
     pub colors: Vec<ColorOutput>,
@@ -86,18 +90,22 @@ pub struct GamePassSpec {
     pub frame_reads: Vec<ResourceRef>,
     /// The frame's opaque snapshots the pass samples. Each must be one the factory declared in
     /// [`GameFeatureFactory::snapshot_reads`](super::GameFeatureFactory::snapshot_reads). The frame
-    /// records the snapshots the passes declare and orders every reader after their writers, so
-    /// a pass that samples them belongs at or after [`GamePlace::AfterOpaqueSnapshots`], and one that samples
-    /// the post-water depth belongs at [`GamePlace::AfterTransparent`], where a read at any earlier
-    /// place is refused as [`FrameError::MissingProducer`](worldrunner_render_post::FrameError::MissingProducer).
+    /// records the snapshots the passes declare and orders every reader after their writers. A
+    /// pass that samples opaque snapshots must run at or after [`FrameState::OverSnapshots`]. A
+    /// pass that samples post-water depth must run at [`FrameState::OverTransparency`] or later. An
+    /// earlier state is refused with
+    /// [`GraphError::ReadBeforeWriter`](worldrunner_render_post::GraphError::ReadBeforeWriter).
     pub snapshots: SnapshotReads,
 }
 
 impl GamePassSpec {
-    pub fn new(place: GamePlace, occurrence: u32) -> Self {
+    /// Creates a pass specification with the given identity and no declared attachments or reads.
+    pub fn new(id: GamePassId) -> Self {
         Self {
-            place,
-            occurrence,
+            id,
+            state: None,
+            over: Vec::new(),
+            over_stock_gbuffer: false,
             colors: Vec::new(),
             depth: None,
             depth_target: None,
@@ -109,7 +117,28 @@ impl GamePassSpec {
     }
 
     pub fn entry(&self) -> PassEntry {
-        PassEntry::nth(PassSlot::Game(self.place), self.occurrence)
+        PassEntry::new(PassSlot::Game(self.id))
+    }
+
+    /// Places this pass after the given frame state.
+    #[must_use]
+    pub fn at(mut self, state: FrameState) -> Self {
+        self.state = Some(state);
+        self
+    }
+
+    /// Places this pass after all passes from the given feature.
+    #[must_use]
+    pub fn over(mut self, feature: GameFeatureId) -> Self {
+        self.over.push(feature);
+        self
+    }
+
+    /// Places this depth-prefix pass after the stock G-buffer pass.
+    #[must_use]
+    pub fn over_stock_gbuffer(mut self) -> Self {
+        self.over_stock_gbuffer = true;
+        self
     }
 
     #[must_use]
@@ -204,33 +233,38 @@ impl GameTargets {
     /// orders the list, and loads what an earlier pass left in an attachment that a later pass
     /// of the game or Opaque would otherwise clear.
     ///
-    /// Passes at [`GamePlace::AfterDepthPrepass`] and
-    /// [`GamePlace::AfterDeferredGbuffer`] take depth and prepass products from the prepass's own
-    /// attachments, and are planned only by the feature a factory returns from
-    /// [`GameFeatureFactory::build_depth_prefix`](super::GameFeatureFactory::build_depth_prefix);
-    /// the ordinary feature takes its attachments from `Opaque#0`. Without stock mesh alpha,
-    /// a lone Opaque entry can have another occurrence.
+    /// The target set determines whether this pass belongs to the depth prefix. Prefix passes
+    /// use the prepass attachments. Other passes use the selected Opaque attachments.
+    /// Without stock mesh alpha, the selected Opaque entry may have a nonzero occurrence.
+    ///
+    /// Passes of one feature retain their listed order when they share a resource. `.over`
+    /// orders this pass after named-feature passes only when they share a resource or relevant
+    /// dependency. Reads and writes order the remaining passes.
+    /// A pass that writes the frame's colour or depth outside the prefix must declare a state.
     ///
     /// The walk also refuses a pass whose colour outputs differ in size or sample count:
     /// wgpu draws every colour attachment of one pass at one viewport.
     ///
     /// # Errors
-    /// [`FrameError::MissingPass`] when the scene Opaque entry is absent or ambiguous
-    /// (no depth prepass at [`GamePlace::AfterDepthPrepass`]),
-    /// [`FrameError::AttachmentContract`] for a pass with no attachment, when stock mesh alpha
-    /// and `Opaque#0` name different colour or depth resources, or when a named depth differs
-    /// in size or sample count from a non-prepass colour output,
-    /// [`FrameError::AttachmentView`] for a target or layer that is not declared, a copy target
-    /// written as a colour output, a prepass product the frame lacks, or a named depth that is
-    /// not declared or does not use a depth format,
-    /// [`FrameError::AttachmentHazard`] for a target that shares its name with another
-    /// attachment of the frame or a pass that writes the frame's depth and samples it, and
-    /// [`FrameError::UnsupportedEffect`] for a pass planned by the wrong feature, a prepass
-    /// product outside [`GamePlace::AfterDepthPrepass`] or
-    /// [`GamePlace::AfterDeferredGbuffer`] or the frame's colour inside either prefix place,
-    /// and, when the planned frame is validated, [`FrameError::AttachmentHazard`] for a pass that
-    /// samples a mip it also renders into and [`FrameError::MissingProducer`] for a sampled mip
-    /// nothing wrote.
+    /// [`FrameError::MissingPass`] when the required Opaque pass is absent or ambiguous, or when
+    /// a depth-prefix plan has no depth prepass.
+    /// [`FrameError::AttachmentContract`] when the pass has no attachment, the selected Opaque
+    /// attachments conflict with stock mesh alpha, or a named depth differs in size or sample
+    /// count from a non-prepass colour output.
+    /// [`FrameError::AttachmentView`] for an undeclared target, layer or depth target, a copy
+    /// target used as a colour output, a prepass product that is missing or written outside the
+    /// depth prefix, or a depth target with a non-depth format.
+    /// [`FrameError::AttachmentHazard`] when a target aliases another frame attachment, or the
+    /// pass samples a resource it also writes, such as one mip of a layer it reads whole.
+    /// [`FrameError::UnsupportedEffect`] when the pass writes the frame colour in the depth
+    /// prefix, or requests `over_stock_gbuffer` outside the prefix.
+    /// [`FrameError::FeaturePreparation`] when the pass reads snapshots its factory did not
+    /// declare.
+    /// Frame planning refuses a sampled resource with no writer with
+    /// [`FrameError::MissingProducer`]. The ordering graph can refuse unordered writes, reads
+    /// before their writers, cycles, unmet `.over` declarations, a state on a prefix pass, or a
+    /// frame-colour or frame-depth writer without a state. It reports these as
+    /// [`worldrunner_render_post::GraphError`].
     pub fn plan_pass(
         &self,
         spec: &GamePassSpec,
@@ -248,11 +282,17 @@ impl GameTargets {
         spec: &GamePassSpec,
         source: &PassDeclaration,
     ) -> Result<PlannedPass, FrameError> {
-        let mut pass = PassDeclaration::nth(PassSlot::Game(spec.place), spec.occurrence);
+        let prefix = self.depth_prefix();
+        if spec.over_stock_gbuffer && !prefix {
+            return Err(FrameError::UnsupportedEffect(
+                "over_stock_gbuffer requires a depth-prefix pass",
+            ));
+        }
+        let mut pass = PassDeclaration::new(PassSlot::Game(spec.id));
         let mut added = Vec::new();
         let mut colors = Vec::new();
         for output in &spec.colors {
-            colors.push(self.color_attachment(spec, *output, source, &mut added)?);
+            colors.push(self.color_attachment(spec, *output, source, prefix, &mut added)?);
         }
         // A pass whose colour outputs have different sizes or sample counts cannot open:
         // wgpu draws every colour attachment of one pass at one viewport. A mixed-size MRT
@@ -291,7 +331,7 @@ impl GameTargets {
             Some(target_depth_attachment(resource, access, &view))
         } else {
             spec.depth
-                .map(|access| depth_attachment(spec, access, source))
+                .map(|access| depth_attachment(spec, access, source, prefix))
                 .transpose()?
         };
         if spec.depth_target.is_some()
@@ -313,6 +353,21 @@ impl GameTargets {
         reads.extend(sampled_depth);
         reads.extend(spec.frame_reads.iter().copied());
         reads.extend(spec.snapshots.resources());
+        // Refused here, before the ordering graph can report another read of the same pass.
+        let written = pass.written();
+        if let Some(read) = reads
+            .iter()
+            .find(|read| written.iter().any(|(resource, _)| resource == *read))
+        {
+            return Err(FrameError::AttachmentHazard(*read));
+        }
+        pass.game = Some(GameOrder {
+            prefix,
+            over_stock_gbuffer: spec.over_stock_gbuffer,
+            state: spec.state,
+            over: spec.over.clone(),
+            reads: reads.clone(),
+        });
         Ok(PlannedPass {
             declared: pass,
             views: added,
@@ -330,13 +385,13 @@ impl GameTargets {
         let mut reads = Vec::new();
         let mut seen = HashSet::new();
         for resource in layers {
-            let expanded = match self.mips(resource.name) {
-                Some(count) if resource.mip < count => 0..count,
-                // Leave invalid reads for the view check to refuse by resource.
-                _ => resource.mip..resource.mip + 1,
+            let (first, last) = match self.mips(resource.name) {
+                Some(count) if resource.mip < count => (0, count - 1),
+                // Leave invalid reads intact for the view check to refuse by resource.
+                _ => (resource.mip, resource.mip),
             };
             reads.extend(
-                expanded
+                (first..=last)
                     .map(|mip| ResourceRef { mip, ..*resource })
                     .filter(|&read| seen.insert(read)),
             );
@@ -363,25 +418,13 @@ impl GameTargets {
         })
     }
 
-    /// The stock pass whose attachments a pass in `spec`'s place takes: the depth/normal prepass
-    /// after it, Opaque everywhere else.
+    /// Returns the stock pass whose attachments the target set requires: the depth/normal
+    /// prepass for a depth-prefix plan, or Opaque for an ordinary plan.
     pub(super) fn source_pass<'a>(
         &self,
-        spec: &GamePassSpec,
         passes: &'a [PassDeclaration],
     ) -> Result<&'a PassDeclaration, FrameError> {
-        let in_prefix = matches!(
-            spec.place,
-            GamePlace::AfterDepthPrepass | GamePlace::AfterDeferredGbuffer
-        );
-        if in_prefix != self.depth_prefix() {
-            return Err(FrameError::UnsupportedEffect(if in_prefix {
-                "a game pass after the depth prepass belongs to the factory's depth-prefix feature"
-            } else {
-                "a game's depth-prefix feature plans passes only after the depth prepass"
-            }));
-        }
-        if !in_prefix {
+        if !self.depth_prefix() {
             return Ok(OpaqueRouting::new(passes, None).select()?.pass);
         }
         let slot = PassSlot::DepthNormalPrepass;
@@ -396,12 +439,9 @@ impl GameTargets {
         spec: &GamePassSpec,
         output: ColorOutput,
         source: &PassDeclaration,
+        in_prefix: bool,
         added: &mut Vec<AttachmentView>,
     ) -> Result<AttachmentDeclaration, FrameError> {
-        let in_prefix = matches!(
-            spec.place,
-            GamePlace::AfterDepthPrepass | GamePlace::AfterDeferredGbuffer
-        );
         match output {
             ColorOutput::Target(resource) => {
                 let view = self.view(resource)?;
@@ -429,15 +469,15 @@ impl GameTargets {
                 Ok(declaration)
             }
             ColorOutput::Frame if in_prefix => Err(FrameError::UnsupportedEffect(
-                "a game pass after the depth prepass cannot write the frame's colour",
+                "a depth-prefix pass cannot write the frame's colour",
             )),
             ColorOutput::Frame => source
                 .color
                 .clone()
                 .ok_or(FrameError::AttachmentContract(spec.entry())),
-            ColorOutput::Prepass(_) if !in_prefix => Err(FrameError::UnsupportedEffect(
-                "a game pass writes the prepass's products only after the depth prepass",
-            )),
+            ColorOutput::Prepass(resource) if !in_prefix => {
+                Err(FrameError::AttachmentView(resource))
+            }
             ColorOutput::Prepass(resource) => source
                 .color
                 .iter()
@@ -454,12 +494,13 @@ impl GameTargets {
     }
 }
 
-/// The frame's depth as a pass in `spec`'s place attaches it: loaded after the depth prepass,
-/// which wrote it, and cleared by the first writer anywhere else.
+/// The frame's depth attached by the pass: loaded in the depth prefix and cleared by the first
+/// writer elsewhere.
 fn depth_attachment(
     spec: &GamePassSpec,
     access: DepthAccess,
     source: &PassDeclaration,
+    in_prefix: bool,
 ) -> Result<AttachmentDeclaration, FrameError> {
     let frame = source
         .depth
@@ -467,10 +508,7 @@ fn depth_attachment(
         .ok_or(FrameError::AttachmentContract(spec.entry()))?;
     Ok(match access {
         DepthAccess::ReadWrite => AttachmentDeclaration {
-            load: if matches!(
-                spec.place,
-                GamePlace::AfterDepthPrepass | GamePlace::AfterDeferredGbuffer
-            ) {
+            load: if in_prefix {
                 AttachmentLoad::Load
             } else {
                 AttachmentLoad::ClearDepth(1.0)
@@ -645,89 +683,4 @@ fn feature_pass(pass: &PassDeclaration) -> Result<FeaturePass, FrameError> {
         requires_no_depth: false,
         samples,
     })
-}
-
-/// Places the game's passes of a separately encoded depth prefix, the ones `passes` lists from
-/// index `stock` on, in forward order immediately after the depth prepass and before the depth
-/// levels that read it, then reconciles the loads of the whole prefix as a frame drawn whole
-/// does. A later pass that writes what an earlier one wrote loads it, so the prefix's game
-/// passes declare the same attachments as the frame that lists them as completed.
-///
-/// # Errors
-/// [`FrameError::MissingPass`] naming the depth prepass when the game planned passes into a
-/// prefix whose stock passes, before index `stock`, list none. `passes` is then left as it was.
-pub(crate) fn place_after_prepass(
-    passes: &mut [PassDeclaration],
-    stock: usize,
-) -> Result<(), FrameError> {
-    if passes.len() == stock {
-        return Ok(());
-    }
-    if !passes[..stock]
-        .iter()
-        .any(|pass| pass.slot == PassSlot::DepthNormalPrepass)
-    {
-        return Err(FrameError::MissingPass(PassEntry::new(
-            PassSlot::DepthNormalPrepass,
-        )));
-    }
-    crate::compositor::forward_order::forward_order(passes);
-    reconcile_loads(passes);
-    Ok(())
-}
-
-fn is_game(pass: &PassDeclaration) -> bool {
-    matches!(pass.slot, PassSlot::Game(_))
-}
-
-/// Loads what an earlier pass left, where the authored plan would clear it.
-///
-/// A game pass that first writes the frame's colour or depth declares a clear, and cannot know
-/// what the stock passes before it did. Once the list is ordered, a game pass loads an
-/// attachment that any earlier pass wrote, and an Opaque entry loads one that a game pass wrote,
-/// so the game's output survives to the stock draws. A frame with no game pass is left as it
-/// was.
-pub(crate) fn reconcile_loads(passes: &mut [PassDeclaration]) {
-    if !passes.iter().any(is_game) {
-        return;
-    }
-    let mut written = BTreeSet::new();
-    let mut written_by_game = BTreeSet::new();
-    for pass in passes {
-        let game = is_game(pass);
-        let stock_after_game = matches!(
-            pass.slot,
-            PassSlot::Opaque | PassSlot::DeferredGbuffer | PassSlot::DeferredLighting
-        );
-        let attachments = pass
-            .color
-            .iter_mut()
-            .chain(&mut pass.additional_colors)
-            .chain(&mut pass.depth);
-        for attachment in attachments {
-            let clears = matches!(
-                attachment.load,
-                AttachmentLoad::ClearColor(_) | AttachmentLoad::ClearDepth(_)
-            );
-            let kept = (game && written.contains(&attachment.resource))
-                || (stock_after_game && written_by_game.contains(&attachment.resource));
-            if clears && kept {
-                attachment.load = AttachmentLoad::Load;
-            }
-            if !attachment.read_only {
-                written.insert(attachment.resource);
-                if game {
-                    written_by_game.insert(attachment.resource);
-                }
-            }
-        }
-        // A compute pass leaves what it writes through storage images stored, as an attachment
-        // that stores does, so a pass after it that attaches the subresource keeps it.
-        for write in pass.storage_writes() {
-            written.insert(write.resource);
-            if game {
-                written_by_game.insert(write.resource);
-            }
-        }
-    }
 }

@@ -2,6 +2,8 @@
 //! mip m-1 and render into mip m of one texture, and may not sample the mip it renders into.
 use crate::*;
 
+use crate::game_pass_test_support::{declaration, game_slot};
+
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const SIDE: u32 = 8;
 
@@ -31,13 +33,9 @@ fn texture(device: &wgpu::Device) -> wgpu::Texture {
     })
 }
 
-fn slot() -> PassSlot {
-    PassSlot::Game(GamePlace::BeforeOpaque)
-}
-
 /// The pass that renders into `mip` with the extent declared, clearing it.
 fn writing(mip: u32, size: u32) -> PassDeclaration {
-    let mut pass = PassDeclaration::nth(slot(), mip);
+    let mut pass = declaration("under-opaque", mip, FrameState::UnderOpaque);
     pass.color = Some(AttachmentDeclaration {
         resource: self::mip(mip),
         format: FORMAT,
@@ -62,7 +60,7 @@ fn reading(reads: &[(u32, &[u32])]) -> Vec<FeatureDeclaration> {
             passes: vec![FeaturePass {
                 reads: mips.iter().map(|read| mip(*read)).collect(),
                 color_format: Some(FORMAT),
-                ..FeaturePass::nth(slot(), *level)
+                ..FeaturePass::new(game_slot("under-opaque", *level))
             }],
             effects: Vec::new(),
         })

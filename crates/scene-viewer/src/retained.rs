@@ -687,10 +687,10 @@ impl RetainedHost {
         let single = |edit| [edit];
         let edited = match &update {
             RetainedUpdate::Objects(edits) => Some(self.edit_objects(edits).map_err(
-                |(index, error)| match error {
+                |(index, error)| match *error {
                     ViewerError::Schedule(
                         worldrunner_render_post::FrameError::MeshAlphaNotConfigured,
-                    ) => error,
+                    ) => *error,
                     _ => ViewerError::Driver(format!("object edit {index}: {error}")),
                 },
             )),
@@ -699,18 +699,18 @@ impl RetainedHost {
                     id: *id,
                     object: *object,
                 }))
-                .map_err(|(_, error)| error),
+                .map_err(|(_, error)| *error),
             ),
             RetainedUpdate::Remove(id) => Some(
                 self.edit_objects(&single(SceneObjectEdit::Remove(*id)))
-                    .map_err(|(_, error)| error),
+                    .map_err(|(_, error)| *error),
             ),
             RetainedUpdate::Replace { id, object } => Some(
                 self.edit_objects(&single(SceneObjectEdit::Replace {
                     id: *id,
                     object: *object,
                 }))
-                .map_err(|(_, error)| error),
+                .map_err(|(_, error)| *error),
             ),
             _ => None,
         };

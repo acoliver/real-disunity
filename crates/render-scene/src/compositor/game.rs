@@ -8,7 +8,7 @@
 //! owns the renderer needs no knowledge of it.
 //!
 //! The feature is an ordinary [`FrameFeature`](worldrunner_render_post::FrameFeature). It plans
-//! passes with [`GameTargets::plan_pass`], which places them in a [`GamePlace`] of the forward
+//! passes with [`GameTargets::plan_pass`], which places them in a [`FrameState`] of the forward
 //! frame, attaches the targets the game declared (and optionally the frame's colour and depth)
 //! and orders reads after writes through the frame's own validation. In `prepare` it asks
 //! [`PassTarget`] for the attachments and depth rules of the entry it records into, prepares its
@@ -35,19 +35,19 @@
 //! and draws are made with that store's program runtime.
 //!
 //! A pass that draws over the opaque scene with a copy of it, as a water surface does, is placed
-//! at [`GamePlace::AfterOpaqueSnapshots`] and declares the snapshots it samples with
+//! at [`FrameState::OverSnapshots`] and declares the snapshots it samples with
 //! [`GamePassSpec::reading_snapshots`]. [`GameFeatureFactory::snapshot_reads`] reserves them and
 //! [`FrameSnapshotHandle`] lends them to the frame that wrote them.
 //!
 //! A pass that draws over the finished scene colour, as blended particles do, is placed at
-//! [`GamePlace::BeforePost`], after every other writer of the colour and before the post chain
+//! [`FrameState::Final`], after every other writer of the colour and before the post chain
 //! reads it, and blends with the colour states it sets on the [`PassTarget::render_state`] it
 //! draws with. With [`DepthAccess::ReadOnlySampled`] it tests the frame's
 //! depth and samples the same depth in that pass ([`PassTarget::sampled_depth`]).
 //!
-//! [`GamePlace`]: worldrunner_render_post::GamePlace
-//! [`GamePlace::AfterOpaqueSnapshots`]: worldrunner_render_post::GamePlace::AfterOpaqueSnapshots
-//! [`GamePlace::BeforePost`]: worldrunner_render_post::GamePlace::BeforePost
+//! [`FrameState`]: worldrunner_render_post::FrameState
+//! [`FrameState::OverSnapshots`]: worldrunner_render_post::FrameState::OverSnapshots
+//! [`FrameState::Final`]: worldrunner_render_post::FrameState::Final
 mod box_copy;
 mod camera;
 #[cfg(test)]
@@ -65,6 +65,7 @@ mod lent;
 mod level_import;
 mod level_reducer;
 mod occlusion;
+mod order;
 mod page_arrays;
 #[cfg(test)]
 mod page_arrays_tests;
@@ -123,6 +124,8 @@ pub use level_reducer::{
 pub use occlusion::FrameOcclusion;
 pub use occlusion::FrameOcclusionHandle;
 pub use occlusion::OcclusionDepth;
+pub(crate) use order::place_after_prepass;
+pub(crate) use order::reconcile_loads;
 pub use page_arrays::PageArrays;
 pub use page_arrays::PageArraysDescription;
 pub use page_arrays::PageArraysError;
@@ -135,9 +138,7 @@ pub use pass_target::PassTarget;
 pub use plan::ColorOutput;
 pub use plan::DepthAccess;
 pub use plan::GamePassSpec;
-pub(crate) use plan::place_after_prepass;
 pub use plan::prepass_writes_frame_depth;
-pub(crate) use plan::reconcile_loads;
 pub use prepared_draw::GameDraw;
 pub use prepared_draw::GameDrawGeometry;
 pub use prepared_draw::IndexDeclaration;

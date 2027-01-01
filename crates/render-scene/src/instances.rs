@@ -177,6 +177,8 @@ pub(crate) struct Instances {
     pub contour_members: BTreeMap<(BatchKey, usize), u8>,
     /// Counts the instance buffers; a scene built without a device keeps an unshared tally.
     pub(crate) census: worldrunner_render_gpu::census::MemoryCensus,
+    #[cfg(test)]
+    pose_visits: usize,
 }
 
 impl Instances {
@@ -240,6 +242,8 @@ impl Instances {
                 .unwrap_or_default(),
             contour_members: BTreeMap::new(),
             census: worldrunner_render_gpu::census::MemoryCensus::new(),
+            #[cfg(test)]
+            pose_visits: 0,
         };
         for object in scene.geometry().objects() {
             instances
@@ -426,12 +430,14 @@ impl Instances {
         let range = self.skin.set_pose(handle, pose);
         self.tables += 1;
         for batch in self.batches.values_mut() {
-            let posed = batch
-                .slots()
-                .iter()
-                .flatten()
-                .any(|(object, _)| object.skin_pose() == Some(handle));
-            if posed {
+            let posed = batch.slots().iter().position(|slot| {
+                slot.is_some_and(|(object, _)| object.skin_pose() == Some(handle))
+            });
+            #[cfg(test)]
+            {
+                self.pose_visits += posed.map_or(batch.slots().len(), |slot| slot + 1);
+            }
+            if posed.is_some() {
                 batch.forget_bounds();
             }
         }

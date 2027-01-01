@@ -162,3 +162,67 @@ fn linear_poses_without_translation_stay_inside_their_bounds() {
         }
     }
 }
+
+#[test]
+fn pose_updates_visit_and_edit_only_current_placements() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let mut rig = Rig::over(&scene(), true);
+    let base = rig.handles()[0];
+    let posed = placed(1).with_transform(SceneTransform::from_basis(
+        [0; 3],
+        [[-1_000_000, 0, 0], [0, 1_000_000, 0], [0, 0, 1_000_000]],
+    ));
+    let target = rig
+        .gpu
+        .add_instance(posed, true)
+        .expect("pose 1 is resident");
+    let unrelated = rig
+        .gpu
+        .add_instance(placed(0), true)
+        .expect("pose 0 is resident");
+    rig.gpu
+        .remove_instance(unrelated)
+        .expect("placement is live");
+    let reused = rig
+        .gpu
+        .add_instance(placed(0), true)
+        .expect("slot is reusable");
+    let replacement = placed(0).with_transform(SceneTransform::from_basis(
+        [0; 3],
+        [[-1_000_000, 0, 0], [0, 1_000_000, 0], [0, 0, 1_000_000]],
+    ));
+    rig.gpu
+        .set_instance_object(
+            target,
+            replacement.with_skin_pose(SkinPoseHandle::from_raw(0)),
+        )
+        .expect("pose can change in place");
+    rig.gpu
+        .set_instance_object(target, posed)
+        .expect("pose can change back in place");
+    let (target_key, _) = rig.gpu.instances.location(target).expect("target is live");
+    let (base_key, _) = rig.gpu.instances.location(base).expect("base is live");
+    assert_ne!(
+        target_key, base_key,
+        "mirroring moves the placement to another batch"
+    );
+    let target_edits = rig.gpu.instances.batches[&target_key].edits();
+    let base_edits = rig.gpu.instances.batches[&base_key].edits();
+    let rest = SceneSkinPose::rest_pose(1).expect("one joint");
+    rig.gpu
+        .instances
+        .set_skin_pose(SkinPoseHandle::from_raw(1), &rest);
+    assert_eq!(rig.gpu.instances.pose_visits(), 1);
+    assert_eq!(
+        rig.gpu.instances.batches[&target_key].edits(),
+        target_edits + 1
+    );
+    assert_eq!(rig.gpu.instances.batches[&base_key].edits(), base_edits);
+    assert_eq!(
+        rig.gpu
+            .instance(reused)
+            .expect("reused placement is live")
+            .0,
+        placed(0)
+    );
+}

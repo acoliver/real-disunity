@@ -508,21 +508,24 @@ internal static class RendererListTests
     }
 
 
-    /// <summary>What a draw of the list records between two global writes, which must stay on either side of it.</summary>
+    /// <summary>What a draw of the list records between two global writes, which must stay on either side of it. A viewport
+    /// follows the first write because a global written twice with no record between keeps only its last value.</summary>
     private static string[] SkyWork(ScriptableRenderContext context, RendererList list)
     {
         GraphicsProbe.Take();
         using var buffer = new CommandBuffer();
         buffer.SetGlobalFloat("_SkyPosition", 1);
+        buffer.SetViewport(new Rect(5, 6, 7, 8));
         buffer.DrawRendererList(list);
         buffer.SetGlobalFloat("_SkyPosition", 2);
         buffer.SetViewport(new Rect(1, 2, 3, 4));
         context.ExecuteCommandBuffer(buffer);
         context.Submit();
         var taken = GraphicsProbe.Take();
-        Expect.That(taken.Length >= 3 && taken[0] == "SetGlobal _SkyPosition=float (1)" && taken[^2] == "SetGlobal _SkyPosition=float (2)"
-            && taken[^1] == "Viewport rect=(1 2 3 4)", $"the sky keeps its place: {string.Join("; ", taken)}");
-        return taken[1..^2];
+        Expect.That(taken.Length >= 4 && taken[0] == "SetGlobal _SkyPosition=float (1)" && taken[1] == "Viewport rect=(5 6 7 8)"
+            && taken[^2] == "SetGlobal _SkyPosition=float (2)" && taken[^1] == "Viewport rect=(1 2 3 4)",
+            $"the sky keeps its place: {string.Join("; ", taken)}");
+        return taken[2..^2];
     }
 
     private static void ListsEndWithTheirFrame()

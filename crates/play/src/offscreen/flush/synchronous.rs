@@ -119,7 +119,8 @@ impl OffscreenHost {
         self.state.bind_as_storage(storage);
         // The materials' buffers go up before the frame is adapted, and a dispatch that binds one
         // of them finds it held.
-        let mut adapted = self.adapt_material_work(work, assets, true, Settling::Wait, None);
+        let mut adapted =
+            self.adapt_material_work(work, assets, self.dispatch_probe, Settling::Wait, None);
         let reclaimed = self.adapter.make_room(
             &mut self.state,
             &mut self.runtime,
@@ -248,10 +249,14 @@ impl OffscreenHost {
             let prepared = work.and_then(|work| {
                 self.prepare(snapshot, render_textures, work, &mut adapted.report)
             });
-            let probe = prepared.as_ref().and_then(|_| {
-                let trace = adapted.report.traces.last()?;
-                Some(Probe::plan(trace, &self.state, operations.as_mut()))
-            });
+            let probe = if self.dispatch_probe {
+                prepared.as_ref().and_then(|_| {
+                    let trace = adapted.report.traces.last()?;
+                    Some(Probe::plan(trace, &self.state, operations.as_mut()))
+                })
+            } else {
+                None
+            };
             let wanted = work.and_then(|work| Wanted::of(&snapshot.work[work]));
             self.reserve_read(wanted, &mut adapted.report);
             let submitted = Instant::now();

@@ -3,7 +3,7 @@
 //! them. Every expected value comes from the camera's tint and clear color.
 
 use super::super::frame::TEST_VARIANTS;
-use super::flush::{HEIGHT, camera_render, host, scaling};
+use super::flush::{self, HEIGHT, camera_render, host, scaling};
 use super::gpu::{Quad, SIDE, target};
 use super::kernels::{copy_object, write_compute};
 use super::support::{compute_buffer, dispatch, snapshot, world};
@@ -18,6 +18,7 @@ fn a_dispatch_reports_the_height_map_the_camera_drew_after_the_pass_and_before_t
     let directory = tempfile::tempdir().unwrap();
     write_compute(directory.path(), "heights", vec![(1, copy_object())]);
     let mut host = host(directory.path());
+    host.set_dispatch_probe(true);
     let mut world = world();
     let heights = target(&mut world, HEIGHT);
     camera_render(&mut world, heights);
@@ -48,6 +49,7 @@ fn the_test_render_shows_the_texels_a_fragment_reached_by_their_difference_from_
     let directory = tempfile::tempdir().unwrap();
     write_compute(directory.path(), "heights", vec![(1, copy_object())]);
     let mut host = host(directory.path());
+    host.set_dispatch_probe(true);
     let mut world = world();
     let heights = target(&mut world, HEIGHT);
     camera_render(&mut world, heights);
@@ -73,6 +75,7 @@ fn the_changed_test_renders_are_reported_once_each_by_what_they_change_with_the_
     let directory = tempfile::tempdir().unwrap();
     write_compute(directory.path(), "heights", vec![(1, copy_object())]);
     let mut host = host(directory.path());
+    host.set_dispatch_probe(true);
     let mut world = world();
     let heights = target(&mut world, HEIGHT);
     camera_render(&mut world, heights);
@@ -110,6 +113,7 @@ fn a_camera_render_into_a_texture_no_dispatch_reads_is_not_examined() {
     let directory = tempfile::tempdir().unwrap();
     write_compute(directory.path(), "heights", vec![(1, copy_object())]);
     let mut host = host(directory.path());
+    host.set_dispatch_probe(true);
     let mut world = world();
     let heights = target(&mut world, HEIGHT);
     let other = target(&mut world, HEIGHT);
@@ -130,6 +134,7 @@ fn a_dispatch_before_the_camera_reports_a_map_of_zeros_and_the_one_after_it_the_
     let directory = tempfile::tempdir().unwrap();
     write_compute(directory.path(), "heights", vec![(1, copy_object())]);
     let mut host = host(directory.path());
+    host.set_dispatch_probe(true);
     let mut world = world();
     let heights = target(&mut world, HEIGHT);
     let shader = scaling(&mut world);
@@ -162,4 +167,52 @@ fn a_dispatch_before_the_camera_reports_a_map_of_zeros_and_the_one_after_it_the_
             (DRAWN.to_owned(), DRAWN.to_owned())
         ]
     );
+}
+
+#[test]
+fn a_default_flush_keeps_dispatch_and_pixel_results_without_probe_work() {
+    let directory = tempfile::tempdir().unwrap();
+    write_compute(directory.path(), "heights", vec![(1, copy_object())]);
+    let mut host = host(directory.path());
+    let mut world = world();
+    let heights = target(&mut world, HEIGHT);
+    camera_render(&mut world, heights);
+    let shader = scaling(&mut world);
+    let buffer = compute_buffer(&mut world, SIDE * SIDE);
+    dispatch(&mut world, shader, (heights, buffer), [2, 2, 1]);
+    let request = world
+        .request_texture_pixels(heights, 0, 0, SIDE, SIDE)
+        .unwrap();
+    let snapshot = snapshot(&mut world);
+    let outcome = host.flush(&snapshot, &Quad).unwrap();
+    let texture = &outcome.report.traces[0].textures[0];
+    assert_eq!(texture.after_operations, None);
+    assert_eq!(texture.before_dispatch, None);
+    assert_eq!(texture.test_render, None);
+    assert!(texture.variant_renders.is_empty());
+    assert!(!host.has_probe_scratch(super::super::ids::render_texture(heights)));
+    assert_eq!(texture.source, "render");
+    assert!(texture.resolved);
+    assert_eq!((texture.camera_renders, texture.camera_draws), (1, 1));
+    assert_eq!(outcome.report.traces[0].outcome, "ran");
+    assert!(outcome.report.traces[0].read_back);
+    assert_eq!(outcome.report.traces[0].buffers[0].nonzero_after, Some(16));
+    let expected_pixels: Vec<_> = (0..SIDE * SIDE)
+        .flat_map(|index| {
+            let left = index % SIDE < SIDE / 2;
+            let red = if left { flush::DRAWN } else { flush::CLEAR };
+            [red, 0.0, 0.0, 1.0]
+        })
+        .collect();
+    assert_eq!(outcome.pixels[0].rgba, expected_pixels);
+    outcome.apply(&mut world).unwrap();
+    assert_eq!(world.take_texture_pixels(request), Some(expected_pixels));
+    assert_eq!(flush::floats(&world, buffer), flush::expected());
+
+    let mut probing = super::flush::host(directory.path());
+    probing.set_dispatch_probe(true);
+    let probed = probing.flush(&snapshot, &Quad).unwrap();
+    assert!(probing.has_probe_scratch(super::super::ids::render_texture(heights)));
+    assert_eq!(probed.writes, outcome.writes);
+    assert_eq!(probed.pixels, outcome.pixels);
 }

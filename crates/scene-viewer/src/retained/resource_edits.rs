@@ -7,6 +7,7 @@
 use super::{RetainedHost, RetainedUpdate};
 use crate::ViewerError;
 use std::collections::BTreeSet;
+use worldrunner_render_gpu::configuration::AllocationSet;
 use worldrunner_render_plan::{SceneAlphaMode, SceneAppend, SceneEffects, SceneReplacements};
 use worldrunner_render_scene::draw::{
     PreparedAppend, PreparedReplacements, ResourceAllocations, ResourceBase,
@@ -25,6 +26,14 @@ impl PreparedEdit {
         match self {
             Self::Append(edit) => edit.allocations(),
             Self::Replace(edit) => edit.allocations(),
+        }
+    }
+
+    /// The complete census request, including buffers uploaded outside scheduler admission.
+    pub(crate) fn census_allocations(&self) -> AllocationSet {
+        match self {
+            Self::Append(edit) => edit.upload_allocations(),
+            Self::Replace(edit) => edit.allocations().merged(),
         }
     }
 

@@ -89,44 +89,34 @@ fn the_error_names_the_what_before_the_cause() {
     );
 }
 
-/// What Old World's `RomeTurn42` needs with its units and animals drawn (gpujob 000835).
-const ROME_WITH_UNITS: u64 = 1_115_354_872;
+/// A scene that needs more than 1 GiB.
+const LARGE_SCENE: u64 = (1 << 30) + 1;
 
-fn play_cap() -> u64 {
-    super::viewer_options(&super::retained_screen_tests::window(&[]))
-        .presentation_cap_bytes
-        .expect("play sets a presentation cap")
-}
+#[test]
+fn shared_census_admits_a_large_scene_and_refuses_one_byte_over_two_gibibytes() {
+    use crate::gpu_device::headless;
+    use worldrunner_render_gpu::census::ResourceClass;
+    const TWO_GIB: u64 = 2 * 1024 * 1024 * 1024;
 
-fn admit(required: u64) -> Result<(), ConfigurationError<std::convert::Infallible>> {
-    use worldrunner_render_gpu::configuration::{AllocationBudget, AllocationBudgetPolicy};
-    AllocationBudgetPolicy::Fixed(AllocationBudget(play_cap()))
-        .resolve(required)
-        .map(drop)
+    let (mut gpu, options) = headless::shared([64, 64]);
+    let authority = headless::authority(&mut gpu, &options);
+    let census = authority.census();
+    census.set_capacity(LARGE_SCENE);
+    census
+        .admits(ResourceClass::Texture, "large scene", LARGE_SCENE)
+        .unwrap();
+    assert_eq!(census.free(), Some(LARGE_SCENE));
+
+    census.set_capacity(TWO_GIB);
+    let refusal = census
+        .admits(ResourceClass::Texture, "large synthetic scene", TWO_GIB + 1)
+        .unwrap_err();
+    assert_eq!(refusal.bytes, TWO_GIB + 1);
+    assert_eq!(refusal.free, TWO_GIB);
 }
 
 #[test]
-fn play_caps_the_viewer_at_two_gibibytes() {
-    assert_eq!(play_cap(), 2_147_483_648);
-}
-
-#[test]
-fn a_scene_over_the_fixed_default_is_admitted_under_the_cap() {
-    const { assert!(ROME_WITH_UNITS > worldrunner_scene_viewer::DEFAULT_PRESENTATION_CAP_BYTES) };
-    admit(ROME_WITH_UNITS).unwrap();
-}
-
-#[test]
-fn a_scene_over_the_cap_is_refused() {
-    let over = play_cap() + 1;
-    assert!(matches!(
-        admit(over),
-        Err(ConfigurationError::Budget { required, budget }) if required == over && budget == over - 1
-    ));
-}
-
-#[test]
-fn play_storage_over_two_gibibytes_does_not_reduce_its_presentation_cap() {
+fn play_storage_over_two_gibibytes_starts_without_a_census_capacity_limit() {
     use crate::gpu_device::headless;
     use worldrunner_render_gpu::census::ResourceClass;
     use worldrunner_scene_viewer::{RetainedDriver, RetainedHost, RetainedTick};
@@ -139,7 +129,6 @@ fn play_storage_over_two_gibibytes_does_not_reduce_its_presentation_cap() {
     }
 
     let (mut gpu, options) = headless::shared([64, 64]);
-    assert_eq!(options.presentation_cap_bytes, Some(2 << 30));
     let authority = headless::authority(&mut gpu, &options);
     let census = authority.census();
     census.set_device_local(0);

@@ -234,7 +234,7 @@ still exceeds the budget, that maximum is used and `TierChoice::fits` is false.
 
 `TierChoice` reports dropped levels, eligible authored/kept bytes, the budget
 and the `other_resident` bytes it counted; `saved_bytes()` is the authored/kept
-difference. `PreparedScene::resident_bytes_besides_textures` estimates meshes, skin palette,
+difference. `PreparedScene::resident_bytes_besides_textures` estimates meshes, material uniforms, skin palette,
 environment storage and preparation, terrain and declared program storage before upload.
 The terrain page budget includes the layered source shared with terrain drawing. The estimate
 counts the larger of that budget and the source itself, so disabling pages or setting a low

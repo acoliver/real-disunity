@@ -1,7 +1,7 @@
 //! The synthetic blit stages as a compiled player stage writes them. render-program's synthetic
-//! `BLIT` takes the blit quad's position as its clip position; every vertex stage the Old World
-//! player compiles negates its clip Y as well, and the engine's blit quad is built for that. The
-//! play tests blit through this copy, so a blit's rows come out as they do in the game.
+//! `BLIT` takes the blit quad's position as its clip position; a compiled player
+//! stage also negates its clip Y, and the engine's blit quad is built for that. The play tests
+//! blit through this copy, so they exercise the row order a player's stages produce.
 
 use worldrunner_render_program::unity::synthetic::shaders::{
     BLIT, blit_parameters, no_cull, variant,

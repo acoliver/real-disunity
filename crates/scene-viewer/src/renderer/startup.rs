@@ -4,7 +4,6 @@ use worldrunner_render_scene::shadows::DirectionalShadowSettings;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Startup {
-    pub(crate) presentation_cap_bytes: Option<u64>,
     pub(crate) capture_pool: u64,
     pub(crate) recipes: bool,
     pub(crate) texture_tiers: Option<worldrunner_render_scene::texture::TextureTierPolicy>,
@@ -17,7 +16,6 @@ pub(crate) struct Startup {
 impl From<&crate::ViewerOptions> for Startup {
     fn from(options: &crate::ViewerOptions) -> Self {
         Self {
-            presentation_cap_bytes: options.presentation_cap_bytes,
             capture_pool: 256 * 1024 * 1024,
             recipes: false,
             texture_tiers: options.texture_tiers,
@@ -32,7 +30,6 @@ impl From<&crate::ViewerOptions> for Startup {
 impl From<usize> for Startup {
     fn from(frames_in_flight: usize) -> Self {
         Self {
-            presentation_cap_bytes: None,
             capture_pool: 256 * 1024 * 1024,
             recipes: false,
             texture_tiers: None,
@@ -104,15 +101,14 @@ pub(super) fn resolve_retained(
 
 pub(super) fn resolve<'a>(
     host: &'a mut crate::RetainedHost,
-    adapter: &wgpu::Adapter,
+    identity: &crate::AdapterIdentity,
     surface_extent: [u32; 2],
     display: Option<crate::DisplayInfo>,
     presentable_backends: Option<&[wgpu::Backend]>,
 ) -> Result<Resolved<'a>, ViewerError> {
-    let identity = adapter.get_info().into();
     resolve_retained(
         host,
-        &identity,
+        identity,
         surface_extent,
         display,
         presentable_backends,

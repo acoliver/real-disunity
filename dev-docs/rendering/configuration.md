@@ -28,13 +28,19 @@ Custom compositions can use `Configuration<T>` with a builder that includes thei
 The viewer uses this transaction for attachment resize and retained settings changes.
 `RendererConfiguration::allocations_with_history` describes the complete allocation set,
 including retained exposure storage after effects are disabled or a recipe is restored.
-At startup and replacement the viewer first checks the full plan against
-`ViewerOptions::presentation_cap_bytes`, which defaults to 1 GiB. The device memory census
-checks the GPU portion against available device capacity. GPU readback slots count toward
-both limits, even when their owner records them in the census only at creation. The padded
-CPU read and completed images count only toward the cap.
-A resource edit reserves against that cap, and its upload checks the device. `scene-viewer::plan_presentation` uses the
-same descriptors and capture reservations without constructing a device; recipe plans use
+At startup and replacement the viewer validates the full plan against the device's limits, and
+the device memory census checks the GPU portion against available device capacity. GPU readback
+slots count even when their owner records them in the census only at creation. The padded CPU
+read and completed images are host memory and are not counted.
+
+An append needs space for the new textures, mesh buffers and one uniform per new material.
+A replacement reuses the existing material uniforms. When an edit needs space held by a
+retired scene, the viewer waits for its submission to complete before uploading. The scene
+checks the census again before creating resources. The viewer never retries a partially
+completed upload.
+
+`scene-viewer::plan_presentation` uses the same descriptors and capture reservations
+without constructing a device; recipe plans use
 the recipe's raster extent and native RCAS selection. `PresentationPlanning` also carries
 the retained effect-history state exposed by `ConfiguredFrameRenderer::has_effect_history`.
 
@@ -42,8 +48,7 @@ Retained desktop and windowless hosts include `ViewerOptions::capture_pool` in t
 inventory, defaulting to a fixed 256 MiB. `CapturePoolPolicy::Derived` evaluates the largest
 declared recipe once at host creation, at the policy's nonzero `max_extent`, using initial
 frame samples and AO format. It retains its own checked headroom, granularity and optional
-cap rule. The pool uses host memory, so it reduces the available presentation budget
-without consuming device capacity.
+cap rule. The pool reserves host memory and consumes no device capacity.
 Capacity stays constant across resize, effect reconfiguration and capture raster
 overrides. The inventory uses `AllocationSet::shared_cpu` with the same descriptor
 across replacements, counting the host pool once even after GPU retirement.
@@ -76,7 +81,7 @@ The retained host reads the capability from `SceneEffects::with_mesh_alpha`; cha
 
 `RetainedHost::apply` can refuse an invalid edit immediately, before changing CPU state or queuing GPU work.
 For a settings edit that `apply` accepts and queues, the renderer configuration validates the candidate before publishing its effects, shadow fitting state or scheduler.
-If the presentation cap or the census cannot admit the replacement allocation set, the viewer discards the refused settings and queued edits based on them.
+If the census cannot admit the replacement allocation set, the viewer discards the refused settings and queued edits based on them.
 The last published generation remains drawable and supplies the base for the next edit.
 The session delivers `RetainedEvent::SettingsRefused` before any capture cancellations for the discarded edits.
 The viewer cancels the pending offscreen packet and its receipt. The next frame can offer another packet.

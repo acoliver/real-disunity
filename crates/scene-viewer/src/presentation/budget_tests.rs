@@ -38,7 +38,6 @@ fn receiver_inventory_reserves_only_the_configured_shadow_bias_domain() {
         let policy = PresentationPolicy {
             game: crate::GameRendering::default(),
             receiver_gradients: reservation,
-            presentation_cap_bytes: None,
             capture_pool: crate::CapturePoolPolicy::default(),
             recipes: false,
         };
@@ -83,50 +82,37 @@ fn inventory_validates_descriptor_bytes_without_a_byte_admission() {
 }
 
 #[test]
-fn retained_recipe_reservation_fits_issue_sized_water_msaa_inventory() {
+fn retained_recipe_inventory_has_exact_issue_sized_water_bytes() {
     let size = Viewport {
         width: 1360,
         height: 768,
     };
-    let reserved = synthetic_inventory(size, None).unwrap();
+    let reserved = synthetic_inventory(size);
     assert_eq!(reserved, expected_water_inventory(size));
     // Texture, capture, snapshot and recipe storage, plus layout-dependent water frames.
     assert_eq!(reserved, 707_708_496 + water_frame_storage());
-    let ordinary = reserved - 256 * 1024 * 1024;
-    assert!(ordinary + reserved > 1024 * 1024 * 1024);
-    assert!(reserved < 1024 * 1024 * 1024);
 }
 
 #[test]
-fn default_cap_admits_an_ordinary_scene() {
-    let options = crate::tests::options();
-    assert_eq!(options.presentation_cap_bytes, None);
-    assert_eq!(cap_budget(None).0, 1024 * 1024 * 1024);
+fn ordinary_scene_inventory_keeps_its_exact_descriptor_bytes() {
     let size = Viewport {
         width: 800,
         height: 600,
     };
-    assert_eq!(
-        synthetic_inventory(size, None).unwrap(),
-        expected_water_inventory(size)
-    );
+    assert_eq!(synthetic_inventory(size), expected_water_inventory(size));
 }
 
 #[test]
-fn raised_cap_admits_an_inventory_above_the_default() {
+fn large_synthetic_inventory_keeps_its_exact_descriptor_bytes() {
     let size = Viewport {
         width: 2400,
         height: 1600,
     };
     let required = expected_water_inventory(size);
-    assert!(required > crate::DEFAULT_PRESENTATION_CAP_BYTES);
-    assert!(matches!(synthetic_inventory(size, None),
-        Err(ViewerError::Configuration(ConfigurationError::Budget { required: bytes, budget }))
-            if bytes == required && budget == crate::DEFAULT_PRESENTATION_CAP_BYTES));
-    assert_eq!(synthetic_inventory(size, Some(2 << 30)).unwrap(), required);
+    assert_eq!(synthetic_inventory(size), required);
 }
 
-fn synthetic_inventory(size: Viewport, cap: Option<u64>) -> Result<u64, ViewerError> {
+fn synthetic_inventory(size: Viewport) -> u64 {
     let scene = crate::tests::scene(true);
     let (settings, _) = setup::configuration(
         wgpu::Features::empty(),
@@ -137,18 +123,18 @@ fn synthetic_inventory(size: Viewport, cap: Option<u64>) -> Result<u64, ViewerEr
             tone_map: crate::ToneMap::Reinhard,
         },
         scene.effects(),
-    )?;
+    )
+    .unwrap();
     let policy = PresentationPolicy {
         game: crate::GameRendering::default(),
         receiver_gradients:
             worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-        presentation_cap_bytes: cap,
         capture_pool: crate::CapturePoolPolicy::default(),
         recipes: true,
     };
     let limits = wgpu::Limits::default();
-    let (settings, _) = policy.inventory(settings, size, &limits, None)?;
-    Ok(settings.allocations().validate(&limits).unwrap())
+    let (settings, _) = policy.inventory(settings, size, &limits, None).unwrap();
+    settings.allocations().validate(&limits).unwrap()
 }
 
 fn expected_water_inventory(size: Viewport) -> u64 {
@@ -183,7 +169,6 @@ fn retained_startup_and_resize_keep_recipe_reservation() {
         crate::tests::CLAMP,
         None,
         &PresentationPolicy {
-            presentation_cap_bytes: None,
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
@@ -214,10 +199,12 @@ fn retained_startup_and_resize_keep_recipe_reservation() {
 
 #[test]
 fn presentation_creation_and_resize_refuse_above_census_capacity() {
+    // Three padded capture slots are admitted on top of the two live targets.
+    const LIVE: u64 = 8 * 8 * (8 + 4);
+    const GPU: u64 = LIVE + 3 * 256 * 8;
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let context = worldrunner_render_scene::device::GpuContext::shared_for_test().unwrap();
     let census = context.submission().census().clone();
-    census.set_capacity(1);
     let size = Viewport {
         width: 8,
         height: 8,
@@ -226,34 +213,33 @@ fn presentation_creation_and_resize_refuse_above_census_capacity() {
         game: crate::GameRendering::default(),
         receiver_gradients:
             worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-        presentation_cap_bytes: None,
         capture_pool: crate::CapturePoolPolicy::default(),
         recipes: false,
     };
-    let result = Presentation::new(
-        &context,
-        COLOR,
-        [size, size],
-        crate::tests::CLAMP,
-        None,
-        &policy,
-    );
+    let start = || {
+        Presentation::new(
+            &context,
+            COLOR,
+            [size, size],
+            crate::tests::CLAMP,
+            None,
+            &policy,
+        )
+    };
+    census.set_capacity(GPU - 1);
+    let result = start();
     assert!(
         matches!(&result,
             Err(ViewerError::Configuration(ConfigurationError::Memory(refusal)))
-                if refusal.bytes > 1 && refusal.free <= 1),
-        "creation was not a census refusal"
+                if refusal.bytes == GPU && refusal.free == GPU - 1),
+        "creation must refuse exactly one byte below its GPU inventory"
     );
-    census.set_capacity(50_000);
-    let mut presentation = Presentation::new(
-        &context,
-        COLOR,
-        [size, size],
-        crate::tests::CLAMP,
-        None,
-        &policy,
-    )
-    .unwrap();
+    assert_eq!(census.snapshot().total(), 0);
+
+    census.set_capacity(GPU);
+    let mut presentation = start().unwrap();
+    let before = census.snapshot();
+    assert_eq!(before.total(), u128::from(LIVE));
     let large = Viewport {
         width: 128,
         height: 128,
@@ -262,10 +248,15 @@ fn presentation_creation_and_resize_refuse_above_census_capacity() {
     assert!(
         matches!(&result,
             Err(ViewerError::Configuration(ConfigurationError::Memory(refusal)))
-                if refusal.bytes > 50_000 && refusal.free <= 50_000),
-        "resize was not a census refusal"
+                if refusal.bytes > 50_000 && refusal.free == GPU - LIVE),
+        "resize was not a census refusal at the exact existing capacity"
     );
     assert_eq!(presentation.capture_size, size);
+    assert_eq!(presentation.scheduler.generation(), 0);
+    assert_eq!(census.snapshot(), before);
+    drop(presentation);
+    assert_eq!(census.snapshot().total(), 0);
+    assert_eq!(census.free(), Some(GPU));
 }
 
 /// Shadow depth fitting draws the depth and normal prepass, so an HDR frame that fits shadows
@@ -326,4 +317,15 @@ fn fitting_inventory(
         .validate(&wgpu::Limits::default())
         .unwrap();
     (settings.depth_fitting, bytes)
+}
+
+#[test]
+fn larger_synthetic_inventory_keeps_exact_bytes_without_allocating_targets() {
+    let size = Viewport {
+        width: 4096,
+        height: 4096,
+    };
+    let required = expected_water_inventory(size);
+    assert!(required > 1024 * 1024 * 1024);
+    assert_eq!(synthetic_inventory(size), required);
 }

@@ -25,6 +25,14 @@ pub(super) struct RendererLinks {
     pub(super) canvas: FxHashSet<ComponentHandle>,
 }
 
+/// The renderers at or below the objects one update names.
+#[derive(Default)]
+pub(super) struct Below {
+    pub(super) renderers: FxHashSet<ComponentHandle>,
+    /// The linked objects walked so far, each with everything below it.
+    walked: FxHashSet<ObjectHandle>,
+}
+
 impl RendererLinks {
     pub(super) fn read(world: &World, handles: impl Iterator<Item = ComponentHandle>) -> Self {
         let mut links = Self::default();
@@ -150,20 +158,21 @@ impl RendererLinks {
         }
     }
 
-    /// Adds the renderers anchored on `object` or on a linked object below it.
-    pub(super) fn add_below(&self, object: ObjectHandle, found: &mut FxHashSet<ComponentHandle>) {
-        let Some(linked) = self.objects.get(&object) else {
-            return;
-        };
-        let mut pending = vec![linked];
-        while let Some(linked) = pending.pop() {
-            found.extend(&linked.renderers);
-            pending.extend(
-                linked
-                    .children
-                    .iter()
-                    .filter_map(|child| self.objects.get(child)),
-            );
+    /// Adds the renderers anchored on `object` or on a linked object below it. Objects that
+    /// `found` has walked already are skipped.
+    pub(super) fn add_below(&self, object: ObjectHandle, found: &mut Below) {
+        let mut pending = vec![object];
+        while let Some(object) = pending.pop() {
+            let Some(linked) = self.objects.get(&object) else {
+                continue;
+            };
+            if !found.walked.insert(object) {
+                continue;
+            }
+            #[cfg(test)]
+            super::renderers::BELOW_WALKS.with(|walks| walks.set(walks.get() + 1));
+            found.renderers.extend(&linked.renderers);
+            pending.extend(&linked.children);
         }
     }
 
@@ -173,9 +182,9 @@ impl RendererLinks {
         &self,
         changes: &[PresentationChange],
         revisions_changed: bool,
-    ) -> (FxHashSet<ComponentHandle>, FxHashSet<ComponentHandle>) {
-        let mut stale = FxHashSet::default();
-        let mut restyled = FxHashSet::default();
+    ) -> (Below, Below) {
+        let mut stale = Below::default();
+        let mut restyled = Below::default();
         let mut invalidate_canvas = revisions_changed;
         for change in changes {
             invalidate_canvas |= change.deleted || change.kind != PresentationKind::Transform;
@@ -188,8 +197,10 @@ impl RendererLinks {
         }
         // Every captured leaf is linked to its object and all its ancestors. Only an
         // independent transform can leave the whole canvas untouched after an edit.
-        if !self.canvas.is_empty() && (invalidate_canvas || !self.canvas.is_disjoint(&stale)) {
-            stale.extend(&self.canvas);
+        if !self.canvas.is_empty()
+            && (invalidate_canvas || !self.canvas.is_disjoint(&stale.renderers))
+        {
+            stale.renderers.extend(&self.canvas);
         }
         (stale, restyled)
     }

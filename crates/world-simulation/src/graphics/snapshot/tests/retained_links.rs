@@ -1,7 +1,7 @@
 //! The retained link table visits shared ancestors once and keeps following current ancestry.
 use super::super::renderers::{
     renderer_link_visits, renderer_view_reads, reset_renderer_link_visits,
-    reset_renderer_view_reads,
+    reset_renderer_view_reads, take_renderer_below_walks,
 };
 use super::retained_edits::mesh_object;
 use super::*;
@@ -47,6 +47,51 @@ fn shared_ancestor_chains_are_linked_once() {
         "shared ancestors should be visited once, got {} visits",
         renderer_link_visits()
     );
+}
+
+/// A renderer on the last object of a chain of 32, after its first take.
+fn deep_chain() -> (Scene, Vec<ObjectHandle>) {
+    let mut scene = Scene::new();
+    let chain: Vec<_> = (0..32).map(|_| object(&mut scene.world)).collect();
+    for pair in chain.windows(2) {
+        scene
+            .world
+            .set_parent(pair[1], Some(pair[0]), ParentSpace::KeepLocal)
+            .unwrap();
+    }
+    mesh_on(&mut scene, chain[31]);
+    scene.frame();
+    (scene, chain)
+}
+
+#[test]
+fn moving_every_ancestor_walks_each_object_once() {
+    let (mut scene, chain) = deep_chain();
+    for &moved in &chain {
+        move_to(&mut scene.world, moved, Vec3::X);
+    }
+    take_renderer_below_walks();
+    reset_renderer_view_reads();
+    scene.frame();
+    assert_eq!(renderer_work(&scene), ["renderer entries"]);
+    assert_eq!(renderer_view_reads(), 1);
+    assert_eq!(take_renderer_below_walks(), chain.len());
+}
+
+#[test]
+fn moving_and_switching_every_ancestor_walks_each_object_once() {
+    let (mut scene, chain) = deep_chain();
+    for &changed in &chain {
+        move_to(&mut scene.world, changed, Vec3::X);
+        scene.world.set_active(changed, false).unwrap();
+        scene.world.set_active(changed, true).unwrap();
+    }
+    take_renderer_below_walks();
+    reset_renderer_view_reads();
+    assert_eq!(scene.frame().renderers.len(), 1);
+    assert_eq!(renderer_work(&scene), ["renderer merge"]);
+    assert_eq!(renderer_view_reads(), 1);
+    assert_eq!(take_renderer_below_walks(), chain.len());
 }
 
 #[test]

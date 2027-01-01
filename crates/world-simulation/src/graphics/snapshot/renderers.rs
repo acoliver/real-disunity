@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::render_sets::RenderSet;
-use super::renderer_links::RendererLinks;
+use super::renderer_links::{Below, RendererLinks};
 use super::resources::renderer_materials;
 use super::{GraphicsSnapshot, HeldViews, RendererBuilder, RendererView, RendererViews, rebuilt};
 use crate::graphics::{MaterialId, TakePhase};
@@ -50,9 +50,9 @@ impl RendererRevisions {
 #[derive(Default)]
 struct Dirty {
     /// Renderers whose placement or description may differ.
-    stale: FxHashSet<ComponentHandle>,
+    stale: Below,
     /// The part of `stale` whose own description may differ, so its links may have moved.
-    restyled: FxHashSet<ComponentHandle>,
+    restyled: Below,
 }
 
 #[derive(Clone)]
@@ -260,7 +260,7 @@ impl RetainedRenderers {
                 self.dependencies.add_below(change.object, &mut stale);
             }
         }
-        stale
+        stale.renderers
     }
 
     fn read(
@@ -340,7 +340,7 @@ impl RetainedRenderers {
         let dirty = self.dirty(world, changes);
         let mut reader = RendererBuilder::new(0);
         let mut materials_changed = false;
-        for &handle in &dirty.stale {
+        for &handle in &dirty.stale.renderers {
             let (index, view) = match (self.indices[&handle], reader.read_view(world, handle)?) {
                 (Some(index), Some(view)) => (index, view),
                 // A leaf the canvas still cannot represent keeps its place.
@@ -374,7 +374,7 @@ impl RetainedRenderers {
         if materials_changed {
             self.materials = renderer_materials(&self.views.views).collect();
         }
-        for handle in dirty.restyled {
+        for handle in dirty.restyled.renderers {
             self.dependencies.set_anchors(world, handle);
         }
         // The revisions this table was checked against are now what it reflects. The resource
@@ -383,7 +383,7 @@ impl RetainedRenderers {
         self.revisions.layout = now.layout;
         self.revisions.drawable = now.drawable;
         self.revisions.unattributed = now.unattributed;
-        if !dirty.stale.is_empty() {
+        if !dirty.stale.renderers.is_empty() {
             rebuilt(world, "renderer entries");
         }
         Ok(true)
@@ -442,4 +442,15 @@ pub(super) fn reset_renderer_link_visits() {
 #[cfg(test)]
 pub(super) fn renderer_link_visits() -> usize {
     LINK_VISITS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static BELOW_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The linked objects walked for the renderers below a change since the last call.
+#[cfg(test)]
+pub(super) fn take_renderer_below_walks() -> usize {
+    BELOW_WALKS.with(std::cell::Cell::take)
 }

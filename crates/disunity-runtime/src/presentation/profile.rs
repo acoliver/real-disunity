@@ -122,6 +122,7 @@ mod tests {
                 leaf_patches: 7,
                 whole_refreshes: 3,
                 fallbacks: 1,
+                ..Default::default()
             },
             ..Default::default()
         })

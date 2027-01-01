@@ -21,6 +21,8 @@ Camera canvases size their rectangles from the viewport and canvas scale. Manage
 canvases read the camera's current orthographic half-height whenever layout is resolved, so changing
 the camera lens updates their world scale while preserving their pixel corners. A native canvas
 with an explicit orthographic half-height keeps that value when its camera changes.
+Each layout computes the camera projection once per root canvas and shares it with every rectangle
+under that root.
 
 ## Native pointer routing and controls
 
@@ -763,7 +765,8 @@ frame budget returns `UiError::AnnotationLimit`; overlay construction independen
 rejects oversized presentations with `DynamicError::DeviceLimit`. These bounds
 also apply when contributions are combined outside `append`.
 
-`UiGeometry::quads` retains unpaired triangles, including their positions and UVs,
+`UiGeometry::quads` pairs the triangles on its first call and keeps the result with the
+immutable mesh. It retains unpaired triangles, including their positions and UVs,
 in `GeometryQuads::triangles`. Graphic extraction transforms them alongside quads;
 `UiDraw::triangle_uv` marks a three-index draw using its first three corners. The
 shared dynamic upload uses three vertices and three indices for these draws, with

@@ -654,6 +654,29 @@ fn device_admits_the_whole_upload_but_edit_reservations_only_check_the_cap() {
 }
 
 #[test]
+fn unreserved_storage_needs_device_room_but_no_budget_or_reservation() {
+    let (device, authority) = fresh_context();
+    let limits = device.limits();
+    let mut config =
+        Configuration::new(&authority, 1, bytes(16), &limits, AllocationBudget(80)).unwrap();
+    let sets = || vec![bytes(32), bytes(32)];
+    authority.census().set_capacity(95);
+    assert!(matches!(
+        config.reserve_each_beside::<()>(&limits, sets(), &bytes(32)),
+        Err(ConfigurationError::Memory(refusal)) if (refusal.bytes, refusal.free) == (96, 95)
+    ));
+    assert_eq!(config.resident_bytes(&limits), Ok(16));
+    authority.census().set_capacity(96);
+    let held = config
+        .reserve_each_beside::<()>(&limits, sets(), &bytes(32))
+        .unwrap();
+    assert_eq!(held.len(), 2);
+    assert_eq!(config.resident_bytes(&limits), Ok(80));
+    drop(held);
+    assert_eq!(config.resident_bytes(&limits), Ok(16));
+}
+
+#[test]
 fn storage_counted_at_creation_is_admitted_with_its_generation_but_counted_once() {
     use crate::census::ResourceClass;
     let (device, authority) = fresh_context();

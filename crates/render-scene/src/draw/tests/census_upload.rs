@@ -236,3 +236,48 @@ fn refusing_decal_shape_array_replacement_preserves_the_previous_state() {
     assert_eq!(gpu.decals.placements(), previous);
     assert_eq!(census.snapshot(), before);
 }
+
+#[test]
+fn full_scene_material_uniforms_refuse_before_any_upload() {
+    use worldrunner_render_gpu::census::ResourceClass;
+
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let scene = decals::source(false, false);
+    let prepared = super::super::PreparedScene::new(&scene).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(crate::offscreen::OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
+    let census = context.submission().census();
+    let before = census.snapshot();
+    let resident = prepared
+        .resident_allocations()
+        .merged()
+        .gpu_bytes(&context.device().limits())
+        .unwrap();
+    let material_count = u64::try_from(scene.resources().materials().len()).unwrap();
+    assert!(material_count > 0);
+    let material_uniforms =
+        material_count * u64::try_from(crate::pipeline::MATERIAL_UNIFORM_BYTES).unwrap();
+    let requested = resident + material_uniforms;
+    census.set_capacity(u64::try_from(before.total()).unwrap() + requested - 1);
+
+    let refusal = match SceneGpu::upload(
+        context.device(),
+        context.submission(),
+        prepared,
+        &pipelines,
+        None,
+    ) {
+        Err(DrawError::Memory(refusal)) => refusal,
+        Err(error) => panic!("expected a memory refusal, got {error:?}"),
+        Ok(_) => panic!("a scene one byte over the free room was uploaded"),
+    };
+
+    assert_eq!(refusal.owner, "scene upload");
+    assert_eq!(refusal.class, ResourceClass::Mesh);
+    assert_eq!((refusal.bytes, refusal.free), (requested, requested - 1));
+    assert_eq!(census.snapshot(), before);
+}

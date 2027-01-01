@@ -166,9 +166,6 @@ pub enum AuthoredProducerOutcome {
 /// How long a windowless run may go without a frame submitted, and how long a capture may take to
 /// arrive. A software adapter draws a large frame in seconds; a run past this is stuck.
 const STALL_LIMIT: Duration = Duration::from_mins(5);
-/// The most the viewer may hold for a player's scene: 2 GiB. `RomeTurn42` with its units drawn needs
-/// more than the viewer's 1 GiB default.
-const PRESENTATION_CAP_BYTES: u64 = 2 << 30;
 
 /// Boots the player, shows its scene in a window until the window closes or `max_frames` game
 /// frames are advanced, and returns the captured frames. The window does the player's offscreen
@@ -538,7 +535,6 @@ pub(crate) fn viewer_options(window: &PlayerWindow) -> ViewerOptions {
     ViewerOptions {
         activity_reason: worldrunner_scene_viewer::ActivityReason::default(),
         capture_pool: CapturePoolPolicy::default(),
-        presentation_cap_bytes: Some(PRESENTATION_CAP_BYTES),
         window_size_unit: WindowSizeUnit::default(),
         window_mode: WindowMode::default(),
         camera_convention: LEFT_HANDED,

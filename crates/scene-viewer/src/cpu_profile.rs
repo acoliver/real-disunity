@@ -9,6 +9,7 @@ use std::{
 };
 
 use worldrunner_render_gpu::flight::{CompletionTicket, FrameAdmission as Flight};
+use worldrunner_render_post::contracts::encode_times;
 
 thread_local! {
     static ACTIVE: RefCell<Option<Records>> = const { RefCell::new(None) };
@@ -66,7 +67,7 @@ pub struct CpuProfile(PhantomData<Rc<()>>);
 impl CpuProfile {
     /// Start collecting at most 4096 rows. Nested profiling is rejected.
     pub fn begin() -> Option<Self> {
-        ACTIVE.with_borrow_mut(|active| {
+        let profile = ACTIVE.with_borrow_mut(|active| {
             if active.is_some() {
                 return None;
             }
@@ -81,7 +82,9 @@ impl CpuProfile {
                 ahead: Vec::new(),
             });
             Some(Self(PhantomData))
-        })
+        })?;
+        encode_times::set_enabled(true);
+        Some(profile)
     }
 
     /// Opens a recorder for one update, with a fresh row budget.
@@ -299,12 +302,16 @@ impl CpuProfile {
     pub fn encode_counters() {
         Self::detail("encode_counters", || {
             let stats = worldrunner_render_post::contracts::take_encode_stats();
+            let times = encode_times::take();
             format!(
                 concat!(
                     "operations_validated={} operations_reused={} draws_validated={} ",
                     "draws_fresh_checked={} draws_packet_reused={} draws_recorded={} ",
                     "bundles_built={} bundles_executed={} passes_begun={} ",
-                    "draw_ops_fresh={} draw_ops_unremembered={} draw_ops_changed={}"
+                    "draw_ops_fresh={} draw_ops_unremembered={} draw_ops_changed={} ",
+                    "encode_inputs_ns={} encode_admit_ns={} encode_prepare_ns={} ",
+                    "encode_record_ns={} encode_finish_ns={} encode_pass_begin_ns={} ",
+                    "encode_pass_draws_ns={} encode_pass_end_ns={}"
                 ),
                 stats.operations_validated,
                 stats.operations_reused,
@@ -318,16 +325,26 @@ impl CpuProfile {
                 stats.draw_ops_fresh,
                 stats.draw_ops_unremembered,
                 stats.draw_ops_changed,
+                times.inputs,
+                times.admit,
+                times.prepare,
+                times.record,
+                times.finish,
+                times.pass_begin,
+                times.pass_draws,
+                times.pass_end,
             )
         });
     }
 
     /// Stop collection and return retained rows and the count omitted at the bound.
     pub fn finish(self) -> (Vec<CpuSpan>, u64) {
-        ACTIVE.with_borrow_mut(|active| {
+        let result = ACTIVE.with_borrow_mut(|active| {
             let records = active.take().expect("owned CPU recorder");
             (records.rows, records.dropped)
-        })
+        });
+        encode_times::set_enabled(false);
+        result
     }
 }
 
@@ -400,7 +417,7 @@ impl WorkerSpans {
     /// Record this thread's spans into the collector. A thread that already records its own
     /// profile cannot also host a worker.
     pub fn install(&self) -> Option<WorkerRecorder> {
-        ACTIVE.with_borrow_mut(|active| {
+        let recorder = ACTIVE.with_borrow_mut(|active| {
             if active.is_some() {
                 return None;
             }
@@ -416,7 +433,9 @@ impl WorkerSpans {
                 ahead: Vec::new(),
             });
             Some(WorkerRecorder(PhantomData))
-        })
+        })?;
+        encode_times::set_enabled(true);
+        Some(recorder)
     }
 
     /// Hand over the spans recorded so far, leaving the collector empty.
@@ -433,12 +452,14 @@ impl WorkerSpans {
 impl Drop for WorkerRecorder {
     fn drop(&mut self) {
         drop(ACTIVE.with_borrow_mut(Option::take));
+        encode_times::set_enabled(false);
     }
 }
 
 impl Drop for CpuProfile {
     fn drop(&mut self) {
         drop(ACTIVE.with_borrow_mut(Option::take));
+        encode_times::set_enabled(false);
     }
 }
 

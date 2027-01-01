@@ -12,6 +12,7 @@ internal static unsafe partial class ReadPixelsTests
     private enum Mode { Answer, Silent, Fail, Pattern }
 
     private static Mode _mode;
+    private static int FlushCalls;
     private static readonly List<ulong> RequestIds = [];
     private static readonly List<(ulong Texture, uint X, uint Y, uint Width, uint Height)> Requests = [];
 
@@ -34,6 +35,7 @@ internal static unsafe partial class ReadPixelsTests
             Console.WriteLine("PASS: Texture2D.ReadPixels from the screen throws NotSupportedException naming the member");
             BadRectsAndTexturesThrow();
             Console.WriteLine("PASS: Texture2D.ReadPixels throws for a rectangle outside the render texture, a negative size and an unreadable texture, and records nothing");
+            AsyncReadbacks();
             MipsFollowWhenAsked();
             BurstReadbackCosts();
             BulkCodecParity();
@@ -61,6 +63,7 @@ internal static unsafe partial class ReadPixelsTests
     [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
     private static DisunityResult Flush(ulong world, ulong user, byte* message, uint capacity, uint* length)
     {
+        FlushCalls++;
         if (_mode == Mode.Fail)
         {
             message[0] = (byte)'x';
@@ -120,6 +123,7 @@ internal static unsafe partial class ReadPixelsTests
     private static void Begin(Mode mode)
     {
         _mode = mode;
+        FlushCalls = 0;
         Requests.Clear();
         RequestIds.Clear();
         Register();

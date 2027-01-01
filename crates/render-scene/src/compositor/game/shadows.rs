@@ -97,8 +97,14 @@ pub struct FrameShadows {
 /// writes it declares, so nothing would keep it after the casters. A depth-prefix feature cannot
 /// read the cascades: shadow, occlusion and environment inputs are `NotPrepared` there, see
 /// [`GameFeatureFactory::build_depth_prefix`](super::GameFeatureFactory::build_depth_prefix).
+///
+/// Prepared and chunk draws may import the cascade texture without mapping it to a pass resource,
+/// but only while `current` publishes that exact texture for this frame. Other frame and target
+/// textures must still be mapped, and writable attachment aliases are refused.
+///
 /// [`GamePassSpec::reading`](super::GamePassSpec::reading) resolves names against the game's own
-/// targets and refuses a stock resource.
+/// targets and refuses a stock resource; external draws access the stock texture through this
+/// handle instead.
 #[derive(Clone, Debug, Default)]
 pub struct FrameShadowHandle(Lent<FrameShadows>);
 

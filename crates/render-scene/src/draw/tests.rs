@@ -92,6 +92,7 @@ mod retained;
 pub(crate) use retained::{buffer_bytes, register_failure};
 mod scene_blend;
 mod selection_reuse;
+mod shared_geometry;
 pub(crate) mod skinning;
 mod skinning_bounds;
 mod skinning_compaction;

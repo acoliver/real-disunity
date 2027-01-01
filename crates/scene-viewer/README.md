@@ -701,7 +701,8 @@ frustum culling, priority selection and the 32-volume shader limit;
 `decals_total` includes all authored volumes in that submitted frame.
 
 `textures` covers the authored texture table and `mesh_buffers` covers vertex,
-index and transition payloads. Resident bytes exclude driver overhead, staging
+index and transition payloads. Data that declared meshes of one upload share counts once,
+until the last mesh that reads it is replaced. Resident bytes exclude driver overhead, staging
 padding, instance buffers, internal textures and terrain resources. Uploaded
 bytes are reported once per resident scene generation, including initial
 residency; an unchanged subsequent frame reports zero uploaded bytes.

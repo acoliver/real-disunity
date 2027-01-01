@@ -378,6 +378,29 @@ impl Rig {
         self.gpu.set_frame(self.context.submission(), self.frame);
     }
 
+    /// Submits terrain preparation alone until streamed chunks reach the view's detail. A worker
+    /// builds their meshes, so without this the first frames draw whichever chunks are finished.
+    /// Runs no game pass, and does nothing for a scene that streams no terrain.
+    pub fn settle_terrain(&self) {
+        let Some(request) = self.gpu.terrain_geometry_request(&self.frame, self.size) else {
+            return;
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !self.gpu.terrain_geometry_ready(&request).unwrap() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "streamed terrain did not settle"
+            );
+            let device = self.context.device();
+            let mut encoder = self.context.submission().begin(device).unwrap();
+            self.gpu
+                .prepare_terrain_geometry(device, &mut encoder, &self.frame, self.size)
+                .unwrap();
+            encoder.finish().submit().unwrap();
+            std::thread::yield_now();
+        }
+    }
+
     /// Encodes one frame's geometry and resolve into `encoder`.
     pub fn encode(&mut self, encoder: &mut wgpu::CommandEncoder) -> Result<(), FrameError> {
         let targets = self.renderer.targets();

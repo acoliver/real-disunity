@@ -11,7 +11,7 @@ use worldrunner_render_plan::{
 use worldrunner_render_program::runtime::ImportTable;
 
 use super::{
-    admit_material, mesh_payload_bytes, mesh_storage, needs_rebuild, prepare_plain_texture,
+    admit_material, mesh_storage, mesh_streams, needs_rebuild, prepare_plain_texture,
     require_plain_effects, resident_texture_resources, texture_features, texture_storage,
 };
 use crate::draw::mesh_arena::GpuMesh;
@@ -471,11 +471,12 @@ impl SceneGpu {
             return;
         }
         let serial = self.retired.authority().submitted_serial();
-        let sources = replacements.mesh_edits.iter().zip(&replacements.meshes);
-        for ((edit, source), mesh) in sources.zip(uploaded) {
+        self.resource_counters.replace_meshes(
+            replacements.mesh_indices(),
+            mesh_streams(&replacements.meshes),
+        );
+        for (edit, mesh) in replacements.mesh_edits.iter().zip(uploaded) {
             let index = edit.index;
-            self.resource_counters
-                .replace_mesh(index, mesh_payload_bytes(source));
             let old = std::mem::replace(&mut self.meshes[index], mesh);
             self.retired.retire_mesh(serial, old);
             self.mesh_selection[index] = edit.selection.clone();

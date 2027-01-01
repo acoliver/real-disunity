@@ -28,12 +28,13 @@
 //!
 //! Resource dependencies can move game passes within their declared windows. The graph preserves
 //! listed order for a feature's touching passes and uses its topological tie-break otherwise.
+use crate::compositor::order_memo::OrderMemo;
 use crate::compositor::pass_plan::OpaqueRouting;
 use std::collections::{BTreeMap, HashSet};
 use worldrunner_render_post::AttachmentView;
 use worldrunner_render_post::{
     FeatureDeclaration, FrameError, GameNode, GraphError, GraphInput, GraphPass, PassDeclaration,
-    PassEntry, PassSlot, ResourceRef, StockNode, order,
+    PassEntry, PassSlot, ResourceRef, StockNode,
 };
 
 pub(crate) const fn forward_position(slot: PassSlot) -> Option<(u8, u32)> {
@@ -56,17 +57,33 @@ fn stock_key(pass: &PassDeclaration, early: &[PassEntry]) -> (Option<(u8, u32, u
     )
 }
 
-/// Orders the supplied entries and leaves them unchanged when graph planning refuses.
+/// Orders a list that is not planned again each frame, as [`forward_order_remembered`] does.
 ///
 /// # Errors
-/// [`FrameError::MissingProducer`] for a read that no pass of the frame writes and no kept contents
-/// satisfy, [`FrameError::Graph`] for every other refusal of the ordering graph, and the
-/// opaque-routing error when the scene Opaque pass is absent or ambiguous.
+/// Those of [`forward_order_remembered`].
 pub(crate) fn forward_order(
     passes: &mut [PassDeclaration],
     features: &[&FeatureDeclaration],
     views: &[AttachmentView],
     early: Option<&FeatureDeclaration>,
+) -> Result<(), FrameError> {
+    forward_order_remembered(passes, features, views, early, &mut OrderMemo::default())
+}
+
+/// Orders the supplied entries, with the order in `orders` if the graph already worked it out for
+/// the same input, and leaves them unchanged when graph planning refuses.
+///
+/// # Errors
+/// [`FrameError::DuplicatePass`] for a game pass listed twice,
+/// [`FrameError::MissingProducer`] for a read that no pass of the frame writes and no kept contents
+/// satisfy, [`FrameError::Graph`] for every other refusal of the ordering graph, and the
+/// opaque-routing error when the scene Opaque pass is absent or ambiguous.
+pub(crate) fn forward_order_remembered(
+    passes: &mut [PassDeclaration],
+    features: &[&FeatureDeclaration],
+    views: &[AttachmentView],
+    early: Option<&FeatureDeclaration>,
+    orders: &mut OrderMemo,
 ) -> Result<(), FrameError> {
     reject_duplicate_game_ids(passes)?;
     let early = early_entries(early);
@@ -85,18 +102,19 @@ pub(crate) fn forward_order(
         .filter(|view| view.retained() || view.prepared_contents())
         .map(AttachmentView::resource)
         .collect::<Vec<_>>();
-    let ordered = order(&GraphInput {
-        stock: &stock,
-        game: &game,
-        color,
-        depth,
-        kept: &kept,
-    })
-    .map_err(planning_error)?;
+    let ordered = orders
+        .order(&GraphInput {
+            stock: &stock,
+            game: &game,
+            color,
+            depth,
+            kept: &kept,
+        })
+        .map_err(planning_error)?;
     let rank: BTreeMap<_, _> = ordered
-        .into_iter()
+        .iter()
         .enumerate()
-        .map(|(index, pass)| (pass, index))
+        .map(|(index, pass)| (*pass, index))
         .collect();
     passes.sort_by_key(|pass| match pass.slot {
         PassSlot::Game(id) => rank[&GraphPass::Game(id)],

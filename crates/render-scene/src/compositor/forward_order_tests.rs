@@ -715,3 +715,41 @@ fn game_compute_passes_order_without_opaque_or_prepass() {
         ]
     );
 }
+
+#[test]
+fn a_remembered_order_arranges_the_same_passes_listed_another_way() {
+    let listed = vec![
+        state_pass(id("game", "over", 0), FrameState::OverOpaque),
+        PassDeclaration::new(PassSlot::Opaque),
+        PassDeclaration::new(PassSlot::DepthNormalPrepass),
+    ];
+    let mut orders = OrderMemo::default();
+    let mut first = listed.clone();
+    forward_order_remembered(&mut first, &[], &[], None, &mut orders).unwrap();
+    let mut second = listed;
+    second.reverse();
+    forward_order_remembered(&mut second, &[], &[], None, &mut orders).unwrap();
+    assert_eq!(entries(&second), entries(&first));
+    assert_eq!(orders.computed(), 1);
+}
+
+#[test]
+fn a_repeated_game_pass_is_refused_after_its_order_was_remembered() {
+    let game = id("game", "over", 0);
+    let mut passes = vec![
+        PassDeclaration::new(PassSlot::Opaque),
+        state_pass(game, FrameState::OverOpaque),
+    ];
+    let mut orders = OrderMemo::default();
+    forward_order_remembered(&mut passes, &[], &[], None, &mut orders).unwrap();
+    let mut repeated = passes.clone();
+    repeated.push(state_pass(game, FrameState::OverOpaque));
+    assert_eq!(
+        forward_order_remembered(&mut repeated, &[], &[], None, &mut orders),
+        Err(FrameError::DuplicatePass(PassEntry::new(PassSlot::Game(
+            game
+        ))))
+    );
+    forward_order_remembered(&mut passes, &[], &[], None, &mut orders).unwrap();
+    assert_eq!(orders.computed(), 1, "the refusal never reached the graph");
+}

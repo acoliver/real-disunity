@@ -8,6 +8,7 @@ use super::{
     AttachmentLoad, COLOR, PassEntry, PassSlot, ResourceRef, SIZE, opaque, prepass, raster,
 };
 use crate::compositor::forward_order::forward_order;
+use crate::compositor::order_memo::OrderMemo;
 use std::sync::Arc;
 use wgpu::CompareFunction;
 use worldrunner_render_post::FrameError;
@@ -328,7 +329,7 @@ fn target_writer(index: u32) -> worldrunner_render_post::PassDeclaration {
 fn prefix_passes_keep_their_feature_list_order_for_a_shared_target() {
     // The prefix's own passes, then the game's in planning order, which is not index order.
     let mut passes = vec![prepass(), target_writer(1), target_writer(0)];
-    super::super::place_after_prepass(&mut passes, 1, &[]).unwrap();
+    super::super::place_after_prepass(&mut passes, 1, &[], &mut OrderMemo::default()).unwrap();
     let entries: Vec<_> = passes
         .iter()
         .map(worldrunner_render_post::PassDeclaration::entry)
@@ -367,7 +368,7 @@ fn prefix_game_passes_without_a_prepass_to_follow_are_refused_by_name() {
     let mut passes = vec![opaque(AttachmentLoad::ClearDepth(1.0)), target_writer(0)];
     let planned = passes.clone();
     assert_eq!(
-        super::super::place_after_prepass(&mut passes, 1, &[]),
+        super::super::place_after_prepass(&mut passes, 1, &[], &mut OrderMemo::default()),
         Err(FrameError::MissingPass(PassEntry::new(
             PassSlot::DepthNormalPrepass
         )))
@@ -378,7 +379,7 @@ fn prefix_game_passes_without_a_prepass_to_follow_are_refused_by_name() {
     );
     let mut stock_only = vec![opaque(AttachmentLoad::ClearDepth(1.0))];
     assert_eq!(
-        super::super::place_after_prepass(&mut stock_only, 1, &[]),
+        super::super::place_after_prepass(&mut stock_only, 1, &[], &mut OrderMemo::default()),
         Ok(()),
         "a prefix without game passes needs no prepass"
     );
@@ -413,7 +414,7 @@ fn frame_depth_prefix_interleaves_the_route() {
         after_depth_1,
         after_depth_0,
     ];
-    super::super::place_after_prepass(&mut passes, 3, &[]).unwrap();
+    super::super::place_after_prepass(&mut passes, 3, &[], &mut OrderMemo::default()).unwrap();
     assert_eq!(
         passes
             .iter()
@@ -623,7 +624,7 @@ fn standalone_prefix_and_whole_frame_refuse_the_same_unordered_prefix_writers() 
 
     let mut standalone = vec![prepass(), first.clone(), second.clone()];
     assert_eq!(
-        super::super::place_after_prepass(&mut standalone, 1, &[]),
+        super::super::place_after_prepass(&mut standalone, 1, &[], &mut OrderMemo::default()),
         Err(expected.clone())
     );
     let mut frame = vec![
@@ -640,6 +641,6 @@ fn standalone_prefix_and_whole_frame_refuse_the_same_unordered_prefix_writers() 
 fn a_zero_pass_prefix_leaves_preparation_to_the_completing_frame() {
     let mut passes = vec![prepass()];
     let stock = passes.len();
-    super::super::place_after_prepass(&mut passes, stock, &[]).unwrap();
+    super::super::place_after_prepass(&mut passes, stock, &[], &mut OrderMemo::default()).unwrap();
     assert_eq!(passes, [prepass()], "an empty prefix owns no pass entry");
 }

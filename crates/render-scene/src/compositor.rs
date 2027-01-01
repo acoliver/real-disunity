@@ -42,6 +42,7 @@ pub use game_screen_frame::GameScreenPass;
 pub use snapshot_capture::SceneCapture;
 mod hdr;
 pub(crate) mod offscreen;
+pub(crate) mod order_memo;
 mod output;
 mod overlay;
 #[cfg(all(feature = "test-support", target_os = "linux"))]

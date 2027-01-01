@@ -176,28 +176,33 @@ fn snapshot_banks(
 pub(crate) struct Water {
     pub draw_count: crate::draw::pass_statistics::PassCounter,
     pub settings: std::sync::Arc<[SceneWaterBody]>,
-    bodies: std::sync::Arc<[Body]>,
     pub snapshots: [Snapshots; 3],
-    /// The runtime and programs the bodies draw with, shared by every feature made from this
-    /// water and by its resized replacements.
-    programs: std::sync::Arc<parking_lot::RwLock<program::Programs>>,
     samples: u32,
     depth: DepthMode,
-    /// The stock receivers of every frame slot. Kept only for water the stock passes draw.
-    pub(crate) receivers: Option<[[wgpu::Texture; 3]; 3]>,
+    pub(crate) stock: Option<StockWater>,
+    authority: worldrunner_render_gpu::submission::SubmissionAuthority,
     pub environment: [wgpu::TextureView; 2],
     pub environment_intensity_micro: u32,
-    sampler: wgpu::Sampler,
-    surface_samplers: Vec<wgpu::Sampler>,
     pub surface_inputs: Vec<[Option<wgpu::TextureView>; 3]>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct StockWater {
+    pub(crate) bodies: std::sync::Arc<[Body]>,
+    pub(crate) programs: std::sync::Arc<parking_lot::RwLock<program::Programs>>,
+    pub(crate) receivers: [[wgpu::Texture; 3]; 3],
+    pub(crate) sampler: wgpu::Sampler,
+    pub(crate) surface_samplers: Vec<wgpu::Sampler>,
 }
 impl Water {
     /// The stock receivers of each frame slot. Only water the stock passes draw keeps them, so
     /// this is read only by the stock passes.
     pub fn receivers(&self) -> &[[wgpu::Texture; 3]; 3] {
-        self.receivers
+        &self
+            .stock
             .as_ref()
             .expect("the stock passes read the receivers of water they draw")
+            .receivers
     }
 
     pub fn resized(
@@ -205,10 +210,17 @@ impl Water {
         device: &wgpu::Device,
         config: worldrunner_render_post::FrameConfig,
     ) -> Result<Self, FrameError> {
-        let authority = self.programs.read().runtime().authority().clone();
-        let stock = self.receivers.is_some();
-        let mut replacement = Self::new(device, &authority, config, self.settings.to_vec(), stock)?;
-        replacement.programs = self.programs.clone();
+        let stock = self.stock.is_some();
+        let mut replacement = Self::new(
+            device,
+            &self.authority,
+            config,
+            self.settings.to_vec(),
+            stock,
+        )?;
+        if let (Some(next), Some(current)) = (&mut replacement.stock, &self.stock) {
+            next.programs = current.programs.clone();
+        }
         replacement.environment.clone_from(&self.environment);
         replacement.environment_intensity_micro = self.environment_intensity_micro;
         replacement.surface_inputs.clone_from(&self.surface_inputs);
@@ -242,37 +254,44 @@ impl Water {
                 "water geometry exceeds device buffer limit",
             ));
         }
-        let bodies = geometry
-            .into_iter()
-            .zip(&settings)
-            .map(|(vertices, settings)| {
-                Body::new(
-                    device,
-                    &vertices,
-                    endpoint::coordinates(settings).as_deref(),
-                )
-            })
-            .collect::<Vec<_>>()
-            .into();
+        let settings: std::sync::Arc<[SceneWaterBody]> = settings.into();
+        let stock_resources = stock.then(|| {
+            let bodies = geometry
+                .into_iter()
+                .zip(settings.iter())
+                .map(|(vertices, settings)| {
+                    Body::new(
+                        device,
+                        &vertices,
+                        endpoint::coordinates(settings).as_deref(),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .into();
+            StockWater {
+                bodies,
+                receivers: receivers::slots(device, config),
+                programs: std::sync::Arc::new(parking_lot::RwLock::new(program::Programs::new(
+                    device, authority,
+                ))),
+                sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                    mag_filter: wgpu::FilterMode::Linear,
+                    min_filter: wgpu::FilterMode::Linear,
+                    mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                    ..Default::default()
+                }),
+                surface_samplers: surface::samplers(device, &settings),
+            }
+        });
         Ok(Self {
             draw_count: crate::draw::pass_statistics::PassCounter::default(),
-            receivers: stock.then(|| receivers::slots(device, config)),
+            authority: authority.clone(),
             environment: receivers::empty_environment(device),
             environment_intensity_micro: 1_000_000,
-            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
-                mag_filter: wgpu::FilterMode::Linear,
-                min_filter: wgpu::FilterMode::Linear,
-                mipmap_filter: wgpu::MipmapFilterMode::Linear,
-                ..Default::default()
-            }),
             surface_inputs: vec![[None, None, None]; settings.len()],
-            surface_samplers: surface::samplers(device, &settings),
-            bodies,
-            settings: settings.into(),
+            settings,
             snapshots: snapshot_banks(device, config, stock),
-            programs: std::sync::Arc::new(parking_lot::RwLock::new(program::Programs::new(
-                device, authority,
-            ))),
+            stock: stock_resources,
             samples: config.samples,
             depth: DepthMode::Independent,
         })
@@ -328,11 +347,13 @@ impl Water {
         Vec<Option<worldrunner_render_program::runtime::PreparedProgramDraw>>,
         worldrunner_render_program::error::ProgramError,
     > {
-        let mut programs = self.programs.write();
+        let stock = self.stock.as_ref().expect("stock water feature resources");
+        let mut programs = stock.programs.write();
         let snapshots = &self.snapshots[slot];
         let owner: worldrunner_render_program::runtime::Keepalive =
-            std::sync::Arc::new(self.bodies.clone());
-        self.bodies
+            std::sync::Arc::new(stock.bodies.clone());
+        stock
+            .bodies
             .iter()
             .zip(self.settings.iter())
             .enumerate()
@@ -347,9 +368,9 @@ impl Water {
                     snapshot_color: &snapshots.color,
                     snapshot_depth: snapshots.depth(),
                     environment: &self.environment,
-                    sampler: &self.sampler,
+                    sampler: &stock.sampler,
                     surface: self.surface_inputs[index].each_ref().map(Option::as_ref),
-                    surface_sampler: &self.surface_samplers[index],
+                    surface_sampler: &stock.surface_samplers[index],
                     vertices: &body.buffer,
                     vertex_count: body.vertices,
                     seed: body.seed.as_ref(),
@@ -518,7 +539,12 @@ impl PreparedFeature for WaterFeature {
         }
     }
     fn commit(&mut self, context: &mut worldrunner_render_post::PrepareContext<'_>) {
-        for (s, body) in self.water.settings.iter().zip(self.water.bodies.iter()) {
+        let stock = self
+            .water
+            .stock
+            .as_ref()
+            .expect("stock water feature resources");
+        for (s, body) in self.water.settings.iter().zip(stock.bodies.iter()) {
             let mut data = uniform_data(&self.frame, self.time, s);
             // The ambient vector has a spare lane for the independent cube scale.
             data[75] = number(i64::from(self.water.environment_intensity_micro)) / 1000.0;

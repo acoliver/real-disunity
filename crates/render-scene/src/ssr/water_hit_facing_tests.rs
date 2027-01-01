@@ -116,7 +116,12 @@ fn mixed_capture(context: &GpuContext, policy: SceneSsr) -> MixedCapture {
         }
     }
     let mut water = water_tests::water_fixture(context, config);
-    for texture in &mut water.receivers.as_mut().expect("stock receivers")[0][..2] {
+    for texture in &mut water
+        .stock
+        .as_mut()
+        .expect("stock water resources")
+        .receivers[0][..2]
+    {
         *texture =
             crate::ssao::passes::texture(context.device(), size, wgpu::TextureFormat::Rgba16Float);
     }

@@ -111,6 +111,7 @@ impl Programs {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn runtime(&self) -> &ProgramRuntime {
         &self.runtime
     }

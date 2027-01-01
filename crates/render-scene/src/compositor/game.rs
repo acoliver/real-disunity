@@ -70,6 +70,7 @@ mod page_arrays;
 mod page_arrays_tests;
 #[cfg(test)]
 mod page_arrays_transaction_tests;
+mod page_encoder;
 mod pass_target;
 mod plan;
 mod plan_memo;
@@ -131,6 +132,9 @@ pub use page_arrays::PageRequest;
 pub use page_arrays::PageState;
 pub use page_arrays::PageWork;
 pub use page_arrays::PageWrite;
+pub use page_encoder::{
+    PageEncoder, PageEncoderError, PageEncoderMip, PageEncoderOutput, PageEncoderSpec,
+};
 pub use pass_target::PassTarget;
 pub use plan::ColorOutput;
 pub use plan::DepthAccess;

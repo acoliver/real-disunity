@@ -54,7 +54,7 @@ impl CanvasOrders {
         for root in self.dirty.keys().copied().collect::<Vec<_>>() {
             let flags = self.dirty.get(&root).copied().unwrap_or_default();
             let edited = self.dirty_objects.remove(&root).unwrap_or_default();
-            let previous_rects = Self::snapshot_rects(root, counts.is_some(), parts.as_deref_mut());
+            let previous_rects = self.snapshot_rects(root, counts.is_some(), parts.as_deref_mut());
             self.refresh(inputs, root, &edited, parts.as_deref_mut())?;
             let causes = self.dirty_causes.remove(&root).unwrap_or_default();
             if let Some(counts) = counts.as_deref_mut() {
@@ -92,7 +92,7 @@ impl CanvasOrders {
             } else {
                 self.mark(root, super::GROUPS | super::CLIPS);
                 let previous_rects =
-                    Self::snapshot_rects(root, counts.is_some(), parts.as_deref_mut());
+                    self.snapshot_rects(root, counts.is_some(), parts.as_deref_mut());
                 self.refresh(inputs, root, &objects, parts.as_deref_mut())?;
                 if let Some(counts) = counts.as_deref_mut() {
                     counts.whole_refreshes += 1;

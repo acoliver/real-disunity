@@ -185,7 +185,7 @@ impl<K: Copy + Eq + Hash> PageArrays<K> {
     pub fn begin(
         &mut self,
         current: &Publications,
-        request: PageRequest<K>,
+        request: impl FnOnce(&PagePlan<K>) -> PageRequest<K>,
         targets: &GameTargets,
     ) -> Result<PagePlan<K>, PageArraysError> {
         if let Some((owner, plan)) = &self.last {
@@ -210,7 +210,10 @@ impl<K: Copy + Eq + Hash> PageArrays<K> {
             self.abandon = false;
         }
         self.resolve(targets);
-        self.take_request(request, targets)?;
+        if self.candidate.is_empty() {
+            let settled = self.make_plan();
+            self.take_request(request(&settled), targets)?;
+        }
         let plan = self.make_plan();
         self.last = Some((current.clone(), plan.clone()));
         Ok(plan)

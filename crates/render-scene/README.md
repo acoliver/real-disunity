@@ -1669,3 +1669,25 @@ read its submitted result in a later transaction.
   In the sorted stock frame, these draws follow nonreserved authored `TransparentAlpha` entries and precede the reserved stock mesh blend entry.
   `AlphaDepthTested` uses a hard less-equal test. `AlphaSoftOcclusion` samples read-only scene depth and keeps full vertex alpha in front of it, fading linearly to zero behind it over the supplied view-space distance in metres. Neither material writes depth or culls back faces.
   Raster positions follow the frame camera, including projection jitter. Multisampled frames read depth per sample. The draws do not supply per-object motion vectors.
+
+`PageArrays::begin` settles submitted and cancelled work before asking the caller
+for the next `PageRequest`. Its request closure receives the settled `PagePlan`,
+including the published pages, identity and requirements. The closure is skipped
+when the frame already has a plan or a candidate is still in production.
+
+`LevelReducer` runs the engine's level copy and average operations. `PageEncoder`
+runs game-supplied compute programs over a mip chain and transfers each output
+block image into its declared compressed page target. A page encoder declaration
+provides a source target and constant imports for each mip, reflected output
+semantics, and a workgroup size. The stage allocates one block image per output
+and mip when it is built for a renderer generation. During preparation it checks
+all source levels and page destinations, prepares every dispatch and transfer,
+then stages each mip's dispatch before its block transfers. The GPU acceptance
+tests live in `tests/game_passes/page_encoder.rs`. It returns the exact target
+mip and layer writes for `PageArrays::record(PageWork::Page(key), ...)`.
+
+Each output target must have one layer per page slot, the same mip count as its
+encoder, a block-compressed format with 8-byte or 16-byte blocks, and matching
+mip extents across the encoder's outputs. The block image format is `Rg32Uint`
+for 8-byte blocks and `Rgba32Uint` for 16-byte blocks. Refusals name the affected
+target and happen before any work is staged.

@@ -83,14 +83,22 @@ internal static unsafe class WorldCompute
     /// the reason is logged once per distinct reason and the caller goes on with the contents the CPU holds.</summary>
     internal static void Flush()
     {
+        _ = FlushForReadback();
+    }
+
+    /// <summary>Runs a flush and reports its failure to asynchronous reads without changing synchronous reads.</summary>
+    internal static bool FlushForReadback()
+    {
         using var timing = UpdateTiming.Measure("world_compute_flush");
         try
         {
             Check(NativeBindings.disunity_gpu_flush(WorldGraphics.World));
+            return true;
         }
         catch (DisunityException failure)
         {
             UndrawnCalls.NoteFlushFailure(failure.Message);
+            return false;
         }
     }
 

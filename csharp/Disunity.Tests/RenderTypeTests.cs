@@ -25,8 +25,8 @@ internal static class RenderTypeTests
         Console.WriteLine("PASS: IPointerEvent and IRuntimePanelComponent are public interfaces");
         LightProbesQueryRefusesQueries();
         Console.WriteLine("PASS: LightProbesQuery constructs and its queries name themselves as unsupported");
-        ReadbackRequestRefusesMembers();
-        Console.WriteLine("PASS: AsyncGPUReadbackRequest members name themselves as unsupported");
+        ADefaultReadbackRequestIsFailed();
+        Console.WriteLine("PASS: a default AsyncGPUReadbackRequest is done and failed");
         ScriptHandlerIsAHandler();
         Console.WriteLine("PASS: DownloadHandlerScript derives from DownloadHandler and its callbacks name themselves as unsupported");
     }
@@ -35,7 +35,8 @@ internal static class RenderTypeTests
     {
         foreach (var name in new[]
         {
-            "UnityEngine.LightProbesQuery", "UnityEngine.Rendering.AsyncGPUReadbackRequest", "UnityEngine.Rendering.GPUDrivenLODGroupData",
+            "UnityEngine.LightProbesQuery", "UnityEngine.Rendering.AsyncGPUReadback", "UnityEngine.Rendering.AsyncGPUReadbackRequest",
+            "UnityEngine.Rendering.GPUDrivenLODGroupData",
             "UnityEngine.Rendering.GPUDrivenMeshLodInfo", "UnityEngine.Rendering.GPUDrivenPackedMaterialData",
             "UnityEngine.Rendering.GPUDrivenRendererGroupData", "UnityEngine.Rendering.GPUDrivenRendererMeshLodData",
             "UnityEngine.U2D.Light2DBase", "UnityEngine.UIElements.IPointerEvent", "UnityEngine.UIElements.IRuntimePanelComponent",
@@ -116,19 +117,14 @@ internal static class RenderTypeTests
         }
     }
 
-    private static void ReadbackRequestRefusesMembers()
+    private static void ADefaultReadbackRequestIsFailed()
     {
         var request = default(AsyncGPUReadbackRequest);
-        RequireNamed(() => _ = request.done, "AsyncGPUReadbackRequest.done");
-        RequireNamed(() => _ = request.hasError, "AsyncGPUReadbackRequest.hasError");
-        RequireNamed(() => _ = request.layerCount, "AsyncGPUReadbackRequest.layerCount");
-        RequireNamed(() => _ = request.layerDataSize, "AsyncGPUReadbackRequest.layerDataSize");
-        RequireNamed(() => _ = request.width, "AsyncGPUReadbackRequest.width");
-        RequireNamed(() => _ = request.height, "AsyncGPUReadbackRequest.height");
-        RequireNamed(() => _ = request.depth, "AsyncGPUReadbackRequest.depth");
-        RequireNamed(() => request.Update(), "AsyncGPUReadbackRequest.Update");
-        RequireNamed(() => request.WaitForCompletion(), "AsyncGPUReadbackRequest.WaitForCompletion");
-        RequireNamed(() => request.GetData<int>(), "AsyncGPUReadbackRequest.GetData");
+        Expect.That(request.done && request.hasError, "a request no call made is done and failed");
+        Expect.That(request is { width: 0, height: 0, depth: 0, layerCount: 0, layerDataSize: 0 }, "it has no size");
+        request.Update();
+        request.WaitForCompletion();
+        Expect.Throws<InvalidOperationException>(() => request.GetData<int>(), "it has no data");
     }
 
     private sealed class ScriptHandler : DownloadHandlerScript

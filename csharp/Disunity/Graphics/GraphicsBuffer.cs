@@ -165,6 +165,23 @@ public sealed class GraphicsBuffer : IDisposable
         WorldCompute.ReadBuffer(link, (long)computeBufferStartIndex * size, ArrayBytes(data, size).Slice(managedBufferStartIndex * size, count * size));
     }
 
+    /// <summary>Copies the bytes from <paramref name="offset"/> on into the whole array, whatever the stride.</summary>
+    internal void ReadBytes(int offset, byte[] data)
+    {
+        var link = WorldLink;
+        CheckRange(data.Length, ByteSize, 1, 0, offset, data.Length);
+        if (data.Length == 0) return;
+        if (Storage().BoundToKernel) WorldCompute.Flush();
+        WorldCompute.ReadBuffer(link, offset, data);
+    }
+
+    internal void ReadBytesForAsync(int offset, byte[] data)
+    {
+        var link = WorldLink;
+        CheckRange(data.Length, ByteSize, 1, 0, offset, data.Length);
+        if (data.Length != 0) WorldCompute.ReadBuffer(link, offset, data);
+    }
+
     private void CopyIn<T>(ReadOnlySpan<T> data, int managedStart, int bufferStart, int count) where T : struct
     {
         var link = WorldLink;

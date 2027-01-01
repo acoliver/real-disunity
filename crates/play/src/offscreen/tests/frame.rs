@@ -2,6 +2,7 @@
 
 use glam::{Quat, Vec3};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use worldrunner_render_program::ids::{CameraId, ShaderId};
 use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_render_program::unity::offscreen::frame::Record;
@@ -533,7 +534,7 @@ fn a_material_carries_its_shader_keywords_properties_and_queue() {
     let snapshot = snapshot(&mut world);
     let mut offered = available(&snapshot, 1, &[]);
     for info in offered.shaders.values_mut() {
-        info.queue = 3000;
+        Arc::make_mut(info).queue = 3000;
     }
     let adapted = adapt(&snapshot, &offered, &settings());
     let materials = &adapted.frame.materials;

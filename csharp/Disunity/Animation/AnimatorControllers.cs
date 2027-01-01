@@ -2,7 +2,7 @@ namespace UnityEngine;
 
 /// <summary>A state a controller registers for playback: the clip it plays (or none),
 /// its short-name and full-path hashes and its speed.</summary>
-internal readonly record struct PlannedAnimatorState(AnimationClip? Clip, int ShortNameHash, int FullPathHash, float Speed, string Name = "");
+internal readonly record struct PlannedAnimatorState(AnimationClip? Clip, int ShortNameHash, int FullPathHash, float Speed, string Name = "", StateMachineBehaviour[]? Behaviours = null);
 
 /// <summary>An Animator's controller. Planned controllers carry clips and parameter defaults.
 /// Only script controllers currently supply states for playback.</summary>

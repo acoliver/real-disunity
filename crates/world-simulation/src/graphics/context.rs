@@ -156,6 +156,12 @@ impl World {
                 pass,
                 ..
             } => self.check_draw(matrix, *material, *pass),
+            OffscreenWork::DrawSkybox {
+                mesh,
+                material,
+                view,
+                projection,
+            } => self.check_skybox(*mesh, *material, view.as_ref(), projection.as_ref()),
             _ => Ok(()),
         }
     }
@@ -185,6 +191,22 @@ impl World {
             return Err(GraphicsError::InvalidOffscreen.into());
         }
         self.check_draw(matrix, material, pass)
+    }
+
+    /// A sky draw names a mesh and a live material, and the matrices it gives are finite.
+    fn check_skybox(
+        &self,
+        mesh: u64,
+        material: MaterialId,
+        view: Option<&[f32; 16]>,
+        projection: Option<&[f32; 16]>,
+    ) -> Result<(), WorldError> {
+        if mesh == 0 {
+            return Err(GraphicsError::InvalidOffscreen.into());
+        }
+        let active = [0.0; 16];
+        check_matrices(view.unwrap_or(&active), projection.unwrap_or(&active))?;
+        self.material(material).map(drop)
     }
 
     /// A draw's pass is -1 (every pass) or a pass index, its matrix is finite and its material

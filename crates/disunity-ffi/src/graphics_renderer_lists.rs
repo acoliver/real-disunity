@@ -185,3 +185,35 @@ pub extern "C" fn disunity_offscreen_draw_ui_overlay(world: u64) -> DisunityResu
         Ok(())
     })
 }
+
+/// Records a draw of the sky: every pass of `material` on `mesh`, centred on the camera and behind
+/// everything nearer, into the bound targets. `view` and `projection` are 16 floats each,
+/// column-major, for this draw alone; a null one leaves the value the script set last.
+///
+/// # Safety
+/// `view` and `projection` are each null or readable for 16 floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn disunity_offscreen_draw_skybox(
+    world: u64,
+    mesh: u64,
+    material: u64,
+    view: *const f32,
+    projection: *const f32,
+) -> DisunityResult {
+    // SAFETY: The caller guarantees that a pointer that is not null holds 16 readable floats, and a float array has the alignment of a float.
+    let (view, projection) = unsafe {
+        (
+            view.cast::<[f32; 16]>().as_ref().copied(),
+            projection.cast::<[f32; 16]>().as_ref().copied(),
+        )
+    };
+    mutate(world, |s| {
+        s.native.record_offscreen(OffscreenWork::DrawSkybox {
+            mesh,
+            material: MaterialId::from_bits(material),
+            view,
+            projection,
+        })?;
+        Ok(())
+    })
+}

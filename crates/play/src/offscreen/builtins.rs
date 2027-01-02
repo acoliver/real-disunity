@@ -12,7 +12,7 @@
 //! in `unity_WorldTransformParams.w` restores its handedness. Instanced draws lack an individual
 //! object matrix here and use positive handedness.
 
-use glam::{Mat4, Vec4};
+use glam::{Mat4, Vec3, Vec4};
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::properties::PropertyValue;
 
@@ -184,6 +184,35 @@ pub(super) fn view_layer(
     layer
 }
 
+/// Puts vertices at the far plane for perspective projections and retains a tiny depth gradient
+/// for orthographic projections so vertices behind the camera are clipped.
+pub(super) fn pin_to_far_plane(
+    layer: &mut PropertyLayer,
+    world_to_camera: &Mat4,
+    projection: &Mat4,
+) {
+    let flat = Mat4::from_scale(Vec3::new(1.0, 1.0, 0.0)) * clip_from_gl() * *projection;
+    let flat = orthographic_far_plane(flat, projection);
+    layer
+        .values
+        .set(PROJECTION, PropertyValue::Matrix(flat.to_cols_array()));
+    layer.values.set(
+        VIEW_PROJECTION,
+        PropertyValue::Matrix((flat * *world_to_camera).to_cols_array()),
+    );
+}
+
+/// Keeps orthographic sky vertices behind the eye outside the clip volume while staying far.
+const ORTHOGRAPHIC_SKY_DEPTH_SCALE: f32 = 1.0e-12;
+
+fn orthographic_far_plane(mut flat: Mat4, projection: &Mat4) -> Mat4 {
+    if projection.row(3) == Vec4::W {
+        // The tiny reversed-depth slope clips the rear half without moving visible sky from far.
+        flat.z_axis.z = -ORTHOGRAPHIC_SKY_DEPTH_SCALE;
+    }
+    flat
+}
+
 /// A light's forward axis shorter than this points in no direction.
 const SHORTEST_AXIS: f32 = 1.0e-6;
 
@@ -303,5 +332,96 @@ fn orthographic_flag(projection: &Mat4) -> f32 {
         1.0
     } else {
         0.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PROJECTION, VIEW_PROJECTION, pin_to_far_plane, view_layer};
+    use glam::{Mat4, Vec3, Vec4};
+
+    fn pinned_matrix(view: &Mat4, projection: &Mat4, name: &str) -> Mat4 {
+        let mut layer = view_layer(view, projection, None, None);
+        pin_to_far_plane(&mut layer, view, projection);
+        let value = layer.values.get(name).expect("pinned matrix is present");
+        let worldrunner_render_program::properties::PropertyValue::Matrix(matrix) = value else {
+            panic!("pinned matrix has matrix value");
+        };
+        Mat4::from_cols_array(matrix)
+    }
+
+    fn point_depth(matrix: &Mat4, point: Vec3) -> (f32, f32) {
+        let clip = *matrix * point.extend(1.0);
+        (clip.z, clip.w)
+    }
+
+    fn projection_point(view: &Mat4, point: Vec3, name: &str) -> Vec3 {
+        if name == PROJECTION {
+            (*view * point.extend(1.0)).truncate()
+        } else {
+            point
+        }
+    }
+
+    fn orthographic_projection() -> Mat4 {
+        Mat4::from_cols(
+            Vec4::new(1.0, 0.0, 0.0, 0.0),
+            Vec4::new(0.0, 1.0, 0.0, 0.0),
+            Vec4::new(0.0, 0.0, -2.0 / 99.9, 0.0),
+            Vec4::new(0.0, 0.0, -100.1 / 99.9, 1.0),
+        )
+    }
+
+    #[test]
+    fn orthographic_sky_matrices_keep_ahead_points_far_and_clip_behind_points() {
+        let projection = orthographic_projection();
+        let cases = [
+            (
+                Mat4::IDENTITY,
+                Vec3::new(0.0, 0.0, -10.0),
+                Vec3::new(0.0, 0.0, 10.0),
+            ),
+            (
+                Mat4::from_translation(Vec3::new(-5000.0, 0.0, 0.0)),
+                Vec3::new(5000.0, 0.0, -10.0),
+                Vec3::new(5000.0, 0.0, 10.0),
+            ),
+            (
+                Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2)
+                    * Mat4::from_translation(Vec3::new(-5000.0, 0.0, 0.0)),
+                Vec3::new(5010.0, 0.0, 0.0),
+                Vec3::new(4990.0, 0.0, 0.0),
+            ),
+        ];
+        for (view, ahead, behind) in cases {
+            for name in [PROJECTION, VIEW_PROJECTION] {
+                let matrix = pinned_matrix(&view, &projection, name);
+                let ahead = projection_point(&view, ahead, name);
+                let behind = projection_point(&view, behind, name);
+                let (ahead_z, _) = point_depth(&matrix, ahead);
+                let (behind_z, _) = point_depth(&matrix, behind);
+                assert!((0.0..1.0e-6).contains(&ahead_z), "{name}: {ahead_z}");
+                assert!(behind_z < 0.0, "{name}: {behind_z}");
+            }
+        }
+    }
+
+    #[test]
+    fn perspective_sky_matrices_keep_zero_depth_and_clip_behind_by_negative_w() {
+        let projection = glam::camera::rh::proj::opengl::perspective(
+            std::f32::consts::FRAC_PI_2,
+            1.0,
+            0.1,
+            100.0,
+        );
+        let view = Mat4::IDENTITY;
+        for name in [PROJECTION, VIEW_PROJECTION] {
+            let matrix = pinned_matrix(&view, &projection, name);
+            let (ahead_z, _) = point_depth(&matrix, Vec3::new(0.0, 0.0, -10.0));
+            let (behind_z, behind_w) = point_depth(&matrix, Vec3::new(0.0, 0.0, 10.0));
+            assert_eq!(ahead_z.to_bits(), 0.0_f32.to_bits());
+            assert_eq!(behind_z.to_bits(), 0.0_f32.to_bits());
+            assert!(behind_w < 0.0);
+        }
     }
 }

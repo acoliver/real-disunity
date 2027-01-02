@@ -18,6 +18,8 @@ internal static class PrimitiveMeshes
 
     private static readonly Dictionary<PrimitiveType, Mesh> Shared = [];
 
+    private static Mesh? _sky;
+
     /// <summary>One point of a surface of revolution: its distance from the axis, height, normal in the same two
     /// coordinates, and the uv v value.</summary>
     private readonly record struct Ring(float Radius, float Height, float NormalRadius, float NormalHeight, float V);
@@ -28,6 +30,15 @@ internal static class PrimitiveMeshes
         if (!Enum.IsDefined(type)) throw new ArgumentOutOfRangeException(nameof(type), type, $"{(int)type} is not a PrimitiveType");
         if (Shared.TryGetValue(type, out var mesh) && mesh) return mesh;
         return Shared[type] = Build(type);
+    }
+
+    /// <summary>The cube a sky is drawn on, which no game object shares.</summary>
+    internal static Mesh Sky()
+    {
+        if (_sky is { } mesh && mesh) return mesh;
+        var shape = new MeshShape();
+        AddCube(shape);
+        return _sky = shape.ToMesh("Sky");
     }
 
     private static Mesh Build(PrimitiveType type)

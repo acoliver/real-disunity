@@ -891,6 +891,11 @@
       "rets": "DisunityResult"
     },
     {
+      "name": "disunity_offscreen_draw_skybox",
+      "since": "37.0.0",
+      "rets": "DisunityResult"
+    },
+    {
       "name": "disunity_offscreen_draw_ui_overlay",
       "since": "35.0.0",
       "rets": "DisunityResult"

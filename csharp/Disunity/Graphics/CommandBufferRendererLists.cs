@@ -16,6 +16,11 @@ public sealed partial class CommandBuffer
                 Record(WorldGraphics.RecordDrawUiOverlay);
             return;
         }
+        if (rendererList.Sky is { } sky)
+        {
+            Record(sky.Record);
+            return;
+        }
         var (id, batches) = (rendererList.Id, rendererList.Batches);
         Record(() =>
         {

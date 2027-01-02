@@ -176,7 +176,8 @@ fn visit_texture_references(
             }
             OffscreenWork::DrawMesh { mesh, .. }
             | OffscreenWork::DrawMeshIndirect { mesh, .. }
-            | OffscreenWork::DrawMeshBatch { mesh, .. } => {
+            | OffscreenWork::DrawMeshBatch { mesh, .. }
+            | OffscreenWork::DrawSkybox { mesh, .. } => {
                 draw_meshes.push(*mesh);
             }
             _ => {}

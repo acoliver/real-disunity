@@ -42,6 +42,7 @@ use super::record_set::RecordSet;
 
 mod globals;
 use globals::Globals;
+mod sky;
 mod view_cache;
 use view_cache::ViewCache;
 
@@ -148,6 +149,8 @@ pub(super) struct CameraSetup {
     pub(super) viewport: [f32; 4],
     /// The orthographic half height of the camera, when the snapshot holds it.
     pub(super) half_height: Option<f32>,
+    /// Whether the draw being made is the sky, whose vertices all lie at the far plane.
+    sky: bool,
 }
 
 /// What a target names as attachments: the textures whose color buffers are drawn into, in order,
@@ -244,6 +247,7 @@ pub(super) fn kind(work: &OffscreenWork) -> &'static str {
         OffscreenWork::ReadPixels { .. } => "ReadPixels",
         OffscreenWork::CreateRendererList { .. } => "CreateRendererList",
         OffscreenWork::DrawRendererList { .. } => "DrawRendererList",
+        OffscreenWork::DrawSkybox { .. } => "DrawSkybox",
         OffscreenWork::DrawUiOverlay => "DrawUiOverlay",
         OffscreenWork::SetViewProjection { .. } => "SetViewProjection",
         OffscreenWork::SetViewport { .. } => "SetViewport",
@@ -293,6 +297,12 @@ impl Mapper<'_> {
                 *stencil_value,
             ),
             OffscreenWork::DrawRendererList { list } => self.draw_list(*list),
+            OffscreenWork::DrawSkybox {
+                mesh,
+                material,
+                view,
+                projection,
+            } => self.draw_skybox(*mesh, *material, view.as_ref(), projection.as_ref()),
             OffscreenWork::DrawUiOverlay => Ok(RecordSet::None),
             OffscreenWork::DrawMesh {
                 mesh,
@@ -702,6 +712,7 @@ impl Mapper<'_> {
             projection,
             viewport: [0.0, 0.0, 1.0, 1.0],
             half_height: None,
+            sky: false,
         });
         setup.view = view;
         setup.projection = projection;

@@ -86,7 +86,10 @@ fn retire_mesh_versions(session: &mut crate::store::Session, snapshot: &Graphics
             }
             | worldrunner_world_simulation::graphics::OffscreenWork::DrawMeshBatch {
                 mesh, ..
-            } => previous.contains(mesh).then_some(*mesh),
+            }
+            | worldrunner_world_simulation::graphics::OffscreenWork::DrawSkybox { mesh, .. } => {
+                previous.contains(mesh).then_some(*mesh)
+            }
             _ => None,
         })
         .collect();

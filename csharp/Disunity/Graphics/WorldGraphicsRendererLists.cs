@@ -63,4 +63,20 @@ internal static unsafe partial class WorldGraphics
 
     /// <summary>Records the position of an overlay UI list in the offscreen command stream.</summary>
     internal static void RecordDrawUiOverlay() => Check(NativeBindings.disunity_offscreen_draw_ui_overlay(World));
+
+    /// <summary>Records a draw of the sky on a stored mesh around the camera. A null matrix leaves the one set at this point.</summary>
+    internal static void RecordDrawSkybox(ulong mesh, ulong material, Matrix4x4? view, Matrix4x4? projection)
+    {
+        var columns = stackalloc float[32];
+        Check(NativeBindings.disunity_offscreen_draw_skybox(World, mesh, material, Columns(view, columns), Columns(projection, columns + 16)));
+    }
+
+    private static float* Columns(Matrix4x4? matrix, float* columns)
+    {
+        if (matrix is not { } value) return null;
+        for (var column = 0; column < 4; column++)
+            for (var row = 0; row < 4; row++)
+                columns[column * 4 + row] = value[row, column];
+        return columns;
+    }
 }

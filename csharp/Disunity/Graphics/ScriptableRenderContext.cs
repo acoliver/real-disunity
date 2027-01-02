@@ -98,7 +98,15 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
     /// <summary>Checks that the camera is not null. Culling already considers built world-space CanvasRenderer geometry.</summary>
     public static void EmitGeometryForCamera(Camera camera) => ArgumentNullException.ThrowIfNull(camera);
 
-    public void DrawSkybox(Camera camera) => throw Unsupported("DrawSkybox");
+    /// <summary>Queues the camera's sky at this position, with the view and projection set here. The camera's enabled
+    /// <see cref="Skybox"/> material takes precedence over <see cref="RenderSettings.skybox"/>. A missing material draws nothing,
+    /// and a null camera throws <see cref="ArgumentNullException"/>.</summary>
+    public void DrawSkybox(Camera camera)
+    {
+        ArgumentNullException.ThrowIfNull(camera);
+        var sky = SkyboxDraw.Of(camera, null, null);
+        lock (Pending) Pending.Add(sky.Record);
+    }
     public void DrawGizmos(Camera camera, GizmoSubset gizmoSubset) => throw Unsupported("DrawGizmos");
     public void DrawUIOverlay(Camera camera) => throw Unsupported("DrawUIOverlay");
     public void DrawWireOverlay(Camera camera) => throw Unsupported("DrawWireOverlay");
@@ -227,13 +235,31 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
         return new RendererList { UiOverlay = true, UiSubset = uiSubset, UiCameraId = camera.GetInstanceID() };
     }
 
+    /// <summary>The camera's sky as a list: the material of its enabled <see cref="Skybox"/>, or the scene's
+    /// <see cref="RenderSettings.skybox"/>. The list is valid without a sky material and then draws nothing. It is drawn with the
+    /// view and projection set where it is drawn. A null camera throws <see cref="ArgumentNullException"/>.</summary>
+    public RendererList CreateSkyboxRendererList(Camera camera)
+    {
+        ArgumentNullException.ThrowIfNull(camera);
+        return new RendererList { Sky = SkyboxDraw.Of(camera, null, null) };
+    }
+
+    /// <summary>The camera's sky as a list that is drawn with these matrices. The draws after it keep the view and projection set
+    /// before it. A null camera throws <see cref="ArgumentNullException"/>.</summary>
+    public RendererList CreateSkyboxRendererList(Camera camera, Matrix4x4 projectionMatrix, Matrix4x4 viewMatrix)
+    {
+        ArgumentNullException.ThrowIfNull(camera);
+        return new RendererList { Sky = SkyboxDraw.Of(camera, viewMatrix, projectionMatrix) };
+    }
+
     /// <summary>An invalid list reports <see cref="RendererListStatus.kRendererListInvalid"/>. An overlay UI list without
-    /// <see cref="UISubset.UIToolkit_UGUI"/> reports <see cref="RendererListStatus.kRendererListEmpty"/>. Every other list reports
+    /// <see cref="UISubset.UIToolkit_UGUI"/> and a skybox list without a sky material report <see cref="RendererListStatus.kRendererListEmpty"/>. Every other list reports
     /// <see cref="RendererListStatus.kRendererListPopulated"/>, because the engine cannot know how many renderers a list holds until
     /// the host draws it (the engine's choice).</summary>
     public readonly RendererListStatus QueryRendererListStatus(RendererList rendererList) =>
         !rendererList.isValid ? RendererListStatus.kRendererListInvalid
         : rendererList.UiOverlay && (rendererList.UiSubset & UISubset.UIToolkit_UGUI) == 0 ? RendererListStatus.kRendererListEmpty
+        : rendererList.Sky is { Material: null } ? RendererListStatus.kRendererListEmpty
         : RendererListStatus.kRendererListPopulated;
 
     /// <summary>The world builds a renderer list when <c>CreateRendererList</c> makes it, so every list is ready before this call and

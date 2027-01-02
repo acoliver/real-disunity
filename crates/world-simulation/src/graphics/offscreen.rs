@@ -144,6 +144,15 @@ pub enum OffscreenWork {
     CreateRendererList { id: u64, desc: RendererListDesc },
     /// Draws a renderer list created earlier in the frame into the bound targets.
     DrawRendererList { list: u64 },
+    /// Draws every pass of a sky material on `mesh`, centred on the camera at the far plane.
+    /// Optional matrices replace only this draw's view and projection; later work keeps the
+    /// active context values.
+    DrawSkybox {
+        mesh: u64,
+        material: MaterialId,
+        view: Option<[f32; 16]>,
+        projection: Option<[f32; 16]>,
+    },
     /// Marks where screen-space overlay UI runs sample global state.
     DrawUiOverlay,
     /// The view and projection the draws that follow use, until the next camera setup or view

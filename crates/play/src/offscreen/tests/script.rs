@@ -286,6 +286,13 @@ fn a_refused_mesh_draw_is_counted_by_its_reason_and_leaves_the_running_state_alo
     let plain = map();
     assert_eq!(plain.report.mesh_list_calls, 0);
     assert_eq!(plain.report.mesh_list_ns, 0);
+    assert_eq!(plain.report.adapt_register_ns, 0);
+    assert_eq!(plain.report.adapt_setup_ns, 0);
+    assert_eq!(plain.report.adapt_records_ns, 0);
+    assert_eq!(plain.report.adapt_cull_ns, 0);
+    assert_eq!(plain.report.adapt_cull_calls, 0);
+    assert_eq!(plain.report.adapt_renderers_ns, 0);
+    assert_eq!(plain.report.adapt_finish_ns, 0);
     let _profile = crate::update_timing::Profile::begin().unwrap();
     let adapted = map();
     assert_eq!(adapted.report.skipped, plain.report.skipped);

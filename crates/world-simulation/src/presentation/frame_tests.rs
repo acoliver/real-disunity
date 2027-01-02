@@ -1,14 +1,16 @@
 use std::{sync::Arc, time::Duration};
 
-use super::{FrameTimings, PresentationFrame, extract_frame, extract_frame_timed};
+use super::{
+    FrameTimings, PresentationFrame, apply_prepare_times, extract_frame, extract_frame_timed,
+};
 use crate::graphics::{CameraBuffers, RenderTextureId, WorldRenderTexture, WorldSampler};
 use crate::presentation::camera_data::UniversalAdditionalCameraData;
 use crate::presentation::lighting::GlobalLighting;
 use crate::presentation::{Camera, CameraClear, Sprite, SpritePlacement, SpriteRenderer};
 use crate::presentation::{GlobalLight2d, SpriteLighting};
 use crate::ui::{
-    Canvas, CanvasMode, CanvasRenderer, FontBook, FontId, RectTransform, TextRun, UiExtraUv,
-    UiGeometry, UiLimits, UiVertex,
+    Canvas, CanvasMode, CanvasRenderer, FontBook, FontId, PrepareTimes, RectTransform, TextRun,
+    UiExtraUv, UiGeometry, UiLimits, UiVertex,
 };
 use crate::{
     ComponentDesc, ComponentHandle, MeshFilter, MeshRenderer, ObjectDesc, ObjectHandle, World,
@@ -275,16 +277,75 @@ fn a_timed_extraction_times_the_ui_prepare_phases() {
     assert_frame(&timed, shown, 1, [0.25, 0., 0., 1.], timed.render_shadows);
     let split = timings.ui_sync + timings.ui_refresh + timings.ui_assemble;
     assert!(split <= timings.ui, "{timings:?}");
-    assert!(timings.ui_layout > Duration::ZERO, "{timings:?}");
-    assert!(timings.ui_rows > Duration::ZERO, "{timings:?}");
+    assert_eq!(timings.ui_counts.nodes, 1, "{timings:?}");
+    assert_eq!(timings.ui_counts.rectangles, 1, "{timings:?}");
+    assert_eq!(timings.ui_counts.hidden_rectangles, 0, "{timings:?}");
+    assert_eq!(timings.ui_counts.changed_rectangles, 1, "{timings:?}");
     assert!(
-        timings.ui_layout + timings.ui_rows <= timings.ui_refresh,
+        timings.ui_layout_inputs
+            + timings.ui_layout_resolve
+            + timings.ui_layout_rectangles
+            + timings.ui_layout_sort
+            <= timings.ui_layout,
+        "{timings:?}"
+    );
+    assert!(
+        timings.ui_layout
+            + timings.ui_layout_dependencies
+            + timings.ui_remove_dependencies
+            + timings.ui_add_dependencies
+            + timings.ui_owned_components
+            + timings.ui_ancestry
+            + timings.ui_refresh_clips
+            + timings.ui_uses_mask
+            + timings.ui_drop_previous_layout
+            + timings.ui_rows
+            <= timings.ui_refresh,
         "{timings:?}"
     );
     assert!(
         split > Duration::ZERO,
         "the prepare phases were not timed: {timings:?}"
     );
+}
+
+#[test]
+fn prepare_profile_times_propagate_each_refresh_stage() {
+    let mut phases = PrepareTimes::default();
+    phases.parts.remove_dependencies = Duration::from_nanos(1);
+    phases.parts.add_dependencies = Duration::from_nanos(2);
+    phases.parts.layout_dependencies = Duration::from_nanos(3);
+    phases.parts.owned_components = Duration::from_nanos(4);
+    phases.parts.ancestry = Duration::from_nanos(5);
+    phases.parts.refresh_clips = Duration::from_nanos(6);
+    phases.parts.uses_mask = Duration::from_nanos(7);
+    phases.parts.layout = Duration::from_nanos(9);
+    phases.parts.layout_inputs = Duration::from_nanos(10);
+    phases.parts.layout_resolve = Duration::from_nanos(11);
+    phases.parts.layout_rectangles = Duration::from_nanos(12);
+    phases.parts.layout_sort = Duration::from_nanos(13);
+    phases.parts.counting = Duration::from_nanos(14);
+    phases.parts.rows = Duration::from_nanos(15);
+    phases.parts.drop_previous_layout = Duration::from_nanos(8);
+    let mut timings = FrameTimings::default();
+
+    apply_prepare_times(&mut timings, phases);
+
+    assert_eq!(timings.ui_remove_dependencies, Duration::from_nanos(1));
+    assert_eq!(timings.ui_add_dependencies, Duration::from_nanos(2));
+    assert_eq!(timings.ui_layout_dependencies, Duration::from_nanos(3));
+    assert_eq!(timings.ui_owned_components, Duration::from_nanos(4));
+    assert_eq!(timings.ui_ancestry, Duration::from_nanos(5));
+    assert_eq!(timings.ui_refresh_clips, Duration::from_nanos(6));
+    assert_eq!(timings.ui_uses_mask, Duration::from_nanos(7));
+    assert_eq!(timings.ui_layout, Duration::from_nanos(9));
+    assert_eq!(timings.ui_layout_inputs, Duration::from_nanos(10));
+    assert_eq!(timings.ui_layout_resolve, Duration::from_nanos(11));
+    assert_eq!(timings.ui_layout_rectangles, Duration::from_nanos(12));
+    assert_eq!(timings.ui_layout_sort, Duration::from_nanos(13));
+    assert_eq!(timings.ui_counting, Duration::from_nanos(14));
+    assert_eq!(timings.ui_rows, Duration::from_nanos(15));
+    assert_eq!(timings.ui_drop_previous_layout, Duration::from_nanos(8));
 }
 
 fn bits(color: [f32; 4]) -> [u32; 4] {

@@ -2,6 +2,7 @@ use super::*;
 use crate::ui::geometry::{UiExtraUv, UiGeometry, UiVertex};
 use crate::ui::{Canvas, CanvasGroup, CanvasMode, CanvasRenderer, RectTransform, UiLimits};
 use crate::{ComponentDesc, LocalTransform, ObjectDesc, ParentSpace, WorldSettings};
+use glam::Vec2;
 use std::sync::Arc;
 
 mod rect_guards;
@@ -407,6 +408,14 @@ fn failed_patch_counts_only_a_whole_refresh_and_its_fallback() {
     f.queue_failing_patch();
     assert_eq!(f.counts(), [0, 1, 1]);
     assert_eq!(f.counts(), [0; 3]);
+
+    f.queue_failing_patch();
+    let mut times = PrepareTimes::default();
+    f.prepare(Some(&mut times));
+    assert_eq!(times.counts.nodes, 3);
+    assert_eq!(times.counts.rectangles, 3);
+    assert_eq!(times.counts.hidden_rectangles, 0);
+    assert_eq!(times.counts.changed_rectangles, 0);
 }
 
 #[test]
@@ -472,4 +481,376 @@ fn canvas_rows_are_scoped_and_totals_include_both_canvases_and_removal() {
     let mut removed = PrepareTimes::default();
     f.prepare(Some(&mut removed));
     assert_eq!((removed.canvas_count, removed.draw_count), (1, 2));
+}
+
+#[test]
+fn profiled_refresh_counts_added_and_removed_rectangles_exactly() {
+    let mut f = Fixture::new();
+    f.prepare(None);
+    let rect = f
+        .world
+        .owned_components(&[f.leaves[0]])
+        .into_iter()
+        .find(|handle| {
+            f.world
+                .component(*handle)
+                .is_ok_and(|component| matches!(component.desc, ComponentDesc::RectTransform(_)))
+        })
+        .unwrap();
+    f.world.remove_component(rect).unwrap();
+    let mut removed = PrepareTimes::default();
+    f.prepare(Some(&mut removed));
+    assert_eq!(removed.counts.nodes, 3);
+    assert_eq!(removed.counts.rectangles, 2);
+    assert_eq!(removed.counts.hidden_rectangles, 0);
+    assert_eq!(removed.counts.changed_rectangles, 2);
+
+    f.world
+        .add_component(
+            f.leaves[0],
+            ComponentDesc::RectTransform(RectTransform::default()),
+        )
+        .unwrap();
+    let mut added = PrepareTimes::default();
+    f.prepare(Some(&mut added));
+    assert_eq!(added.counts.nodes, 3);
+    assert_eq!(added.counts.rectangles, 3);
+    assert_eq!(added.counts.hidden_rectangles, 0);
+    assert_eq!(added.counts.changed_rectangles, 2);
+}
+
+#[test]
+fn profiled_parent_movement_counts_nested_descendants() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let root = world.create_object(ObjectDesc::default()).unwrap();
+    world
+        .add_component(root, ComponentDesc::RectTransform(RectTransform::default()))
+        .unwrap();
+    world
+        .add_component(
+            root,
+            ComponentDesc::Canvas(Canvas {
+                mode: CanvasMode::ScreenSpaceOverlay,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    let parent = world.create_object(ObjectDesc::default()).unwrap();
+    world
+        .set_parent(parent, Some(root), ParentSpace::KeepLocal)
+        .unwrap();
+    world
+        .add_component(
+            parent,
+            ComponentDesc::RectTransform(RectTransform::default()),
+        )
+        .unwrap();
+    for _ in 0..2 {
+        let child = world.create_object(ObjectDesc::default()).unwrap();
+        world
+            .set_parent(child, Some(parent), ParentSpace::KeepLocal)
+            .unwrap();
+        world
+            .add_component(
+                child,
+                ComponentDesc::RectTransform(RectTransform::default()),
+            )
+            .unwrap();
+    }
+    let fonts = FontBook::new(UiLimits::default()).unwrap();
+    let mut orders = CanvasOrders::default();
+    orders
+        .prepare(&world, None, &fonts, [640, 480], None)
+        .unwrap();
+    let rect = world
+        .owned_components(&[parent])
+        .into_iter()
+        .find(|handle| {
+            world
+                .component(*handle)
+                .is_ok_and(|component| matches!(component.desc, ComponentDesc::RectTransform(_)))
+        })
+        .unwrap();
+    let mut changed = RectTransform::default();
+    changed.anchored_position.x = 2.0;
+    world
+        .set_component(rect, ComponentDesc::RectTransform(changed))
+        .unwrap();
+    let mut times = PrepareTimes::default();
+    orders
+        .prepare(&world, Some(&mut times), &fonts, [640, 480], None)
+        .unwrap();
+    assert_eq!(times.counts.nodes, 4);
+    assert_eq!(times.counts.rectangles, 4);
+    assert_eq!(times.counts.hidden_rectangles, 0);
+    assert_eq!(times.counts.changed_rectangles, 3);
+}
+
+#[test]
+fn profiled_refresh_counts_nodes_hidden_rectangles_and_changes_exactly() {
+    let mut f = Fixture::new();
+    f.prepare(None);
+
+    let mut moved = RectTransform::default();
+    moved.anchored_position.x = 3.0;
+    let component = f
+        .world
+        .owned_components(&[f.leaves[0]])
+        .into_iter()
+        .find(|handle| {
+            f.world
+                .component(*handle)
+                .is_ok_and(|component| matches!(component.desc, ComponentDesc::RectTransform(_)))
+        })
+        .unwrap();
+    f.world
+        .set_component(component, ComponentDesc::RectTransform(moved))
+        .unwrap();
+    let mut moved_times = PrepareTimes::default();
+    f.prepare(Some(&mut moved_times));
+    assert_eq!(moved_times.counts.nodes, 3);
+    assert_eq!(moved_times.counts.rectangles, 3);
+    assert_eq!(moved_times.counts.hidden_rectangles, 0);
+    assert_eq!(moved_times.counts.changed_rectangles, 1);
+
+    f.world.set_active(f.leaves[1], false).unwrap();
+    let mut hidden_times = PrepareTimes::default();
+    f.prepare(Some(&mut hidden_times));
+    assert_eq!(hidden_times.counts.nodes, 3);
+    assert_eq!(hidden_times.counts.rectangles, 2);
+    assert_eq!(hidden_times.counts.hidden_rectangles, 1);
+    assert_eq!(hidden_times.counts.changed_rectangles, 1);
+}
+
+fn duration_samples(samples: &[Duration]) -> (Duration, Duration) {
+    let mut sorted = samples.to_vec();
+    sorted.sort_unstable();
+    let median = sorted[sorted.len() / 2];
+    let p95 = sorted[(sorted.len() * 95 / 100).min(sorted.len() - 1)];
+    (median, p95)
+}
+
+fn refresh_part_sum(parts: RefreshTimes) -> Duration {
+    parts.remove_dependencies
+        + parts.add_dependencies
+        + parts.owned_components
+        + parts.ancestry
+        + parts.refresh_clips
+        + parts.uses_mask
+        + parts.drop_previous_layout
+        + parts.layout_dependencies
+        + parts.layout
+        + parts.counting
+        + parts.rows
+}
+
+type RefreshTimingField = (&'static str, fn(RefreshTimes) -> Duration);
+
+#[test]
+#[ignore = "release-mode synthetic refresh timing"]
+fn refresh_phase_timing() {
+    for node_count in [1_000, 4_000, 16_000] {
+        for shape in ["flat", "mostly_hidden", "nested_leaf", "nested_parent"] {
+            measure_refresh_shape(node_count, shape);
+        }
+    }
+}
+
+fn measure_refresh_shape(node_count: usize, shape: &str) {
+    use crate::ui::contribution::extract_ui;
+
+    const WARMUP: usize = 20;
+    const SAMPLES: usize = 240;
+    let (mut world, root, leaves, rect) = refresh_timing_world(node_count, shape);
+    assert_eq!(world.subtree(root).unwrap().len(), node_count);
+    let fonts = FontBook::new(UiLimits::default()).unwrap();
+    let mut orders = CanvasOrders::default();
+    orders
+        .prepare(&world, None, &fonts, [640, 480], None)
+        .unwrap();
+    let mut totals = Vec::with_capacity(SAMPLES);
+    let mut parts = Vec::with_capacity(SAMPLES);
+    let mut measured_counts = UiRefreshCounts::default();
+    for iteration in 0..(WARMUP + SAMPLES) {
+        let ComponentDesc::RectTransform(mut value) = world.component(rect).unwrap().desc.clone()
+        else {
+            unreachable!()
+        };
+        value.size_delta.x = if iteration % 2 == 0 { 1.0 } else { 2.0 };
+        world
+            .set_component(rect, ComponentDesc::RectTransform(value))
+            .unwrap();
+        let mut times = PrepareTimes::default();
+        let prepared = orders
+            .prepare(&world, Some(&mut times), &fonts, [640, 480], None)
+            .unwrap();
+        assert!(refresh_part_sum(times.parts) <= times.refresh + times.parts.counting);
+        measured_counts = times.counts;
+        if iteration + 1 == WARMUP + SAMPLES {
+            let fresh = extract_ui(&world, &fonts, [640, 480]).unwrap();
+            assert_eq!(prepared.plan, fresh);
+        }
+        if iteration >= WARMUP {
+            totals.push(times.refresh);
+            parts.push(times.parts);
+        }
+        std::hint::black_box(prepared);
+    }
+    print_refresh_timing_summary(shape, node_count, SAMPLES, measured_counts, &totals);
+    print_refresh_timing_parts(shape, node_count, &totals, &parts);
+    assert!(!leaves.is_empty());
+}
+
+fn refresh_timing_world(
+    node_count: usize,
+    shape: &str,
+) -> (World, ObjectHandle, Vec<ObjectHandle>, ComponentHandle) {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    if shape == "flat" || shape == "mostly_hidden" {
+        let (root, leaves) = add_canvas(&mut world, node_count - 1);
+        if shape == "mostly_hidden" {
+            for &leaf in leaves.iter().skip(1) {
+                world.set_active(leaf, false).unwrap();
+            }
+        }
+        let rect = rect_transform_for(&world, leaves[0]);
+        return (world, root, leaves, rect);
+    }
+
+    let root = world.create_object(ObjectDesc::default()).unwrap();
+    world
+        .add_component(root, ComponentDesc::RectTransform(RectTransform::default()))
+        .unwrap();
+    world
+        .add_component(
+            root,
+            ComponentDesc::Canvas(Canvas {
+                mode: CanvasMode::ScreenSpaceOverlay,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    // Centred rectangles ignore a parent's resize, so the moving parent needs stretched ones below it.
+    let below = if shape == "nested_parent" {
+        RectTransform {
+            anchor_min: Vec2::ZERO,
+            anchor_max: Vec2::ONE,
+            size_delta: Vec2::ZERO,
+            ..Default::default()
+        }
+    } else {
+        RectTransform::default()
+    };
+    let mut parent = root;
+    let mut chain = vec![root];
+    for _ in 0..9 {
+        let node = world.create_object(ObjectDesc::default()).unwrap();
+        world
+            .set_parent(node, Some(parent), ParentSpace::KeepLocal)
+            .unwrap();
+        world
+            .add_component(node, ComponentDesc::RectTransform(below))
+            .unwrap();
+        parent = node;
+        chain.push(node);
+    }
+    let leaves = (0..node_count - chain.len())
+        .map(|_| {
+            let leaf = world.create_object(ObjectDesc::default()).unwrap();
+            world
+                .set_parent(leaf, Some(parent), ParentSpace::KeepLocal)
+                .unwrap();
+            world
+                .add_component(leaf, ComponentDesc::RectTransform(below))
+                .unwrap();
+            world
+                .add_component(leaf, ComponentDesc::CanvasRenderer(drawn_renderer()))
+                .unwrap();
+            leaf
+        })
+        .collect::<Vec<_>>();
+    let moving = if shape == "nested_parent" {
+        chain[2]
+    } else {
+        leaves[0]
+    };
+    let rect = rect_transform_for(&world, moving);
+    (world, root, leaves, rect)
+}
+
+fn rect_transform_for(world: &World, object: ObjectHandle) -> ComponentHandle {
+    world
+        .owned_components(&[object])
+        .into_iter()
+        .find(|handle| {
+            world
+                .component(*handle)
+                .is_ok_and(|component| matches!(component.desc, ComponentDesc::RectTransform(_)))
+        })
+        .unwrap()
+}
+
+fn print_refresh_timing_summary(
+    shape: &str,
+    node_count: usize,
+    samples: usize,
+    counts: UiRefreshCounts,
+    totals: &[Duration],
+) {
+    let (median, p95) = duration_samples(totals);
+    assert_eq!(counts.nodes, node_count as u64, "{shape}");
+    if shape == "mostly_hidden" {
+        assert!(counts.hidden_rectangles > 0, "{counts:?}");
+    }
+    if shape == "nested_parent" {
+        assert!(counts.changed_rectangles > 1, "{counts:?}");
+    }
+    println!(
+        "refresh shape={shape} requested_nodes={node_count} nodes={} rectangles={} hidden_rectangles={} changed_rectangles={} samples={samples} total median={median:?} p95={p95:?}",
+        counts.nodes, counts.rectangles, counts.hidden_rectangles, counts.changed_rectangles,
+    );
+}
+
+fn refresh_timing_fields() -> [RefreshTimingField; 15] {
+    [
+        ("remove_dependencies", |p| p.remove_dependencies),
+        ("add_dependencies", |p| p.add_dependencies),
+        ("layout_dependencies", |p| p.layout_dependencies),
+        ("owned_components", |p| p.owned_components),
+        ("ancestry", |p| p.ancestry),
+        ("refresh_clips", |p| p.refresh_clips),
+        ("uses_mask", |p| p.uses_mask),
+        ("drop_previous_layout", |p| p.drop_previous_layout),
+        ("layout_inputs", |p| p.layout_inputs),
+        ("layout_resolve", |p| p.layout_resolve),
+        ("layout_rectangles", |p| p.layout_rectangles),
+        ("layout_sort", |p| p.layout_sort),
+        ("layout", |p| p.layout),
+        ("counting", |p| p.counting),
+        ("rows", |p| p.rows),
+    ]
+}
+
+fn print_refresh_timing_parts(
+    shape: &str,
+    node_count: usize,
+    totals: &[Duration],
+    parts: &[RefreshTimes],
+) {
+    for (name, get) in refresh_timing_fields() {
+        let field_samples = parts.iter().copied().map(get).collect::<Vec<_>>();
+        let (median, p95) = duration_samples(&field_samples);
+        println!("refresh shape={shape} nodes={node_count} {name} median={median:?} p95={p95:?}");
+    }
+    let unaccounted = totals
+        .iter()
+        .zip(parts)
+        .map(|(total, part)| {
+            (*total + part.counting)
+                .checked_sub(refresh_part_sum(*part))
+                .expect("refresh timing parts exceeded total plus counting")
+        })
+        .collect::<Vec<_>>();
+    let (median, p95) = duration_samples(&unaccounted);
+    println!("refresh shape={shape} nodes={node_count} unaccounted median={median:?} p95={p95:?}");
 }

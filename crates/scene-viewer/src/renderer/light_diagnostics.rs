@@ -12,6 +12,7 @@ use worldrunner_render_scene::draw::{
 pub(super) struct LightCaptures {
     armed: Option<u64>,
     spent: bool,
+    spent_frame: Option<u64>,
     pending: Vec<(u64, PendingLocalLightDiagnostics)>,
     failed: Vec<(u64, LocalLightDiagnosticsError)>,
     skipped: Vec<(u64, UnmeasuredFrame)>,
@@ -22,6 +23,7 @@ impl LightCaptures {
     pub(super) fn arm(&mut self, requested: bool, frame_id: u64) {
         self.armed = requested.then_some(frame_id);
         self.spent = false;
+        self.spent_frame = None;
     }
 
     /// Records that a game screen replaced the stock scene this frame.
@@ -32,6 +34,7 @@ impl LightCaptures {
     fn skip(&mut self, reason: UnmeasuredFrame) {
         if let Some(frame_id) = self.armed.take() {
             self.spent = true;
+            self.spent_frame = Some(frame_id);
             self.skipped.push((frame_id, reason));
         }
     }
@@ -42,9 +45,38 @@ impl LightCaptures {
     pub(super) fn take_spent(&mut self, encoded: bool) -> bool {
         if encoded {
             self.skip(UnmeasuredFrame::DepthFitted);
+        } else if self.spent {
+            self.rollback_spent_frame();
         }
         self.armed = None;
+        self.spent_frame = None;
         std::mem::take(&mut self.spent)
+    }
+
+    fn rollback_spent_frame(&mut self) {
+        let Some(frame_id) = self.spent_frame else {
+            return;
+        };
+        self.pending.retain(|(id, _)| *id != frame_id);
+        self.failed.retain(|(id, _)| *id != frame_id);
+        self.skipped.retain(|(id, _)| *id != frame_id);
+        self.spent = false;
+    }
+
+    /// Cancels capture state recorded on an encoder that will not be submitted.
+    pub(super) fn cancel(
+        &mut self,
+        resident: &mut super::Resident,
+        encoder: &wgpu::CommandEncoder,
+        capture: Option<(u64, LocalLightCapture)>,
+    ) {
+        if let Some((frame_id, mut token)) = capture {
+            let _ = resident
+                .scene_mut()
+                .cancel_local_light_diagnostics(encoder, &mut token);
+            self.spent_frame = Some(frame_id);
+        }
+        self.rollback_spent_frame();
     }
 
     /// Opens a capture on `encoder` before the scene passes record, if this frame is armed.
@@ -56,6 +88,7 @@ impl LightCaptures {
     ) -> Option<(u64, LocalLightCapture)> {
         let frame_id = self.armed.take()?;
         self.spent = true;
+        self.spent_frame = Some(frame_id);
         match resident.scene_mut().begin_local_light_diagnostics(
             context.device(),
             context.adapter(),

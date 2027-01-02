@@ -16,7 +16,7 @@ impl Renderer {
         &mut self,
         view: &SceneView,
         target: target::FrameTarget<'_>,
-        work: game_screen::ScreenWork,
+        work: game_screen::ScreenWork<'_>,
         retained: Option<&mut capture::Products>,
         #[cfg(all(test, feature = "test-support", target_os = "linux"))] pre_take: Option<
             &paired_preparation::PreTake<'_>,
@@ -56,7 +56,7 @@ impl Renderer {
         view: &SceneView,
         target: target::FrameTarget<'_>,
         mut retained: Option<&mut capture::Products>,
-        work: game_screen::ScreenWork,
+        work: game_screen::ScreenWork<'_>,
         #[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
         checked_finish_deadline: Option<std::time::Instant>,
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
@@ -130,7 +130,7 @@ impl FrameRecording<'_> {
     fn record(
         mut self,
         (encoder, publications): (&mut wgpu::CommandEncoder, &mut Publications),
-        work: game_screen::ScreenWork,
+        work: game_screen::ScreenWork<'_>,
         retained: Option<&mut capture::Products>,
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         mut route: paired_preparation::RouteParts<'_>,
@@ -186,7 +186,7 @@ impl FrameRecording<'_> {
     fn render(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
-        work: game_screen::ScreenWork,
+        work: game_screen::ScreenWork<'_>,
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         paired: game_screen::PairedChecks<'_, '_>,
     ) -> Result<(), ViewerError> {
@@ -212,7 +212,7 @@ impl FrameRecording<'_> {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         publications: &Publications,
-        work: game_screen::ScreenWork,
+        work: game_screen::ScreenWork<'_>,
         route: &mut paired_preparation::RouteParts<'_>,
     ) -> Result<Option<paired_preparation::OriginalNative>, ViewerError> {
         self.begin_timing()?;

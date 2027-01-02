@@ -63,6 +63,8 @@ mod level_reducer_support;
 mod lighting;
 #[path = "game_passes/mips.rs"]
 mod mips;
+#[path = "game_passes/ordered_compute.rs"]
+mod ordered_compute;
 #[path = "game_passes/page_encoder.rs"]
 mod page_encoder;
 #[path = "game_passes/page_reducer.rs"]

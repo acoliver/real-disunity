@@ -233,15 +233,24 @@ pub(crate) struct ComputeStaging {
 }
 
 impl ComputeStaging {
-    /// Records the work staged for `entry` into `pass`, in staging order.
+    /// Asks the owner of all staged work whether it can still be recorded.
     ///
     /// # Errors
-    /// [`FrameError::PreparedRefused`] with the owner's refusal to record commands.
-    pub(crate) fn record(
-        &self,
-        entry: PassEntry,
-        pass: &mut wgpu::ComputePass<'_>,
-    ) -> Result<(), FrameError> {
+    /// [`FrameError::PreparedRefused`] with the first owner's refusal.
+    pub(crate) fn check(&self) -> Result<(), FrameError> {
+        for staged in &self.passes {
+            for &(label, ref commands) in &staged.staged {
+                let compute = commands
+                    .compute()
+                    .expect("compute work was validated when staged");
+                prepared::check(label, compute)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Records the work staged for `entry` into `pass`, in staging order.
+    pub(crate) fn record(&self, entry: PassEntry, pass: &mut wgpu::ComputePass<'_>) {
         let staged = self
             .passes
             .iter()
@@ -250,10 +259,9 @@ impl ComputeStaging {
         for &(label, ref commands) in staged {
             let compute = commands
                 .compute()
-                .ok_or(FrameError::NotComputeWork { label, entry })?;
-            prepared::record_in_pass(pass, label, compute)?;
+                .expect("compute work was validated when staged");
+            compute.record_in_pass(pass, label);
         }
-        Ok(())
     }
 }
 

@@ -17,6 +17,8 @@ use worldrunner_render_post::AttachmentView;
 pub(crate) struct SceneDepthFitting {
     settings: SdsmSettings,
     metadata: Option<crate::scene_metadata::SceneMetadata>,
+    /// Keeps the reducer's bound inputs counted after `metadata` is replaced, until a rebind.
+    bound_charge: Option<worldrunner_render_gpu::census::CensusEntry>,
     fitting: Option<DepthFitting>,
     pending: Vec<PendingReduction>,
     current: Option<AdoptedFit>,
@@ -568,6 +570,7 @@ impl SceneDepthFitting {
         Ok(Self {
             settings,
             metadata: None,
+            bound_charge: None,
             fitting: None,
             pending: Vec::new(),
             current: None,
@@ -608,11 +611,18 @@ impl SceneDepthFitting {
                 .as_ref()
                 .is_none_or(|source| source.size != size)
         {
-            self.metadata = Some(crate::scene_metadata::SceneMetadata::new(
+            let fallback = crate::scene_metadata::SceneMetadata::counted_fallback(
                 context.device(),
+                context.submission().census(),
                 size,
-                crate::ssr::neutral_ao(),
-            )?);
+            )
+            .map_err(|error| match error {
+                worldrunner_render_post::FrameError::Memory(refusal) => {
+                    ShadowError::Memory(refusal)
+                }
+                error => error.into(),
+            })?;
+            self.metadata = Some(fallback);
         }
         Ok(scheduler
             .ssao
@@ -653,6 +663,7 @@ impl SceneDepthFitting {
                 },
             )?);
         }
+        self.bound_charge.clone_from(&metadata.counted);
         Ok(metadata)
     }
 }
@@ -750,3 +761,6 @@ fn capture_writes(
 #[cfg(test)]
 #[path = "capture_contract_tests.rs"]
 mod contract_tests;
+#[cfg(test)]
+#[path = "metadata_census_tests.rs"]
+mod metadata_census_tests;

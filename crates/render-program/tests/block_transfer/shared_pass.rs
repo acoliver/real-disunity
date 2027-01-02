@@ -5,10 +5,12 @@
 use std::sync::Arc;
 
 use wgpu::{ShaderStages, StorageTextureAccess, TextureFormat, TextureViewDimension};
+use worldrunner_render_gpu::submission::SubmitError;
 use worldrunner_render_post::PreparedCommands;
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, ResourceBinding, ResourceKind, ResourceLayout, StorageAccess,
 };
+use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::module::{
     StageDeclarations, StageKind, StageModule, StageProgram, StageSource,
 };
@@ -171,8 +173,7 @@ fn prepared_dispatches_in_one_pass_read_what_each_wrote() {
         for step in 0..STEPS {
             PreparedCommands::compute(&steps[step % 2])
                 .expect("a prepared dispatch has a compute form")
-                .record_in_pass(&mut pass, "step")
-                .unwrap();
+                .record_in_pass(&mut pass, "step");
         }
     }
     let pending = runtime.read_buffer(&mut frame, values).unwrap();
@@ -225,4 +226,67 @@ fn a_dispatch_has_a_compute_form_and_a_transfer_has_none() {
         ))
         .unwrap();
     assert!(PreparedCommands::compute(&moved).is_none());
+}
+
+/// One step of the chain over two new images, and the image it writes.
+fn one_step(runtime: &mut ProgramRuntime) -> (PreparedDispatch, TextureHandle) {
+    let images = [
+        texture(runtime, TextureFormat::R32Uint, [1, 1], 1, 1),
+        texture(runtime, TextureFormat::R32Uint, [1, 1], 1, 1),
+    ];
+    let values = runtime.create_buffer("chain values", &[0; 8]).unwrap();
+    let program = step_program(runtime);
+    let bindings = [
+        BoundResource::texture(0, 0, images[0]),
+        BoundResource::texture(0, 1, images[1]),
+        BoundResource::buffer(0, 2, values),
+    ];
+    let dispatch = runtime
+        .prepare_dispatch(&DispatchRequest {
+            program: &program,
+            bindings: &bindings,
+            groups: [1, 1, 1],
+        })
+        .unwrap();
+    (dispatch, images[1])
+}
+
+#[test]
+fn a_prepared_dispatch_check_reports_device_loss() {
+    let Some(gpu) = Gpu::new() else { return };
+    let (dispatch, _) = one_step(&mut gpu.runtime());
+    let compute = PreparedCommands::compute(&dispatch).expect("a dispatch has a compute form");
+    assert!(compute.check().is_ok());
+    gpu.authority
+        .report_device_loss("adapter removed".to_owned());
+    let refusal = compute.check().unwrap_err();
+    assert!(matches!(
+        refusal.downcast_ref::<ProgramError>(),
+        Some(ProgramError::DeviceLost(message)) if message == "adapter removed"
+    ));
+}
+
+/// The device has no uncaptured-error handler, as in Play. The dispatch is invalid because the
+/// image it writes is destroyed after it was prepared.
+#[test]
+fn an_invalid_dispatch_in_a_shared_pass_without_an_error_handler_fails_the_submission() {
+    let Some(gpu) = Gpu::new() else { return };
+    let mut runtime = gpu.runtime();
+    let (dispatch, written) = one_step(&mut runtime);
+    runtime.gpu_texture(written).unwrap().destroy();
+    let mut frame = gpu.authority.begin(&gpu.device).unwrap();
+    PreparedCommands::retain(&dispatch, &frame).unwrap();
+    {
+        let mut pass = frame.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+        PreparedCommands::compute(&dispatch)
+            .expect("a dispatch has a compute form")
+            .record_in_pass(&mut pass, "invalid step");
+    }
+    let submitted = frame.finish().submit().unwrap();
+    let error = submitted.index().unwrap_err();
+    assert!(
+        matches!(&error, SubmitError::DeviceLost(message) if message.contains("destroyed")),
+        "{error}"
+    );
+    assert!(gpu.authority.check_device().is_err());
 }

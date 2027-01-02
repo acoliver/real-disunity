@@ -57,6 +57,53 @@ fn bytes_an_owner_holds_outside_the_runtime_count_against_its_budget_until_relea
 }
 
 #[test]
+fn an_unknown_census_capacity_still_counts_live_and_reserved_viewer_bytes() {
+    let gpu = Gpu::new();
+    let mut runtime = gpu.runtime_with(AllocationBudget(64));
+    runtime.count_viewer();
+    let census = gpu.authority.census();
+    let _live = census.track_owned(ResourceClass::Texture, "viewer", 12);
+    let reservation = census
+        .reserve(ResourceClass::ShadowMap, "viewer reservation", 8)
+        .unwrap();
+
+    assert_eq!(census.capacity(), None);
+    let exact = runtime.hold_external("exact", 44).unwrap();
+    assert_eq!(runtime.hold_external("over", 1).unwrap_err(), over(45, 44));
+    assert_eq!(runtime.viewer_bytes(), 20);
+    assert_eq!(runtime.live_bytes(), 44);
+
+    drop(reservation);
+    assert_eq!(runtime.viewer_bytes(), 12);
+    let released = runtime.hold_external("released room", 8).unwrap();
+    assert_eq!(runtime.live_bytes(), 52);
+    drop((released, exact));
+}
+
+#[test]
+fn reduced_known_capacity_does_not_clip_outside_viewer_bytes() {
+    let gpu = Gpu::new();
+    let mut runtime = gpu.runtime_with(AllocationBudget(64));
+    runtime.count_viewer();
+    let census = gpu.authority.census();
+    census.set_capacity(64);
+    let own = runtime.hold_external("own", 8).unwrap();
+    let _viewer = census.track_owned(ResourceClass::Texture, "viewer", 40);
+    let reservation = census
+        .reserve(ResourceClass::ShadowMap, "viewer reservation", 8)
+        .unwrap();
+    census.set_capacity(16);
+
+    assert_eq!(census.free(), Some(0));
+    assert_eq!(runtime.viewer_bytes(), 48);
+    assert_eq!(runtime.hold_external("blocked", 1).unwrap_err(), over(9, 0));
+    drop(reservation);
+    assert_eq!(runtime.viewer_bytes(), 40);
+    drop(own);
+    assert_eq!(runtime.viewer_bytes(), 40);
+}
+
+#[test]
 fn bytes_the_shared_census_counts_for_the_viewer_shrink_what_the_runtime_admits() {
     let gpu = Gpu::new();
     let mut runtime = gpu.runtime_with(AllocationBudget(64));

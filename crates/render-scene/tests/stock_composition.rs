@@ -273,7 +273,7 @@ impl Frame {
                 passes: &passes,
                 views: &views,
             },
-            offscreen.as_ref().map(|work| work as _),
+            offscreen.as_deref().map(|work| work as _),
             &mut [
                 BorrowedFeature {
                     declaration,
@@ -666,7 +666,7 @@ fn gpu_a_prefix_contribution_is_encoded_with_the_prefix_and_found_completed_by_t
                     passes: &passes,
                     views: &views,
                 },
-                offscreen.as_ref().map(|work| work as _),
+                offscreen.as_deref().map(|work| work as _),
                 &mut [
                     BorrowedFeature {
                         declaration,

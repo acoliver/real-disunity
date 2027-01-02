@@ -583,6 +583,67 @@ fn direct_pointer_replies_before_clock_ui_and_step_results() {
         assert_eq!((reply.frame, reply.tick), (0, 1));
         assert_unshifted_read_replies(client);
     });
+    let _turn = fixture_turn();
+    let (prepared, _data) = prepared("pointer.fixture");
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("session.sock");
+    let handle = spawn_session(&prepared, &window([64, 64]), socket.clone());
+    let mut client = client(&socket);
+    // The fixture checks the press and signed scroll on its first step, a held button
+    // with no scroll on the second, and a release on the third.
+    let step = r#"{"command":"step","ticks":1}"#;
+    let invalid = r#"{"command":"button","button":"sideways","action":"down"}"#;
+    let commands = [
+        (r#"{"command":"pointer","x":20,"y":10}"#, 0_u64),
+        (r#"{"command":"button","button":"left","action":"down"}"#, 0),
+        (r#"{"command":"wheel","dx":1.5,"dy":-2.0}"#, 0),
+        (step, 1),
+        (r#"{"command":"pointer","x":21,"y":10}"#, 1),
+        (step, 2),
+        (r#"{"command":"button","button":"left","action":"up"}"#, 2),
+        (step, 3),
+        (invalid, 3),
+        (r#"{"command":"clock"}"#, 3),
+    ];
+    let exchange = |client: &mut Client| -> std::io::Result<_> {
+        let mut replies = Vec::<SessionResult>::new();
+        for (line, _) in commands {
+            // Collect both input errors before deciding whether the fixture can step.
+            if line == step && replies.iter().any(|reply| reply.error.is_some()) {
+                break;
+            }
+            writeln!(client.stream, "{line}")?;
+            let mut text = String::new();
+            client.reader.read_line(&mut text)?;
+            replies.push(serde_json::from_str(&text)?);
+        }
+        let quit = client.send(&SessionCommand::Quit);
+        let trailing = client.reader.read_line(&mut String::new())?;
+        Ok((replies, quit, trailing))
+    };
+    let response = exchange(&mut client);
+    drop(client);
+    handle.join().unwrap().unwrap();
+    let (replies, quit, trailing) = response.unwrap();
+    assert_eq!(trailing, 0, "extra reply after quit");
+    assert!(quit.error.is_none() && quit.value.is_none(), "{quit:?}");
+    assert_eq!(
+        replies.len(),
+        commands.len(),
+        "drag or wheel refused: {replies:?}"
+    );
+    assert_eq!((quit.frame, quit.tick), (2, 3));
+    assert!(!socket.exists());
+    for ((line, tick), reply) in commands.into_iter().zip(replies) {
+        let error = (line == invalid).then_some("unknown pointer button `sideways`");
+        assert_eq!(reply.error.as_deref(), error, "{line}: {reply:?}");
+        assert_eq!((reply.frame, reply.tick), (tick.saturating_sub(1), tick));
+        if line == r#"{"command":"clock"}"# {
+            assert!(reply.value.unwrap()["game_time"].is_number());
+        } else {
+            assert!(reply.value.is_none(), "{line}: {reply:?}");
+        }
+    }
 }
 
 #[test]

@@ -1,5 +1,6 @@
 //! CPU scene ownership and ordered edits for the shared native viewer.
 pub(crate) mod offscreen_slot;
+pub(crate) mod queued_offscreen;
 pub use offscreen_slot::{OffscreenOutcome, OffscreenReceipt};
 mod camera;
 #[cfg(test)]
@@ -327,6 +328,11 @@ pub enum RetainedEvent {
     /// It updates frame statistics without changing what is displayed or pickable.
     RenderedOffscreen {
         frame: u64,
+    },
+    /// Sent once until a frame is drawn again; the previous targets stay and the update is retried.
+    FrameRefused {
+        required: u64,
+        available: u64,
     },
 }
 
@@ -895,9 +901,12 @@ impl RetainedHost {
     #[cfg(any(test, feature = "test-support"))]
     pub fn queued_offscreen_for_test(&self) -> Option<&PendingOffscreen> {
         // An offer not yet staged replaces the renderer's when the next frame is staged.
-        self.offscreen_offer
-            .as_ref()
-            .or_else(|| self.render.offscreen.as_ref())
+        self.offscreen_offer.as_ref().or_else(|| {
+            self.render
+                .offscreen
+                .as_ref()
+                .and_then(queued_offscreen::QueuedOffscreen::pending)
+        })
     }
 
     /// Offers the game's own screen, or withdraws it with `None`, for the frames the viewer renders

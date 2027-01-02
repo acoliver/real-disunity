@@ -75,13 +75,14 @@ impl TargetPlan {
     }
 
     pub(crate) fn allocate(&self, set: &mut AllocationSet) {
+        let mut targets = AllocationSet::default();
         for (declaration, source, extent) in &self.placements {
             let serial = match source {
                 Source::Kept(backing) => backing.serial,
                 Source::Fresh(serial) => *serial,
                 Source::Route => continue,
             };
-            set.backing_texture(
+            targets.backing_texture(
                 declaration.name,
                 serial,
                 [extent[0], extent[1], declaration.layers],
@@ -89,9 +90,15 @@ impl TargetPlan {
                 [declaration.mips, 1],
             );
         }
+        set.extend(targets.counted_at_creation());
     }
 
-    pub(crate) fn build(self, device: &wgpu::Device, route: Option<&RouteViews>) -> TargetStore {
+    pub(crate) fn build(
+        self,
+        device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
+        route: Option<&RouteViews>,
+    ) -> Result<TargetStore, worldrunner_render_gpu::census::MemoryRefusal> {
         let mut store = TargetStore {
             created: self.created,
             views: self.views,
@@ -107,18 +114,20 @@ impl TargetPlan {
                 }
                 Source::Kept(backing) => store.backings.push(backing),
                 Source::Fresh(serial) => {
-                    store.created += 1;
-                    store.backings.push(Arc::new(Backing::create(
+                    let backing = Backing::create(
                         device,
                         &declaration,
                         extent,
                         serial,
                         store.views.clone(),
-                    )));
+                        census,
+                    )?;
+                    store.created += 1;
+                    store.backings.push(Arc::new(backing));
                 }
             }
         }
-        store
+        Ok(store)
     }
 }
 
@@ -142,7 +151,10 @@ impl TargetStore {
         borrowed: &[&'static str],
         route: Option<&RouteViews>,
     ) -> Self {
-        TargetPlan::new(previous, declarations.to_vec(), frame, borrowed).build(device, route)
+        let census = worldrunner_render_gpu::census::MemoryCensus::new();
+        TargetPlan::new(previous, declarations.to_vec(), frame, borrowed)
+            .build(device, &census, route)
+            .expect("test target allocation")
     }
 
     pub(crate) fn created(&self) -> u64 {
@@ -156,7 +168,7 @@ impl TargetStore {
     pub(crate) fn imports(&self) -> Vec<(&wgpu::Texture, Option<u32>)> {
         self.backings
             .iter()
-            .map(|backing| (&backing.texture, backing.initialized().then_some(0)))
+            .map(|backing| (&*backing.texture, backing.initialized().then_some(0)))
             .collect()
     }
 
@@ -185,7 +197,7 @@ impl TargetStore {
 
     pub(crate) fn texture(&self, name: &str) -> Option<wgpu::Texture> {
         self.backing(name)
-            .map(|backing| backing.texture.clone())
+            .map(|backing| backing.texture.resource())
             .or_else(|| self.route_target(name).and_then(RouteTarget::texture))
     }
 
@@ -259,7 +271,7 @@ impl TargetStore {
     fn persistent_index(&self, texture: &wgpu::Texture) -> Option<usize> {
         self.backings
             .iter()
-            .position(|backing| backing.persistent() && backing.texture == *texture)
+            .position(|backing| backing.persistent() && backing.texture.resource() == *texture)
     }
 
     /// What the frame being prepared leaves in the persistent targets of this store, by exact

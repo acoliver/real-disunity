@@ -9,9 +9,7 @@ use worldrunner_render_post::{
     contracts::{NativeOperationKind, NativeTrace, OriginalTraceError, with_original_trace},
 };
 use worldrunner_render_program::{
-    offscreen::{
-        AdmittedOffscreen, AdmittedRosterEntry, PendingOffscreen, PendingOffscreenIdentity,
-    },
+    offscreen::{AdmittedOffscreen, AdmittedRosterEntry, PendingOffscreenIdentity},
     runtime::ProgramArena,
 };
 use worldrunner_render_scene::compositor::{
@@ -28,6 +26,7 @@ use super::{
     readback::CAPTURE_READBACK_REQUEST_BYTES,
 };
 use crate::ViewerError;
+use crate::retained::queued_offscreen::QueuedOffscreen;
 
 const PRE_COPY_BYTE_CAP: u64 = 64 * 1024 * 1024;
 const COMMAND_CHRONOLOGY_CAP: usize = 256;
@@ -82,15 +81,16 @@ impl OriginalGuard {
 
     fn check_packet(
         &self,
-        packet: Option<&PendingOffscreen>,
+        packet: Option<&QueuedOffscreen>,
         device: &wgpu::Device,
         authority: &SubmissionAuthority,
     ) -> Result<Option<&PendingOffscreenIdentity>, ViewerError> {
         match (&self.packet, packet) {
             (OriginalPacket::Baseline, None) => Ok(None),
-            (OriginalPacket::Producer { identity, arena }, Some(packet))
-                if identity.matches(packet, device, authority, arena) =>
-            {
+            (
+                OriginalPacket::Producer { identity, arena },
+                Some(QueuedOffscreen::Pending(packet)),
+            ) if identity.matches(packet, device, authority, arena) => {
                 if !packet.has_no_export_named(crate::game_screen::GAME_SCREEN.name) {
                     return Err(ViewerError::Driver(
                         "paired original packet exports GAME_SCREEN".into(),

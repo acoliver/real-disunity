@@ -34,6 +34,7 @@ internal static class CommandBufferInstancedIndirectTests
             TwoDrawsOfOneKernelBoundBufferAreTwoRows();
             AReleasedKernelBoundBufferStillThrowsWhenTheBufferRuns();
             ABadOffsetOrSizeIsRefusedForAKernelBoundBuffer();
+            ABufferBindingBelongsToItsWorld();
         }
         finally { DisunityHost.UnloadWorld(); }
     }
@@ -308,5 +309,30 @@ internal static class CommandBufferInstancedIndirectTests
         args.Release();
         small.Release();
         Console.WriteLine("PASS: DrawMeshInstancedIndirect refuses a bad offset or buffer size when the buffer is bound to a kernel");
+    }
+
+    private static void ABufferBindingBelongsToItsWorld()
+    {
+        using var args = ArgsBuffer(ArgsOf(Quads(), 0, 2));
+        BindToKernel(args);
+        CommandBufferMeshLifecycleTests.ReloadWorld();
+
+        var (mesh, material) = (Quads(), new Material(Material.SpriteLit));
+        using var buffer = new CommandBuffer();
+        // Execute before SetData or another access creates the new world's storage.
+        buffer.DrawMeshInstancedIndirect(mesh, 0, material, 0, args, 0, null!);
+        GraphicsProbe.Take();
+        var error = Expect.Catch<NotSupportedException>(() => Graphics.ExecuteCommandBuffer(buffer), "a new-world draw before rebinding its args");
+        Ensure(error.Message.Contains(Member) && error.Message.Contains("index count"),
+            $"the refusal names the member and index count: {error.Message}");
+        Ensure(GraphicsProbe.Take().Length == 0, "the refused new-world allocation records no draw");
+
+        args.SetData(ArgsOf(mesh, 0, 13));
+        Expect.Sequence(new[] { Line(mesh, material, " instances=13") }, Execute(buffer),
+            "after reload, a buffer bound only in the previous world uses the rewritten CPU instance count");
+        BindToKernel(args);
+        Expect.Sequence(new[] { IndirectLine(mesh, material, args, 0) }, Execute(buffer),
+            "after binding the same wrapper in the current world, the same recorded draw names its indirect args buffer");
+        Console.WriteLine("PASS: after reload the draw rejects zeroed args, uses the CPU count, then follows the new kernel binding");
     }
 }

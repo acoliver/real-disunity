@@ -4,18 +4,19 @@
 //! A `step {ticks}` advances that many updates at the fixed step. A command waiting on a
 //! capture holds the turn. `run_until` checks its condition after each presented update and
 //! ends at its timeout with a named error. Results carry the update number and the host
-//! clock (`DisunityHost::input_time`).
+//! clocks (`DisunityHost::game_time` and `DisunityHost::input_time`).
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::Duration;
 
 use crate::session_protocol::{
-    Condition, KeyAction, Session, SessionCommand, SessionResult, SessionTurn, SessionWait,
+    ButtonAction, Condition, KeyAction, Session, SessionCommand, SessionResult, SessionTurn,
+    SessionWait,
 };
 use worldrunner_disunity_runtime::{DisunityHost, HostError};
 use worldrunner_scene_viewer::RetainedTick;
-use worldrunner_world_simulation::{PointerButton, PointerEvent, TextInput};
+use worldrunner_world_simulation::{PointerButton, PointerEvent, PointerWheel, TextInput};
 
 use crate::window_script::{Turn, WindowScript};
 use crate::{PlayError, keys::key_code};
@@ -178,13 +179,8 @@ impl SessionScript {
                 self.reply_ok(host, None);
             }
             SessionCommand::Text { text } => {
-                match WindowScript::push_text(host, &TextInput::Commit(text.clone())) {
-                    Ok(()) => self.reply_ok(host, None),
-                    Err(PlayError::Host(HostError::Native { message, .. })) => {
-                        self.reply_error(message);
-                    }
-                    Err(error) => return Err(error),
-                }
+                let pushed = WindowScript::push_text(host, &TextInput::Commit(text.clone()));
+                self.reply_pushed(host, pushed)?;
             }
             SessionCommand::Pointer { x, y } => {
                 WindowScript::push_pointer(host, PointerEvent::Moved([*x, *y]))?;
@@ -198,6 +194,23 @@ impl SessionScript {
                 WindowScript::push_pointer(host, PointerEvent::Moved([*x, *y]))?;
                 self.pending_pointer.extend(button_edges(parsed));
                 self.reply_ok(host, None);
+            }
+            SessionCommand::Button { button, action } => {
+                let Some(parsed) = parse_button(button) else {
+                    self.reply_error(format!("unknown pointer button `{button}`"));
+                    return Ok(());
+                };
+                let event = PointerEvent::Button {
+                    button: parsed,
+                    pressed: *action == ButtonAction::Down,
+                };
+                let pushed = WindowScript::push_pointer(host, event);
+                self.reply_pushed(host, pushed)?;
+            }
+            SessionCommand::Wheel { dx, dy } => {
+                let event = PointerEvent::Wheel(PointerWheel::Lines([*dx, *dy]));
+                let pushed = WindowScript::push_pointer(host, event);
+                self.reply_pushed(host, pushed)?;
             }
             SessionCommand::Capture { .. } if self.advanced == 0 => {
                 self.reply_error("capture requires a completed update".into());
@@ -279,6 +292,20 @@ impl SessionScript {
             clocks.2,
             value,
         ));
+    }
+
+    /// Replies to an input command. Input the world refuses fails that command, not the session.
+    fn reply_pushed(
+        &self,
+        host: &DisunityHost,
+        pushed: Result<(), PlayError>,
+    ) -> Result<(), PlayError> {
+        match pushed {
+            Ok(()) => self.reply_ok(host, None),
+            Err(PlayError::Host(HostError::Native { message, .. })) => self.reply_error(message),
+            Err(error) => return Err(error),
+        }
+        Ok(())
     }
 
     fn reply_ok_no_host(&self, value: Option<serde_json::Value>) {
@@ -403,8 +430,9 @@ impl SessionScript {
 }
 
 fn clocks(host: &DisunityHost) -> (f64, f64, f64) {
-    let game = host.input_time().map_or(0.0, |d| d.as_secs_f64());
-    (game, game, game)
+    let game = host.game_time().map_or(0.0, |time| time.as_secs_f64());
+    let unscaled = host.input_time().map_or(0.0, |time| time.as_secs_f64());
+    (game, unscaled, unscaled)
 }
 
 pub(crate) fn find_labels(

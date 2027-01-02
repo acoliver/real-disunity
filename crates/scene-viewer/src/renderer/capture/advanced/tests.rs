@@ -408,7 +408,7 @@ fn direct(renderer: &mut Renderer, view: &SceneView, time: Duration) -> Retained
     let prepared = renderer
         .encode_frame(
             view,
-            None,
+            &mut None,
             crate::renderer::target::FrameTarget {
                 view: &output,
                 lease: Some(&ready.frame.lease),

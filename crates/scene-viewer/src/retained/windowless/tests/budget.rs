@@ -1,4 +1,6 @@
 use super::{Driver, host};
+use crate::RetainedEvent;
+use std::cell::RefCell;
 
 #[test]
 fn windowless_startup_refuses_an_undersized_presentation_before_driver_updates() {
@@ -85,11 +87,25 @@ fn windowless_resize_refusal_closes_the_run() {
         .unwrap();
     assert!(run.frame_settled().unwrap());
     run.with_renderer(|renderer| renderer.drain()).unwrap();
-    let before_resize = run.host().statistics().unwrap().resident_bytes.total();
-    run.with_renderer(move |renderer| {
-        renderer.set_census_capacity_for_test(u64::try_from(before_resize).unwrap() + 1);
-    });
+    let size = run.host().size();
+    let census = run.with_renderer(|renderer| renderer.census_for_test().clone());
+    let before = census.snapshot();
+    let capacity = u64::try_from(before.total()).unwrap();
+    census.set_capacity(capacity);
+    assert_eq!(census.free(), Some(0));
 
+    let unchanged = run.resize(size);
+
+    assert!(
+        unchanged.is_ok(),
+        "an identical physical resize needs no spare capacity: {unchanged:?}"
+    );
+    assert!(!run.is_closed());
+    assert_eq!(census.snapshot(), before);
+    assert!(run.frame_settled().unwrap());
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
+
+    run.with_renderer(move |renderer| renderer.set_census_capacity_for_test(capacity + 1));
     let result = run.resize([2048, 2048]);
 
     assert!(
@@ -97,6 +113,115 @@ fn windowless_resize_refusal_closes_the_run() {
         "oversized resize should return a typed capacity refusal"
     );
     assert!(run.is_closed(), "a failed run operation closes the run");
+}
+
+fn resize_and_limit(
+    run: &mut crate::WindowlessRetained<'_>,
+    size: [u32; 2],
+) -> (u64, crate::CensusSnapshot) {
+    run.resize(size).unwrap();
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
+    run.with_renderer(crate::renderer::Renderer::collect_presentation_for_test);
+    let census = run.with_renderer(|renderer| renderer.census_for_test().clone());
+    let before = census.snapshot();
+    let capacity = u64::try_from(before.total()).unwrap();
+    census.set_capacity(capacity);
+    (capacity, before)
+}
+
+fn frame_refusals(events: &RefCell<Vec<RetainedEvent>>) -> Vec<(u64, u64)> {
+    events
+        .borrow()
+        .iter()
+        .filter_map(|event| match event {
+            RetainedEvent::FrameRefused {
+                required,
+                available,
+            } => Some((*required, *available)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_frame_refused_for_memory_keeps_the_run_open_and_retries_at_the_new_size() {
+    let mut driver = Driver::default();
+    let events = driver.events.clone();
+    let mut run = host(crate::renderer::retained_tests::source())
+        .windowless(&mut driver, None)
+        .unwrap();
+    assert!(run.frame_settled().unwrap());
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
+    run.host_mut()
+        .apply(super::refusal::moved_camera())
+        .unwrap();
+    let generation = run.host().accepted_generation();
+    let (_, before) = resize_and_limit(&mut run, [128, 96]);
+    let frames = run.drawn_frames();
+    let event_count = events.borrow().len();
+
+    assert!(!run.frame_settled().unwrap());
+
+    assert!(!run.is_closed());
+    assert_eq!(run.drawn_frames(), frames);
+    assert_eq!(run.host().accepted_generation(), generation);
+    assert_eq!(
+        run.with_renderer(|renderer| renderer.census_for_test().snapshot()),
+        before
+    );
+    let refusals = frame_refusals(&events);
+    assert_eq!(refusals.len(), 1);
+    assert!(refusals[0].0 > refusals[0].1);
+    assert!(!events.borrow()[event_count..].iter().any(|event| matches!(
+        event,
+        RetainedEvent::Presented { .. } | RetainedEvent::RenderedOffscreen { .. }
+    )));
+
+    assert!(!run.frame_settled().unwrap());
+    assert_eq!(run.drawn_frames(), frames);
+    assert_eq!(frame_refusals(&events).len(), 1);
+    assert!(!run.is_closed());
+    assert_eq!(
+        run.with_renderer(|renderer| renderer.census_for_test().snapshot()),
+        before
+    );
+
+    run.with_renderer(|renderer| renderer.set_census_capacity_for_test(u64::MAX));
+    assert!(run.frame_settled().unwrap());
+    assert_eq!(run.host().view().unwrap().unwrap().viewport().width, 128);
+    assert_eq!(run.host().published_generation(), generation);
+    assert!(!run.is_closed());
+    run.shutdown().unwrap();
+}
+
+#[test]
+fn a_drawn_frame_ends_the_refusal_run() {
+    let mut driver = Driver::default();
+    let events = driver.events.clone();
+    let mut run = host(crate::renderer::retained_tests::source())
+        .windowless(&mut driver, None)
+        .unwrap();
+    assert!(run.frame_settled().unwrap());
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
+    let (_, _) = resize_and_limit(&mut run, [128, 96]);
+    assert!(!run.frame_settled().unwrap());
+    assert_eq!(frame_refusals(&events).len(), 1);
+
+    run.with_renderer(|renderer| renderer.set_census_capacity_for_test(u64::MAX));
+    assert!(run.frame_settled().unwrap());
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
+    let (_, _) = resize_and_limit(&mut run, [160, 112]);
+    assert!(!run.frame_settled().unwrap());
+
+    let refusals = frame_refusals(&events);
+    assert_eq!(refusals.len(), 2);
+    assert!(
+        refusals
+            .iter()
+            .all(|(required, available)| required > available)
+    );
+    assert!(!run.is_closed());
+    run.shutdown().unwrap();
 }
 
 #[test]

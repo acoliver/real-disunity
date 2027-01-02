@@ -204,8 +204,9 @@ impl AllocationSet {
         self.push(name, Storage::External(bytes), 1, false);
     }
     /// Marks every entry as storage whose creation charges the census itself. The entries still
-    /// count against budgets and in the check that a new generation fits the device, but a
-    /// counted [`Configuration`] neither counts nor reserves them a second time.
+    /// count against budgets and admission, except that admission leaves out a
+    /// [`Self::backing_texture`] the current or a retired generation already holds. A counted
+    /// [`Configuration`] neither counts nor reserves them a second time.
     #[must_use]
     pub fn counted_at_creation(mut self) -> Self {
         for entry in &mut self.0 {
@@ -527,7 +528,23 @@ impl<T> Configuration<T> {
         allocations: impl IntoIterator<Item = &'a AllocationSet> + Clone,
         limits: &wgpu::Limits,
     ) -> Result<Option<crate::census::Reservation>, crate::census::MemoryRefusal> {
-        let bytes = gpu_total(allocations.clone(), limits).unwrap_or(u64::MAX);
+        let existing = std::iter::once(&self.allocations).chain(
+            self.retired
+                .iter()
+                .map(|generation| &generation.allocations),
+        );
+        // A kept backing that charged the census when it was created already has its room. Other
+        // shared entries have no identity: a new scene describes its new storage the same way.
+        let bytes = total_where(allocations.clone(), limits, |entry| {
+            let kept = entry.counted_at_creation
+                && entry.backing != 0
+                && existing
+                    .clone()
+                    .flat_map(|set| &set.0)
+                    .any(|held| held.name == entry.name && held.backing == entry.backing);
+            !kept && !matches!(entry.storage, Storage::Cpu(_))
+        })
+        .unwrap_or(u64::MAX);
         let census = self.authority.census();
         let class = self
             .census
@@ -539,7 +556,6 @@ impl<T> Configuration<T> {
         if self.census.is_none() {
             return Ok(None);
         }
-        // Storage that is counted at creation takes its own room while the generation is built.
         let uncharged = uncharged_total(allocations, limits).unwrap_or(u64::MAX);
         census.reserve(class, self.owner, uncharged).map(Some)
     }

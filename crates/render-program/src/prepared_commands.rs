@@ -33,12 +33,12 @@ impl PreparedCommands for PreparedDispatch {
 }
 
 impl PreparedCompute for PreparedDispatch {
-    fn record_in_pass(
-        &self,
-        pass: &mut wgpu::ComputePass<'_>,
-        label: &str,
-    ) -> Result<(), PreparedRefusal> {
-        Self::record_in_pass(self, pass, label).map_err(PreparedRefusal::new)
+    fn check(&self) -> Result<(), PreparedRefusal> {
+        Self::check(self).map_err(PreparedRefusal::new)
+    }
+
+    fn record_in_pass(&self, pass: &mut wgpu::ComputePass<'_>, label: &str) {
+        Self::record_in_pass(self, pass, label);
     }
 }
 

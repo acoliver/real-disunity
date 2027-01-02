@@ -16,6 +16,7 @@ use std::sync::Weak;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 pub(crate) use store::{TargetPlan, TargetStore};
+use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 use worldrunner_render_gpu::configuration::AllocationSet;
 use worldrunner_render_gpu::submission::Publications;
 use worldrunner_render_gpu::submission::capture::WriteKey;
@@ -239,7 +240,7 @@ impl TargetDeclaration {
 pub(crate) struct Backing {
     declaration: TargetDeclaration,
     extent: [u32; 2],
-    texture: wgpu::Texture,
+    texture: Tracked<wgpu::Texture>,
     /// Budget identity assigned before creation and retained with the physical backing.
     serial: u64,
     /// Per mip of each layer, at `layer * mips + mip`: whether a submitted frame has written it.
@@ -273,9 +274,13 @@ impl Backing {
         extent: [u32; 2],
         serial: u64,
         made: Arc<AtomicU64>,
-    ) -> Self {
-        Self {
-            texture: device.create_texture(&wgpu::TextureDescriptor {
+        census: &MemoryCensus,
+    ) -> Result<Self, worldrunner_render_gpu::census::MemoryRefusal> {
+        let texture = census.create_texture(
+            device,
+            "game target",
+            ResourceClass::RenderTarget,
+            &wgpu::TextureDescriptor {
                 label: Some(declaration.name),
                 size: wgpu::Extent3d {
                     width: extent[0],
@@ -288,7 +293,10 @@ impl Backing {
                 format: declaration.format,
                 usage: declaration.texture_usage(),
                 view_formats: &[],
-            }),
+            },
+        )?;
+        Ok(Self {
+            texture,
             written: Mutex::new(vec![
                 false;
                 (declaration.layers * declaration.mips) as usize
@@ -301,7 +309,7 @@ impl Backing {
             declaration: declaration.clone(),
             extent,
             serial,
-        }
+        })
     }
 
     fn persistent(&self) -> bool {

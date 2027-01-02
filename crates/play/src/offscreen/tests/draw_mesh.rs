@@ -51,6 +51,7 @@ mod raster;
 mod screen;
 mod stored_assets;
 mod texcoords;
+mod timing;
 pub(super) mod ui_frame;
 
 use stored_assets::{Meshes, stored};

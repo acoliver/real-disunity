@@ -84,6 +84,7 @@ pub(super) fn view(
         render_queue: None,
         sorting_layer: renderer.sorting_layer,
         sorting_order: renderer.sorting_order,
+        sorting_fudge: 0.0,
         sort_key,
         group_origin,
         property_block: None,

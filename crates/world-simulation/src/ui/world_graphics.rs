@@ -167,6 +167,7 @@ impl WorldGraphics {
             render_queue: None,
             sorting_layer: node.sorting.0,
             sorting_order: node.sorting.1,
+            sorting_fudge: 0.0,
             sort_key,
             group_origin: None,
             property_block,

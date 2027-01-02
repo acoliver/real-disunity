@@ -30,7 +30,7 @@ fn write(world: u64, renderer: u64, value: &DisunityMeshRenderer) -> DisunityRes
     unsafe { disunity_mesh_renderer_write(world, renderer, value) }
 }
 
-fn fields(value: &DisunityMeshRenderer) -> [i64; 15] {
+fn fields(value: &DisunityMeshRenderer) -> [i64; 16] {
     [
         value.kind.into(),
         value.enabled.into(),
@@ -46,6 +46,7 @@ fn fields(value: &DisunityMeshRenderer) -> [i64; 15] {
         value.renderer_priority.into(),
         value.sorting_layer.into(),
         value.sorting_order.into(),
+        value.sorting_fudge.to_bits().into(),
         value.material_count.into(),
     ]
 }
@@ -55,14 +56,14 @@ fn a_new_renderer_has_the_engine_defaults() {
     let (world, _, renderer) = renderer_of_kind(0);
     assert_eq!(
         fields(&read(world, renderer)),
-        [0, 1, 0, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0]
+        [0, 1, 0, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0]
     );
     let (world, _, skinned) = renderer_of_kind(1);
     assert_eq!(read(world, skinned).kind, 1);
     let (world, _, particle) = renderer_of_kind(2);
     assert_eq!(
         fields(&read(world, particle)),
-        [2, 1, 0, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0]
+        [2, 1, 0, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0]
     );
 }
 
@@ -91,6 +92,7 @@ fn every_field_round_trips() {
     value.rendering_layer_mask = 0xF0F0;
     value.renderer_priority = -7;
     value.sorting_order = 42;
+    value.sorting_fudge = -3.25;
     value.material_count = 64;
     assert_eq!(write(world, renderer, &value).code, 0);
     assert_eq!(fields(&read(world, renderer)), fields(&value));
@@ -117,6 +119,21 @@ fn bad_values_a_new_kind_and_big_counts_are_rejected_and_change_nothing() {
         value.sorting_order = 9;
         assert_ne!(write(world, renderer, &value).code, 0);
         assert_eq!(fields(&read(world, renderer)), before);
+    }
+}
+
+#[test]
+fn sorting_fudge_round_trips_and_non_finite_values_are_refused() {
+    let (world, _, renderer) = renderer_of_kind(2);
+    let mut value = read(world, renderer);
+    value.sorting_fudge = -1.25;
+    assert_eq!(write(world, renderer, &value).code, 0);
+    assert_eq!(read(world, renderer).sorting_fudge, -1.25);
+    for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut changed = read(world, renderer);
+        changed.sorting_fudge = invalid;
+        assert_ne!(write(world, renderer, &changed).code, 0);
+        assert_eq!(read(world, renderer).sorting_fudge, -1.25);
     }
 }
 

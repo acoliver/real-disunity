@@ -394,8 +394,9 @@ internal static class NativeLayouts
         if (Marshal.OffsetOf<DisunityMeshRenderer>("renderer_priority").ToInt32() != 44) throw new InvalidOperationException("DisunityMeshRenderer.renderer_priority offset");
         if (Marshal.OffsetOf<DisunityMeshRenderer>("sorting_layer").ToInt32() != 48) throw new InvalidOperationException("DisunityMeshRenderer.sorting_layer offset");
         if (Marshal.OffsetOf<DisunityMeshRenderer>("sorting_order").ToInt32() != 52) throw new InvalidOperationException("DisunityMeshRenderer.sorting_order offset");
-        if (Marshal.OffsetOf<DisunityMeshRenderer>("material_count").ToInt32() != 56) throw new InvalidOperationException("DisunityMeshRenderer.material_count offset");
-        if (Marshal.SizeOf<DisunityMeshRenderer>() != 60 || typeof(DisunityMeshRenderer).GetFields().Length != 15) throw new InvalidOperationException("DisunityMeshRenderer layout");
+        if (Marshal.OffsetOf<DisunityMeshRenderer>("sorting_fudge").ToInt32() != 56) throw new InvalidOperationException("DisunityMeshRenderer.sorting_fudge offset");
+        if (Marshal.OffsetOf<DisunityMeshRenderer>("material_count").ToInt32() != 60) throw new InvalidOperationException("DisunityMeshRenderer.material_count offset");
+        if (Marshal.SizeOf<DisunityMeshRenderer>() != 64 || typeof(DisunityMeshRenderer).GetFields().Length != 16) throw new InvalidOperationException("DisunityMeshRenderer layout");
         if (Marshal.OffsetOf<DisunityDrawnMaterial>("r").ToInt32() != 0) throw new InvalidOperationException("DisunityDrawnMaterial.r offset");
         if (Marshal.OffsetOf<DisunityDrawnMaterial>("g").ToInt32() != 4) throw new InvalidOperationException("DisunityDrawnMaterial.g offset");
         if (Marshal.OffsetOf<DisunityDrawnMaterial>("b").ToInt32() != 8) throw new InvalidOperationException("DisunityDrawnMaterial.b offset");

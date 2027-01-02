@@ -28,7 +28,7 @@ public sealed partial class ParticleSystem
     }
 
     /// <summary>The MurmurHash3 finalizer.</summary>
-    private static uint Mix(uint value)
+    internal static uint Mix(uint value)
     {
         unchecked
         {
@@ -39,7 +39,7 @@ public sealed partial class ParticleSystem
     }
 
     /// <summary>The top 24 bits of a mixed number as a number from 0 up to, and not including, 1.</summary>
-    private static float Unit(uint mixed) => (mixed >> 8) / 16777216f;
+    internal static float Unit(uint mixed) => (mixed >> 8) / 16777216f;
 
     /// <summary>A new particle placed and aimed by the shape, with the start values the main module has at
     /// <paramref name="cycle"/>, the fraction of the duration passed. The three size axes share one random

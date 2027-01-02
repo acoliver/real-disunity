@@ -3,7 +3,6 @@ namespace UnityEngine;
 /// <summary>Builds the camera-facing quad mesh that the native renderer lists this frame.</summary>
 internal static class ParticleBillboards
 {
-    private static readonly Vector2[] Uvs = [new(0, 0), new(0, 1), new(1, 1), new(1, 0)];
     private static readonly Vector3[] Corners = [new(-1, -1, 0), new(-1, 1, 0), new(1, 1, 0), new(1, -1, 0)];
     private static readonly int[] QuadIndices = [0, 1, 2, 0, 2, 3];
 
@@ -30,7 +29,8 @@ internal static class ParticleBillboards
         var colors = new Color32[count * 4];
         var uvs = new Vector2[count * 4];
         var indices = new int[count * 6];
-        var frame = new BillboardFrame(system, renderer, matrix, MakeAxes(system, renderer, camera), ModeScale(system), camera);
+        var frame = new BillboardFrame(system, renderer, matrix, MakeAxes(system, renderer, camera), ModeScale(system), camera,
+            ParticleSheet.Capture(system));
         var data = new BillboardData(vertices, colors, uvs, indices);
         for (var i = 0; i < count; i++) AddParticle(frame, particles[i], i, data);
         var mesh = renderer.GetOrCreateMesh(system);
@@ -64,12 +64,12 @@ internal static class ParticleBillboards
         var centre = worldPosition + axes.Right * pivot.x + axes.Up * pivot.y;
         var inverse = frame.Matrix.inverse;
         var color = particle.GetCurrentColor(system);
+        frame.Sheet.WriteUvs(particle, data.Uvs.AsSpan(index * 4, 4));
         for (var corner = 0; corner < 4; corner++)
         {
             var world = centre + right * Corners[corner].x * 0.5f + up * Corners[corner].y * 0.5f;
             data.Vertices[index * 4 + corner] = inverse.MultiplyPoint3x4(world);
             data.Colors[index * 4 + corner] = color;
-            data.Uvs[index * 4 + corner] = Uvs[corner];
         }
         for (var tri = 0; tri < 6; tri++) data.Indices[index * 6 + tri] = index * 4 + QuadIndices[tri];
     }
@@ -116,7 +116,7 @@ internal static class ParticleBillboards
     };
 
     private readonly record struct BillboardFrame(ParticleSystem System, ParticleSystemRenderer Renderer,
-        Matrix4x4 Matrix, BillboardAxes Axes, Vector3 ModeScale, Camera? Camera);
+        Matrix4x4 Matrix, BillboardAxes Axes, Vector3 ModeScale, Camera? Camera, ParticleSheet Sheet);
 
     private sealed record BillboardData(Vector3[] Vertices, Color32[] Colors, Vector2[] Uvs, int[] Indices);
 

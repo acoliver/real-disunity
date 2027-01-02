@@ -112,6 +112,8 @@ pub struct RendererView {
     /// renderers of one queue for a list that sorts by sorting layer.
     pub sorting_layer: i32,
     pub sorting_order: i32,
+    /// World-unit offset applied to distance sorting.
+    pub sorting_fudge: f32,
     /// Group path plus this renderer's own order, independent of its lighting layer.
     pub sort_key: crate::DrawSortKey,
     /// The world position of the object holding the outermost sorting group, which a list that
@@ -545,6 +547,7 @@ fn renderer_view(
         render_queue: renderer.render_queue,
         sorting_layer: renderer.sorting_layer,
         sorting_order: renderer.sorting_order,
+        sorting_fudge: renderer.sorting_fudge,
         sort_key,
         group_origin,
         property_block: renderer.property_block.clone(),

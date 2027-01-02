@@ -51,12 +51,12 @@ pub(super) fn sky_shader() -> SyntheticShader {
         .write = fixed(0.0);
     shader
 }
-/// A sky shader whose second pass discards half of its fragments.
+/// A sky shader whose second pass keeps the rightmost column of visible fragments.
 pub(super) fn two_pass_sky_shader() -> SyntheticShader {
     let mut first = variant(&[], WGSL, "fs_sky", parameters());
     first.channels = POSITION_AND_UV.to_vec();
     let source = format!(
-        "{WGSL}\n@fragment fn fs_second(in: VOut) -> @location(0) vec4<f32> {{ if (in.direction.z < 0.0) {{ discard; }} return vec4<f32>(1.0, 1.0, 0.0, 1.0); }}"
+        "{WGSL}\n@fragment fn fs_second(in: VOut) -> @location(0) vec4<f32> {{ if (in.direction.x < 0.25) {{ discard; }} return vec4<f32>(1.0, 1.0, 0.0, 1.0); }}"
     );
     let mut second = variant(&[], &source, "fs_second", parameters());
     second.channels = POSITION_AND_UV.to_vec();
@@ -121,9 +121,10 @@ fn scene() -> (World, RenderTextureId) {
     scene_with_projection(projection())
 }
 
+/// `ahead(10.0)` scales the mesh tenfold, so these extents become the middle half of clip space.
 const CENTER: super::Rectangle = super::Rectangle {
-    x: (-0.25, 0.25),
-    y: (-0.25, 0.25),
+    x: (-0.05, 0.05),
+    y: (-0.05, 0.05),
 };
 
 fn scene_with_projection(projection: Mat4) -> (World, RenderTextureId) {
@@ -247,15 +248,10 @@ fn every_sky_material_pass_draws_behind_nearer_geometry() {
     draw_sky(&mut world, sky, None);
 
     let pixels = run(&mut world, drawn, LEFT);
-    assert_eq!(pixels[0], RED, "nearer geometry stays over the sky");
-    assert_eq!(pixels[1], RED, "nearer geometry stays over the sky");
     assert_eq!(
-        pixels[2], BLUE,
-        "the first pass is visible where the second pass discards"
-    );
-    assert_eq!(
-        pixels[3], YELLOW,
-        "the second pass draws where it keeps fragments"
+        pixels,
+        [RED, RED, BLUE, YELLOW].repeat(SIDE as usize),
+        "each row keeps nearer geometry, then the first-pass sky, then the second-pass sky"
     );
 }
 
@@ -272,13 +268,12 @@ fn orthographic_sky_covers_the_corners_behind_nearer_geometry() {
     draw_sky(&mut world, sky, None);
 
     let pixels = run(&mut world, drawn, CENTER);
-    for corner in [0, 3, 12, 15] {
-        assert_eq!(pixels[corner], BLUE, "corner texel {corner} is sky");
-    }
-    for center in [5, 6, 9, 10] {
-        assert_eq!(
-            pixels[center], RED,
-            "center texel {center} is nearer geometry"
-        );
-    }
+    assert_eq!(
+        pixels,
+        [
+            BLUE, BLUE, BLUE, BLUE, BLUE, RED, RED, BLUE, BLUE, RED, RED, BLUE, BLUE, BLUE, BLUE,
+            BLUE,
+        ],
+        "only the middle 2-by-2 texels are covered by nearer geometry"
+    );
 }

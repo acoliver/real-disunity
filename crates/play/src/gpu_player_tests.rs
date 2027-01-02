@@ -9,6 +9,9 @@ mod build_thread;
 #[path = "gpu_player_tests/dispatch_probe.rs"]
 mod dispatch_probe;
 
+#[path = "gpu_player_tests/authored_sky.rs"]
+mod authored_sky;
+
 use crate::gpu_device::device_requirements;
 use crate::gpu_device::{DeviceSource, SharedDevice, headless};
 use crate::offscreen::Settling;

@@ -10,7 +10,7 @@ pub use buses::{
     MAX_DUCKING_RULES, MAX_DUCKING_TIME,
 };
 use glam::Vec3;
-pub use mixer::AudioMixer;
+pub use mixer::{AudioMixer, VoicePhase};
 pub use positional::{Attenuation, Listener, MAX_POSITION, Panning, Positional, RAMP_FRAMES};
 use std::{num::NonZeroU32, sync::Arc};
 pub use wav::Clip;
@@ -34,6 +34,7 @@ impl Eq for Owner {}
 pub struct ClipHandle {
     owner: Owner,
     index: usize,
+    generation: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VoiceHandle {
@@ -84,11 +85,14 @@ pub struct PlaybackOptions {
     pub pitch: Pitch,
     /// First source frame to play; must lie before the clip's end.
     pub start_frame: u64,
+    /// Repeats the whole clip without a gap until the voice is stopped.
+    pub looping: bool,
     /// Listener-relative gains for this voice; `None` plays it as an ordinary voice.
     pub positional: Option<Positional>,
 }
 impl PlaybackOptions {
-    /// Ordinary playback is unrouted, pause-eligible, unpitched and starts at the beginning.
+    /// Ordinary playback is unrouted, pause-eligible, unpitched, starts at the beginning
+    /// and plays once.
     pub fn new(gain: f32) -> Self {
         Self {
             gain,
@@ -96,6 +100,7 @@ impl PlaybackOptions {
             pause_eligible: true,
             pitch: Pitch::ONE,
             start_frame: 0,
+            looping: false,
             positional: None,
         }
     }
@@ -176,7 +181,11 @@ pub enum AudioError {
     InvalidSample,
     #[error("clip count or decoded-memory limit reached")]
     ClipLimit,
-    #[error("clip handle belongs to another mixer")]
+    #[error("PCM clip has no samples")]
+    EmptyClip,
+    #[error("clip still has active voices")]
+    ClipInUse,
+    #[error("clip handle belongs to another mixer or an unloaded clip")]
     UnknownClip,
     #[error("simultaneous voice/completion limit reached (32)")]
     VoiceLimit,

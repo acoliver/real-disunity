@@ -99,8 +99,26 @@ rate and complete nonempty frames are validated before decoding. Unknown chunks
 are skipped. Extensible WAV, compression and big-endian RIFX return typed errors.
 Nonfinite float samples fail; finite floats outside [-1, 1] are clamped. Mono is
 duplicated to stereo. Clip storage is bounded to 64 clips and 64 MiB decoded;
-clips remain resident until the mixer is dropped. Host file readers should use
+clips remain resident until unloaded or the mixer is dropped. Host file readers should use
 `save::ByteFile` with `MAX_WAV_BYTES`, rather than an unbounded read.
+
+`load_pcm(rate, samples)` loads interleaved stereo i16 samples at a rate from
+1 through 384000 Hz with no WAV wrapper. PCM clips keep their 16-bit samples
+and convert while mixing, so a track of 5,128,708 frames at 22050 Hz is
+admitted and counts as 20,514,832 bytes towards the 64 MiB decoded total. The
+8 MiB limit applies only to WAV input. Pitch, start frame, voice frame counts,
+buses and positional playback behave the same for PCM clips as for WAV clips.
+`load_shared_pcm` takes an `Arc` and keeps it, where `load_pcm` copies the samples.
+
+`unload(handle)` returns the clip's decoded byte count and frees its slot for
+reuse. A handle to an unloaded clip is refused, including after its slot is
+reused. Unloading a clip that still has active voices, suspended or not,
+returns `AudioError::ClipInUse` and changes nothing. Loading and unloading a
+long track repeatedly is not refused for memory.
+
+`play_together(entries)` starts a list of clips with their options on the same
+output frame and returns the voice handles in list order. If any entry is
+refused, none of them starts and no voice slot is used.
 
 `render(&mut [[f32; 2]])` performs linear sample-rate conversion with an integer
 rational phase accumulator. It interpolates adjacent source frames and holds the
@@ -126,6 +144,11 @@ schedule against its own fixed tick with it and needs no mixer or device:
 `TimeSpan::ceil_steps(tick)` gives the whole ticks the sound occupies.
 `voice_frames(clip, pitch, start_frame)` is that time at the mixer's current
 output rate, rounded up to whole output frames.
+
+`PlaybackOptions::looping` repeats the whole clip until the voice is stopped.
+The last sample blends into the first, and the phase carries over, so there is
+no gap at the join. `start_frame` applies to the first pass only. A looping
+voice never produces an ending, and its clip cannot be unloaded until it stops.
 
 Per-voice and master gains are finite in 0..=16. Voices sum in creation order;
 master gain follows the sum, then output hard-clips to [-1, 1]. Mute outputs zero
@@ -200,8 +223,8 @@ cursor without restarting. Gain, bus and mute changes never release suspension.
 An unsuspended voice still advances under master or bus mute. Stop remains
 destructive and emits no ending.
 
-`PlaybackOptions::new(gain)` is unrouted, pause-eligible, unpitched and starts at
-frame 0. Use `play_with_options` with `PlaybackOptions { pause_eligible, ..PlaybackOptions::new(gain) }`
+`PlaybackOptions::new(gain)` is unrouted, pause-eligible, unpitched, starts at
+frame 0 and plays once. Use `play_with_options` with `PlaybackOptions { pause_eligible, ..PlaybackOptions::new(gain) }`
 to choose eligibility independently of any named bus. `bus` is `Option<String>` and must
 name an existing bus when present. Ordinary `play` and `play_on_bus` use this
 same admission path with eligibility true. Admission resolves the bus, validates
@@ -227,6 +250,20 @@ the ordinary detector behavior. This detector policy and mask lifetime are
 generic engine choices; they do not establish another engine's ducking or device
 behavior. `tests/audio_pause.rs` uses synthetic PCM to check cursor retention,
 admission, mask transitions, capacity, detectors and render-block independence.
+
+### Per-voice pause
+
+`pause_voice(handle)` and `resume_voice(handle)` pause and resume one voice on
+its own flag, separate from global suspension. Both return `false` when the
+handle is no longer playing, as `stop` and `set_voice_position` do. A paused
+voice keeps its cursor, stays in its slot, emits silence, cannot finish, and
+still blocks unloading its clip. `set_voices_paused(handles, paused)` applies
+the same change to several voices under one call and returns how many handles
+were playing and changed state. Global pause and resume never touch the
+per-voice flag, and resuming a voice does not start it while a global pause
+suspends it. `voice_phases()` lists the live voices with their position, step per
+output frame and clip end, in source frames times the output rate. The step is
+zero while a voice is paused or suspended.
 
 ### Option buses and ducking
 

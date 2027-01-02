@@ -26,7 +26,10 @@ pub use audio::{
     AudioCapture, AudioCommand, AudioError, AudioReply, AudioService, AudioServiceError,
     AudioStatus, AudioUnavailable, BusConfig, ClipHandle, DuckingDetector, DuckingRule,
     EnvelopeMode, ExistingVoices, Listener, Pitch, PlaybackOptions, VoiceHandle,
+    tracks::{PcmTrack, TrackLoop},
 };
+mod video;
+pub use video::{VideoPlayback, VideoPlaybackError, VideoSound, VideoState};
 mod timers;
 #[cfg(test)]
 #[path = "../../world-simulation/tests/ui_font/mod.rs"]

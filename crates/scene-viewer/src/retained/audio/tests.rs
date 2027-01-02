@@ -221,3 +221,62 @@ fn null_device_advances_ducking_release_during_silence() {
     audio.state.lock().unwrap().mixer.render(&mut out);
     assert_eq!(out, [[0.5; 2]]);
 }
+
+#[test]
+fn pcm_load_unload_and_play_through_service() {
+    let mut audio = AudioService::default();
+    audio.null_device();
+    let samples = [[16384_i16, -16384]; 4];
+    let handle = audio.load_pcm(48000, &samples).unwrap();
+    audio.play(&handle, 1.0).unwrap();
+    assert!(matches!(
+        audio.unload(&handle),
+        Err(AudioServiceError::Audio(AudioError::ClipInUse))
+    ));
+    audio.state.lock().unwrap().mixer.clear_voices();
+    assert_eq!(audio.unload(&handle).unwrap(), 16);
+    assert!(matches!(
+        audio.unload(&handle),
+        Err(AudioServiceError::Audio(AudioError::UnknownClip))
+    ));
+    assert!(matches!(
+        audio.play(&handle, 1.0),
+        Err(AudioServiceError::Audio(AudioError::UnknownClip))
+    ));
+    let second = audio.load_pcm(48000, &samples).unwrap();
+    assert!(matches!(
+        audio.unload(&handle),
+        Err(AudioServiceError::Audio(AudioError::UnknownClip))
+    ));
+    assert_eq!(audio.unload(&second).unwrap(), 16);
+    audio.shutdown();
+    assert!(audio.load_pcm(48000, &samples).is_err());
+    assert!(audio.unload(&second).is_err());
+}
+
+#[test]
+fn grouped_start_counts_pending_completions_and_needs_a_device() {
+    let mut audio = AudioService::default();
+    let clip = audio.load_wav(&clip()).unwrap();
+    let group = || vec![(clip.clone(), PlaybackOptions::new(1.0)); 2];
+    assert!(matches!(
+        audio.play_together(group()),
+        Err(AudioServiceError::Unavailable(_))
+    ));
+    audio.null_device();
+    {
+        let mut state = audio.state.lock().unwrap();
+        for _ in 0..MAX_VOICES - 1 {
+            let voice = state.mixer.play(&clip, 1.0).unwrap();
+            assert!(state.mixer.stop(&voice));
+            state.pending.push_back((voice, 1));
+        }
+    }
+    assert!(matches!(
+        audio.play_together(group()),
+        Err(AudioServiceError::Audio(AudioError::VoiceLimit))
+    ));
+    assert_eq!(audio.state.lock().unwrap().mixer.active_voices(), 0);
+    audio.state.lock().unwrap().pending.pop_front();
+    assert_eq!(audio.play_together(group()).unwrap().len(), 2);
+}

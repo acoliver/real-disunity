@@ -37,7 +37,7 @@ internal static unsafe class AuthoredSkyFixture
         };
         var material = Resources.Load<Material>("fixture/near")
             ?? throw new InvalidOperationException("nearer fixture material was not loaded");
-        var transform = Matrix4x4.TRS(new Vector3(0, 0, -1), Quaternion.identity, new Vector3(0.5f, 0.5f, 1));
+        var transform = Matrix4x4.TRS(new Vector3(0, 0, 1), Quaternion.identity, new Vector3(0.5f, 0.5f, 1));
 
         using var commands = new CommandBuffer();
         commands.SetRenderTarget(color, depth);

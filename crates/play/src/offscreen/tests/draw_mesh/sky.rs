@@ -56,7 +56,7 @@ pub(super) fn two_pass_sky_shader() -> SyntheticShader {
     let mut first = variant(&[], WGSL, "fs_sky", parameters());
     first.channels = POSITION_AND_UV.to_vec();
     let source = format!(
-        "{WGSL}\n@fragment fn fs_second(in: VOut) -> @location(0) vec4<f32> {{ if (in.direction.x < 0.25) {{ discard; }} return vec4<f32>(1.0, 1.0, 0.0, 1.0); }}"
+        "{WGSL}\n@fragment fn fs_second(in: VOut) -> @location(0) vec4<f32> {{ if (in.direction.x < 0.25) {{ discard; }} return select(vec4<f32>(0.0, 0.0, 0.0, 1.0), vec4<f32>(1.0, 1.0, 0.0, 1.0), material.over.x > 0.5); }}"
     );
     let mut second = variant(&[], &source, "fs_second", parameters());
     second.channels = POSITION_AND_UV.to_vec();
@@ -203,8 +203,10 @@ fn run(world: &mut World, drawn: RenderTextureId, nearer: super::Rectangle) -> V
     let run = flush(world, drawn, &meshes);
     assert!(
         run.outcome.report.failures.is_empty(),
-        "{:?}",
-        run.outcome.report.failures
+        "failures: {:?}; causes: {:?}; examples: {:?}",
+        run.outcome.report.failures,
+        run.outcome.report.causes,
+        run.outcome.report.examples
     );
     assert!(
         run.outcome.report.skipped.is_empty(),
